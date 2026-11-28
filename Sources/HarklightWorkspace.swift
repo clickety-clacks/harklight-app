@@ -1639,7 +1639,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                       isRegularSidebar: horizontalSizeClass == .regular)
             .searchable(text: searchTextBinding, isPresented: $searchPresented,
                         prompt: "Search messages")
-            .searchToolbarBehavior(.minimize)
+            .searchToolbarBehavior(UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular ? .automatic : .minimize)
             .searchFocused($searchFieldFocused)
             .toolbar {
                 ToolbarItem(placement: .bottomBar) {
