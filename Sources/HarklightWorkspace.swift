@@ -78,37 +78,10 @@ private struct InboxSplitPresentationReader: UIViewControllerRepresentable {
             // after that update, using the current hierarchy.
             Task { @MainActor [weak self] in
                 guard let self, view.window != nil else { return }
-                applyCompactPortraitOverride()
                 presentation.update(from: self)
             }
         }
 
-        /// An unfolded Duo in portrait is a phone with a regular width. There the
-        /// system draws minimized Search as a wide field rather than the round
-        /// button it uses on a folded phone. Ask the split view for the compact
-        /// size class in that posture so it uses the folded-phone layout.
-        /// The scene's own traits decide, so the override never feeds back into
-        /// its condition.
-        private func applyCompactPortraitOverride() {
-            guard let window = view.window, let scene = window.windowScene,
-                  let split = splitViewController else { return }
-            let traits = scene.traitCollection
-            let portrait = window.bounds.height > window.bounds.width
-            var compact = traits.userInterfaceIdiom == .phone
-                && traits.horizontalSizeClass == .regular && portrait
-            #if DEBUG
-            if traits.userInterfaceIdiom == .phone, traits.horizontalSizeClass == .regular,
-               ProcessInfo.processInfo.arguments.contains("--harklight-test-compact-split") {
-                compact = true
-            }
-            #endif
-            let overridden = split.traitOverrides.contains(UITraitHorizontalSizeClass.self)
-            if compact && !overridden {
-                split.traitOverrides.horizontalSizeClass = .compact
-            } else if !compact && overridden {
-                split.traitOverrides.remove(UITraitHorizontalSizeClass.self)
-            }
-        }
     }
 
     final class Probe: UIView {
@@ -1632,6 +1605,16 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
     }
 
+    /// UI tests apply the unfolded-portrait compact layout on a regular-width
+    /// phone in landscape, because simulators cannot unfold a Duo.
+    private static var compactSplitTestOverride: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("--harklight-test-compact-split")
+        #else
+        false
+        #endif
+    }
+
     @ViewBuilder
     private func inboxSplitView(for tab: InboxWorkspaceTab, inlineChat: Bool,
                                 geometry: GeometryProxy) -> some View {
@@ -1687,6 +1670,13 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             }
 
         }
+        // An unfolded Duo in portrait is a phone with a regular width. There the
+        // system draws minimized Search as a wide field instead of the round
+        // button it uses on a folded phone, so give this split view the compact
+        // size class in that posture and it uses the folded-phone layout.
+        let phoneRegular = UIDevice.current.userInterfaceIdiom == .phone && horizontalSizeClass == .regular
+        let useCompactLayout = phoneRegular
+            && (geometry.size.height > geometry.size.width || Self.compactSplitTestOverride)
         Group {
             // A real framework overlay fixture, including on iPads whose
             // automatic style keeps adjacent columns in portrait.
@@ -1697,6 +1687,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 splitView
             }
         }
+        .environment(\.horizontalSizeClass, useCompactLayout ? .compact : horizontalSizeClass)
         .scrollBounceBehavior(.always, axes: .vertical)
         .background { splitBackground.ignoresSafeArea() }
     }
