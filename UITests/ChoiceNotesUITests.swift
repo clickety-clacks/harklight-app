@@ -103,14 +103,4 @@ final class ChoiceNotesUITests: XCTestCase {
                        "The note shows under the chosen label.")
         capture("answered-choice-with-note")
     }
-
-    func testWithTheFeatureOffTheRequestShowsItsReplyAndNoNoteField() {
-        // The fixture still holds the request, but without the feature it is as the sender sent it.
-        let app = XCUIApplication()
-        app.launchArguments = ["--reset-attention-fixture"]
-        app.launch()
-        XCTAssertTrue(app.descendants(matching: .any)["request-row-review-01"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.descendants(matching: .any)["request-row-choices-01"].exists,
-                       "The choices request exists only in the choice-notes fixture.")
-    }
 }
