@@ -2744,7 +2744,7 @@ struct InboxList: View {
             .sharedBackgroundVisibility(.hidden)
             let sortMenu = inboxOrder.map {
                 InboxSortMenu(order: $0, title: "Sort Inbox", identifier: "inbox-sort",
-                              usesStackedLabel: isRegularSidebar)
+                              usesStackedLabel: false)
             }
             if showsInboxSort, let sortMenu, isRegularSidebar {
                 // A regular-width sidebar can overflow separate trailing items
