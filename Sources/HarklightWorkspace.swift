@@ -254,8 +254,7 @@ struct InboxMailboxPicker: View {
         }
         .pickerStyle(.segmented)
         .fixedSize()
-        .accessibilityIdentifier("inbox-mailbox-picker")
-        .accessibilityValue(iconOnly ? Text(verbatim: "icons") : Text(verbatim: "text"))
+        .accessibilityIdentifier(iconOnly ? "inbox-mailbox-picker-icons" : "inbox-mailbox-picker")
     }
 }
 

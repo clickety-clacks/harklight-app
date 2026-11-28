@@ -21,9 +21,8 @@ final class DuoPortraitLayoutUITests: XCTestCase {
         XCTAssertTrue(probe.waitForExistence(timeout: 5), "Diagnostics probe present.")
         XCTAssertNotEqual(probe.value as? String, "presentation=compact",
                           "The stand-in must be a regular-width split. \(app.debugDescription)")
-        let picker = app.descendants(matching: .any)["inbox-mailbox-picker"].firstMatch
-        XCTAssertTrue(picker.waitForExistence(timeout: 5))
-        XCTAssertEqual(picker.value as? String, "icons", "The Duo layout shows icon tabs.")
+        let picker = app.descendants(matching: .any)["inbox-mailbox-picker-icons"].firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 5), "The Duo layout shows icon tabs. \(app.debugDescription)")
         let inbox = app.buttons["Inbox"].firstMatch
         let replied = app.buttons["Replied"].firstMatch
         XCTAssertTrue(inbox.waitForExistence(timeout: 5), "Icon tabs keep their accessibility labels.")
