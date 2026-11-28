@@ -1613,6 +1613,16 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
     }
 
+    /// UI tests apply the unfolded-Duo portrait layout on a regular-width phone
+    /// in landscape, because simulators cannot unfold a Duo headlessly.
+    private static var duoPortraitLayoutTestOverride: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("--harklight-test-duo-portrait-layout")
+        #else
+        false
+        #endif
+    }
+
     @ViewBuilder
     private func inboxSplitView(for tab: InboxWorkspaceTab, inlineChat: Bool,
                                 geometry: GeometryProxy) -> some View {
@@ -1623,7 +1633,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         // without placeholder text, beside icon tabs, inside the panel.
         let isPortraitOverlay = UIDevice.current.userInterfaceIdiom == .phone
             && horizontalSizeClass == .regular
-            && geometry.size.height > geometry.size.width
+            && (geometry.size.height > geometry.size.width || Self.duoPortraitLayoutTestOverride)
         let splitView = NavigationSplitView(preferredCompactColumn: $preferredCompactColumn) {
             InboxList(tab: tab, rows: rows, warnings: visibleWarnings,
                   fyiInboxRow: search.isEmpty ? fyiInboxRow(for: tab) : nil,
