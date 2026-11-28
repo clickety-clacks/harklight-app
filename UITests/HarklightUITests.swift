@@ -244,7 +244,7 @@ final class HarklightUITests: XCTestCase {
         attachScreenshot("chat-panel-from-visible-toolbar-tap", from: app)
     }
 
-    func testHorizontalSwipeDismissesUnavailableChatStatus() throws {
+    func testHorizontalSwipeKeepsUnavailableChatStatusAndCloseReturns() throws {
         let app = launchFreshApp(additionalArguments: ["--harklight-test-connection-warning"])
         selectFacilitiesRequest(in: app)
         let requestHeading = app.buttons["request-heading"]
@@ -269,6 +269,8 @@ final class HarklightUITests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: end,
                     withVelocity: .slow, thenHoldForDuration: 0.1)
 
+        XCTAssertTrue(unavailable.exists, "A sideways swipe never closes Chat. \(app.debugDescription)")
+        app.buttons["conversation-close"].tap()
         XCTAssertTrue(unavailable.waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(requestHeading.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(requestHeading.label, selectedRequestLabel,

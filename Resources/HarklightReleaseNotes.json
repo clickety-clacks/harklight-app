@@ -457,6 +457,12 @@
           "symbol": "magnifyingglass",
           "title": "Search fits the Inbox panel on unfolded Duo",
           "detail": "When the Inbox panel opens over a message in portrait, Search sits next to Inbox and Replied instead of being cut off at the panel edge."
+        },
+        {
+          "id": "chat-close-button",
+          "symbol": "xmark",
+          "title": "Select text in Chat without closing it",
+          "detail": "Moving the cursor or selection handles in the Chat composer no longer closes Chat. Close it with the Close button or by swiping down."
         }
       ]
     },

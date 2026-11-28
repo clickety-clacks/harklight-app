@@ -155,15 +155,14 @@ struct ConversationPanel: View {
         onDismissChat == nil ? 96 : max(96, visibleContentTop + 46)
     }
 
+    /// Chat closes with a downward drag from its top, or the Close button.
+    /// Sideways drags never close it: they move the cursor and selection
+    /// handles in the composer.
     private var chatDismissGesture: some Gesture {
         DragGesture(minimumDistance: 80, coordinateSpace: .global)
             .onEnded { value in
                 let horizontal = value.translation.width
                 let vertical = value.translation.height
-                if abs(horizontal) >= 80, abs(horizontal) > abs(vertical) * 1.35 {
-                    dismissChat()
-                    return
-                }
                 guard vertical >= 80, vertical > abs(horizontal) * 1.35,
                       value.startLocation.y <= topDragLimit else { return }
                 dismissChat()
@@ -304,6 +303,12 @@ struct ConversationPanel: View {
             }
         }
         .simultaneousGesture(chatDismissGesture)
+        .overlay(alignment: .topTrailing) {
+            Button(role: .close) { dismissChat() }
+                .accessibilityIdentifier("conversation-close")
+                .padding(.top, 8)
+                .padding(.trailing, 12)
+        }
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.frame(in: .global).minY + proxy.safeAreaInsets.top
         } action: { visibleContentTop = $0 }

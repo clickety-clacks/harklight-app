@@ -127,14 +127,15 @@ final class DetailChatButtonUITests: XCTestCase {
         let composer = app.textViews["sample-chat-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5),
                       app.debugDescription)
-        XCTAssertFalse(app.buttons["Close"].exists, app.debugDescription)
+        XCTAssertTrue(app.buttons["conversation-close"].exists,
+                      "Chat offers the system Close button. \(app.debugDescription)")
         dismissChatSheet(app, composer)
         XCTAssertNotEqual(chat.value as? String, "1 item",
                           "Opening the conversation clears its unread indicator.")
         attachScreenshot("chat-toolbar-after-reading")
     }
 
-    func testHorizontalSwipeInsideChatReturnsToSelectedDetailAndPreservesDraft() {
+    func testHorizontalSwipeInsideChatKeepsItOpenAndCloseReturnsToDetail() {
         for direction in ["left", "right"] {
             let app = XCUIApplication()
             app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
@@ -162,9 +163,16 @@ final class DetailChatButtonUITests: XCTestCase {
             start.press(forDuration: 0.05, thenDragTo: end,
                         withVelocity: .slow, thenHoldForDuration: 0.1)
 
+            XCTAssertTrue(composer.exists,
+                          "A horizontal \(direction) swipe never closes Chat. \(app.debugDescription)")
+            XCTAssertEqual(composer.value as? String, "Swipe draft stays saved")
+
+            let close = app.buttons["conversation-close"]
+            XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription)
+            close.tap()
             let detail = app.scrollViews["message-card-scroll"]
             XCTAssertTrue(detail.waitForExistence(timeout: 5),
-                          "A horizontal \(direction) swipe closes Chat back to the selected message detail, not the list. \(app.debugDescription)")
+                          "Close returns to the selected message detail, not the list. \(app.debugDescription)")
             XCTAssertTrue(chat.isHittable, app.debugDescription)
             XCTAssertFalse(composer.exists, app.debugDescription)
 
@@ -179,7 +187,7 @@ final class DetailChatButtonUITests: XCTestCase {
         }
     }
 
-    func testLongComposerSwipeDismissesChatAndShortTextMovesDoNot() {
+    func testComposerSidewaysDragsNeverCloseChatAndSwipeDownDoes() {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
         app.launch()
@@ -218,19 +226,20 @@ final class DetailChatButtonUITests: XCTestCase {
                     thenDragTo: start.withOffset(CGVector(dx: -110, dy: 0)),
                     withVelocity: .fast,
                     thenHoldForDuration: 0.1)
-        XCTAssertTrue(composer.waitForNonExistence(timeout: 5),
-                      "A deliberate horizontal swipe over the composer closes Chat. \(app.debugDescription)")
-        XCTAssertFalse(composer.waitForExistence(timeout: 2),
-                       "Closed Chat stays closed during the observation window.")
-        XCTAssertTrue(chatButton.waitForExistence(timeout: 5),
-                      "Dismissal returns to the same message detail. \(app.debugDescription)")
-        attachScreenshot("chat-closed-from-attachment-strip")
+        XCTAssertTrue(composer.exists,
+                      "A long sideways drag over the composer area keeps Chat open. \(app.debugDescription)")
+        XCTAssertEqual(composer.value as? String, draft)
 
-        chatButton.tap()
-        let reopenedComposer = app.textViews["sample-chat-composer"]
-        XCTAssertTrue(reopenedComposer.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(reopenedComposer.value as? String, draft,
-                       "Reopening Chat retains the unsent draft.")
+        // Selecting text and dragging its handle sideways must not close Chat.
+        composer.doubleTap()
+        let handleStart = composer.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        handleStart.press(forDuration: 0.6,
+                          thenDragTo: handleStart.withOffset(CGVector(dx: 140, dy: 0)),
+                          withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertTrue(composer.exists,
+                      "Moving the selection in the composer keeps Chat open. \(app.debugDescription)")
+        attachScreenshot("chat-open-after-selection-drag")
+        let reopenedComposer = composer
 
         let shortTextDragStart = reopenedComposer.coordinate(
             withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
@@ -243,6 +252,15 @@ final class DetailChatButtonUITests: XCTestCase {
                       "A short text-editing movement does not dismiss Chat. \(app.debugDescription)")
         XCTAssertEqual(reopenedComposer.value as? String, draft)
         attachScreenshot("chat-open-after-short-composer-drag")
+
+        // A downward swipe from the top of the sheet still closes Chat.
+        if UIDevice.current.userInterfaceIdiom != .pad {
+            let window = app.windows.firstMatch
+            let top = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12))
+            top.press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
+            XCTAssertTrue(reopenedComposer.waitForNonExistence(timeout: 5),
+                          "Swiping down closes Chat. \(app.debugDescription)")
+        }
     }
 
     func testDetailVersionIndicatorOpensReadOnlyHistoricalMessageAndChatHasNoVersionPicker() {
