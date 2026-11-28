@@ -78,7 +78,35 @@ private struct InboxSplitPresentationReader: UIViewControllerRepresentable {
             // after that update, using the current hierarchy.
             Task { @MainActor [weak self] in
                 guard let self, view.window != nil else { return }
+                applyCompactPortraitOverride()
                 presentation.update(from: self)
+            }
+        }
+
+        /// An unfolded Duo in portrait is a phone with a regular width. There the
+        /// system draws minimized Search as a wide field rather than the round
+        /// button it uses on a folded phone. Ask the split view for the compact
+        /// size class in that posture so it uses the folded-phone layout.
+        /// The scene's own traits decide, so the override never feeds back into
+        /// its condition.
+        private func applyCompactPortraitOverride() {
+            guard let window = view.window, let scene = window.windowScene,
+                  let split = splitViewController else { return }
+            let traits = scene.traitCollection
+            let portrait = window.bounds.height > window.bounds.width
+            var compact = traits.userInterfaceIdiom == .phone
+                && traits.horizontalSizeClass == .regular && portrait
+            #if DEBUG
+            if traits.userInterfaceIdiom == .phone, traits.horizontalSizeClass == .regular,
+               ProcessInfo.processInfo.arguments.contains("--harklight-test-compact-split") {
+                compact = true
+            }
+            #endif
+            let overridden = split.traitOverrides.contains(UITraitHorizontalSizeClass.self)
+            if compact && !overridden {
+                split.traitOverrides.horizontalSizeClass = .compact
+            } else if !compact && overridden {
+                split.traitOverrides.remove(UITraitHorizontalSizeClass.self)
             }
         }
     }
@@ -1609,12 +1637,6 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                                 geometry: GeometryProxy) -> some View {
         // iPad places native Search in the top toolbar, which already reads well.
         // Only phones (Duo unfolded) push it against the overlay edge.
-        // A phone with a regular width in portrait (unfolded Duo) shows this
-        // column only as an overlay. Its bottom bar's trailing edge extends
-        // past the visible panel, so trailing items are clipped there.
-        let isPortraitOverlay = UIDevice.current.userInterfaceIdiom == .phone
-            && horizontalSizeClass == .regular
-            && geometry.size.height > geometry.size.width
         let splitView = NavigationSplitView(preferredCompactColumn: $preferredCompactColumn) {
             InboxList(tab: tab, rows: rows, warnings: visibleWarnings,
                   fyiInboxRow: search.isEmpty ? fyiInboxRow(for: tab) : nil,
@@ -1650,16 +1672,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     InboxMailboxPicker(selection: mailboxSelection)
                 }
                 .sharedBackgroundVisibility(.hidden)
-                if isPortraitOverlay {
-                    // Keep Search with the leading controls, which stay
-                    // inside the visible overlay panel.
-                    ToolbarSpacer(.fixed, placement: .bottomBar)
-                    DefaultToolbarItem(kind: .search, placement: .bottomBar)
-                    ToolbarSpacer(.flexible, placement: .bottomBar)
-                } else {
-                    ToolbarSpacer(.flexible, placement: .bottomBar)
-                    DefaultToolbarItem(kind: .search, placement: .bottomBar)
-                }
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+                DefaultToolbarItem(kind: .search, placement: .bottomBar)
             }
             .background(alignment: .topLeading) {
                 InboxSplitPresentationReader(presentation: splitPresentation)
