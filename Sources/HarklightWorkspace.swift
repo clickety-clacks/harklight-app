@@ -1680,8 +1680,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     DefaultToolbarItem(kind: .search, placement: .bottomBar)
                 }
             }
-            // Tabs and Search float as Liquid Glass over the list, with no bar behind them.
+            // Tabs and Search float as Liquid Glass over the list, with no bar
+            // and no frosted scroll-edge effect behind them.
             .toolbarBackgroundVisibility(.hidden, for: .bottomBar)
+            .scrollEdgeEffectHidden(true, for: .bottom)
             .background(alignment: .topLeading) {
                 InboxSplitPresentationReader(presentation: splitPresentation)
                     .frame(width: 1, height: 1)
