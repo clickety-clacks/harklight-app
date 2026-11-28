@@ -93,6 +93,8 @@ public struct APIAnswer: Equatable, Codable, Sendable {
     /// For `choice` (round 15): the matched action's id and label.
     public let id: ExactText?
     public let label: ExactText?
+    /// For `choice` (`features.choice_notes`): the person's optional note on that choice.
+    public let note: ExactText?
 }
 
 public struct APISpeaker: Equatable, Codable, Sendable {
@@ -390,6 +392,8 @@ extension APIAnswer {
         value = reader.present("value")
         id = try reader.optionalString("id")
         label = try reader.optionalString("label")
+        // An empty note is no note.
+        note = try reader.optionalString("note").flatMap { $0.rawValue.isEmpty ? nil : $0 }
     }
 }
 
@@ -427,7 +431,10 @@ extension APITerminal {
         state = try reader.string("state").rawValue
         atMs = try reader.unsigned("at_ms")
         byThisPerson = try reader.optionalBool("by_this_person") ?? false
-        answer = try reader.optionalObject("answer").map(APIAnswer.init)
+        // The sender's view serves the choice outcome as `outcome`, beside the
+        // raw `answer`; a person's view serves it as `answer`.
+        answer = try reader.optionalObject("outcome").map(APIAnswer.init)
+            ?? reader.optionalObject("answer").map(APIAnswer.init)
         speaker = try reader.optionalObject("speaker").map(APISpeaker.init)
         answerID = try reader.optionalString("answer_id")
     }

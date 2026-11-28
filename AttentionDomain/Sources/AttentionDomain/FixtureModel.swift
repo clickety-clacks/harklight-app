@@ -84,6 +84,34 @@ public struct AnswerForm: Equatable, Sendable {
     public func action(withID id: ExactText) -> AnswerAction? {
         actions.first(where: { $0.id == id })
     }
+
+    /// The id of the Other this client adds to a request stored with choices
+    /// but no text action.
+    public static let clientOtherID = ExactText("harklight:other")
+
+    /// A listed choice: a value action other than Seen.
+    public static func isChoice(_ action: AnswerAction) -> Bool {
+        action.kind == .value && action.id != ExactText("seen")
+    }
+
+    /// The form with Other as its last choice (`features.choice_notes`).
+    /// The form's one text action is the Other whatever its id or label, and
+    /// is moved last; a form with choices but no text action gets
+    /// `harklight:other`, answered by `comment`. A form with no choice (an
+    /// open text question, or Seen) is returned unchanged.
+    public func withOther() -> AnswerForm {
+        guard actions.contains(where: Self.isChoice) else { return self }
+        let texts = actions.filter { $0.kind == .text }
+        guard texts.count <= 1 else { return self }
+        let other = texts.first ?? AnswerAction(id: Self.clientOtherID, label: ExactText("Other"),
+                                                kind: .text, value: nil)
+        return AnswerForm(actions: actions.filter { $0.kind != .text } + [other])
+    }
+
+    /// True when this form offers Other: it has a listed choice and a text action.
+    public var offersOther: Bool {
+        actions.contains(where: Self.isChoice) && actions.contains { $0.kind == .text }
+    }
 }
 
 public struct FixtureRequest: Equatable, Identifiable, Sendable {

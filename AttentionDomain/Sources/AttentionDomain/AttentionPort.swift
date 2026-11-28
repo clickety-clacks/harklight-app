@@ -68,6 +68,9 @@ public enum TypedInputRecord: Equatable, Codable, Sendable {
     case point(input: ExactText, point: PointValue)
     case compatibilityValue(action: ExactText)
     case compatibilityText(action: ExactText, text: ExactText)
+    /// A listed choice with the person's non-empty note (`features.choice_notes`),
+    /// answered as `choice` plus `comment`.
+    case compatibilityChoiceNote(action: ExactText, note: ExactText)
 }
 
 public struct SubmitIntent: Equatable, Sendable {
@@ -916,7 +919,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                     draft.inputs[input]?.point = point
                     draft.inputs[input]?.horizontalText = ExactText(String(point.x))
                     draft.inputs[input]?.verticalText = ExactText(String(point.y))
-                case .compatibilityValue, .compatibilityText:
+                case .compatibilityValue, .compatibilityText, .compatibilityChoiceNote:
                     throw AttentionStoreError.invalidSubmission
                 }
             }
@@ -933,6 +936,10 @@ public final class AttentionDomainPort: @unchecked Sendable {
                 draft.compatibility.selectedActionID = action
                 draft.compatibility.textByActionID[action] = text
                 return (.compatibility(actionID: action, text: text), draft)
+            case let .compatibilityChoiceNote(action, note):
+                draft.compatibility.selectedActionID = action
+                draft.compatibility.textByActionID[action] = note
+                return (.compatibility(actionID: action, text: note), draft)
             default:
                 throw AttentionStoreError.invalidSubmission
             }
@@ -1423,7 +1430,8 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                 messageType: request.messageType,
                                 messageKind: request.messageKind,
                                 messageProgress: MessageProgress.read(from: request.originalPayload),
-                                accountAnswerOutcome: remote?.accountAnswerOutcome,
+                                accountAnswerOutcome: remote?.accountAnswerOutcome
+                                    ?? session?.lifecycle.terminalValue?.accountAnswerOutcome,
                                 defaultAnswerAction: defaultAnswerAction,
                                 attentionTier: .middle,
                                 fyiInboxEntry: inboxViewEntry,
@@ -1482,6 +1490,9 @@ public final class AttentionDomainPort: @unchecked Sendable {
             case let .compatibilityText(actionID, text):
                 answer.compatibility.selectedActionID = actionID
                 answer.compatibility.textByActionID[actionID] = text
+            case let .compatibilityChoiceNote(actionID, note):
+                answer.compatibility.selectedActionID = actionID
+                answer.compatibility.textByActionID[actionID] = note
             }
         }
         return answer
