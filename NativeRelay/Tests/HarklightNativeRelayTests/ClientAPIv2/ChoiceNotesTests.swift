@@ -91,6 +91,28 @@ final class ChoiceNotesTests: XCTestCase {
                              "Seen takes no note.")
     }
 
+    /// An answer queued offline is one durable record: it survives storage as
+    /// the same choice plus comment, and replays to the same write.
+    func testAQueuedChoiceWithANoteReplaysIntactFromStorage() throws {
+        let queued = submission([.compatibilityChoiceNote(action: ExactText("yes"), note: ExactText("Friday"))])
+        let stored = try JSONDecoder().decode(Submission.self, from: JSONEncoder().encode(queued))
+        XCTAssertEqual(stored.typedInputs, queued.typedInputs)
+        let write = try ClientAPIWrites.answer(stored, answerUI: try json(choicesAndReply))
+        XCTAssertEqual(String(decoding: write.write.body ?? Data(), as: UTF8.self),
+                       #"{"request_revision":2,"choice":"yes","comment":"Friday"}"#)
+    }
+
+    /// A note draft is kept like a reply draft: per action, in the saved draft.
+    func testANoteDraftIsKeptWithTheSavedDraft() throws {
+        let draft = RequestDraft(interface: .compatibility(AnswerForm(actions: [])))
+        var kept = draft
+        kept.compatibility.selectedActionID = ExactText("yes")
+        kept.compatibility.textByActionID[ExactText("yes")] = ExactText("Friday")
+        let back = try JSONDecoder().decode(RequestDraft.self, from: JSONEncoder().encode(kept))
+        XCTAssertEqual(back.compatibility.textByActionID[ExactText("yes")], ExactText("Friday"))
+        XCTAssertTrue(back.compatibility.hasEdits)
+    }
+
     // MARK: Other as the last choice
 
     func testOtherIsTheLastChoiceWhateverTheSendersTextActionIsCalled() throws {

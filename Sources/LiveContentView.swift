@@ -3824,7 +3824,7 @@ private struct LiveProjectedInputView: View {
                         isEditing: activeReplyEditor == target,
                         multiple: false, suggested: false,
                         ownAnswer: action.id.rawValue == "own",
-                        style: action.style,
+                        style: style(for: action),
                         target: target, isReadOnly: readOnly,
                         onOpen: { activate(action) })
     }
@@ -4140,6 +4140,7 @@ private struct ChoiceNoteField: View {
                     .foregroundStyle(messageColors.text)
                     .tint(messageColors.text)
                     .focused($focusedID, equals: fieldID)
+                    .accessibilityLabel("Add a note")
                     .accessibilityIdentifier("request-choice-note-\(actionID)")
             }
         }
@@ -4229,6 +4230,11 @@ private struct LiveCompatibilityActions: View {
         action.kind == .value && action.id != ExactText("seen")
     }
 
+    /// Other is never styled, even when the sender styles the other choices.
+    private func style(for action: ProjectedAction) -> MessageChoiceStyle? {
+        choiceNotesMode && action.kind == .text ? nil : action.style
+    }
+
     private func title(for action: ProjectedAction) -> String {
         choiceNotesMode && action.kind == .text ? String(localized: "Other") : action.label.rawValue
     }
@@ -4296,7 +4302,7 @@ private struct LiveCompatibilityActions: View {
                         compatibilityChoice(action, selected: isSelected, detail: option?.detail ?? "",
                                             text: replyText)
                     } else {
-                        liveChoiceButton(style: action.style, selected: isSelected, readOnly: readOnly,
+                        liveChoiceButton(style: style(for: action), selected: isSelected, readOnly: readOnly,
                                          perform: { activate(action) }) {
                             MessageChoiceLabel(title: title(for: action),
                                     detail: option?.detail ?? "",
