@@ -438,7 +438,7 @@
     {
       "id": "release-history-scroll",
       "marketingVersion": "0.2.0",
-      "testFlightBuildNumber": null,
+      "testFlightBuildNumber": 379,
       "highlights": [
         {
           "id": "release-history-scroll",
@@ -457,6 +457,19 @@
           "symbol": "magnifyingglass",
           "title": "Search fits the Inbox panel on unfolded Duo",
           "detail": "When the Inbox panel opens over a message in portrait, Search sits next to Inbox and Replied instead of being cut off at the panel edge."
+        }
+      ]
+    },
+    {
+      "id": "duo-glass-bottom-bar",
+      "marketingVersion": "0.2.0",
+      "testFlightBuildNumber": null,
+      "highlights": [
+        {
+          "id": "duo-glass-bottom-bar",
+          "symbol": "magnifyingglass",
+          "title": "A cleaner Inbox bar on unfolded Duo",
+          "detail": "With the Inbox panel open in portrait, Inbox and Replied are icons and Search is a plain search field, all floating over the list."
         }
       ]
     }
