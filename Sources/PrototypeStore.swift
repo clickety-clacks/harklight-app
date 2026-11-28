@@ -124,7 +124,7 @@ final class PrototypeStore {
         guard let url = bundle.url(forResource: "attention-client-m2-fixtures", withExtension: "json"),
               var root = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any],
               var requests = root["requests"] as? [[String: Any]],
-              var order = root["requestOrder"] as? [String] else { throw FixtureLoadError.missingResource }
+              var order = root["requestOrder"] as? [String] else { throw CocoaError(.fileReadCorruptFile) }
         requests.append([
             "sender_id": "fixture:Choices", "message_id": "choices-01", "created_at": 1_791_792_000_000,
             "title": "Approve the new cover?", "body": "Pick one, and add a note if you like.",

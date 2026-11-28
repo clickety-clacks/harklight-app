@@ -107,11 +107,6 @@ public struct AnswerForm: Equatable, Sendable {
                                                 kind: .text, value: nil)
         return AnswerForm(actions: actions.filter { $0.kind != .text } + [other])
     }
-
-    /// True when this form offers Other: it has a listed choice and a text action.
-    public var offersOther: Bool {
-        actions.contains(where: Self.isChoice) && actions.contains { $0.kind == .text }
-    }
 }
 
 public struct FixtureRequest: Equatable, Identifiable, Sendable {
