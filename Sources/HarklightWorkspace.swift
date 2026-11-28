@@ -237,11 +237,20 @@ enum InboxMessageTab: String, Hashable {
 /// the list column's own toolbar rather than as app-level tabs.
 struct InboxMailboxPicker: View {
     @Binding var selection: InboxWorkspaceTab
+    /// Icons leave room for Search where the bar is narrow beside an open message.
+    var iconOnly = false
 
     var body: some View {
         Picker("Mailbox", selection: $selection) {
-            Text("Inbox").tag(InboxWorkspaceTab.inbox)
-            Text("Replied").tag(InboxWorkspaceTab.replied)
+            if iconOnly {
+                Label("Inbox", systemImage: "tray").labelStyle(.iconOnly)
+                    .tag(InboxWorkspaceTab.inbox)
+                Label("Replied", systemImage: "arrowshape.turn.up.left").labelStyle(.iconOnly)
+                    .tag(InboxWorkspaceTab.replied)
+            } else {
+                Text("Inbox").tag(InboxWorkspaceTab.inbox)
+                Text("Replied").tag(InboxWorkspaceTab.replied)
+            }
         }
         .pickerStyle(.segmented)
         .fixedSize()
@@ -1610,8 +1619,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         // iPad places native Search in the top toolbar, which already reads well.
         // Only phones (Duo unfolded) push it against the overlay edge.
         // A phone with a regular width in portrait (unfolded Duo) shows this
-        // column only as an overlay. Its bottom bar's trailing edge extends
-        // past the visible panel, so trailing items are clipped there.
+        // column only as an overlay. There Search stays a normal system field
+        // without placeholder text, beside icon tabs, inside the panel.
         let isPortraitOverlay = UIDevice.current.userInterfaceIdiom == .phone
             && horizontalSizeClass == .regular
             && geometry.size.height > geometry.size.width
@@ -1642,12 +1651,12 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                           ? { triggerNotificationTestAction() } : nil,
                       isRegularSidebar: horizontalSizeClass == .regular)
             .searchable(text: searchTextBinding, isPresented: $searchPresented,
-                        prompt: "Search messages")
-            .searchToolbarBehavior(.minimize)
+                        prompt: isPortraitOverlay ? Text(verbatim: "") : Text("Search messages"))
+            .searchToolbarBehavior(isPortraitOverlay ? .automatic : .minimize)
             .searchFocused($searchFieldFocused)
             .toolbar {
                 ToolbarItem(placement: .bottomBar) {
-                    InboxMailboxPicker(selection: mailboxSelection)
+                    InboxMailboxPicker(selection: mailboxSelection, iconOnly: isPortraitOverlay)
                 }
                 .sharedBackgroundVisibility(.hidden)
                 if isPortraitOverlay {
@@ -1661,6 +1670,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     DefaultToolbarItem(kind: .search, placement: .bottomBar)
                 }
             }
+            // Tabs and Search float as Liquid Glass over the list, with no bar behind them.
+            .toolbarBackgroundVisibility(.hidden, for: .bottomBar)
             .background(alignment: .topLeading) {
                 InboxSplitPresentationReader(presentation: splitPresentation)
                     .frame(width: 1, height: 1)
