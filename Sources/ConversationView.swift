@@ -155,9 +155,8 @@ struct ConversationPanel: View {
         onDismissChat == nil ? 96 : max(96, visibleContentTop + 46)
     }
 
-    /// Chat closes with a downward drag from its top, or the Close button.
-    /// Sideways drags never close it: they move the cursor and selection
-    /// handles in the composer.
+    /// The inline side panel closes with a downward drag from its top. Sideways
+    /// drags never close Chat: they move the composer's cursor and selection.
     private var chatDismissGesture: some Gesture {
         DragGesture(minimumDistance: 80, coordinateSpace: .global)
             .onEnded { value in
@@ -190,6 +189,14 @@ struct ConversationPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Close has its own row so it never covers a banner or its action.
+            HStack {
+                Spacer()
+                Button(role: .close) { dismissChat() }
+                    .accessibilityIdentifier("conversation-close")
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
             ErrorLogContextBanner(surface: .thread)
             if let thread {
                 let request = store.request(for: key)
@@ -302,13 +309,9 @@ struct ConversationPanel: View {
                 .contentShape(Rectangle())
             }
         }
-        .simultaneousGesture(chatDismissGesture)
-        .overlay(alignment: .topTrailing) {
-            Button(role: .close) { dismissChat() }
-                .accessibilityIdentifier("conversation-close")
-                .padding(.top, 8)
-                .padding(.trailing, 12)
-        }
+        // Only the inline side panel keeps the pull-down from its top edge;
+        // the popover closes by Close or a tap outside, never by a drag inside.
+        .simultaneousGesture(chatDismissGesture, isEnabled: onDismissChat != nil)
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.frame(in: .global).minY + proxy.safeAreaInsets.top
         } action: { visibleContentTop = $0 }
