@@ -2742,6 +2742,9 @@ struct InboxList: View {
                 brandAndStatusHeader
             }
             .sharedBackgroundVisibility(.hidden)
+            if isRegularSidebar {
+                ToolbarItem(placement: .topBarLeading) { settingsButton }
+            }
             let sortMenu = inboxOrder.map {
                 InboxSortMenu(order: $0, title: "Sort Inbox", identifier: "inbox-sort",
                               usesStackedLabel: isRegularSidebar)
@@ -2750,10 +2753,7 @@ struct InboxList: View {
                 // A regular-width sidebar can overflow separate trailing items
                 // as a group. Place the two controls in one item's shared space.
                 ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 4) {
-                        sortMenu
-                        settingsButton
-                    }
+                    sortMenu
                 }
             } else {
                 ToolbarItemGroup(placement: .topBarTrailing) {
