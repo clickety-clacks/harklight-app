@@ -2865,12 +2865,6 @@ struct LiveRequestDetail: View {
                 .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
                                                  testOpen: testOpenForegroundChatIndicator)
             }
-            .sheet(isPresented: $chatPresented, onDismiss: { pendingChatScrollTarget = nil }) {
-                conversationPanel()
-                    .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
-                                                     testOpen: testOpenForegroundChatIndicator)
-                    .harklightSheetSurface()
-            }
         }
     }
 
@@ -3096,6 +3090,17 @@ struct LiveRequestDetail: View {
         .badge(conversationIndicator == true ? 1 : 0)
         .accessibilityLabel("Chat")
         .accessibilityHint(conversationIndicator == true ? "Unread conversation" : "")
+        // Chat opens as a system popover anchored to its button, on iPhone too.
+        // Tapping outside or Close dismisses it; drags inside never do.
+        .popover(isPresented: $chatPresented, arrowEdge: .bottom) {
+            conversationPanel
+                .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
+                                                 testOpen: testOpenForegroundChatIndicator)
+                .harklightSheetSurface()
+                .frame(idealWidth: 420, idealHeight: 640)
+                .presentationCompactAdaptation(.popover)
+                .onDisappear { pendingChatScrollTarget = nil }
+        }
     }
 
     private func activatePassivePushContent() {
