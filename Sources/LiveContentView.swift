@@ -3824,7 +3824,7 @@ private struct LiveProjectedInputView: View {
                         isEditing: activeReplyEditor == target,
                         multiple: false, suggested: false,
                         ownAnswer: action.id.rawValue == "own",
-                        style: style(for: action),
+                        style: action.style,
                         target: target, isReadOnly: readOnly,
                         onOpen: { activate(action) })
     }
@@ -4253,7 +4253,7 @@ private struct LiveCompatibilityActions: View {
                         focusedActionID: $focusedReplyActionID,
                         isEditing: activeReplyEditor == target,
                         multiple: false, suggested: suggested, ownAnswer: false,
-                        style: action.style,
+                        style: style(for: action),
                         target: target, isReadOnly: readOnly,
                         onOpen: { activate(action) })
     }
