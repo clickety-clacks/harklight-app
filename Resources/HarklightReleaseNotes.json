@@ -521,6 +521,24 @@
           "symbol": "bubble.left.and.bubble.right",
           "title": "Inbox groups related messages into threads",
           "detail": "Unread replies show their priority when no score is available, and Chat recognizes when the agent has acted on a message."
+        },
+        {
+          "id": "chat-close-button",
+          "symbol": "bubble.left",
+          "title": "Chat opens as a popover again",
+          "detail": "Moving the cursor or selection handles in the composer no longer closes Chat. Close it with the Close button or by tapping outside."
+        },
+        {
+          "id": "chat-clear-bottom",
+          "symbol": "text.bubble",
+          "title": "Nothing covers your latest message",
+          "detail": "The connection line above the composer is gone, and the last message always scrolls clear of it."
+        },
+        {
+          "id": "chat-send-state",
+          "symbol": "arrow.up.circle",
+          "title": "The send button shows the connection",
+          "detail": "It dims with a small spinner while reconnecting, and turns red when nobody can receive the chat. Tap it to see why and retry."
         }
       ]
     }
