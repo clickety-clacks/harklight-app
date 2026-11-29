@@ -22,19 +22,30 @@ final class V2RevocationRecoveryTests: XCTestCase {
         XCTAssertEqual(SecItemAdd(entry as CFDictionary, nil), errSecSuccess)
         XCTAssertEqual(try store.load(), legacy)
 
-        let hosted = NativeEnrollmentRecord(host: "hosted.example", enrollmentPort: 443, relayPort: 443,
-            trustedRootDER: Data(), identityLabel: "", deviceID: "device",
-            approvalCode: "", statusSecret: "", expiresAt: nil, statusExpiresAt: nil, personID: "person",
-            localProfileAuthority: "https://hosted.example")
-        try store.retainAccount(hosted)
+        let origin = try XCTUnwrap(URL(string: "https://hosted.example"))
+        let proof = try NativeSessionProof()
+        let hostedResult = try JSONDecoder().decode(NativeSignInAPI.Result.self, from:
+            Data(#"{"person_id":"person","device_id":"device","duplicate":false}"#.utf8))
+        XCTAssertThrowsError(try store.retainSignedInSession(origin: origin, proof: proof, result: hostedResult,
+            label: "Phone", attachedLegacy: nil))
+        let hosted = try store.retainSignedInSession(origin: origin, proof: proof, result: hostedResult,
+            label: "Phone", attachedLegacy: nil, addingAccount: true)
         let reopened = NativeEnrollmentStore(service: namespace)
         XCTAssertEqual(try reopened.accounts(), [legacy, hosted])
         XCTAssertEqual(try reopened.load(), hosted)
 
+        let anotherProof = try NativeSessionProof()
+        let anotherResult = try JSONDecoder().decode(NativeSignInAPI.Result.self, from:
+            Data(#"{"person_id":"another-person","device_id":"another-device","duplicate":false}"#.utf8))
+        let another = try reopened.retainSignedInSession(origin: origin, proof: anotherProof, result: anotherResult,
+            label: "Phone", attachedLegacy: nil, addingAccount: true)
+        XCTAssertEqual(try reopened.accounts(), [legacy, hosted, another])
+        XCTAssertEqual(try reopened.load(), another)
+
         let removal = try XCTUnwrap(reopened.updateV2PushRegistration(for: legacy) {
             $0.preparePermissionRemoval(hasBinding: true)
         })
-        XCTAssertEqual(try reopened.load(), hosted)
+        XCTAssertEqual(try reopened.load(), another)
         XCTAssertEqual(try reopened.accounts().first?.v2PushRegistration?.permissionRemovalID, removal)
 
         try reopened.selectAccount(try XCTUnwrap(legacy.accountIdentity))
@@ -43,7 +54,7 @@ final class V2RevocationRecoveryTests: XCTestCase {
         XCTAssertEqual(updatedLegacy.v2PushRegistration?.permissionRemovalID, removal)
         XCTAssertEqual(try reopened.load(), updatedLegacy)
         try reopened.clearAfterConfirmedRemoval(of: hosted)
-        XCTAssertEqual(try reopened.accounts(), [updatedLegacy])
+        XCTAssertEqual(try reopened.accounts(), [updatedLegacy, another])
         XCTAssertEqual(try reopened.load(), updatedLegacy)
     }
 

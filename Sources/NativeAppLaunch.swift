@@ -826,7 +826,10 @@ final class NativeAppLaunch {
         notificationNavigation = nil
         notificationSynchronized = false
         disconnectMessage = nil
-        if case let .live(previous) = state { previous.stopObserving() }
+        if case let .live(previous) = state {
+            if !previous.isReadOnly { previous.flushPendingDrafts() }
+            previous.stopObserving()
+        }
         state = .enrollmentRequired
         await NativeRelayLifecycle.shared.deactivate()
         guard activationGeneration == generation else { return }
@@ -1167,6 +1170,13 @@ final class NativeAppLaunch {
             activationGeneration = UUID()
             refreshArchivedAccounts()
             state = .enrollmentRequired
+            if let next = try enrollment.load(), next.v2Revoked != true {
+                do { try await switchToSelectedAccount(next) }
+                catch {
+                    diagnostics.record(area: .connection, phase: .approvedConnection, transition: .failed,
+                                       error: error)
+                }
+            }
         } catch {
             if (try? enrollment.load()?.v2Revoked) != true {
                 try? await connectSignedInSession(record)
@@ -1175,12 +1185,47 @@ final class NativeAppLaunch {
         }
     }
 
-    func beginSharedSignIn(origin: URL, rememberMethod: Bool, allowsLegacyRecovery: Bool) async throws -> NativePendingSignIn {
+    var signedInAccounts: [NativeEnrollmentRecord] {
+        (try? enrollment.accounts().filter { $0.isApproved && $0.v2Revoked != true }) ?? []
+    }
+
+    func switchAccount(to record: NativeEnrollmentRecord) async throws {
+        guard !signingOutSession else { throw NativeJoinError.superseded }
+        guard let identity = record.accountIdentity else { throw NativeEnrollmentError.invalidIdentity }
+        if activeEnrollmentRecord?.accountIdentity == identity, case .live = state { return }
+        guard let selected = signedInAccounts.first(where: { $0.accountIdentity == identity }) else {
+            throw NativeJoinError.superseded
+        }
+        try await switchToSelectedAccount(selected)
+    }
+
+    private func switchToSelectedAccount(_ selected: NativeEnrollmentRecord) async throws {
+        guard let identity = selected.accountIdentity else { throw NativeEnrollmentError.invalidIdentity }
+        let material: NativeInstallationMaterial?
+        if case .active = selected.sessionMigration {
+            material = nil
+        } else {
+            material = try enrollment.material(from: selected)
+        }
+        try enrollment.selectAccount(identity)
+        selectedArchivedAccount = nil
+        selectedArchivedPresentation = nil
+        if let material {
+            activeEnrollmentRecord = selected
+            try await activate(material)
+        } else {
+            try await connectSignedInSession(selected)
+        }
+    }
+
+    func beginSharedSignIn(origin: URL, rememberMethod: Bool, allowsLegacyRecovery: Bool,
+                           addingAccount: Bool = false) async throws -> NativePendingSignIn {
         let transport = try HTTPSClientAPITransport(origin: origin)
         defer { transport.close() }
         let transaction = try await NativeSignInAPI(transport: transport).begin()
         let pending = NativePendingSignIn(origin: origin, transaction: transaction,
-                                          rememberMethod: rememberMethod, allowsLegacyRecovery: allowsLegacyRecovery, redemption: nil)
+                                          rememberMethod: rememberMethod, allowsLegacyRecovery: allowsLegacyRecovery,
+                                          redemption: nil, addingAccount: addingAccount)
         try enrollment.savePendingSignIn(pending)
         return pending
     }
@@ -1216,7 +1261,8 @@ final class NativeAppLaunch {
                                                   provedDeviceID: legacy?.deviceID)
         }
         let record = try enrollment.retainSignedInSession(origin: pending.origin, proof: redemption.proof,
-                                                           result: result, label: label, attachedLegacy: legacy)
+                                                           result: result, label: label, attachedLegacy: legacy,
+                                                           addingAccount: pending.addingAccount == true)
         if let prior = archivedAccountDepartures.last(where: { $0.record.signedInOrigin == pending.origin }),
            !NativeAuthorityBinding.samePerson(prior.record.personID, result.personID) {
             UserDefaults.standard.removeObject(forKey: Self.methodPreferenceKey(pending.origin))
@@ -1265,8 +1311,9 @@ final class NativeAppLaunch {
         return candidates.first { !$0.identityLabel.isEmpty && $0.matchesRecoveryOrigin(origin) }
     }
 
-    func retrySharedSignIn(origin: URL) async throws -> Bool {
+    func retrySharedSignIn(origin: URL, addingAccount: Bool = false) async throws -> Bool {
         guard let pending = try enrollment.pendingSignIn(), pending.origin == origin,
+              (pending.addingAccount == true) == addingAccount,
               pending.redemption != nil else { return false }
         do {
             try await finishSharedSignIn(pending)

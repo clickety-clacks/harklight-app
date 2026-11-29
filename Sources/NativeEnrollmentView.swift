@@ -365,6 +365,7 @@ struct UnconfirmedAccountRemovalNotice: View {
 @MainActor
 struct NativeSharedSignInView: View {
     let launch: NativeAppLaunch
+    var addingAccount = false
     @State private var server = "https://app.harklight.net"
     @State private var origin: URL?
     @State private var methods: [NativeSignInMethod] = []
@@ -380,7 +381,7 @@ struct NativeSharedSignInView: View {
         ScrollView {
             VStack(spacing: 16) {
                 Text("Harklight").font(.largeTitle.bold())
-                Text("Sign in").font(.title2)
+                Text(addingAccount ? "Add account" : "Sign in").font(.title2)
                 TextField("Server", text: $server)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
@@ -418,8 +419,10 @@ struct NativeSharedSignInView: View {
                     }
                     .font(.footnote)
                 }
-                Button("View unsent messages") { showingUnsentQueue = true }
-                    .font(.footnote)
+                if !addingAccount {
+                    Button("View unsent messages") { showingUnsentQueue = true }
+                        .font(.footnote)
+                }
                 if let message {
                     Text(message).font(.footnote)
                     ShareLink(item: launch.diagnostics.shareText) {
@@ -459,14 +462,15 @@ struct NativeSharedSignInView: View {
         guard let selected = components.url else { throw URLError(.badURL) }
         let transport = try HTTPSClientAPITransport(origin: selected)
         defer { transport.close() }
-        if try await launch.retrySharedSignIn(origin: selected) { return }
+        if try await launch.retrySharedSignIn(origin: selected, addingAccount: addingAccount) { return }
         methods = try await NativeSignInAPI(transport: transport).methods()
         origin = selected
     }
 
     private func signIn(_ method: NativeSignInMethod, origin: URL) async throws {
         let pending = try await launch.beginSharedSignIn(origin: origin, rememberMethod: rememberMethod,
-                                                        allowsLegacyRecovery: methods.contains(.ownerCode))
+                                                        allowsLegacyRecovery: !addingAccount && methods.contains(.ownerCode),
+                                                        addingAccount: addingAccount)
         if method == .ownerCode {
             try await launch.finishSharedSignIn(pending, code: code.trimmingCharacters(in: .whitespacesAndNewlines))
             return

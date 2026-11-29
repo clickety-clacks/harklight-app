@@ -126,6 +126,7 @@ struct NativePendingSignIn: Codable {
     let rememberMethod: Bool
     let allowsLegacyRecovery: Bool
     var redemption: NativeSessionRedemption?
+    var addingAccount: Bool? = nil
 }
 
 private struct NativeEnrollmentAccounts: Codable {
@@ -178,12 +179,15 @@ struct NativeEnrollmentStore {
     }
 
     func retainSignedInSession(origin: URL, proof: NativeSessionProof, result: NativeSignInAPI.Result,
-                               label: String, attachedLegacy: NativeEnrollmentRecord?) throws -> NativeEnrollmentRecord {
+                               label: String, attachedLegacy: NativeEnrollmentRecord?,
+                               addingAccount: Bool = false) throws -> NativeEnrollmentRecord {
         guard let host = origin.host, !result.personID.isEmpty, !result.deviceID.isEmpty else {
             throw NativeEnrollmentError.invalidIdentity
         }
         let current = try load()
-        guard current == nil || current?.v2Revoked == true else { throw NativeJoinError.existingAccount }
+        guard addingAccount || current == nil || current?.v2Revoked == true else {
+            throw NativeJoinError.existingAccount
+        }
         let port = origin.port ?? 443
         var record = NativeEnrollmentRecord(host: host, enrollmentPort: port, relayPort: port,
             trustedRootDER: Data(), identityLabel: "", deviceLabel: label, deviceID: result.deviceID,
@@ -196,7 +200,11 @@ struct NativeEnrollmentStore {
         }
         record.signedInOrigin = origin
         record.sessionMigration = .active(origin: origin, proof: proof)
-        try save(record)
+        if addingAccount {
+            try retainAccount(record)
+        } else {
+            try save(record)
+        }
         return record
     }
 

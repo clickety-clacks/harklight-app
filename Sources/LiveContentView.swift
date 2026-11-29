@@ -976,6 +976,8 @@ struct LiveInboxSettings: View {
     @State private var showsFeatures = false
     @State private var confirmingDisconnect = false
     @State private var showingDevices = false
+    @State private var switchingAccount = false
+    @State private var accountSwitchFailed = false
 
     private var record: NativeEnrollmentRecord? {
         if store.isReadOnly { return archiveDeparture?.record ?? launch?.disconnectedAccount?.record }
@@ -1039,6 +1041,38 @@ struct LiveInboxSettings: View {
                     }
                 }
                 if let launch {
+                    if launch.activeEnrollmentRecord != nil {
+                        HarklightFormSection("Accounts") {
+                            ForEach(launch.signedInAccounts, id: \.accountIdentity) { account in
+                                let isCurrent = account.accountIdentity == launch.activeEnrollmentRecord?.accountIdentity
+                                Button {
+                                    switchingAccount = true
+                                    accountSwitchFailed = false
+                                    Task {
+                                        defer { switchingAccount = false }
+                                        do {
+                                            try await launch.switchAccount(to: account)
+                                            dismiss()
+                                        } catch {
+                                            accountSwitchFailed = true
+                                        }
+                                    }
+                                } label: {
+                                    Label(account.savedAccountName ?? account.serverDisplayName ?? account.host,
+                                          systemImage: isCurrent ? "checkmark" : "person")
+                                }
+                                .disabled(switchingAccount || isCurrent)
+                            }
+                            NavigationLink("Add account") {
+                                NativeSharedSignInView(launch: launch, addingAccount: true)
+                            }
+                            .disabled(switchingAccount)
+                            if accountSwitchFailed {
+                                Text("This account could not be opened.")
+                                    .foregroundStyle(.hkSecondary)
+                            }
+                        }
+                    }
                     let otherArchives = launch.availableDisconnectedAccounts
                         .filter { $0.archiveID != archiveDeparture?.archiveID }
                     if !otherArchives.isEmpty {
