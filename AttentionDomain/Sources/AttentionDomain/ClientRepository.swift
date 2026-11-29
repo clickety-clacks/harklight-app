@@ -343,6 +343,7 @@ public final class ClientRepository: @unchecked Sendable {
         }
         var next = state
         next.requests = cached.requests
+        next.answerScreenRules = cached.answerScreenRules
         next.remoteStates = cached.remoteStates
         next.cursor = cached.cursor
         next.replayBarrier = nil
@@ -2189,7 +2190,8 @@ public final class ClientRepository: @unchecked Sendable {
                                       inboxReferences: state.inboxReferences ?? [:],
                                       pendingMessageOpens: state.pendingMessageOpens ?? [],
                                       failedMessageOpens: state.failedMessageOpens ?? [],
-                                      priorityLevels: state.priorityLevels ?? .empty)
+                                      priorityLevels: state.priorityLevels ?? .empty,
+                                      answerScreenRules: state.answerScreenRules)
     }
 
     /// Returns only the contiguous relay cursor after validating the profile.
@@ -3497,7 +3499,8 @@ public final class ClientRepository: @unchecked Sendable {
 
     private func requestInterface(for request: StoredRequest,
                                   in conversation: ConversationState?) -> RequestInterface {
-        request.interface(deliveredFileNames: Self.deliveredFileNames(for: request.key, in: conversation))
+        request.interface(deliveredFileNames: Self.deliveredFileNames(for: request.key, in: conversation),
+                          rules: state.answerScreenRules)
     }
 
     private static func deliveredFileNames(for request: RequestKey,
@@ -3713,7 +3716,7 @@ public final class ClientRepository: @unchecked Sendable {
         let payload = next.conversation?.threads[key]?.currentQuestionPayload ?? original.originalPayload
         let request = StoredRequest(key: key, originalPayload: payload)
         let files = Self.deliveredFileNames(for: key, in: next.conversation).union(additionalFiles)
-        let interface = request.interface(deliveredFileNames: files)
+        let interface = request.interface(deliveredFileNames: files, rules: next.answerScreenRules)
         if let draft = next.drafts[key], validateDraft(draft, for: interface) { return }
         next.drafts[key] = RequestDraft(interface: interface)
     }
@@ -3947,6 +3950,7 @@ private struct SelectorBinding {
 private struct ClientSessionState {
     let profileIdentity: ProfileIdentity
     var server = ServerProjectionCache()
+    var answerScreenRules = AnswerScreenRules.today
     var revision: UInt64 = 0
     var drafts: [RequestKey: RequestDraft] = [:]
     var fixtureSessions: [RequestKey: RequestSession] = [:]

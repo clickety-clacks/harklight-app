@@ -129,15 +129,6 @@ private final class V2ScenePushTransport: ClientAPITransport, @unchecked Sendabl
 }
 
 final class HarklightTests: XCTestCase {
-    private var savedRules = AnswerScreenRules.today
-
-    override func setUp() {
-        savedRules = AnswerScreenRules.current
-        AnswerScreenRules.current = .today
-    }
-
-    override func tearDown() { AnswerScreenRules.current = savedRules }
-
     @MainActor
     private func handoffFailureFixture(directory: URL?, errors: any ErrorLogging)
         throws -> (ClientAPIv2Connection, V2ScenePushTransport) {
@@ -1400,21 +1391,18 @@ final class HarklightTests: XCTestCase {
 
     @MainActor
     func testUnknownV2AnswerFormatOffersPlainReplyAndExplainsTheFallback() throws {
-        let savedRules = AnswerScreenRules.current
-        AnswerScreenRules.current = AnswerScreenRules(limits: .builtIn, degradesUnshowableScreens: true)
-        defer { AnswerScreenRules.current = savedRules }
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
                                        personID: ExactText("person-A"),
                                        deviceID: ExactText("device-A"))
         let context = ProfileContext(identity: identity, transportMode: .relay)
         let store = try ClientRepository(context: context,
                                              persistence: MemoryPendingActionPersistence())
-        let key = RequestKey(accountScope: identity.personID,
-                             senderID: ExactText("app:test"), messageID: ExactText("unsupported"))
-        let payload = try JSONValue.parse(Data(#"{"title":"Future answer","answer_ui":{"schema":"future.answer/9"}}"#.utf8))
-        _ = try store.apply(RelayEvent(sequence: 1,
-                                       body: .delivery(StoredRequest(key: key, originalPayload: payload), .message)),
-                            context: context)
+        let model = ServerModelV2Store(fileURL: nil)
+        let item = #"{"item_id":"unsupported","rev":1,"sender":"app:test","request_revision":1,"message":{"title":"Future answer","answer_ui":{"schema":"future.answer/9"}},"files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":false,"started":false}}"#
+        try model.apply(kind: "item", rev: 1, data: JSONValue.parse(Data(item.utf8)))
+        let me = try APIMe(json: .object([]))
+        let cached = try ServerModelV2Presentation(savedMe: me).cachedState(model.snapshot, identity: identity)
+        try store.restoreCachedServerState(cached, context: context)
         let visible = try LivePresentationStore(store: store, context: context)
         let request = try XCTUnwrap(visible.presentation.requests.first)
         guard case let .compatibility(actions) = request.projection else {

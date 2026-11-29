@@ -770,6 +770,13 @@ final class NativeAppLaunch {
 
     private func makeDisconnectedPresentation(for departure: NativeAccountDeparture) throws -> LivePresentationStore {
         let (store, context) = try reopenArchivedStore(for: departure.record)
+        let directory = try NativeRelayLifecycle.v2Directory(for: context.identity)
+        if let me = ClientAPIv2Connection.savedMe(in: directory) {
+            let model = ServerModelV2Store(fileURL: directory.appendingPathComponent("server-model-v2.json"))
+            let presentation = ServerModelV2Presentation(savedMe: me)
+            let cached = try presentation.cachedState(model.snapshot, identity: context.identity)
+            try store.restoreCachedServerState(cached, context: context)
+        }
         return try LivePresentationStore(disconnectedStore: store, context: context,
                                         replyItemAreaDefaults: .standard)
     }

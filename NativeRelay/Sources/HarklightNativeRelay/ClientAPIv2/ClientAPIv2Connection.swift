@@ -72,8 +72,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         }
         let model = ServerModelV2Store(fileURL: directory?.appendingPathComponent("server-model-v2.json"))
         meURL = directory?.appendingPathComponent("me-v2.json")
-        let savedMe = meURL.flatMap { try? Data(contentsOf: $0) }
-            .flatMap { try? JSONValue.parse($0) }.flatMap { try? APIMe(json: $0) }
+        let savedMe = directory.flatMap(Self.savedMe(in:))
         Self.saveHandoffCaptionFeature(savedMe?.handoffCaptionsEnabled == true, model: model, errors: errors)
         let access = (transport as? ClientAPIAccess) ?? ClientAPIAccess(transport: transport)
         self.access = access
@@ -172,6 +171,12 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     /// Reads `GET /v2/me` (answerable even while the account is paused),
     /// saves it with the model and puts its rules in force.
     @discardableResult
+    public static func savedMe(in directory: URL) -> APIMe? {
+        guard let data = try? Data(contentsOf: directory.appendingPathComponent("me-v2.json")),
+              let json = try? JSONValue.parse(data) else { return nil }
+        return try? APIMe(json: json)
+    }
+
     public func refreshMe(userInitiated: Bool = false) async throws -> APIMe {
         let id = UUID()
         try lock.withLock {
