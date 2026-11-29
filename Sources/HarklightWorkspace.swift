@@ -985,6 +985,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     @State private var rememberedTabDetails: [InboxWorkspaceTab: TabDetail] = [:]
     @State private var restoringTabPath = false
     @State private var settings = false
+    @AppStorage(MessageTextSize.preferenceKey) private var messageTextSize = MessageTextSize.standard
     @State private var fyiDigest = FYIDigest()
     @State private var fyiSeenActionError: String?
     @AppStorage("harklight.fyi-list-account") private var restoredFYIAccount: Data?
@@ -1978,6 +1979,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             Text(dialog.localizedMessage)
         }
         .tint(HarklightDesignSystem.palette(for: colorScheme).text)
+        .environment(\.messageTextSize, messageTextSize)
     }
 }
 
@@ -3238,7 +3240,7 @@ struct InboxRowContent: View {
                     HStack(alignment: .firstTextBaseline, spacing: HarklightDesignSystem.shape(.rowTitleStatusGap)) {
                         let title = Text(MessageMarkdown.attributed(row.title))
                         title
-                            .harklightType(messageTab == nil ? .rowTitle : .inboxMessageTitle)
+                            .harklightType(messageTab == nil ? .rowTitle : .inboxMessageTitle, scalesWithMessageText: true)
                             .foregroundStyle(palette.text)
                             .tint(palette.text)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -3248,7 +3250,7 @@ struct InboxRowContent: View {
                     priorityAndDueLine
                     if let bodyText = row.bodyText, !bodyText.isEmpty {
                         Text(MessageMarkdown.attributed(bodyText))
-                            .harklightType(.rowBody)
+                            .harklightType(.rowBody, scalesWithMessageText: true)
                             .foregroundStyle(palette.secondary)
                             .tint(palette.secondary)
                             .lineLimit(2)
@@ -3361,6 +3363,7 @@ struct InboxSettings: View {
     var body: some View {
         NavigationStack {
             Form {
+                MessageTextSizeSettingsSection()
                 if let launch {
                     InboxDiagnosticsSettingsSection(launch: launch, closeSettings: { dismiss() })
                 }
@@ -3374,6 +3377,24 @@ struct InboxSettings: View {
             } }
         }
         .harklightSheetSurface()
+    }
+}
+
+struct MessageTextSizeSettingsSection: View {
+    @AppStorage(MessageTextSize.preferenceKey) private var messageTextSize = MessageTextSize.standard
+
+    var body: some View {
+        Section {
+            Picker("Message text size", selection: $messageTextSize) {
+                ForEach(MessageTextSize.allCases, id: \.self) { size in
+                    Text(size.title).tag(size)
+                }
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("message-text-size")
+        } footer: {
+            Text("Larger sizes build on your device’s text size.")
+        }
     }
 }
 
@@ -3468,7 +3489,7 @@ private struct ReplyItemNormalRowContent: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            .harklightType(.rowSender)
+            .harklightType(.rowSender, scalesWithMessageText: true)
             .foregroundStyle(palette.secondary)
             .tint(palette.secondary)
 
@@ -3479,7 +3500,7 @@ private struct ReplyItemNormalRowContent: View {
                     .accessibilityHidden(true)
                 if let quote {
                     Text(MessageMarkdown.preview(quote, characterLimit: 480))
-                        .harklightType(.rowBody)
+                        .harklightType(.rowBody, scalesWithMessageText: true)
                         .foregroundStyle(palette.text)
                         .tint(palette.text)
                         .lineLimit(3)
@@ -3792,18 +3813,18 @@ struct FYIInboxRow: View {
                 if !importance.isEmpty { importanceLine(importance) }
                 if let summary {
                     Text(MessageMarkdown.attributed(summary))
-                        .harklightType(.fyiDigestPreview)
+                        .harklightType(.fyiDigestPreview, scalesWithMessageText: true)
                         .foregroundStyle(Color(harklightToken: colors.preview))
                         .lineLimit(4)
                         .allowsHitTesting(false)
                 } else if let latest {
                     Text(MessageMarkdown.attributed(latest.title))
-                        .harklightType(.fyiDigestTitle)
+                        .harklightType(.fyiDigestTitle, scalesWithMessageText: true)
                         .lineLimit(2)
                         .allowsHitTesting(false)
                     if let preview = latest.bodyText, !preview.isEmpty {
                         Text(MessageMarkdown.attributed(preview))
-                            .harklightType(.fyiDigestPreview)
+                            .harklightType(.fyiDigestPreview, scalesWithMessageText: true)
                             .foregroundStyle(Color(harklightToken: colors.preview))
                             .lineLimit(4)
                             .allowsHitTesting(false)

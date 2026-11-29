@@ -11,6 +11,97 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
+    func testMessageTextSizeUpdatesListAndDetailAndPersists() {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCUIDevice.shared.orientation = .landscapeLeft
+        }
+
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        var largestBodyHeight: CGFloat = 0
+        for appearance in ["light", "dark"] {
+            app.launchEnvironment["HARKLIGHT_MESSAGE_KIND_TEST_APPEARANCE"] = appearance
+            let categories: [(String, UIContentSizeCategory)] = [
+                ("default", .large), ("accessibility", .accessibilityLarge)
+            ]
+            for (category, contentSize) in categories {
+                app.launchArguments = ["--reset-attention-fixture", "--harklight-samples",
+                                       "--harklight-test-markdown-history",
+                                       "--harklight-message-kind-acceptance",
+                                       "-UIPreferredContentSizeCategoryName", contentSize.rawValue]
+                app.launch()
+
+                var previousBodyHeight: CGFloat = 0
+                for size in ["Standard", "Large", "Larger"] {
+                    selectMessageTextSize(size, in: app)
+                    let name = "message-size-\(appearance)-\(category)-\(size.lowercased())"
+                    let body = openMessageTextSizeSample(in: app, captureName: name)
+                    XCTAssertGreaterThan(body.frame.height, previousBodyHeight)
+                    previousBodyHeight = body.frame.height
+                    capture("\(name)-detail", app)
+
+                    showList(app)
+                    clearSearch(in: app)
+                }
+                largestBodyHeight = previousBodyHeight
+                app.terminate()
+            }
+        }
+
+        app.launch()
+        let body = openMessageTextSizeSample(in: app)
+        XCTAssertEqual(body.frame.height, largestBodyHeight, accuracy: 1,
+                       "The selected size should be restored after relaunch.")
+        app.terminate()
+        app.launchArguments[app.launchArguments.count - 1] =
+            UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+        app.launch()
+        _ = openMessageTextSizeSample(in: app)
+        let detail = app.scrollViews["message-card-scroll"]
+        let archive = detail.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Archive")
+        ).firstMatch
+        for _ in 0..<4 where !archive.isHittable { detail.swipeUp(velocity: .slow) }
+        XCTAssertTrue(archive.isHittable, app.debugDescription)
+        capture("message-size-larger-ax5-choices", app)
+
+        showList(app)
+        clearSearch(in: app)
+        selectMessageTextSize("Standard", in: app)
+    }
+
+    private func openMessageTextSizeSample(in app: XCUIApplication,
+                                           captureName: String? = nil) -> XCUIElement {
+        enterSearch("Archive", in: app)
+        let row = app.descendants(matching: .any)["sample-approval-2"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+        if let captureName { capture("\(captureName)-list", app) }
+        row.tap()
+
+        let body = app.textViews["request-message-body"]
+        XCTAssertTrue(body.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue((body.value as? String ?? body.label).contains("review before archiving"))
+        return body
+    }
+
+    private func selectMessageTextSize(_ size: String, in app: XCUIApplication) {
+        // Replied has the same Settings action without the Inbox Sort menu.
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        if isPad { selectMessageTab("Replied", in: app) }
+        let settings = app.buttons["inbox-settings"].firstMatch
+        let list = app.collectionViews.firstMatch
+        for _ in 0..<4 where !settings.isHittable && list.exists { list.swipeDown() }
+        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
+        settings.tap()
+
+        let picker = app.buttons["message-text-size"].firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 5), app.debugDescription)
+        picker.tap()
+        app.buttons[size].tap()
+        app.buttons["Done"].tap()
+        if isPad { selectMessageTab("Inbox", in: app) }
+    }
+
     func testInboxSortSwitchesBetweenServerPriorityAndOriginalPostingTime() {
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         if isPad { XCUIDevice.shared.orientation = .landscapeLeft }

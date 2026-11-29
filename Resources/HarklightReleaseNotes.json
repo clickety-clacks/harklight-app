@@ -557,6 +557,12 @@
           "symbol": "photo.on.rectangle",
           "title": "Attach photos, take a picture, or paste an image",
           "detail": "Tap + and choose Photos to attach one or more pictures, Camera to take a picture when available, or Files to browse for a file. Paste an image into the message box to add it as an attachment. Large images are shrunk to fit your server’s file limit."
+        },
+        {
+          "id": "message-text-size-setting",
+          "symbol": "textformat.size",
+          "title": "Choose your message text size",
+          "detail": "Choose Standard, Large or Larger in Settings for messages, answer choices, and chats. Text still follows your device’s accessibility settings."
         }
       ]
     }

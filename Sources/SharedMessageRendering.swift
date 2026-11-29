@@ -267,6 +267,7 @@ struct SystemDetectedMessageBody: UIViewRepresentable {
     var onPlainTap: (() -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.messageTextSize) private var messageTextSize
 
     static func attributedMessage(_ text: String,
                                   foregroundColor: UIColor,
@@ -338,8 +339,9 @@ struct SystemDetectedMessageBody: UIViewRepresentable {
         return UIFont(descriptor: descriptor, size: bodyFont.pointSize)
     }
 
-    private func preferredBodyFont(for textView: UITextView) -> UIFont {
-        HarklightTypography.resolve(.messageBody, dynamicTypeSize: dynamicTypeSize).font
+    private var preferredBodyFont: UIFont {
+        HarklightTypography.resolve(.messageBody, dynamicTypeSize: dynamicTypeSize,
+                                    messageTextSize: messageTextSize).font
     }
 
     @MainActor
@@ -449,7 +451,7 @@ struct SystemDetectedMessageBody: UIViewRepresentable {
         textView.backgroundColor = .clear
         textView.textContainerInset = .zero
         textView.textContainer.lineFragmentPadding = 0
-        let bodyFont = preferredBodyFont(for: textView)
+        let bodyFont = preferredBodyFont
         textView.adjustsFontForContentSizeCategory = true
         context.coordinator.updateText(text, bodyFont: bodyFont,
             foregroundColor: UIColor(foregroundColor), in: textView)
@@ -460,7 +462,7 @@ struct SystemDetectedMessageBody: UIViewRepresentable {
 
     func updateUIView(_ textView: UITextView, context: Context) {
         (textView as? MessageTextView)?.onPlainTap = onPlainTap
-        let bodyFont = preferredBodyFont(for: textView)
+        let bodyFont = preferredBodyFont
         context.coordinator.updateText(text, bodyFont: bodyFont,
             foregroundColor: UIColor(foregroundColor), in: textView)
         updateColors(on: textView)

@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 import UIKit
 @testable import Harklight
@@ -66,20 +67,13 @@ final class MessageMarkdownTests: XCTestCase {
     }
 
     @MainActor
-    func testUIKitMessageBodyUsesSystemBodySizeAndPreservesMarkdownFontTraits() throws {
-        let standardTraits = UITraitCollection(preferredContentSizeCategory: .large)
-        let accessibilityTraits = UITraitCollection(
-            preferredContentSizeCategory: .accessibilityExtraExtraLarge)
-        let standardBody = UIFont.preferredFont(forTextStyle: .body, compatibleWith: standardTraits)
-        let accessibilityBody = UIFont.preferredFont(forTextStyle: .body,
-                                                      compatibleWith: accessibilityTraits)
-        XCTAssertGreaterThan(accessibilityBody.pointSize, standardBody.pointSize)
-
+    func testUIKitMessageBodyScalesExistingDesignSizeAndPreservesMarkdownFontTraits() throws {
         let source = "Plain **bold**, *italic*, `code`, [link](https://example.com)"
-        let standard = SystemDetectedMessageBody.attributedMessage(
-            source, foregroundColor: .label, bodyFont: standardBody)
-        let accessibility = SystemDetectedMessageBody.attributedMessage(
-            source, foregroundColor: .label, bodyFont: accessibilityBody)
+        let categories: [(DynamicTypeSize, UIContentSizeCategory)] = [
+            (.large, .large),
+            (.accessibility5, .accessibilityExtraExtraExtraLarge)
+        ]
+        let sizes: [(MessageTextSize, CGFloat)] = [(.standard, 1), (.large, 1.2), (.larger, 1.4)]
 
         func font(for substring: String, in text: NSAttributedString,
                   file: StaticString = #filePath, line: UInt = #line) throws -> UIFont {
@@ -89,23 +83,31 @@ final class MessageMarkdownTests: XCTestCase {
                                  file: file, line: line)
         }
 
-        for (text, expectedPointSize) in [(standard, standardBody.pointSize),
-                                          (accessibility, accessibilityBody.pointSize)] {
-            XCTAssertEqual(try font(for: "Plain", in: text).pointSize,
-                           expectedPointSize, accuracy: 0.1)
-            XCTAssertTrue(try font(for: "bold", in: text).fontDescriptor.symbolicTraits
-                .contains(.traitBold))
-            XCTAssertTrue(try font(for: "italic", in: text).fontDescriptor.symbolicTraits
-                .contains(.traitItalic))
-            XCTAssertTrue(try font(for: "code", in: text).fontDescriptor.symbolicTraits
-                .contains(.traitMonoSpace))
-            let linkIndex = (text.string as NSString).range(of: "link").location
-            XCTAssertEqual(text.attribute(.link, at: linkIndex, effectiveRange: nil) as? URL,
-                           URL(string: "https://example.com"))
+        for (dynamicTypeSize, category) in categories {
+            let traits = UITraitCollection(preferredContentSizeCategory: category)
+            let baseline = UIFontMetrics(forTextStyle: .body).scaledValue(for: 16, compatibleWith: traits)
+            XCTAssertEqual(HarklightTypography.resolve(.messageBody, dynamicTypeSize: dynamicTypeSize).font.pointSize,
+                           baseline, accuracy: 0.1)
+            for (size, multiplier) in sizes {
+                let bodyFont = HarklightTypography.resolve(.messageBody,
+                    dynamicTypeSize: dynamicTypeSize, messageTextSize: size).font
+                let text = SystemDetectedMessageBody.attributedMessage(
+                    source, foregroundColor: .label, bodyFont: bodyFont)
+                for word in ["Plain", "bold", "italic", "code"] {
+                    XCTAssertEqual(try font(for: word, in: text).pointSize,
+                                   baseline * multiplier, accuracy: 0.1)
+                }
+                XCTAssertTrue(try font(for: "bold", in: text).fontDescriptor.symbolicTraits
+                    .contains(.traitBold))
+                XCTAssertTrue(try font(for: "italic", in: text).fontDescriptor.symbolicTraits
+                    .contains(.traitItalic))
+                XCTAssertTrue(try font(for: "code", in: text).fontDescriptor.symbolicTraits
+                    .contains(.traitMonoSpace))
+                let linkIndex = (text.string as NSString).range(of: "link").location
+                XCTAssertEqual(text.attribute(.link, at: linkIndex, effectiveRange: nil) as? URL,
+                               URL(string: "https://example.com"))
+            }
         }
-
-        XCTAssertGreaterThan(try font(for: "Plain", in: accessibility).pointSize,
-                             try font(for: "Plain", in: standard).pointSize)
     }
 
     func testVisibleTextForAccessibilityOmitsMarkdownSyntax() {

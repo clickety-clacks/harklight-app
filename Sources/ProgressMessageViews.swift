@@ -78,7 +78,7 @@ private struct ProgressMessageTitle: View {
                     .accessibilityHidden(true)
             }
             text
-                .harklightType(style)
+                .harklightType(style, scalesWithMessageText: true)
                 .foregroundStyle(.hkText)
                 .accessibilityLabel(metadata.accessibilityTitle(text))
                 .accessibilityAddTraits(style == .messageTitle ? .isHeader : [])
@@ -149,7 +149,7 @@ struct ProgressMessageDetail: View {
                     snapshotContent(snapshot)
                 } else {
                     Text("Progress unavailable")
-                        .harklightType(.messageBody)
+                        .harklightType(.messageBody, scalesWithMessageText: true)
                         .foregroundStyle(.hkSecondary)
                 }
                 if seenPending {
@@ -157,7 +157,7 @@ struct ProgressMessageDetail: View {
                 }
                 if let bodyText, !bodyText.isEmpty {
                     Text(bodyText)
-                        .harklightType(.messageBody)
+                        .harklightType(.messageBody, scalesWithMessageText: true)
                         .foregroundStyle(.hkText)
                         .textSelection(.enabled)
                 }
@@ -194,7 +194,7 @@ struct ProgressMessageDetail: View {
                 .foregroundStyle(.hkText)
             if ProgressStageStyle.hasLabel(snapshot.stage) {
                 Text(ProgressStageStyle.label(snapshot.stage))
-                    .harklightType(.messageBody)
+                    .harklightType(.messageBody, scalesWithMessageText: true)
                     .foregroundStyle(.hkSecondary)
             }
         }
@@ -213,7 +213,7 @@ struct ProgressMessageDetail: View {
         }
         if let note = snapshot.note, !note.isEmpty {
             Text(note)
-                .harklightType(.messageBody)
+                .harklightType(.messageBody, scalesWithMessageText: true)
                 .foregroundStyle(.hkText)
                 .textSelection(.enabled)
         }
@@ -243,7 +243,7 @@ struct ProgressMessageDetail: View {
                 }
                 if let note = visit.note {
                     Text(note)
-                        .harklightType(.rowBody)
+                        .harklightType(.rowBody, scalesWithMessageText: true)
                         .foregroundStyle(.hkText)
                         .textSelection(.enabled)
                 }
