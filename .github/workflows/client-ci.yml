@@ -1,12 +1,23 @@
 name: Client CI
 
+# Spend rules (hosted macOS minutes are the expensive part of this repository):
+#   * Linux checks run on every pull request and every push to main.
+#   * macOS jobs run only when App sources changed (see the "changes" job).
+#   * Pull requests run macOS only while they carry the "run-macos-ci" label,
+#     so the label is the release-candidate / ready-to-merge request. Pushes to
+#     main always run it (when App sources changed).
+#   * The iPhone UI suites and the iPad layout tests run weekly (Mondays, only
+#     if App sources changed in the last week) or on demand, never per push.
 on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches:
       - main
+  schedule:
+    - cron: "17 9 * * 1"
   workflow_dispatch:
     inputs:
       run_ui:
@@ -14,19 +25,103 @@ on:
         type: boolean
         default: false
 
-# Manual runs share one group of their own, so a push to main and a manual run
-# on main neither cancel nor block each other; a newer manual run replaces an
-# older one.
+# Superseded runs are cancelled. Manual and nightly runs each have a group of
+# their own, so a push to main and a manual or nightly run neither cancel nor
+# block each other. A label other than run-macos-ci gets its own group, so it
+# cannot cancel a run in progress for the same pull request.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && 'manual' || github.ref }}
+  group: >-
+    ${{ github.workflow }}-${{
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.event_name ||
+      (github.event.action == 'labeled' && github.event.label.name != 'run-macos-ci' && github.run_id) ||
+      github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
+env:
+  # Paths whose change needs the macOS jobs. Docs, design notes, the in-app
+  # release notes file, CI scripts and workflow files are deliberately absent.
+  # Design/tokens.json is bundled by project.yml, so it counts.
+  APP_PATHS: '^(Sources|AttentionDomain|NativeRelay|NativeHost|UITests|UITestHost|HostFixture|Tests|TestResources|Configuration|Signing|Scripts|Resources|Design/tokens\.json)(/|$)|^(project\.yml|Harklight\.xcodeproj/)'
+  # Intentional exclusion inside Resources: the in-app release notes file,
+  # which the Linux release-notes job already checks.
+  APP_PATHS_EXCLUDE: '^Resources/HarklightReleaseNotes\.json$'
+
 jobs:
+  # Cheap Linux job that decides whether the macOS jobs may run. Skipped macOS
+  # jobs report as skipped, which branch protection treats as passing.
+  changes:
+    name: Detect App source changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      app: ${{ steps.detect.outputs.app }}
+      macos: ${{ steps.detect.outputs.macos }}
+      ui: ${{ steps.detect.outputs.ui }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect
+        id: detect
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          ACTION: ${{ github.event.action }}
+          LABEL_NAME: ${{ github.event.label.name }}
+          RUN_UI: ${{ inputs.run_ui }}
+          HAS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'run-macos-ci') }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            workflow_dispatch) app=true ;;
+            pull_request) files=$(git diff --name-only --no-renames "$BASE_SHA...$GITHUB_SHA") ;;
+            schedule) files=$(git log --since='7 days ago' --first-parent --diff-merges=first-parent --no-renames --name-only --pretty=format: "$GITHUB_SHA") ;;
+            push)
+              # If the pushed range cannot be recovered (new branch, all-zero
+              # before, force push, root commit), run macOS conservatively.
+              if [ -n "$BEFORE_SHA" ] && ! printf '%s' "$BEFORE_SHA" | grep -Eq '^0+$' \
+                  && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+                files=$(git diff --name-only --no-renames "$BEFORE_SHA" "$GITHUB_SHA")
+              else
+                app=true
+              fi ;;
+          esac
+          if [ "$EVENT" != workflow_dispatch ] && [ -z "${app:-}" ]; then
+            # Filter into a variable first: grep -q closing a pipe early can fail
+            # the pipeline under pipefail.
+            kept=$(printf '%s\n' "$files" | grep -Ev "$APP_PATHS_EXCLUDE" || true)
+            if grep -Eq "$APP_PATHS" <<<"$kept"; then app=true; else app=false; fi
+          fi
+
+          macos=false
+          ui=false
+          if [ "$app" = true ]; then
+            case "$EVENT" in
+              push|workflow_dispatch|schedule) macos=true ;;
+              pull_request)
+                # Only the run-macos-ci label being added may start a run from a
+                # labeled event; any other label must not start a second run.
+                if [ "$HAS_LABEL" = true ] && { [ "$ACTION" != labeled ] || [ "$LABEL_NAME" = run-macos-ci ]; }; then macos=true; fi ;;
+            esac
+            case "$EVENT" in
+              schedule) ui=true ;;
+              workflow_dispatch) [ "$RUN_UI" = true ] && ui=true ;;
+            esac
+          fi
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+          echo "ui=$ui" >> "$GITHUB_OUTPUT"
+          echo "App sources changed: $app; macOS jobs: $macos; UI suites: $ui"
+
   release-notes:
     name: In-app What's New
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -38,11 +133,13 @@ jobs:
         if: github.event_name != 'workflow_dispatch'
         run: python3 ci_scripts/check_release_notes_archive.py --repo . --commit "$GITHUB_SHA"
 
-  # Runner budget: pull requests run only the two short jobs below. The long
-  # simulator jobs run at most one at a time each, and never per pull request,
-  # so this repository cannot occupy every hosted macOS runner.
+  # Runner budget: the two short macOS jobs below run on main pushes and on
+  # labelled pull requests, only when App sources changed. The long simulator
+  # jobs run weekly or on request, at most one at a time each.
   ios-unit-tests:
     name: iOS unit tests
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
     runs-on: xcode-27
     # Measured 8 to 14 minutes; the limit only stops a stuck runner.
     timeout-minutes: 40
@@ -66,8 +163,9 @@ jobs:
   # one job they took about 112 minutes and hit the limit without a result.
   ios-ui-tests:
     name: iOS UI tests
-    # Run only when asked for until a full run on main shows these suites pass.
-    if: github.event_name == 'workflow_dispatch' && inputs.run_ui
+    # Weekly or on request only.
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
     concurrency:
       group: harklight-heavy-ios-ui
       cancel-in-progress: false
@@ -95,8 +193,8 @@ jobs:
   ios-conversation-ui-tests:
     name: iOS conversation UI tests
     # Starts after iOS UI tests ends, whatever its result, in the same group.
-    needs: ios-ui-tests
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.run_ui }}
+    needs: [changes, ios-ui-tests]
+    if: ${{ !cancelled() && needs.changes.outputs.ui == 'true' }}
     concurrency:
       group: harklight-heavy-ios-ui
       cancel-in-progress: false
@@ -119,8 +217,9 @@ jobs:
 
   ios-ipad-layout-tests:
     name: iOS iPad layout tests
-    # Measured about 21 minutes. Runs for main and on request, one at a time.
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.run_ui)
+    # Measured about 21 minutes. Nightly or on request, one at a time.
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
     concurrency:
       group: harklight-heavy-ipad-layout
       cancel-in-progress: false
@@ -170,6 +269,8 @@ jobs:
 
   native-host-tests:
     name: NativeHost tests
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
     runs-on: xcode-27
     # Measured under 2 minutes.
     timeout-minutes: 15
