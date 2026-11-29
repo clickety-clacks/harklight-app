@@ -103,4 +103,20 @@ final class ChoiceNotesUITests: XCTestCase {
                        "The note shows under the chosen label.")
         capture("answered-choice-with-note")
     }
+
+    /// The same open request in landscape, for the layout screenshots (iPhone landscape; iPad).
+    func testChoicesAndNoteFitInLandscape() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launch()
+        openChoicesRequest(in: app)
+        let approve = app.buttons["Approve"]
+        XCTAssertTrue(approve.waitForExistence(timeout: 5), app.debugDescription)
+        approve.tap()
+        let note = app.textFields["request-choice-note-approve"]
+        XCTAssertTrue(note.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["Other"].firstMatch.exists)
+        XCTAssertEqual(note.label, "Add a note")
+        capture("choices-note-landscape")
+    }
 }

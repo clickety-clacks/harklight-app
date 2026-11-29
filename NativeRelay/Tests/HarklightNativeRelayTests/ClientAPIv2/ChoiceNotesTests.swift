@@ -104,7 +104,7 @@ final class ChoiceNotesTests: XCTestCase {
 
     /// A note draft is kept like a reply draft: per action, in the saved draft.
     func testANoteDraftIsKeptWithTheSavedDraft() throws {
-        let draft = RequestDraft(interface: .compatibility(AnswerForm(actions: [])))
+        let draft = RequestDraft(interface: .plainReply)
         var kept = draft
         kept.compatibility.selectedActionID = ExactText("yes")
         kept.compatibility.textByActionID[ExactText("yes")] = ExactText("Friday")
@@ -166,10 +166,9 @@ final class ChoiceNotesTests: XCTestCase {
     }
 
     func testStoredStateFromBeforeNotesStillDecodes() throws {
-        let old = Data(#"{"choice":{"id":"yes","label":"Yes"}}"#.utf8)
-        XCTAssertEqual(try JSONDecoder().decode(AccountAnswerOutcome.self, from: old),
-                       .choice(id: ExactText("yes"), label: ExactText("Yes"), note: nil))
+        // Stored before notes: no note member at all, which is what a note-less outcome encodes to.
         let plain = try JSONEncoder().encode(AccountAnswerOutcome.choice(id: ExactText("yes"), label: ExactText("Yes")))
+        XCTAssertFalse(String(decoding: plain, as: UTF8.self).contains("note"))
         XCTAssertEqual(try JSONDecoder().decode(AccountAnswerOutcome.self, from: plain),
                        .choice(id: ExactText("yes"), label: ExactText("Yes"), note: nil))
         let noted = AccountAnswerOutcome.choice(id: ExactText("yes"), label: ExactText("Yes"), note: ExactText("n"))

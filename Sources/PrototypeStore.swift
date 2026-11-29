@@ -122,22 +122,22 @@ final class PrototypeStore {
     private static func choiceNotesFixtures(from bundle: Bundle) throws -> FixtureSet {
         AnswerScreenRules.current.choiceNotes = true
         guard let url = bundle.url(forResource: "attention-client-m2-fixtures", withExtension: "json"),
-              var root = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any],
-              var requests = root["requests"] as? [[String: Any]],
-              var order = root["requestOrder"] as? [String] else { throw CocoaError(.fileReadCorruptFile) }
-        requests.append([
-            "sender_id": "fixture:Choices", "message_id": "choices-01", "created_at": 1_791_792_000_000,
-            "title": "Approve the new cover?", "body": "Pick one, and add a note if you like.",
-            "answer_ui": ["schema": "attention-client.actions/1", "actions": [
-                ["id": "approve", "label": "Approve", "kind": "value", "value": "approve"],
-                ["id": "decline", "label": "Decline", "kind": "value", "value": "decline"],
-                ["id": "reply", "label": "Reply", "kind": "text"]
-            ]]
-        ])
-        order.append("choices-01")
-        root["requests"] = requests
-        root["requestOrder"] = order
-        return try FixtureSet.parse(JSONSerialization.data(withJSONObject: root))
+              let text = try? String(contentsOf: url, encoding: .utf8) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        // Spliced into the text, so the bundled fixtures stay byte-exact.
+        let request = """
+        {"sender_id":"fixture:Choices","message_id":"choices-01","created_at":1791792000000,
+         "title":"Approve the new cover?","body":"Pick one, and add a note if you like.",
+         "answer_ui":{"schema":"attention-client.actions/1","actions":[
+           {"id":"approve","label":"Approve","kind":"value","value":"approve"},
+           {"id":"decline","label":"Decline","kind":"value","value":"decline"},
+           {"id":"reply","label":"Reply","kind":"text"}]}},
+        """
+        let spliced = text
+            .replacingOccurrences(of: "\"requestOrder\": [", with: "\"requestOrder\": [\"choices-01\", ")
+            .replacingOccurrences(of: "\"requests\": [", with: "\"requests\": [" + request)
+        return try FixtureSet.parse(Data(spliced.utf8))
     }
     #endif
 
