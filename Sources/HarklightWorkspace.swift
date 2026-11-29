@@ -3752,7 +3752,8 @@ struct FYIDigestImportance: Equatable {
         hasBlocker = items.contains { $0.declaredMessageKind == .blocker }
         let order: [InboxPriorityDisplay] = [.alarm, .urgent, .high]
         let levels = Set(items.compactMap {
-            InboxPriorityDisplay.forEntry(score: $0.inboxScore, priority: $0.inboxPriority, isAlarm: $0.isAlarm)
+            InboxPriorityDisplay.forEntry(score: $0.fyiPriorityScore ?? $0.inboxScore,
+                                         priority: $0.fyiPriority ?? $0.inboxPriority, isAlarm: $0.isAlarm)
         })
         priority = order.first(where: levels.contains)
     }

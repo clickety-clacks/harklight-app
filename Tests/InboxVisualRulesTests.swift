@@ -870,6 +870,16 @@ final class InboxVisualRulesTests: XCTestCase {
         XCTAssertEqual(FYIDigestImportance(items: [high, urgent, low]).priority, .urgent)
         XCTAssertEqual(FYIDigestImportance(items: [blocker, high]),
                        FYIDigestImportance(hasBlocker: true, priority: .high))
+
+        // An answered or confirmed FYI keeps its FYI priority after the
+        // general Inbox fields are cleared.
+        var seenUrgent = fyiRow("seen-urgent")
+        seenUrgent.fyiPriorityScore = 0.95
+        XCTAssertNil(seenUrgent.inboxScore)
+        XCTAssertEqual(FYIDigestImportance(items: [plain, seenUrgent]).priority, .urgent)
+        var seenHigh = fyiRow("seen-high")
+        seenHigh.fyiPriority = .high
+        XCTAssertEqual(FYIDigestImportance(items: [seenHigh]).priority, .high)
     }
 
     func testFYIDigestDropsAModelAddedLabelButKeepsRealHighlights() {
