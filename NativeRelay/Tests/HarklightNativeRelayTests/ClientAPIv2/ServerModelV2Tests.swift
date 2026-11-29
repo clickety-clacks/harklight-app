@@ -684,7 +684,7 @@ final class ServerModelV2UnreadableResourceTests: XCTestCase {
                        "The unreadable item keeps its last-known copy rather than vanishing.")
         XCTAssertEqual(errors.reports.map(\.operation), ["rebaseline"])
         XCTAssertEqual(errors.reports.first?.correlation.resourceID, "odd")
-        XCTAssertEqual(errors.reports.first?.correlation.rev, 12)
+        XCTAssertNil(errors.reports.first?.correlation.rev, "The inbox page cursor is not the item’s revision.")
     }
 
     func testAnEntriesPageWithAnUnreadableEntryLeavesTheItemToBeReadAgain() throws {

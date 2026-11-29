@@ -86,7 +86,7 @@ public final class ServerModelSyncWriter: SyncModelWriting, @unchecked Sendable 
                 // Reported and skipped; its last-known copy, if any, stays.
                 errors.report(ErrorLogReport(concern: .sync, connectionRole: .request, operation: "rebaseline",
                     phase: "item", reason: .app("decode_failed"), initiator: .unknown, retryable: false,
-                    correlation: ErrorLogCorrelation(resourceID: resource.id?.rawValue, rev: decoded.position)))
+                    correlation: ErrorLogCorrelation(resourceID: resource.id?.rawValue)))
                 if let id = resource.id { unreadable.insert(id) }
             }
             page = decoded.nextPage?.rawValue

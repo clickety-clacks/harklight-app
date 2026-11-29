@@ -228,7 +228,7 @@ public enum ServerModelV2Projection {
                                   scoreKind: unread > 0 ? .current : .historical,
                                   freeSection: InboxFreeSection(state: state, group: replyGroup),
                                   postedAtMilliseconds: quote.atMs,
-                                  priority: Self.priority(item.chat.replyPriority?.level)))
+                                  priority: unread > 0 ? Self.priority(item.chat.replyPriority?.level) : nil))
     }
 
     static func inboxView(_ ordered: [APIItem], keys: [ExactText: RequestKey], model: ServerModelV2) -> InboxView {

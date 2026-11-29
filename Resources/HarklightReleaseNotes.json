@@ -519,8 +519,8 @@
         {
           "id": "v2-inbox-chat-follow-ups",
           "symbol": "bubble.left.and.bubble.right",
-          "title": "More reliable Inbox and Chat details",
-          "detail": "Related messages group into threads, replies show their priority when no score is available, and Chat recognizes when the agent has acted on a message."
+          "title": "Inbox groups related messages into threads",
+          "detail": "Unread replies show their priority when no score is available, and Chat recognizes when the agent has acted on a message."
         }
       ]
     }

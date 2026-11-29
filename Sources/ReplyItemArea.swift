@@ -89,12 +89,13 @@ enum ReplyItemNormalRowProjection {
 }
 
 enum ReplyItemPriorityProjection {
-    /// A server row supplies its own score and level. Older rows can fall
-    /// back to the highest priority among their unseen replies.
+    /// Unread rows can fall back from their score to their own level or
+    /// the highest level among their unseen replies. History uses its score.
     static func display(for reference: InboxViewListItem,
                         perReplyPriorities: [UInt64: InboxMessagePriority]) -> InboxPriorityDisplay? {
-        var priority: InboxMessagePriority?
-        if reference.kind == .reply, (reference.unseenCount ?? 0) > 0,
+        let isUnreadReply = reference.kind == .reply && (reference.unseenCount ?? 0) > 0
+        var priority = isUnreadReply && reference.scoreKind == .current ? reference.priority : nil
+        if priority == nil, isUnreadReply,
            reference.scoreKind != .historical,
            let first = reference.openAtConversationSequence,
            let last = reference.conversationSequence, first <= last {
@@ -102,7 +103,7 @@ enum ReplyItemPriorityProjection {
             priority = [InboxMessagePriority.now, .high, .normal, .low]
                 .first { priorities.contains($0) }
         }
-        return InboxPriorityDisplay.forEntry(score: reference.score, priority: reference.priority ?? priority)
+        return InboxPriorityDisplay.forEntry(score: reference.score, priority: priority)
     }
 
     static func display(for entry: ReplyItemEntry,

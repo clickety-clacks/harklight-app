@@ -474,6 +474,10 @@ final class ReplyItemAreaTests: XCTestCase {
             perReplyPriorities: [7: .low]), .urgent)
         XCTAssertNil(ReplyItemPriorityProjection.display(for: group(historical: true),
             perReplyPriorities: [9: .now]), "Current metadata cannot supply a historical priority.")
+        let levelOnlyHistory = InboxViewListItem(kind: .reply, key: key, conversationSequence: 9,
+            openAtConversationSequence: 9, unseenCount: 0, scoreKind: .historical, priority: .high)
+        XCTAssertNil(ReplyItemPriorityProjection.display(for: levelOnlyHistory, perReplyPriorities: [:]),
+                     "A seen reply needs a retained score to show a previous priority.")
         XCTAssertNil(ReplyItemPriorityProjection.display(for: group(), perReplyPriorities: [:]))
     }
 

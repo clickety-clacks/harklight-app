@@ -169,6 +169,14 @@ final class ServerModelV2ProjectionTests: XCTestCase {
         XCTAssertEqual(row.score, 0.8)
         XCTAssertEqual(row.priority, .high)
         XCTAssertEqual(row.scoreKind, .current)
+
+        let seenChat = #"{"started":true,"read_position":"r2","last_origin_reply":"r2","unread_replies":0,"reply_group":"earlier_chat_replies","reply_rank_key":"a5","reply_priority":{"level":"high"}}"#
+        try store.apply(kind: "item", rev: 4, data: V2Fixture.json(V2Fixture.item("i", rev: 4, rankKey: "a", chat: seenChat)))
+        let seenView = try XCTUnwrap(ServerModelV2Projection.cachedState(store.snapshot, identity: identity).inboxView)
+        let seenRow = try XCTUnwrap(seenView.listItems?.first { $0.kind == .reply })
+        XCTAssertEqual(seenRow.scoreKind, .historical)
+        XCTAssertNil(seenRow.score)
+        XCTAssertNil(seenRow.priority)
     }
 
     func testTheEffectiveThreadReachesTheInboxViewAndFollowsAMemberChange() throws {
