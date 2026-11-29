@@ -905,6 +905,14 @@ enum ConversationSendButtonState: Equatable {
         if case .notListening? = availability?.state { return .waitingForListener }
         return .ready
     }
+
+    /// Plain-language explanation shown when the red send button is tapped.
+    static func unavailableReason(for availability: ConversationAvailabilityObservation?) -> String {
+        if case .gone? = availability?.state {
+            return "This chat has ended, so nobody can receive new messages in it. Your draft is kept."
+        }
+        return "The agent can't receive chat messages right now. Your draft is kept. Retry checks again and sends it if someone can receive it."
+    }
 }
 
 private struct ConversationComposerSendButton: View {
@@ -915,6 +923,8 @@ private struct ConversationComposerSendButton: View {
     let allowsDiscussion: Bool
     let hasFiles: Bool
     var state: ConversationSendButtonState = .ready
+    var unavailableReason: String = ConversationSendButtonState.unavailableReason(for: nil)
+    var retry: () -> Void = {}
     let action: () -> Void
     @State private var explainingUnavailable = false
 
@@ -944,9 +954,10 @@ private struct ConversationComposerSendButton: View {
         .disabled(state != .unavailable && (isSendingDiscussion || !allowsDiscussion ||
                   (!frozen && session.stagedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasFiles)))
         .alert("Nobody can receive this chat", isPresented: $explainingUnavailable) {
-            Button("OK", role: .cancel) {}
+            Button("Retry") { retry() }
+            Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The agent's system reported that it can't receive chat messages right now. Your draft is kept.")
+            Text(unavailableReason)
         }
     }
 
@@ -1072,6 +1083,9 @@ private struct ConversationComposer: View {
                 state: store.isLocalExample ? .ready : .state(
                     connectionWarning: store.connectionWarning,
                     availability: store.discussionAvailability(for: key)),
+                unavailableReason: ConversationSendButtonState.unavailableReason(
+                    for: store.discussionAvailability(for: key)),
+                retry: retryUnavailableSend,
                 action: sendStagedText)
         }
         }
@@ -1140,6 +1154,20 @@ private struct ConversationComposer: View {
     @discardableResult
     private func persistStagedText() -> Bool {
         textSession.persist(in: store)
+    }
+
+    /// Re-checks the connection, then sends the draft once if someone can now
+    /// receive it. sendStagedText's in-flight guard keeps a repeat tap from
+    /// sending the message twice.
+    private func retryUnavailableSend() {
+        Task { @MainActor in
+            await store.refreshDiscussionHistory()
+            let state = ConversationSendButtonState.state(
+                connectionWarning: store.connectionWarning,
+                availability: store.discussionAvailability(for: key))
+            guard state != .unavailable else { return }
+            sendStagedText()
+        }
     }
 
     private func sendStagedText() {
