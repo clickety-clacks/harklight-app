@@ -1399,7 +1399,7 @@ final class HarklightTests: XCTestCase {
                                              persistence: MemoryPendingActionPersistence())
         let model = ServerModelV2Store(fileURL: nil)
         let item = #"{"item_id":"unsupported","rev":1,"sender":"app:test","request_revision":1,"message":{"title":"Future answer","answer_ui":{"schema":"future.answer/9"}},"files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":false,"started":false}}"#
-        try model.apply(kind: "item", rev: 1, data: JSONValue.parse(Data(item.utf8)))
+        try model.apply([ServerModelV2Store.Change(rev: 1, kind: "item", data: Data(item.utf8))], cursor: 1)
         let me = try APIMe(json: .object([]))
         let cached = try ServerModelV2Presentation(savedMe: me).cachedState(model.snapshot, identity: identity)
         try store.restoreCachedServerState(cached, context: context)

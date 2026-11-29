@@ -496,6 +496,12 @@
           "symbol": "flag",
           "title": "Highlights flag what matters",
           "detail": "The FYI Highlights card shows a blocker or high-priority marker when one of its FYIs has it, formats text like messages do, and no longer starts with a stray \"FYI Digest:\" label."
+        },
+        {
+          "id": "shared-sign-in-multiple-accounts",
+          "symbol": "person.2",
+          "title": "Keep several Harklight accounts signed in",
+          "detail": "Add and switch accounts in Settings. Each account keeps its own messages and drafts, and signing out of one leaves the others signed in."
         }
       ]
     }
