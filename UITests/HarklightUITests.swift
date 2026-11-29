@@ -245,11 +245,20 @@ final class HarklightUITests: XCTestCase {
     }
 
     func testHorizontalSwipeKeepsUnavailableChatStatusAndCloseReturns() throws {
-        if ProcessInfo.processInfo.environment["HARKLIGHT_CHAT_TEST_LANDSCAPE"] == "1" {
-            XCUIDevice.shared.orientation = .landscapeLeft
-        }
+        let landscape = ProcessInfo.processInfo.environment["HARKLIGHT_CHAT_TEST_LANDSCAPE"] == "1"
+        if landscape { XCUIDevice.shared.orientation = .landscapeLeft }
         let app = launchFreshApp(additionalArguments: ["--harklight-test-connection-warning"])
-        selectFacilitiesRequest(in: app)
+        if landscape {
+            let search = workspaceSearchField(in: app)
+            XCTAssertTrue(search.waitForExistence(timeout: 5), app.debugDescription)
+            search.tap()
+            search.typeText("Facilities\n")
+            let row = app.descendants(matching: .any)["request-row-facilities-01"]
+            XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+            row.tap()
+        } else {
+            selectFacilitiesRequest(in: app)
+        }
         let requestHeading = app.buttons["request-heading"]
         XCTAssertTrue(requestHeading.waitForExistence(timeout: 5), app.debugDescription)
         let selectedRequestLabel = requestHeading.label

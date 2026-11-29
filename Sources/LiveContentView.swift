@@ -1739,6 +1739,36 @@ private struct ChatPopoverNavigationGestures: UIViewControllerRepresentable {
     }
 }
 
+/// Chat's native popover uses a noninteractive transition so history and
+/// composer gestures cannot start a zoom dismissal.
+private struct ChatPopoverTransition: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+
+    final class Controller: UIViewController {
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            configureTransition()
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            configureTransition()
+        }
+
+        private func configureTransition() {
+            var ancestor = parent
+            while let controller = ancestor {
+                if controller.modalPresentationStyle == .popover || controller.popoverPresentationController != nil {
+                    controller.preferredTransition = .crossDissolve
+                    return
+                }
+                ancestor = controller.parent
+            }
+        }
+    }
+}
+
 struct LiveRequestDetail: View {
     private struct StorePresentationSnapshot: Equatable {
         let conversationRevision: UInt64?
@@ -3155,6 +3185,8 @@ struct LiveRequestDetail: View {
                 .harklightSheetSurface()
                 .frame(idealWidth: 420, idealHeight: 640)
                 .presentationCompactAdaptation(.popover)
+                .navigationTransition(.automatic)
+                .background { ChatPopoverTransition().frame(width: 0, height: 0).allowsHitTesting(false) }
                 .onDisappear { pendingChatScrollTarget = nil }
         }
     }

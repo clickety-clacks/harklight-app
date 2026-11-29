@@ -15,9 +15,7 @@ final class DetailChatButtonUITests: XCTestCase {
 
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10),
                       app.debugDescription)
-        let sample = app.descendants(matching: .any)["sample-information-2"]
-        XCTAssertTrue(sample.waitForExistence(timeout: 5), app.debugDescription)
-        sample.tap()
+        openConversationSample(in: app)
         XCTAssertTrue(app.scrollViews["message-card-scroll"].waitForExistence(timeout: 5),
                       app.debugDescription)
 
@@ -53,9 +51,7 @@ final class DetailChatButtonUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
         app.launch()
-        let sample = app.descendants(matching: .any)["sample-information-2"]
-        XCTAssertTrue(sample.waitForExistence(timeout: 5), app.debugDescription)
-        sample.tap()
+        openConversationSample(in: app)
 
         let chat = app.toolbars.buttons["Chat"].exists
             ? app.toolbars.buttons["Chat"] : app.navigationBars.buttons["Chat"]
@@ -113,9 +109,7 @@ final class DetailChatButtonUITests: XCTestCase {
             app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
             app.launch()
 
-            let row = app.descendants(matching: .any)["sample-information-2"]
-            XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
-            row.tap()
+            openConversationSample(in: app)
             let chat = app.buttons["Chat"]
             XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
             chat.tap()
@@ -169,15 +163,56 @@ final class DetailChatButtonUITests: XCTestCase {
         }
     }
 
+    func testLeadingEdgeSwipeKeepsChatOpenAndNavigatesBackAfterDismissal() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
+        app.launch()
+        openConversationSample(in: app)
+
+        guard app.buttons["BackButton"].isHittable else {
+            throw XCTSkip("The current layout shows the inbox beside the detail instead of a back stack.")
+        }
+
+        let detail = app.scrollViews["message-card-scroll"]
+        let chat = app.buttons["Chat"]
+        let popover = app.popovers.firstMatch
+        for dismissByOutsideTap in [false, true] {
+            chat.tap()
+            XCTAssertTrue(popover.waitForExistence(timeout: 5))
+            swipeFromLeadingEdge(in: app)
+            XCTAssertTrue(popover.exists, "A leading-edge swipe keeps the popover open.")
+            XCTAssertTrue(detail.exists, "A leading-edge swipe cannot navigate away while Chat is open.")
+
+            if dismissByOutsideTap {
+                tapOutside(popover, in: app)
+            } else {
+                popover.buttons["conversation-close"].tap()
+            }
+            XCTAssertTrue(popover.waitForNonExistence(timeout: 5))
+            swipeFromLeadingEdge(in: app)
+            XCTAssertTrue(detail.waitForNonExistence(timeout: 5),
+                          "Swipe-back returns to the inbox after closing Chat.")
+            XCTAssertTrue(app.collectionViews.firstMatch.isHittable)
+            if !dismissByOutsideTap {
+                openConversationSample(in: app)
+            }
+        }
+    }
+
+    private func swipeFromLeadingEdge(in app: XCUIApplication) {
+        let window = app.windows.firstMatch
+        let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.38))
+        let end = window.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.38))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+    }
+
     func testComposerSidewaysDragsNeverCloseChatAndTapOutsideDoes() {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
         app.launch()
         defer { app.terminate() }
 
-        let row = app.descendants(matching: .any)["sample-information-2"]
-        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
-        row.tap()
+        openConversationSample(in: app)
         let chatButton = app.buttons["Chat"]
         XCTAssertTrue(chatButton.waitForExistence(timeout: 5), app.debugDescription)
         chatButton.tap()
@@ -295,6 +330,21 @@ final class DetailChatButtonUITests: XCTestCase {
                        "Chat stays on the current question version without a version picker.")
     }
 
+    private func openConversationSample(in app: XCUIApplication) {
+        let row = app.descendants(matching: .any)["sample-information-2"]
+        if !row.isHittable {
+            let search = workspaceSearchField(in: app)
+            XCTAssertTrue(search.waitForExistence(timeout: 5), app.debugDescription)
+            search.tap()
+            search.typeText("Thursday\n")
+        }
+        XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+        let list = app.collectionViews.firstMatch
+        for _ in 0..<4 where !row.isHittable { list.swipeUp() }
+        XCTAssertTrue(row.isHittable, app.debugDescription)
+        row.tap()
+    }
+
     private func verifyToolbarChatButton(appearance: String) {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples",
@@ -302,9 +352,7 @@ final class DetailChatButtonUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10), app.debugDescription)
-        let sample = app.descendants(matching: .any)["sample-information-2"]
-        XCTAssertTrue(sample.waitForExistence(timeout: 5), app.debugDescription)
-        sample.tap()
+        openConversationSample(in: app)
 
         XCTAssertTrue(app.scrollViews["message-card-scroll"].waitForExistence(timeout: 5), app.debugDescription)
         let chat = app.toolbars.buttons["Chat"].exists
