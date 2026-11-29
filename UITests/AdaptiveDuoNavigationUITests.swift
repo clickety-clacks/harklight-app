@@ -342,8 +342,9 @@ final class AdaptiveDuoNavigationUITests: XCTestCase {
 
         // Seed Replied through the same Seen action available on Inbox rows.
         let messages = ["studio", "garden", "library"].enumerated().map { index, context in
-            (row: app.descendants(matching: .any)["sample-information-\(index)"].firstMatch,
-             title: "The \(context) review moved to Thursday")
+            let id = "sample-information-\(index)"
+            return (id: id, row: app.descendants(matching: .any)[id].firstMatch,
+                    title: "The \(context) review moved to Thursday")
         }
         for message in messages {
             XCTAssertTrue(message.row.waitForExistence(timeout: 5), app.debugDescription)
@@ -363,16 +364,21 @@ final class AdaptiveDuoNavigationUITests: XCTestCase {
 
         let ordered = messages.sorted { $0.row.frame.minY < $1.row.frame.minY }
         let (first, second, third) = (ordered[0], ordered[1], ordered[2])
-        second.row.tap()
-        let heading = app.buttons["request-heading"].firstMatch
+        second.row.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.35)).tap()
+        let card = app.scrollViews["message-card-scroll"].firstMatch
         let counter = app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+ of [0-9]+'")).firstMatch
         let previous = app.buttons["Previous message"]
         let next = app.buttons["Next message"]
 
         func assertDetail(_ title: String, position: Int,
                           file: StaticString = #filePath, line: UInt = #line) {
-            XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
-            XCTAssertTrue(heading.label.contains(title), heading.label, file: file, line: line)
+            let titleInCard = card.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", title)).firstMatch
+            XCTAssertTrue(titleInCard.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+            guard counter.waitForExistence(timeout: 5) else {
+                XCTFail("Missing detail position counter.", file: file, line: line)
+                return
+            }
             XCTAssertEqual(counter.label, "\(position) of 3", file: file, line: line)
         }
 
@@ -380,7 +386,7 @@ final class AdaptiveDuoNavigationUITests: XCTestCase {
         if isPad {
             XCTAssertEqual(splitPresentation(in: app).value as? String, "presentation=sideBySide")
             XCTAssertTrue(second.row.isHittable)
-            assertSideBySide(listRow: second.row, detailHeading: heading, in: app)
+            assertSideBySide(listRow: second.row, detailHeading: card, in: app)
         }
 
         previous.tap()
@@ -391,8 +397,9 @@ final class AdaptiveDuoNavigationUITests: XCTestCase {
         next.tap()
         assertDetail(third.title, position: 3)
         if isPad {
-            XCTAssertTrue(third.row.isSelected, "Next highlights the newly opened message in Replied.")
-            XCTAssertFalse(second.row.isSelected, "The previously open message loses its highlight.")
+            let list = app.descendants(matching: .any)["inbox-list-diagnostics"].firstMatch
+            XCTAssertTrue(list.label.contains("selected=sample:\(third.id) |"),
+                          "The Replied list selection that drives the highlight follows Next. \(list.label)")
         }
         XCTAssertFalse(next.isEnabled)
         previous.tap()
