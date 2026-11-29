@@ -80,14 +80,14 @@ jobs:
           set -euo pipefail
           case "$EVENT" in
             workflow_dispatch) app=true ;;
-            pull_request) files=$(git diff --name-only "$BASE_SHA...$GITHUB_SHA") ;;
-            schedule) files=$(git log --since='7 days ago' --name-only --pretty=format: "$GITHUB_SHA") ;;
+            pull_request) files=$(git diff --name-only --no-renames "$BASE_SHA...$GITHUB_SHA") ;;
+            schedule) files=$(git log --since='7 days ago' --first-parent --diff-merges=first-parent --no-renames --name-only --pretty=format: "$GITHUB_SHA") ;;
             push)
               # If the pushed range cannot be recovered (new branch, all-zero
               # before, force push, root commit), run macOS conservatively.
               if [ -n "$BEFORE_SHA" ] && ! printf '%s' "$BEFORE_SHA" | grep -Eq '^0+$' \
                   && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
-                files=$(git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA")
+                files=$(git diff --name-only --no-renames "$BEFORE_SHA" "$GITHUB_SHA")
               else
                 app=true
               fi ;;
