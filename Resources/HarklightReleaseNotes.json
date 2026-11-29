@@ -476,13 +476,26 @@
     {
       "id": "transparent-bottom-bar",
       "marketingVersion": "0.2.0",
-      "testFlightBuildNumber": null,
+      "testFlightBuildNumber": 382,
       "highlights": [
         {
           "id": "transparent-bottom-bar",
           "symbol": "square.on.square",
           "title": "Clear bar behind Inbox and Search",
           "detail": "The Inbox, Replied and Search controls float over your messages with no frosted bar behind them."
+        }
+      ]
+    },
+    {
+      "id": "fyi-digest-card",
+      "marketingVersion": "0.2.0",
+      "testFlightBuildNumber": null,
+      "highlights": [
+        {
+          "id": "fyi-digest-importance",
+          "symbol": "flag",
+          "title": "Highlights flag what matters",
+          "detail": "The FYI Highlights card shows a blocker or high-priority marker when one of its FYIs has it, formats text like messages do, and no longer starts with a stray \"FYI Digest:\" label."
         }
       ]
     }
