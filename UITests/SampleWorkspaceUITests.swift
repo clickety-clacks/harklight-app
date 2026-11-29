@@ -89,10 +89,18 @@ final class SampleWorkspaceUITests: XCTestCase {
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         if isPad { selectMessageTab("Replied", in: app) }
         let settings = app.buttons["inbox-settings"].firstMatch
+        let overflow = app.buttons["OverflowBarButtonItem"].firstMatch
         let list = app.collectionViews.firstMatch
-        for _ in 0..<4 where !settings.isHittable && list.exists { list.swipeDown() }
-        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
-        settings.tap()
+        for _ in 0..<4 where !settings.isHittable && !overflow.isHittable && list.exists {
+            list.swipeDown()
+        }
+        if !settings.isHittable && overflow.isHittable {
+            overflow.tap()
+            app.buttons["Settings"].tap()
+        } else {
+            XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
+            settings.tap()
+        }
 
         let picker = app.buttons["message-text-size"].firstMatch
         XCTAssertTrue(picker.waitForExistence(timeout: 5), app.debugDescription)
