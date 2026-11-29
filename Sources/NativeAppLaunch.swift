@@ -168,8 +168,9 @@ final class NativeAppLaunch {
                 isIsolatedRelayTestSeed = true
             } else if fyiSeed, let seeded = try? Self.makeFYITestStore(
                 includeProgress: arguments.contains("--harklight-test-fyi-finished-progress") ||
-                    arguments.contains("--harklight-test-fyi-ended-progress"),
-                progressPercent: 100,
+                    arguments.contains("--harklight-test-fyi-ended-progress") ||
+                    arguments.contains("--harklight-test-fyi-running-progress"),
+                progressPercent: arguments.contains("--harklight-test-fyi-running-progress") ? 40 : 100,
                 progressTerminal: arguments.contains("--harklight-test-fyi-ended-progress")
                     ? #"{"state":"expired","at_ms":1700000003000}"# : "",
                 messageKindFixture: arguments.contains("--harklight-test-fyi-message-kinds")
@@ -1179,15 +1180,6 @@ private struct NoReplyRoutingState: Sendable {
 private extension PresentedRequest {
     var isFYIRequest: Bool {
         messageType == .fyi || (messageType == nil && informationalSeenStatus != nil)
-    }
-
-    var isSettledFYIRequest: Bool {
-        guard isFYIRequest else { return false }
-        if isResolved || informationalSeenStatus == .confirmed || informationalSeenStatus == .resolvedWithoutSeen {
-            return true
-        }
-        return fyiInboxEntry?.itemSeen == true && informationalSeenStatus != .pending &&
-            (messageProgress != nil || informationalSeenStatus == nil)
     }
 }
 
@@ -2524,7 +2516,7 @@ final class LivePresentationStore {
             row.fyiServerSeen = item.itemSeen
             row.fyiPriority = item.priority
             row.fyiPriorityScore = item.score
-            row.canReportFYISeen = item.itemSeen != nil && canSendToCurrentServer &&
+            row.canSetFYISeenFlag = item.itemSeen != nil && canSendToCurrentServer &&
                 (row.usesSharedSeenFlag || request.informationalSeenStatus == nil ||
                     (row.isProgressFYI && request.lifecycleStatus == .open && request.intentReceipt == nil))
         }
@@ -2534,16 +2526,14 @@ final class LivePresentationStore {
             row.canAnswerProgressFYISeen = canAnswerSeen
         }
         if row.isFYI, !isReadOnly {
-            let usesOpenedFlag = row.usesSharedSeenFlag || request.informationalSeenStatus == nil ||
-                (row.isProgressFYI && !row.fyiProgressIsFinished)
-            row.fyiOpenedFlagPending = usesOpenedFlag && request.itemOpenPending
-            row.fyiOpenedFlagFailed = usesOpenedFlag && request.itemOpenFailed && row.isActiveFYI
+            row.fyiSeenFlagPending = row.usesFYISeenFlag && request.itemOpenPending
+            row.fyiSeenFlagFailed = row.usesFYISeenFlag && request.itemOpenFailed && row.isActiveFYI
             let answerIsRetryable: Bool = switch submissionPhases[request.key]?.phase {
             case .sending, .confirmed: request.intentReceipt != nil
             default: false
             }
             row.canRetryFYISeen = canSendToCurrentServer && row.isActiveFYI && row.isFYISeenPending &&
-                (row.fyiOpenedFlagPending || answerIsRetryable)
+                (row.fyiSeenFlagPending || answerIsRetryable)
         }
         return row
     }
@@ -2682,21 +2672,6 @@ final class LivePresentationStore {
         return try? inspectedRequest(key, revision: revision)
     }
 
-    /// Records only an explicit detail-content navigation. The durable
-    /// operation is stored before any best-effort relay send; a reconnect will
-    /// retry it with the same message identity and revision.
-    func reportMessageContentOpened(_ request: PresentedRequest) {
-        // Selection and content appearance can follow a Show. Only an explicit
-        // interaction may lift its passive state before recording an open.
-        guard !NativePushedViewCoordinator.shared.isPassive(request.key) else { return }
-        if request.isFYIRequest, request.isSettledFYIRequest || isRetracted(request.key) { return }
-        // Opening Progress with an explicit Seen response leaves acknowledgement
-        // to the Seen controls. Plain FYIs retain their ordinary open behavior.
-        if request.messageProgress != nil, !request.isResolved,
-           request.informationalSeenStatus != nil { return }
-        enqueueOpenedFlag(request)
-    }
-
     @discardableResult
     func markProgressFYISeen(_ key: RequestKey, requestRevision: UInt64) -> Bool {
         guard inboxRow(for: key)?.isProgressFYI == true else { return false }
@@ -2712,8 +2687,8 @@ final class LivePresentationStore {
             return false
         }
         switch action {
-        case .openedFlag:
-            if enqueueOpenedFlag(request) {
+        case .seenFlag:
+            if enqueueFYISeenFlag(request) {
                 clearActionError()
                 return true
             }
@@ -2731,8 +2706,8 @@ final class LivePresentationStore {
     func retryFYISeen(_ key: RequestKey, requestRevision: UInt64) -> Bool {
         guard let row = inboxRow(for: key), row.requestRevision == requestRevision,
               row.canRetryFYISeen else { return false }
-        if row.fyiOpenedFlagPending {
-            // The outbox already holds this opened flag and its original operation ID.
+        if row.fyiSeenFlagPending {
+            // Retry the saved Seen flag with its original operation ID.
             Task { await NativeRelayLifecycle.shared.sendPendingMessageOpens(expected: profileContext) }
             return true
         }
@@ -2746,18 +2721,15 @@ final class LivePresentationStore {
     }
 
     @discardableResult
-    private func enqueueOpenedFlag(_ request: PresentedRequest) -> Bool {
-        // Catch-up never gates the report. The saved open waits in the outbox
-        // until the relay can send it, and the server's reply settles it.
+    private func enqueueFYISeenFlag(_ request: PresentedRequest) -> Bool {
+        // The outbox keeps the explicit Seen write until the relay can send it.
         guard permitsDelivery, !isReadOnly, !isLocalExample,
               request.requestRevision > 0 else { return false }
         do {
             _ = try attentionStore.enqueueMessageOpen(request.key,
-                                                       requestRevision: request.requestRevision,
-                                                       context: profileContext)
+                                                      requestRevision: request.requestRevision,
+                                                      context: profileContext)
         } catch {
-            // Opening remains available when the local report cannot be saved.
-            // Without a durable outbox entry, no relay report is attempted.
             diagnostics?.record(area: .localStore, phase: .messageOpen, transition: .failed,
                                 error: error, request: request.key,
                                 requestRevision: request.requestRevision,

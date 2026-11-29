@@ -108,25 +108,30 @@ final class ConversationPresentationTests: XCTestCase {
         return (try LivePresentationStore(store: repository, context: context), repository, key)
     }
 
-    func testSharedFYILegacySeenActionFollowsTheOpenedFlagLifecycle() throws {
+    func testSharedFYISeenFollowsTheExplicitFlagLifecycle() throws {
         let message = #"{"title":"Launch","message_type":"fyi","answer_ui":{"schema":"attention-client.actions/1","actions":[{"id":"seen","label":"Seen","kind":"value","value":{"acknowledgment":"seen"}}]}}"#
         let item = try sharedItem(policy: "null", settled: false, message: message)
         let (store, repository, key) = try sharedStore(item)
         let context = store.notificationContext
         func row() throws -> InboxRequestRow { try XCTUnwrap(store.inboxRow(for: key)) }
 
-        XCTAssertEqual(try row().fyiSeenAction, .openedFlag)
+        store.navigateMessage(from: nil, to: key)
+        try store.refreshFromDurableStore()
+        XCTAssertTrue(try row().isUnseenFYI)
+        XCTAssertFalse(try row().isFYISeenPending)
+        XCTAssertTrue(try repository.snapshot(context: context).pendingMessageOpens.isEmpty)
+        XCTAssertEqual(try row().fyiSeenAction, .seenFlag)
         XCTAssertTrue(try row().isActiveFYI)
         XCTAssertTrue(store.markFYISeen(key, requestRevision: item.requestRevision))
         try store.refreshFromDurableStore()
-        XCTAssertTrue(try row().fyiOpenedFlagPending)
+        XCTAssertTrue(try row().fyiSeenFlagPending)
         XCTAssertEqual(try row().informationalSeenStatus, .pending)
         XCTAssertNil(try row().fyiSeenAction)
         let opened = try XCTUnwrap(repository.snapshot(context: context).pendingMessageOpens.first)
         XCTAssertTrue(try repository.retireMessageOpen(opened.operationID, rejected: true, context: context))
         try store.refreshFromDurableStore()
-        XCTAssertTrue(try row().fyiOpenedFlagFailed)
-        XCTAssertEqual(try row().fyiSeenAction, .openedFlag)
+        XCTAssertTrue(try row().fyiSeenFlagFailed)
+        XCTAssertEqual(try row().fyiSeenAction, .seenFlag)
 
         var model = ServerModelV2()
         model.putForTesting(try sharedItem(policy: "null", settled: false, message: message, seen: true))
@@ -138,7 +143,7 @@ final class ConversationPresentationTests: XCTestCase {
         XCTAssertFalse(confirmed.isUnseenFYI)
         XCTAssertTrue(confirmed.isRepliedFYI)
         XCTAssertFalse(confirmed.isActiveFYI)
-        XCTAssertFalse(confirmed.fyiOpenedFlagFailed)
+        XCTAssertFalse(confirmed.fyiSeenFlagFailed)
         XCTAssertNil(confirmed.fyiSeenAction)
         XCTAssertTrue(try repository.inboxOperationInventory(context: context).isEmpty)
     }
@@ -1281,7 +1286,7 @@ final class ConversationPresentationTests: XCTestCase {
     }
 
 
-    func testOpeningAMessageDuringCatchUpQueuesItsReportAtOnce() throws {
+    func testOpeningAMessageDuringCatchUpDoesNotQueueSeen() throws {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
             personID: ExactText("person"), deviceID: ExactText("device"))
         let context = ProfileContext(identity: identity, transportMode: .relay)
@@ -1303,15 +1308,12 @@ final class ConversationPresentationTests: XCTestCase {
             requests: saved.requests, remoteStates: [:], cursor: 1, conversationCursor: 0,
             conversations: [:], inboxView: nil, currentRequestKeys: []), context: context)
         let model = try LivePresentationStore(store: domain, context: context)
-        let request = try XCTUnwrap(model.request(for: key))
+        XCTAssertNotNil(model.request(for: key))
         XCTAssertFalse(model.canUseCurrentServerState(for: key),
                        "The inbox has not caught up with the server yet.")
 
-        model.reportMessageContentOpened(request)
-        let opens = try domain.snapshot(context: context).pendingMessageOpens
-        XCTAssertEqual(opens.map(\.requestKey), [key],
-                       "Opening a message during catch-up queues its report at once.")
-        XCTAssertEqual(opens.first?.requestRevision, request.requestRevision)
+        model.navigateMessage(from: nil, to: key)
+        XCTAssertTrue(try domain.snapshot(context: context).pendingMessageOpens.isEmpty)
     }
 
     func testInboxChatMarkerNeedsAChatTurnAndKeepsClosedUnreadRepliesVisible() async throws {

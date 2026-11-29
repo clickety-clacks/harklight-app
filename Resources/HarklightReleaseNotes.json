@@ -483,6 +483,12 @@
           "symbol": "square.on.square",
           "title": "Clear bar behind Inbox and Search",
           "detail": "The Inbox, Replied and Search controls float over your messages with no frosted bar behind them."
+        },
+        {
+          "id": "explicit-fyi-seen",
+          "symbol": "checkmark",
+          "title": "Mark FYIs Seen when you’re ready",
+          "detail": "Reading an FYI leaves it unseen until you choose Seen. Progress you mark Seen stays in Inbox FYIs while it’s running and moves to Replied when it finishes."
         }
       ]
     }

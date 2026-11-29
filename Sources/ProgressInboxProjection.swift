@@ -9,7 +9,7 @@ enum ProgressInboxProjection {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         return items.compactMap { item -> InboxRequestRow? in
             guard case let .request(row) = item, row.progress != nil,
-                  !row.isResolved, !row.isRetracted,
+                  !row.isResolved, !row.isRetracted, !row.isRepliedFYI,
                   query.isEmpty || item.matchesSearch(query) else { return nil }
             return row
         }.sorted { lhs, rhs in

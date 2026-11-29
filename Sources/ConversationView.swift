@@ -377,11 +377,7 @@ struct ConversationPanel: View {
 
     private func activatePassivePushContent() {
         guard !store.isLocalExample else { return }
-        NativePushedViewCoordinator.shared.contentWasTouched(key) {
-            if let request = store.request(for: key) {
-                store.reportMessageContentOpened(request)
-            }
-        }
+        NativePushedViewCoordinator.shared.contentWasTouched(key)
     }
 
     private func reportEmptyChatFocusIfNeeded() {
@@ -610,11 +606,7 @@ private struct ConversationHistoryContent: View, Equatable {
     }
 
     private func activatePassivePushContent() {
-        NativePushedViewCoordinator.shared.contentWasTouched(key) {
-            if let request = store.request(for: key) {
-                store.reportMessageContentOpened(request)
-            }
-        }
+        NativePushedViewCoordinator.shared.contentWasTouched(key)
     }
 }
 
