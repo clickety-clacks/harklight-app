@@ -432,6 +432,71 @@ final class ConversationSampleUITests: XCTestCase {
         waitForExpectations(timeout: 5)
     }
 
+    func testScrollToBottomPreservesKeyboardAndDraft() {
+        XCUIDevice.shared.orientation = UIDevice.current.userInterfaceIdiom == .pad
+            ? .landscapeLeft : .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-samples", "--harklight-test-reply-item-area"]
+        app.launch()
+
+        let inbox = app.collectionViews.firstMatch
+        XCTAssertTrue(inbox.waitForExistence(timeout: 5), app.debugDescription)
+        let replyRow = app.descendants(matching: .any)["normal-reply-item-sample-information-0"]
+        for _ in 0..<8 where !replyRow.isHittable { inbox.swipeUp() }
+        XCTAssertTrue(replyRow.isHittable, app.debugDescription)
+        replyRow.tap()
+
+        let history = app.scrollViews["conversation-history-scroll"]
+        XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
+        let composer = app.textViews["sample-chat-composer"]
+        let keyboard = app.keyboards.firstMatch
+        let button = app.buttons["Scroll to bottom"]
+        let newestReply = history.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Newest unseen chat reply:")
+        ).firstMatch
+
+        XCTAssertTrue(button.waitForExistence(timeout: 5),
+                      "Opening at an earlier reply must show the button.")
+        button.tap()
+        XCTAssertTrue(button.waitForNonExistence(timeout: 5), app.debugDescription)
+
+        let draft = "Keep this draft while I read."
+        for keyboardUp in [false, true] {
+            let state = keyboardUp ? "keyboard-up" : "keyboard-down"
+            if keyboardUp {
+                composer.tap()
+                composer.typeText(draft)
+                XCTAssertTrue(keyboard.waitForExistence(timeout: 5), app.debugDescription)
+                if button.exists {
+                    button.tap()
+                    XCTAssertTrue(button.waitForNonExistence(timeout: 5), app.debugDescription)
+                }
+            }
+
+            for _ in 0..<5 where !button.exists {
+                // Scroll inside the history without dragging into the keyboard.
+                let start = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+                let end = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+                start.press(forDuration: 0.05, thenDragTo: end,
+                            withVelocity: .default, thenHoldForDuration: 0.1)
+            }
+            XCTAssertTrue(button.isHittable, app.debugDescription)
+            XCTAssertLessThanOrEqual(history.frame.maxY, button.frame.minY + 1)
+            XCTAssertLessThanOrEqual(button.frame.maxY, composer.frame.minY)
+            XCTAssertEqual(keyboard.exists, keyboardUp)
+            if keyboardUp { XCTAssertEqual(composer.value as? String, draft) }
+            capture("scroll-to-bottom-\(state)-shown", app)
+
+            button.tap()
+            XCTAssertTrue(button.waitForNonExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(newestReply.isHittable, app.debugDescription)
+            XCTAssertEqual(keyboard.exists, keyboardUp)
+            if keyboardUp { XCTAssertEqual(composer.value as? String, draft) }
+            capture("scroll-to-bottom-\(state)-hidden", app)
+        }
+    }
+
     func testLastNormalReplyCanScrollAboveRevisionSevenTabBarAtXXLAndXXXL() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else {
             throw XCTSkip("The floating revision 7 tab bar is tested on iPhone.")

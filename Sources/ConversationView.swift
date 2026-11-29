@@ -416,7 +416,26 @@ private struct ConversationHistoryContent: View, Equatable {
     @State private var visibleAgentReplyTurnIDs = Set<ExactText>()
     @State private var focusTurnTracker = NativeFocusVisibleTurnTracker()
     @State private var focusScrollSampling = NativeFocusScrollSampling()
+    @State private var scrollPosition = ScrollPosition()
+    @State private var showsScrollToBottom = false
     @Environment(\.isFYIDetail) private var isFYIDetail
+
+    private enum BottomProximity {
+        case near, between, away
+
+        init(_ geometry: ScrollGeometry) {
+            let bottom = geometry.contentSize.height + geometry.contentInsets.bottom
+            let canScroll = bottom + geometry.contentInsets.top > geometry.containerSize.height
+            let gap = bottom - geometry.contentOffset.y - geometry.containerSize.height
+            if !canScroll || gap <= 44 {
+                self = .near
+            } else if gap >= 150 {
+                self = .away
+            } else {
+                self = .between
+            }
+        }
+    }
 
     private var canReportItemFocus: Bool {
         !store.isReadOnly && (!isFYIDetail || NativeFocusSelection.canReportFYIItem(in: store))
@@ -450,13 +469,40 @@ private struct ConversationHistoryContent: View, Equatable {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            history
+            // Give the button its own row so even a tall last message can scroll
+            // past it without running underneath it.
+            if showsScrollToBottom {
+                Button {
+                    activatePassivePushContent()
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        scrollPosition.scrollTo(edge: .bottom)
+                    }
+                } label: {
+                    Image(systemName: "arrow.down")
+                        .font(.body.weight(.semibold))
+                        .frame(minWidth: 30, minHeight: 30)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .controlSize(.regular)
+                .accessibilityLabel("Scroll to bottom")
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 6)
+            }
+        }
+    }
+
+    private var history: some View {
         let textByTurnID = Dictionary(
             thread.turns.map { ($0.id, $0.text.rawValue) },
             uniquingKeysWith: { first, _ in first })
         let replyTargetIDs = ConversationSentChatStatusPresentation.replyTargets(in: thread)
         let turnIDs = Set(thread.turns.map(\.id))
 
-        ScrollViewReader { proxy in
+        return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if let earlier = store.historicalAnswerDraft(for: key, revision: revision),
@@ -537,6 +583,16 @@ private struct ConversationHistoryContent: View, Equatable {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            .scrollPosition($scrollPosition)
+            .onScrollGeometryChange(for: BottomProximity.self) { geometry in
+                BottomProximity(geometry)
+            } action: { _, proximity in
+                if proximity == .away && !showsScrollToBottom {
+                    showsScrollToBottom = true
+                } else if proximity == .near && showsScrollToBottom {
+                    showsScrollToBottom = false
+                }
+            }
             .simultaneousGesture(TapGesture().onEnded { activatePassivePushContent() })
             .onPreferenceChange(FocusVisibleGeometryKey.self) { geometry in
                 focusTurnTracker.updateVisibleRect(geometry.visibleRect)
