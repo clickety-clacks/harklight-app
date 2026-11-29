@@ -43,7 +43,11 @@ permissions:
 env:
   # Paths whose change needs the macOS jobs. Docs, design notes, the in-app
   # release notes file, CI scripts and workflow files are deliberately absent.
-  APP_PATHS: '^(Sources|AttentionDomain|NativeRelay|NativeHost|UITests|UITestHost|HostFixture|Tests|TestResources|Configuration|Signing|Scripts)/|^Resources/(Assets\.xcassets/|Fraunces|attention-client|HarklightBuildProvenance)|^(project\.yml|Harklight\.xcodeproj/)'
+  # Design/tokens.json is bundled by project.yml, so it counts.
+  APP_PATHS: '^(Sources|AttentionDomain|NativeRelay|NativeHost|UITests|UITestHost|HostFixture|Tests|TestResources|Configuration|Signing|Scripts|Resources|Design/tokens\.json)(/|$)|^(project\.yml|Harklight\.xcodeproj/)'
+  # Intentional exclusion inside Resources: the in-app release notes file,
+  # which the Linux release-notes job already checks.
+  APP_PATHS_EXCLUDE: '^Resources/HarklightReleaseNotes\.json$'
 
 jobs:
   # Cheap Linux job that decides whether the macOS jobs may run. Skipped macOS
@@ -68,6 +72,8 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          ACTION: ${{ github.event.action }}
+          LABEL_NAME: ${{ github.event.label.name }}
           RUN_UI: ${{ inputs.run_ui }}
           HAS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'run-macos-ci') }}
         run: |
@@ -77,14 +83,20 @@ jobs:
             pull_request) files=$(git diff --name-only "$BASE_SHA...$GITHUB_SHA") ;;
             schedule) files=$(git log --since='7 days ago' --name-only --pretty=format: "$GITHUB_SHA") ;;
             push)
-              if git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+              # If the pushed range cannot be recovered (new branch, all-zero
+              # before, force push, root commit), run macOS conservatively.
+              if [ -n "$BEFORE_SHA" ] && ! printf '%s' "$BEFORE_SHA" | grep -Eq '^0+$' \
+                  && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
                 files=$(git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA")
               else
-                files=$(git diff --name-only "$GITHUB_SHA^" "$GITHUB_SHA")
+                app=true
               fi ;;
           esac
-          if [ "$EVENT" != workflow_dispatch ]; then
-            if printf '%s\n' "$files" | grep -Eq "$APP_PATHS"; then app=true; else app=false; fi
+          if [ "$EVENT" != workflow_dispatch ] && [ -z "${app:-}" ]; then
+            # Filter into a variable first: grep -q closing a pipe early can fail
+            # the pipeline under pipefail.
+            kept=$(printf '%s\n' "$files" | grep -Ev "$APP_PATHS_EXCLUDE" || true)
+            if grep -Eq "$APP_PATHS" <<<"$kept"; then app=true; else app=false; fi
           fi
 
           macos=false
@@ -92,7 +104,10 @@ jobs:
           if [ "$app" = true ]; then
             case "$EVENT" in
               push|workflow_dispatch|schedule) macos=true ;;
-              pull_request) [ "$HAS_LABEL" = true ] && macos=true ;;
+              pull_request)
+                # Only the run-macos-ci label being added may start a run from a
+                # labeled event; any other label must not start a second run.
+                if [ "$HAS_LABEL" = true ] && { [ "$ACTION" != labeled ] || [ "$LABEL_NAME" = run-macos-ci ]; }; then macos=true; fi ;;
             esac
             case "$EVENT" in
               schedule) ui=true ;;
