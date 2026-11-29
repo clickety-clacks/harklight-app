@@ -3679,7 +3679,7 @@ final class FYIDigest {
     /// The card already has its own title, so drop a leading label line such
     /// as "FYI Digest:" or "**Highlights:**" that the model sometimes adds, or
     /// the same label in front of the first highlight.
-    static func withoutDigestLabel(_ text: String) -> String {
+    nonisolated static func withoutDigestLabel(_ text: String) -> String {
         let pattern = #"^\s*(?:#+\s*)?[*_]*\s*(?:fyi\s*digest|digest|highlights?|summary)\s*[*_]*\s*(?::[*_]*|(?=\n))\s*"#
         guard let range = text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { return text }
         let rest = text[range.upperBound...]
