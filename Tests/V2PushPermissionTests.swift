@@ -138,8 +138,59 @@ final class V2PushPermissionTests: XCTestCase {
         await lifecycle.deactivate()
     }
 
+    func testOnlyTransientFailuresRetryThePushRegistration() {
+        for code in [URLError.Code.timedOut, .notConnectedToInternet, .networkConnectionLost,
+                     .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed] {
+            XCTAssertTrue(NativeRelayLifecycle.v2PushFailureIsTransient(URLError(code)), "\(code)")
+        }
+        for code in [URLError.Code.cancelled, .userAuthenticationRequired, .serverCertificateUntrusted,
+                     .serverCertificateHasBadDate, .clientCertificateRejected, .secureConnectionFailed,
+                     .badURL, .unsupportedURL, .badServerResponse] {
+            XCTAssertFalse(NativeRelayLifecycle.v2PushFailureIsTransient(URLError(code)), "\(code)")
+        }
+        XCTAssertTrue(NativeRelayLifecycle.v2PushFailureIsTransient(
+            APIError(status: 503, token: .retryLater, retryable: true, requestID: nil)))
+        XCTAssertFalse(NativeRelayLifecycle.v2PushFailureIsTransient(
+            APIError(status: 403, token: .accountPaused, retryable: false, requestID: nil)))
+        XCTAssertFalse(NativeRelayLifecycle.v2PushFailureIsTransient(CocoaError(.fileReadUnknown)))
+    }
+
     @MainActor
     func testTransientRegistrationFailureRetriesTheSavedPUTWithoutAnotherTrigger() async throws {
+        let outcome = try await runRetry(firstFailure: URLError(.networkConnectionLost))
+        XCTAssertNotNil(outcome.binding, "A backoff retry must register the saved PUT on its own.")
+        XCTAssertEqual(outcome.methods, [.put, .put])
+        XCTAssertEqual(outcome.keys, [outcome.saved, outcome.saved], "The retry reuses the saved operation key.")
+        XCTAssertEqual(outcome.waits.count, 1)
+        XCTAssertNil(outcome.waits.first?.retryAfter)
+    }
+
+    @MainActor
+    func testRetryableServerAnswerWaitsForItsRetryAfter() async throws {
+        let outcome = try await runRetry(firstFailure: APIError(status: 503, token: .retryLater, retryable: true,
+                                                                requestID: nil, retryAfter: 120))
+        XCTAssertNotNil(outcome.binding)
+        XCTAssertEqual(outcome.waits.map(\.retryAfter), [120])
+    }
+
+    @MainActor
+    func testPermanentRegistrationFailureDoesNotRetry() async throws {
+        let outcome = try await runRetry(firstFailure: URLError(.serverCertificateUntrusted), expectsRetry: false)
+        XCTAssertNil(outcome.binding)
+        XCTAssertEqual(outcome.methods, [.put])
+        XCTAssertTrue(outcome.waits.isEmpty)
+    }
+
+    private struct RetryOutcome {
+        let binding: ExactText?
+        let methods: [APIRequest.Method]
+        let keys: [UUID?]
+        let saved: UUID
+        let waits: [RetryGate.Wait]
+    }
+
+    @MainActor
+    private func runRetry(firstFailure: Error, expectsRetry: Bool = true) async throws -> RetryOutcome {
         let (enrollment, record, cleanup) = try saveEnrollment()
         defer { cleanup() }
         try enrollment.storeV2APNsToken(Data(repeating: 0x2a, count: 32))
@@ -147,40 +198,64 @@ final class V2PushPermissionTests: XCTestCase {
                                        personID: ExactText("person"), deviceID: ExactText("device"))
         let context = ProfileContext(identity: identity, transportMode: .relay)
         let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
-        let transport = V2PermissionTransport(failFirstPut: true)
+        let transport = V2PermissionTransport(firstPutFailure: firstFailure)
         let connection = try ClientAPIv2Connection(transport: transport, repository: repository, context: context,
                                                     directory: nil, errors: NoopErrorLog(), foregroundOnlyWrites: true)
-        let retries = RetryCounter()
+        let gate = RetryGate()
         let lifecycle = NativeRelayLifecycle(
             v2NotificationPermission: NativeNotificationPermission(status: { .authorized },
                                                                    request: { true }, register: {}),
             enrollment: enrollment,
-            v2PushRetryBackoff: { _, _ in await retries.increment() })
+            v2PushRetryBackoff: { attempt, retryAfter in await gate.wait(attempt: attempt, retryAfter: retryAfter) })
         lifecycle.installV2Connection(connection, context: context)
         lifecycle.sceneActivityChanged(isActive: true)
         _ = await lifecycle.refreshAfterPushAddressStored()
-        XCTAssertNil(connection.model.snapshot.routablePushBindingID, "The first PUT failed transiently.")
+        XCTAssertNil(connection.model.snapshot.routablePushBindingID, "The first PUT failed.")
         let saved = try XCTUnwrap(enrollment.load()?.v2PushRegistration?.registration?.operationID)
-
-        // Nothing else happens: no token, lifecycle or account change.
-        var binding: ExactText?
-        for _ in 0..<300 where binding == nil {
-            try await Task.sleep(nanoseconds: 10_000_000)
-            binding = connection.model.snapshot.routablePushBindingID
+        if expectsRetry {
+            // Nothing else happens: no token, lifecycle or account change.
+            let held = await gate.waitUntilHeld()
+            XCTAssertTrue(held, "The failure must schedule a backoff retry.")
+            await gate.release()
+            let started = await transport.waitForPuts(2)
+            XCTAssertTrue(started, "The released retry must send the saved PUT.")
+            _ = await lifecycle.v2PushRegistrationInFlight?.value
         }
         let writes = await transport.writes
-        let retryCount = await retries.count
+        let waits = await gate.waits
+        let binding = connection.model.snapshot.routablePushBindingID
         await lifecycle.deactivate()
-        XCTAssertNotNil(binding, "A backoff retry must register the saved PUT on its own.")
-        XCTAssertEqual(writes.map(\.method), [.put, .put])
-        XCTAssertEqual(writes.map(\.idempotencyKey), [saved, saved], "The retry reuses the saved operation key.")
-        XCTAssertEqual(retryCount, 1)
+        return RetryOutcome(binding: binding, methods: writes.map(\.method), keys: writes.map(\.idempotencyKey),
+                            saved: saved, waits: waits)
     }
 }
 
-private actor RetryCounter {
-    private(set) var count = 0
-    func increment() { count += 1 }
+private actor RetryGate {
+    struct Wait: Equatable {
+        let attempt: Int
+        let retryAfter: TimeInterval?
+    }
+    private(set) var waits: [Wait] = []
+    private var held: CheckedContinuation<Void, Never>?
+    private var holders: [CheckedContinuation<Bool, Never>] = []
+
+    func wait(attempt: Int, retryAfter: TimeInterval?) async {
+        waits.append(Wait(attempt: attempt, retryAfter: retryAfter))
+        holders.forEach { $0.resume(returning: true) }
+        holders = []
+        await withCheckedContinuation { held = $0 }
+    }
+
+    func waitUntilHeld() async -> Bool {
+        if !waits.isEmpty { return true }
+        return await withCheckedContinuation { holders.append($0) }
+    }
+
+    func release() {
+        held?.resume()
+        held = nil
+    }
+}
 }
 
 private actor V2PermissionTransport: ClientAPITransport {
@@ -189,12 +264,13 @@ private actor V2PermissionTransport: ClientAPITransport {
     private var revision: Int
     private var environment: String?
     private var failFirstDelete = true
-    private var failFirstPut: Bool
+    private var firstPutFailure: Error?
+    private var putWaiters: [(Int, CheckedContinuation<Bool, Never>)] = []
     private var holdFirstDelete: Bool
     private var firstDeleteRelease: CheckedContinuation<Void, Never>?
 
-    init(hasServerBinding: Bool = false, holdFirstDelete: Bool = false, failFirstPut: Bool = false) {
-        self.failFirstPut = failFirstPut
+    init(hasServerBinding: Bool = false, holdFirstDelete: Bool = false, firstPutFailure: Error? = nil) {
+        self.firstPutFailure = firstPutFailure
         revision = hasServerBinding ? 7 : 0
         self.holdFirstDelete = holdFirstDelete
         environment = hasServerBinding ? "sandbox" : nil
@@ -219,9 +295,15 @@ private actor V2PermissionTransport: ClientAPITransport {
                 revision += 1
                 environment = nil
             } else {
-                if failFirstPut {
-                    failFirstPut = false
-                    throw URLError(.networkConnectionLost)
+                let puts = writes.filter { $0.method == .put }.count
+                putWaiters.removeAll { count, waiter in
+                    guard puts >= count else { return false }
+                    waiter.resume(returning: true)
+                    return true
+                }
+                if let failure = firstPutFailure {
+                    firstPutFailure = nil
+                    throw failure
                 }
                 let body = try JSONValue.parse(XCTUnwrap(request.body))
                 revision = try XCTUnwrap(body.uniqueValue(named: "revision")?.integerValue)
@@ -239,6 +321,11 @@ private actor V2PermissionTransport: ClientAPITransport {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         return false
+    }
+
+    func waitForPuts(_ count: Int) async -> Bool {
+        if writes.filter({ $0.method == .put }).count >= count { return true }
+        return await withCheckedContinuation { putWaiters.append((count, $0)) }
     }
 
     func releaseFirstDelete() {

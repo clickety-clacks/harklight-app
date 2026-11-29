@@ -1164,10 +1164,10 @@ final class NativeRelayLifecycle {
                     v2PushWaitsForInternalError = true
                     v2PushRegistrationRequested = false
                     cancelV2PushRetry()
-                } else if (error as? APIError)?.retryable ?? (error is URLError) {
+                } else if Self.v2PushFailureIsTransient(error) {
                     // The saved registration keeps its operation key, so the
                     // retry replays the same PUT or recovery GET.
-                    scheduleV2PushRetry(connection: connection)
+                    scheduleV2PushRetry(connection: connection, retryAfter: (error as? APIError)?.retryAfter)
                 }
                 recordPushRegistrationFailure(error)
             }
@@ -1181,13 +1181,31 @@ final class NativeRelayLifecycle {
         v2PushRetryAttempt = 0
     }
 
-    private func scheduleV2PushRetry(connection: ClientAPIv2Connection) {
+    /// Only failures that can clear on their own are retried: retryable
+    /// server answers and transient connectivity. Trust, authentication,
+    /// cancellation and other permanent URL failures wait for a new trigger.
+    static func v2PushFailureIsTransient(_ error: Error) -> Bool {
+        if let error = error as? APIError { return error.retryable }
+        guard let error = error as? URLError else { return false }
+        switch error.code {
+        case .timedOut, .notConnectedToInternet, .networkConnectionLost, .cannotConnectToHost,
+             .cannotFindHost, .dnsLookupFailed:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// The registration attempt in flight, for tests that wait on a retry.
+    var v2PushRegistrationInFlight: Task<Bool, Never>? { v2PushRegistrationTask }
+
+    private func scheduleV2PushRetry(connection: ClientAPIv2Connection, retryAfter: TimeInterval? = nil) {
         guard sceneIsActive, v2PushRetryTask == nil, v2DepartureTask == nil else { return }
         v2PushRetryAttempt = min(v2PushRetryAttempt + 1, 6)
         let attempt = v2PushRetryAttempt
         let backoff = v2PushRetryBackoff
         v2PushRetryTask = Task { [weak self] in
-            do { try await backoff(attempt, nil) } catch { return }
+            do { try await backoff(attempt, retryAfter) } catch { return }
             guard !Task.isCancelled, let self, self.v2Connection === connection else { return }
             self.v2PushRetryTask = nil
             self.requestV2PushRegistration()
