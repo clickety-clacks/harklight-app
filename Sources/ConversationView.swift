@@ -1167,17 +1167,19 @@ private struct ConversationComposer: View {
     ///
     /// Only one Retry runs at a time. It sends only the draft the person was
     /// looking at when they tapped Retry: an edit, a different chat, closing
-    /// Chat or a newer Retry cancels it, and it sends only once the refresh
+    /// Chat, an attachment change or a newer Retry cancels it, and it sends only once the refresh
     /// confirms someone can receive (not while still reconnecting).
     private func retryUnavailableSend() {
         retryTask?.cancel()
         let binding = textSession.stagedBinding
         let edit = textSession.textEditRevision
+        let files = draft.files
         retryTask = Task { @MainActor in
             await store.refreshDiscussionHistory()
             guard !Task.isCancelled,
                   textSession.stagedBinding == binding,
-                  textSession.textEditRevision == edit else { return }
+                  textSession.textEditRevision == edit,
+                  draft.files == files else { return }
             let state = ConversationSendButtonState.state(
                 connectionWarning: store.connectionWarning,
                 availability: store.discussionAvailability(for: key))
