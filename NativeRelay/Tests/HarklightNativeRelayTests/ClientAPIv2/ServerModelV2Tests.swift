@@ -602,10 +602,12 @@ final class ServerModelV2RobustnessTests: XCTestCase {
         let store = ServerModelV2Store(fileURL: nil)
         try store.rebaseline(items: [], counts: APICounts(unresolved: 0), position: 0)
         let errors = RecordingErrorLogV2()
-        server.commit("sticker", #"{"anything":1}"#)
+        server.commit("sticker", #"{"item_id":"itm_7"}"#)
         try await syncOverStore(server, store, errors).catchUp()
         XCTAssertEqual(store.heldCursor, 1)
         XCTAssertEqual(errors.reports.map(\.reason), [.app("unknown_kind")])
+        XCTAssertEqual(errors.reports.first?.correlation.resourceID, "itm_7")
+        XCTAssertEqual(errors.reports.first?.correlation.rev, 1)
     }
 
     func testARebaselineStopsOnARepeatedPageCursor() async throws {
@@ -681,6 +683,8 @@ final class ServerModelV2UnreadableResourceTests: XCTestCase {
         XCTAssertEqual(Set(store.snapshot.items.keys.map(\.rawValue)), ["a", "odd"],
                        "The unreadable item keeps its last-known copy rather than vanishing.")
         XCTAssertEqual(errors.reports.map(\.operation), ["rebaseline"])
+        XCTAssertEqual(errors.reports.first?.correlation.resourceID, "odd")
+        XCTAssertEqual(errors.reports.first?.correlation.rev, 12)
     }
 
     func testAnEntriesPageWithAnUnreadableEntryLeavesTheItemToBeReadAgain() throws {

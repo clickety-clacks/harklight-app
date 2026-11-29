@@ -89,9 +89,8 @@ enum ReplyItemNormalRowProjection {
 }
 
 enum ReplyItemPriorityProjection {
-    /// Normal list groups use the highest priority among the unseen replies.
-    /// Seen history has no per-reply priority in the current view; its retained
-    /// group score remains the only authoritative historical priority.
+    /// A server row supplies its own score and level. Older rows can fall
+    /// back to the highest priority among their unseen replies.
     static func display(for reference: InboxViewListItem,
                         perReplyPriorities: [UInt64: InboxMessagePriority]) -> InboxPriorityDisplay? {
         var priority: InboxMessagePriority?
@@ -103,7 +102,7 @@ enum ReplyItemPriorityProjection {
             priority = [InboxMessagePriority.now, .high, .normal, .low]
                 .first { priorities.contains($0) }
         }
-        return InboxPriorityDisplay.forEntry(score: reference.score, priority: priority)
+        return InboxPriorityDisplay.forEntry(score: reference.score, priority: reference.priority ?? priority)
     }
 
     static func display(for entry: ReplyItemEntry,
@@ -117,22 +116,25 @@ enum ReplyItemPriorityProjection {
             .first { priorities.contains($0) }
         return InboxPriorityDisplay.forEntry(
             score: score(for: entry, perReplyScores: perReplyScores, serverListItems: serverListItems),
-            priority: priority)
+            priority: currentServerRow(for: entry, in: serverListItems)?.priority ?? priority)
     }
 
     static func score(for entry: ReplyItemEntry,
                       perReplyScores: [UInt64: Double],
                       serverListItems: [InboxViewListItem]?) -> Double? {
         if let serverListItems {
-            guard let group = serverListItems.first(where: {
-                $0.kind == .reply && $0.key == entry.parent
-            }), group.unseenCount.map({ $0 > 0 }) == true,
-                  group.scoreKind == .current else { return nil }
-            return group.score
+            return currentServerRow(for: entry, in: serverListItems)?.score
         }
         return entry.unseenReplies.compactMap { reply in
             reply.conversationSequence.flatMap { perReplyScores[$0] }
         }.max()
+    }
+
+    private static func currentServerRow(for entry: ReplyItemEntry,
+                                         in rows: [InboxViewListItem]?) -> InboxViewListItem? {
+        guard let row = rows?.first(where: { $0.kind == .reply && $0.key == entry.parent }),
+              (row.unseenCount ?? 0) > 0, row.scoreKind == .current else { return nil }
+        return row
     }
 }
 

@@ -149,7 +149,7 @@ public enum ServerModelV2Projection {
             thread.turns.append(turn)
             if let delivery = entry.delivery, author != .person || turn.isOwnTurn {
                 var facts = ConversationTurnFacts(acceptedAtMilliseconds: entry.atMs)
-                facts.delivered = delivery.delivered ?? false
+                facts.delivered = delivery.delivered ?? (delivery.acted == true)
                 facts.personDelivery = delivery
                 // The wire has no handoff timestamp; this is display-only metadata.
                 let at = entry.atMs ?? 0
@@ -191,7 +191,7 @@ public enum ServerModelV2Projection {
         case "listening": .listening
         case "not_listening": .notListening(lastDetachedAt: availability.lastDetachedAtMs.map { ExactText(String($0)) })
         case "gone": .gone
-        default: .unsupported(reason: ExactText(""))
+        default: .unsupported(reason: ExactText(availability.state))
         }
     }
 
@@ -227,7 +227,8 @@ public enum ServerModelV2Projection {
                                   score: item.chat.replyPriority?.score.flatMap { Double($0.lexeme) },
                                   scoreKind: unread > 0 ? .current : .historical,
                                   freeSection: InboxFreeSection(state: state, group: replyGroup),
-                                  postedAtMilliseconds: quote.atMs))
+                                  postedAtMilliseconds: quote.atMs,
+                                  priority: Self.priority(item.chat.replyPriority?.level)))
     }
 
     static func inboxView(_ ordered: [APIItem], keys: [ExactText: RequestKey], model: ServerModelV2) -> InboxView {
@@ -235,6 +236,7 @@ public enum ServerModelV2Projection {
             guard let key = keys[item.itemID] else { return nil }
             return InboxViewEntry(key: key, priority: Self.priority(item.rank.level),
                                   score: item.rank.score.flatMap { Double($0.lexeme) },
+                                  thread: item.thread,
                                   dueAtMilliseconds: item.rank.dueAtMs.map { Int($0) },
                                   itemCreatedAtMilliseconds: item.createdAtMs, itemSeen: item.seen)
         }
