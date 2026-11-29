@@ -641,7 +641,7 @@ final class SampleWorkspaceUITests: XCTestCase {
             XCTFail("The bulk fixture should start in Inbox. " + app.debugDescription)
             return
         }
-        XCTAssertTrue(digest.label.contains("137 unseen") || app.staticTexts["137 unseen"].exists)
+        XCTAssertFalse(digest.label.contains("unseen"), "The digest card no longer has an unseen-count header line.")
         let start = ProcessInfo.processInfo.systemUptime
         openFYIListIfNeeded(app)
         let list = app.collectionViews["fyi-list"]

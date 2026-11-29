@@ -852,6 +852,26 @@ final class InboxVisualRulesTests: XCTestCase {
         XCTAssertEqual(InboxOrder.priority.sortedFYIs(rows).map(\.key), InboxOrder.posted.sortedFYIs(rows).map(\.key))
     }
 
+    func testFYIDigestShowsTheStrongestBlockerAndPriorityAmongItsFYIs() {
+        let plain = fyiRow("plain")
+        var blocker = fyiRow("blocker")
+        blocker.declaredMessageKind = .blocker
+        var high = fyiRow("high")
+        high.inboxScore = 0.8
+        var urgent = fyiRow("urgent")
+        urgent.inboxScore = 0.95
+        var low = fyiRow("low")
+        low.inboxScore = 0.1
+
+        XCTAssertTrue(FYIDigestImportance(items: [plain, low]).isEmpty)
+        XCTAssertEqual(FYIDigestImportance(items: [plain, blocker]),
+                       FYIDigestImportance(hasBlocker: true, priority: nil))
+        XCTAssertEqual(FYIDigestImportance(items: [plain, high]).priority, .high)
+        XCTAssertEqual(FYIDigestImportance(items: [high, urgent, low]).priority, .urgent)
+        XCTAssertEqual(FYIDigestImportance(items: [blocker, high]),
+                       FYIDigestImportance(hasBlocker: true, priority: .high))
+    }
+
     private func fyiRow(_ id: String) -> InboxRequestRow {
         var row = InboxRequestRow(
             key: RequestKey(accountScope: ExactText("person"), senderID: ExactText("sender"),

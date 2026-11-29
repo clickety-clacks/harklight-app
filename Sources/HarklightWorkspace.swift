@@ -3724,56 +3724,69 @@ final class FYIDigest {
     }
 }
 
+/// The most important signal among the FYIs rolled into the digest, so the
+/// card itself shows that one of them is a blocker or high priority.
+struct FYIDigestImportance: Equatable {
+    var hasBlocker = false
+    var priority: InboxPriorityDisplay? = nil
+
+    init(hasBlocker: Bool = false, priority: InboxPriorityDisplay? = nil) {
+        self.hasBlocker = hasBlocker
+        self.priority = priority
+    }
+
+    init(items: [InboxRequestRow]) {
+        hasBlocker = items.contains { $0.declaredMessageKind == .blocker }
+        let order: [InboxPriorityDisplay] = [.alarm, .urgent, .high]
+        let levels = Set(items.compactMap {
+            InboxPriorityDisplay.forEntry(score: $0.inboxScore, priority: $0.inboxPriority, isAlarm: $0.isAlarm)
+        })
+        priority = order.first(where: levels.contains)
+    }
+
+    var isEmpty: Bool { !hasBlocker && priority == nil }
+}
+
 struct FYIInboxRow: View {
     let items: [InboxRequestRow]
     let summary: String?
     var showsUnseenBadge = true
     let open: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let latest = InboxOrder.posted.sortedFYIs(items).first
-        let unseen = showsUnseenBadge ? items.filter(\.isUnseenFYI).count : 0
         let colors = HarklightDesignSystem.source.fyiDigest
-        let disclosureSize = HarklightDesignSystem.shape(.fyiDigestDisclosureSize)
+        let importance = FYIDigestImportance(items: items)
         Button(action: open) {
             VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.fyiDigestStackSpacing)) {
                 HStack(alignment: .top, spacing: HarklightDesignSystem.shape(.fyiDigestHeaderGap)) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: HarklightDesignSystem.shape(.fyiDigestBadgeGap)) {
-                            Text(showsUnseenBadge ? "FYI digest" : "Seen FYIs").font(.caption.weight(.semibold))
-                            if showsUnseenBadge { unseenBadge(unseen, border: colors.badgeBorder) }
-                        }
-                        VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.fyiDigestStackedBadgeGap)) {
-                            Text(showsUnseenBadge ? "FYI digest" : "Seen FYIs").font(.caption.weight(.semibold))
-                            if showsUnseenBadge { unseenBadge(unseen, border: colors.badgeBorder) }
+                    VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.fyiDigestStackSpacing)) {
+                        if !importance.isEmpty { importanceLine(importance) }
+                        if summary != nil {
+                            Text("Highlights").harklightType(.fyiDigestTitle)
+                        } else if let latest {
+                            Text(MessageMarkdown.attributed(latest.title))
+                                .harklightType(.fyiDigestTitle)
+                                .lineLimit(2)
+                                .allowsHitTesting(false)
                         }
                     }
                     Spacer(minLength: 0)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: HarklightDesignSystem.shape(.fyiDigestDisclosureSymbolSize), weight: .medium))
-                        .frame(width: disclosureSize, height: disclosureSize)
-                        .background(Color(harklightToken: colors.disclosureBackground), in: Circle())
-                        .overlay(Circle().strokeBorder(Color(harklightToken: colors.disclosureBorder), lineWidth: HarklightDesignSystem.shape(.lineWidth)))
-                        .accessibilityHidden(true)
+                    disclosure(colors)
                 }
                 if let summary {
-                    Text("Highlights").harklightType(.fyiDigestTitle)
-                    Text(summary)
+                    Text(MessageMarkdown.attributed(summary))
+                        .harklightType(.fyiDigestPreview)
+                        .foregroundStyle(Color(harklightToken: colors.preview))
+                        .lineLimit(6)
+                        .allowsHitTesting(false)
+                } else if let preview = latest?.bodyText, !preview.isEmpty {
+                    Text(MessageMarkdown.attributed(preview))
                         .harklightType(.fyiDigestPreview)
                         .foregroundStyle(Color(harklightToken: colors.preview))
                         .lineLimit(4)
-                } else if let latest {
-                    Text(MessageMarkdown.attributed(latest.title))
-                        .harklightType(.fyiDigestTitle)
-                        .lineLimit(2)
                         .allowsHitTesting(false)
-                    if let preview = latest.bodyText, !preview.isEmpty {
-                        Text(MessageMarkdown.attributed(preview))
-                            .harklightType(.fyiDigestPreview)
-                            .foregroundStyle(Color(harklightToken: colors.preview))
-                            .lineLimit(4)
-                            .allowsHitTesting(false)
-                    }
                 }
             }
             .padding(HarklightDesignSystem.shape(.fyiDigestPadding))
@@ -3787,12 +3800,46 @@ struct FYIInboxRow: View {
         .accessibilityIdentifier(showsUnseenBadge ? "inbox-fyi" : "replied-fyi")
     }
 
-    private func unseenBadge(_ unseen: Int, border: String) -> some View {
-        Text("\(unseen) unseen")
-            .font(.caption2.monospacedDigit())
-            .padding(.horizontal, HarklightDesignSystem.shape(.fyiDigestBadgeHorizontalPadding))
-            .padding(.vertical, HarklightDesignSystem.shape(.fyiDigestBadgeVerticalPadding))
-            .overlay(Capsule().strokeBorder(Color(harklightToken: border), lineWidth: HarklightDesignSystem.shape(.lineWidth)))
+    /// Blocker and priority shown the same way message rows show them, at the
+    /// top of the card where they're seen first.
+    private func importanceLine(_ importance: FYIDigestImportance) -> some View {
+        let palette = HarklightDesignSystem.palette(for: colorScheme)
+        return HStack(alignment: .firstTextBaseline, spacing: HarklightDesignSystem.shape(.rowPriorityDueGap)) {
+            if importance.hasBlocker {
+                HStack(alignment: .firstTextBaseline, spacing: HarklightDesignSystem.shape(.rowPriorityFlagGap)) {
+                    Image(systemName: MessageIconRole.fyiBlocker.token.sfSymbol)
+                        .foregroundStyle(palette.typeColor(.warning))
+                        .accessibilityHidden(true)
+                    Text("Blocker")
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text("Includes a blocker"))
+                .accessibilityIdentifier("fyi-digest-blocker")
+            }
+            if let level = importance.priority {
+                HStack(alignment: .firstTextBaseline, spacing: HarklightDesignSystem.shape(.rowPriorityFlagGap)) {
+                    Image(systemName: "flag.fill")
+                        .font(.system(size: HarklightDesignSystem.shape(.rowPriorityFlagSize), weight: .semibold))
+                        .accessibilityHidden(true)
+                    Text(level.title)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text("Includes \(Text(level.title))"))
+                .accessibilityIdentifier("fyi-digest-priority-\(level.rawValue)")
+            }
+        }
+        .lineLimit(1)
+        .harklightType(.priorityLine)
+    }
+
+    private func disclosure(_ colors: HarklightDesignSource.FYIDigest) -> some View {
+        let disclosureSize = HarklightDesignSystem.shape(.fyiDigestDisclosureSize)
+        return Image(systemName: "chevron.right")
+            .font(.system(size: HarklightDesignSystem.shape(.fyiDigestDisclosureSymbolSize), weight: .medium))
+            .frame(width: disclosureSize, height: disclosureSize)
+            .background(Color(harklightToken: colors.disclosureBackground), in: Circle())
+            .overlay(Circle().strokeBorder(Color(harklightToken: colors.disclosureBorder), lineWidth: HarklightDesignSystem.shape(.lineWidth)))
+            .accessibilityHidden(true)
     }
 }
 
