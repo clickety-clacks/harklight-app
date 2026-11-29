@@ -262,9 +262,6 @@ struct ConversationPanel: View {
                                 .padding(verticalSizeClass == .compact ? 4 : 12)
                         }
                     } else {
-                        ConversationAvailabilityNotice(
-                            observation: store.discussionAvailability(for: key))
-                            .padding(.horizontal)
                         ConversationComposer(store: store, key: key, revision: revision,
                             inspect: { file, fileRevision in
                                 fileError = nil
@@ -525,6 +522,9 @@ private struct ConversationHistoryContent: View, Equatable {
             // Room under the sheet's grabber, inside the history so a drag from
             // its top still reaches the chat's dismissal gesture.
             .contentMargins(.top, 20, for: .scrollContent)
+            // Breathing room so the last message always rests clear of the
+            // composer, with the keyboard up or down.
+            .contentMargins(.bottom, 16, for: .scrollContent)
             .accessibilityIdentifier("conversation-history-scroll")
             .uiDiagnostics("conversation-history-diagnostics",
                 "renderedTurns=\(thread.turns.count) pending=\(pendingSubmissions.count) latestTurn=\(thread.turns.last?.id.rawValue ?? "nil")")
@@ -1251,49 +1251,6 @@ enum ConversationSentChatStatusPresentation {
                                             facts: ConversationTurnFacts) -> Bool {
         turn.author == .person && turn.kind == .discussion &&
             (turn.deliveryAcks == true || facts.deliveryAck1 != nil || facts.deliveryAck2 != nil)
-    }
-}
-
-enum ConversationAvailabilityNoticePresentation: Equatable {
-    case connected
-    case unconfirmed
-    case nothingListening
-    case noOneWillGetThis
-
-    static func notice(for observation: ConversationAvailabilityObservation?) -> Self {
-        guard let observation else { return .unconfirmed }
-        switch observation.state {
-        case .listening: return .connected
-        case .notListening: return .nothingListening
-        case .unsupported, .gone: return .noOneWillGetThis
-        }
-    }
-}
-
-private struct ConversationAvailabilityNotice: View {
-    let observation: ConversationAvailabilityObservation?
-
-    var body: some View {
-        Group {
-            switch ConversationAvailabilityNoticePresentation.notice(for: observation) {
-            case .connected:
-                Label("Chat · Connected", systemImage: "checkmark.circle")
-                    .foregroundStyle(.hkSecondary)
-            case .unconfirmed:
-                Label("Messaging · Connection unconfirmed", systemImage: "exclamationmark.circle")
-                    .foregroundStyle(.hkAmber)
-            case .nothingListening:
-                Label("Nothing's listening right now", systemImage: "exclamationmark.circle.fill")
-                    .foregroundStyle(.hkAmber)
-            case .noOneWillGetThis:
-                Label("Nobody can receive", systemImage: "xmark.circle.fill")
-                    .foregroundStyle(.hkCoral)
-            }
-        }
-        .font(.caption.weight(.semibold))
-        .fixedSize(horizontal: false, vertical: true)
-        .accessibilityHint("Based on the latest availability reported for this chat.")
-        .accessibilityIdentifier("conversation-availability-notice")
     }
 }
 

@@ -859,21 +859,6 @@ final class ConversationPresentationTests: XCTestCase {
             "Answers and No comment keep the existing presentation regardless of ack facts.")
     }
 
-    func testComposerNoticeUsesOnlyActuallyReportedLatestAvailability() {
-        XCTAssertEqual(ConversationAvailabilityNoticePresentation.notice(for: nil), .unconfirmed,
-                       "Missing legacy availability stays unknown.")
-        XCTAssertEqual(ConversationAvailabilityNoticePresentation.notice(for:
-            ConversationAvailabilityObservation(state: .listening)), .connected)
-        XCTAssertEqual(ConversationAvailabilityNoticePresentation.notice(for:
-            ConversationAvailabilityObservation(state: .notListening(lastDetachedAt: nil))),
-            .nothingListening)
-        XCTAssertEqual(ConversationAvailabilityNoticePresentation.notice(for:
-            ConversationAvailabilityObservation(state: .unsupported(reason: ExactText("Unsupported")))),
-            .noOneWillGetThis)
-        XCTAssertEqual(ConversationAvailabilityNoticePresentation.notice(for:
-            ConversationAvailabilityObservation(state: .gone)), .noOneWillGetThis)
-    }
-
     func testConversationAvailabilityMustBeConfirmedBeforeShowingNoChatState() {
         let context = ProfileContext(identity: ProfileIdentity(
             trustedRelayAuthority: ExactText("relay.example"),

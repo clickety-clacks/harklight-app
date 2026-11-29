@@ -697,7 +697,8 @@ final class ConversationSampleUITests: XCTestCase {
         history.swipeUp()
         let delayed = app.staticTexts["Not delivered yet"]
         XCTAssertTrue(delayed.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Nothing's listening right now"].exists, app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Nothing's listening right now"].exists,
+                       "Chat shows no standing availability line above the composer. \(app.debugDescription)")
         XCTAssertTrue(app.staticTexts["Local example · status is simulated; nothing was sent."].exists,
                       app.debugDescription)
         XCTAssertFalse(app.staticTexts["No one will get this"].exists,
@@ -770,7 +771,8 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Not delivered: The receiving system is unavailable."].exists,
                       app.debugDescription)
         XCTAssertTrue(app.staticTexts["No listener has picked this up"].exists, app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Nothing's listening right now"].exists, app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Nothing's listening right now"].exists,
+                       "Chat shows no standing availability line above the composer. \(app.debugDescription)")
         capture("sent-chat-two-ack-light", app)
     }
 
@@ -825,7 +827,8 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@", "Delivered to Release orchestrator")).firstMatch.exists,
             app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Nothing's listening right now"].exists, app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Nothing's listening right now"].exists,
+                       "Chat shows no standing availability line above the composer. \(app.debugDescription)")
         capture("sent-chat-two-ack-dark", app)
     }
 
