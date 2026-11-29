@@ -463,13 +463,26 @@
     {
       "id": "duo-glass-bottom-bar",
       "marketingVersion": "0.2.0",
-      "testFlightBuildNumber": null,
+      "testFlightBuildNumber": 381,
       "highlights": [
         {
           "id": "duo-glass-bottom-bar",
           "symbol": "magnifyingglass",
           "title": "A cleaner Inbox bar on unfolded Duo",
           "detail": "With the Inbox panel open in portrait, Inbox and Replied are icons and Search is a plain search field, all floating over the list."
+        }
+      ]
+    },
+    {
+      "id": "transparent-bottom-bar",
+      "marketingVersion": "0.2.0",
+      "testFlightBuildNumber": null,
+      "highlights": [
+        {
+          "id": "transparent-bottom-bar",
+          "symbol": "square.on.square",
+          "title": "Clear bar behind Inbox and Search",
+          "detail": "The Inbox, Replied and Search controls float over your messages with no frosted bar behind them."
         }
       ]
     }
