@@ -31,15 +31,16 @@ final class V2RevocationRecoveryTests: XCTestCase {
         XCTAssertEqual(try reopened.accounts(), [legacy, hosted])
         XCTAssertEqual(try reopened.load(), hosted)
 
-        let removal = UUID()
-        try reopened.updateV2PushRegistration(for: legacy) { $0.permissionRemovalID = removal }
+        let removal = try XCTUnwrap(reopened.updateV2PushRegistration(for: legacy) {
+            $0.preparePermissionRemoval(hasBinding: true)
+        })
         XCTAssertEqual(try reopened.load(), hosted)
         XCTAssertEqual(try reopened.accounts().first?.v2PushRegistration?.permissionRemovalID, removal)
 
         try reopened.selectAccount(try XCTUnwrap(legacy.accountIdentity))
-        var updatedLegacy = legacy
-        updatedLegacy.v2PushRegistration = ClientAPIPushRegistrationState()
-        updatedLegacy.v2PushRegistration?.permissionRemovalID = removal
+        let updatedLegacy = try XCTUnwrap(reopened.load())
+        XCTAssertTrue(updatedLegacy.sameNotificationProfile(as: legacy))
+        XCTAssertEqual(updatedLegacy.v2PushRegistration?.permissionRemovalID, removal)
         XCTAssertEqual(try reopened.load(), updatedLegacy)
         try reopened.clearAfterConfirmedRemoval(of: hosted)
         XCTAssertEqual(try reopened.accounts(), [updatedLegacy])
