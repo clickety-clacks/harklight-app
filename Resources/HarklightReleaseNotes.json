@@ -488,7 +488,7 @@
           "id": "fyi-digest-importance",
           "symbol": "flag",
           "title": "Highlights flag what matters",
-          "detail": "The FYI Highlights card shows a blocker or high-priority marker when one of its FYIs has it, formats text like messages do, and drops the unseen-count line."
+          "detail": "The FYI Highlights card shows a blocker or high-priority marker when one of its FYIs has it, formats text like messages do, and no longer starts with a stray \"FYI Digest:\" label."
         }
       ]
     }

@@ -872,6 +872,16 @@ final class InboxVisualRulesTests: XCTestCase {
                        FYIDigestImportance(hasBlocker: true, priority: .high))
     }
 
+    func testFYIDigestDropsAModelAddedLabelButKeepsRealHighlights() {
+        XCTAssertEqual(FYIDigest.withoutDigestLabel("FYI Digest:\n1. **Usage limit hit** on the account"),
+                       "1. **Usage limit hit** on the account")
+        XCTAssertEqual(FYIDigest.withoutDigestLabel("**FYI Digest:** Usage limit hit"), "Usage limit hit")
+        XCTAssertEqual(FYIDigest.withoutDigestLabel("## Highlights\n- Build shipped"), "- Build shipped")
+        XCTAssertEqual(FYIDigest.withoutDigestLabel("Summary of the build passed"), "Summary of the build passed")
+        XCTAssertEqual(FYIDigest.withoutDigestLabel("Digest fixes landed"), "Digest fixes landed")
+        XCTAssertEqual(FYIDigest.withoutDigestLabel("Highlights:"), "Highlights:")
+    }
+
     private func fyiRow(_ id: String) -> InboxRequestRow {
         var row = InboxRequestRow(
             key: RequestKey(accountScope: ExactText("person"), senderID: ExactText("sender"),
