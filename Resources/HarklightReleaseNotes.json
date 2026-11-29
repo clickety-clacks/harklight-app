@@ -463,7 +463,7 @@
     {
       "id": "duo-glass-bottom-bar",
       "marketingVersion": "0.2.0",
-      "testFlightBuildNumber": null,
+      "testFlightBuildNumber": 381,
       "highlights": [
         {
           "id": "duo-glass-bottom-bar",
@@ -476,6 +476,19 @@
           "symbol": "text.bubble",
           "title": "Choices end with Other, and any choice takes a note",
           "detail": "When a request offers choices, the last one is always Other, where you write your own answer. Pick any other choice and you can add a note to it. Your note shows under your answer, and under each person\u2019s answer on a shared message."
+        }
+      ]
+    },
+    {
+      "id": "transparent-bottom-bar",
+      "marketingVersion": "0.2.0",
+      "testFlightBuildNumber": null,
+      "highlights": [
+        {
+          "id": "transparent-bottom-bar",
+          "symbol": "square.on.square",
+          "title": "Clear bar behind Inbox and Search",
+          "detail": "The Inbox, Replied and Search controls float over your messages with no frosted bar behind them."
         }
       ]
     }
