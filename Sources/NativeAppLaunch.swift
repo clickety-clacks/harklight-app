@@ -5055,6 +5055,7 @@ extension NativeAppLaunch {
         case thread = "--harklight-test-inbox-sort-thread"
         case reply = "--harklight-test-inbox-sort-reply"
         case dates = "--harklight-test-inbox-sort-dates"
+        case mixedRetractions = "--harklight-test-inbox-sort-retractions"
     }
 
     private static func makeInboxSortReviewTestStore(_ scenario: InboxSortTestScenario) throws -> LivePresentationStore {
@@ -5082,6 +5083,13 @@ extension NativeAppLaunch {
             ]
         case .dates:
             fixtures = [("reply-parent", "Shared date fixture", 1_700_000_000_000, nil)]
+        case .mixedRetractions:
+            fixtures = [
+                ("reply-parent", "Mixed Inbox reply parent", 1_700_000_000_000, nil),
+                ("withdrawn-old", "Earlier withdrawn message", 1_700_086_400_000, nil),
+                ("dated-message", "Dated Inbox message", 1_700_172_800_000, nil),
+                ("withdrawn-new", "Later withdrawn message", 1_700_259_200_000, nil)
+            ]
         }
 
         let model = ServerModelV2Store(fileURL: nil)
@@ -5089,11 +5097,14 @@ extension NativeAppLaunch {
         let terminal = scenario == .dates
             ? #","terminal":{"state":"answered","at_ms":1700345600001,"answer":{"kind":"reply","text":"Confirmed"}}"#
             : ""
+        let retractedAt = UInt64(Date.now.timeIntervalSince1970 * 1_000)
         let items = try fixtures.enumerated().map { index, fixture in
-            try APIItem(json: JSONValue.parse(Data(#"""
+            let state = fixture.id.hasPrefix("withdrawn-")
+                ? #","terminal":{"state":"retracted","at_ms":\#(retractedAt)}"# : terminal
+            return try APIItem(json: JSONValue.parse(Data(#"""
             {"item_id":"\#(fixture.id)","rev":1,"sender":"fixture:sort","request_revision":1,
              "created_at_ms":\#(fixture.time),"seen":false,"message":{"title":"\#(fixture.title)"\#(authored)},
-             "files":[],"chat":{"started":false},"rank":{"key":"\#(100 + index)","section":"current"}\#(terminal)}
+             "files":[],"chat":{"started":false},"rank":{"key":"\#(100 + index)","section":"current"}\#(state)}
             """#.utf8)))
         }
         try model.rebaseline(items: items, counts: APICounts(unresolved: fixtures.count), position: 1)
@@ -5123,6 +5134,10 @@ extension NativeAppLaunch {
             references.append(.init(kind: .reply, key: parent, conversationSequence: 1,
                                     openAtConversationSequence: 1, unseenCount: scenario == .dates ? 0 : 1,
                                     freeSection: section, postedAtMilliseconds: scenario == .dates ? 1_700_172_800_000 : nil))
+        }
+        if scenario == .mixedRetractions {
+            // Server priority places one ordinary row on either side of the reply.
+            references = [references[1], references[2], references[4], references[3], references[0]]
         }
         let view = InboxView(revision: ExactText("sort-review"), entries: entries, listItems: references,
                              freeOrderVersion: scenario == .dates ? 1 : nil)

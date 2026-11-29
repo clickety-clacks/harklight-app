@@ -325,6 +325,93 @@ final class SampleWorkspaceUITests: XCTestCase {
         assertInboxDate(1_700_432_000_000, in: reply)
     }
 
+    func testMixedInboxKeepsRetractionsInACollapsedBottomDisclosureInBothSorts() {
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-inbox-sort-retractions"]
+        app.launch()
+        defer { app.terminate() }
+
+        let list = app.collectionViews.firstMatch
+        let message = app.buttons["request-row-dated-message"]
+        let reply = app.buttons["normal-reply-item-reply-parent"]
+        let parent = app.buttons["request-row-reply-parent"]
+        let earlier = app.buttons["request-row-withdrawn-old"]
+        let later = app.buttons["request-row-withdrawn-new"]
+        let disclosure = app.buttons["inbox-retracted-section"]
+        guard message.waitForExistence(timeout: 10), parent.exists, reply.exists else {
+            XCTFail("Mixed Inbox fixture did not load. \(app.debugDescription)")
+            return
+        }
+        XCTAssertLessThan(message.frame.minY, reply.frame.minY)
+        XCTAssertLessThan(reply.frame.minY, parent.frame.minY)
+        XCTAssertFalse(earlier.exists)
+        XCTAssertFalse(later.exists)
+
+        func exerciseDisclosure(_ first: XCUIElement, _ second: XCUIElement, sortName: String) {
+            for _ in 0..<5 where !disclosure.isHittable { list.swipeUp() }
+            guard disclosure.isHittable else {
+                XCTFail("Retracted disclosure is unavailable in \(sortName) order.\n\(app.debugDescription)")
+                return
+            }
+            XCTAssertFalse(first.exists)
+            XCTAssertFalse(second.exists)
+            XCTAssertEqual(disclosure.value as? String, "2")
+            XCTAssertGreaterThan(disclosure.frame.minY, parent.frame.minY)
+            capture("Retracted collapsed · \(sortName)", app)
+            disclosure.tap()
+            for _ in 0..<5 where !second.isHittable { list.swipeUp() }
+            XCTAssertTrue(first.isHittable, app.debugDescription)
+            XCTAssertTrue(second.isHittable, app.debugDescription)
+            XCTAssertEqual(disclosure.value as? String, "2")
+            XCTAssertGreaterThan(first.frame.minY, parent.frame.minY)
+            XCTAssertLessThan(first.frame.minY, second.frame.minY)
+            capture("Retracted expanded · \(sortName)", app)
+            for _ in 0..<5 where !disclosure.isHittable { list.swipeDown() }
+            disclosure.tap()
+            XCTAssertTrue(first.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(second.waitForNonExistence(timeout: 5))
+        }
+
+        exerciseDisclosure(earlier, later, sortName: "Priority")
+        guard selectInboxSort("Posted", in: app, list: list) else { return }
+        XCTAssertLessThan(reply.frame.minY, message.frame.minY)
+        XCTAssertLessThan(message.frame.minY, parent.frame.minY)
+        exerciseDisclosure(later, earlier, sortName: "Posted")
+
+        for _ in 0..<5 where !reply.isHittable { list.swipeDown() }
+        reply.tap()
+        let chat = app.scrollViews["conversation-history-scroll"]
+        let quote = chat.staticTexts["A cached reply"]
+        XCTAssertTrue(quote.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(quote.isHittable)
+        capture("Mixed Inbox reply opens at its Chat turn", app)
+    }
+
+    private func selectInboxSort(_ order: String, in app: XCUIApplication, list: XCUIElement) -> Bool {
+        let sort = app.buttons["inbox-sort"]
+        let overflow = app.buttons["OverflowBarButtonItem"]
+        let choice = app.buttons[order]
+        for _ in 0..<5 where !sort.isHittable && !overflow.isHittable { list.swipeDown() }
+        if sort.isHittable {
+            sort.tap()
+        } else if overflow.isHittable {
+            overflow.tap()
+            if !choice.exists {
+                let menu = app.buttons.matching(NSPredicate(
+                    format: "identifier == %@ OR label == %@ OR label BEGINSWITH %@",
+                    "inbox-sort", "Sort Inbox", "Sort: ")).firstMatch
+                if menu.isHittable { menu.tap() }
+            }
+        }
+        guard choice.waitForExistence(timeout: 5), choice.isHittable else {
+            XCTFail("The Inbox Sort menu must offer \(order).\n\(app.debugDescription)")
+            return false
+        }
+        choice.tap()
+        return true
+    }
+
     func testInboxDatesAgreeInPriorityPostedSearchAndReplied() {
         if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .landscapeLeft }
         let app = XCUIApplication()

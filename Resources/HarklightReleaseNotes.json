@@ -611,6 +611,12 @@
           "symbol": "arrow.down",
           "title": "Jump to the latest chat message",
           "detail": "When you’re reading earlier messages in Chat, tap the down arrow to return to the newest message."
+        },
+        {
+          "id": "ranked-chat-replies",
+          "symbol": "bubble.left.and.bubble.right",
+          "title": "Chat replies in Inbox",
+          "detail": "Chat replies appear alongside messages in Priority or Posted order. Tap a reply to open its chat. Retracted messages sit together at the bottom in a group you can expand."
         }
       ]
     }

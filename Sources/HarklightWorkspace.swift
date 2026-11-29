@@ -1105,17 +1105,20 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     private func cardNavigationIDs(for tab: InboxWorkspaceTab, query: String,
                                    order: InboxOrder = .priority) -> [InboxSelection] {
         let visibleRows = rows.filter { item in
-            guard query.isEmpty, case let .request(row) = item else { return true }
+            guard query.isEmpty, case let .request(row) = item, !row.isRetracted else { return true }
             return activeFYIsOnly ? !row.isBundledFYI(in: tab.messageTab) :
                 (tab != .inbox || !row.isFYI)
         }
-        return InboxNormalListProjection.entries(rows: visibleRows,
+        let entries = InboxNormalListProjection.entries(rows: visibleRows,
             serverItems: conversationStore?.presentation.inboxViewListItems,
             freeOrderVersion: conversationStore?.presentation.inboxFreeOrderVersion,
-            in: tab, search: query, order: order).flatMap { entry -> [InboxSelection] in
-                guard case let .message(message) = entry else { return [] }
-                return message.members.map(\.id)
-            }
+            in: tab, search: query, order: order)
+        let sections = tab == .inbox ? InboxNormalListProjection.inboxSections(entries) : (mixed: entries, retracted: [])
+        let mixedIDs = sections.mixed.flatMap { entry -> [InboxSelection] in
+            guard case let .message(message) = entry else { return [] }
+            return message.members.map(\.id)
+        }
+        return mixedIDs + sections.retracted.map(\.id)
     }
 
     private var activeNotificationNavigation: NativeInboxNavigation? {
@@ -2098,6 +2101,7 @@ struct InboxList: View {
     @State private var expandedThreadGroups: Set<InboxListEntryID> = []
     @State private var sortScroll = InboxSortScrollState()
     @State private var isProgressExpanded = false
+    @State private var isRetractedExpanded = false
     @State private var lastViewedReplyTarget: RequestKey?
 
     private struct NormalReplyItemListRow: Identifiable {
@@ -2209,7 +2213,7 @@ struct InboxList: View {
 
     private func isBundledFYI(_ item: InboxItem) -> Bool {
         guard search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              case let .request(row) = item, row.isFYI else { return false }
+              case let .request(row) = item, row.isFYI, !row.isRetracted else { return false }
         if activeFYIsOnly { return row.isBundledFYI(in: tab.messageTab) }
         return tab == .inbox && fyiInboxRow != nil
     }
@@ -2243,13 +2247,14 @@ struct InboxList: View {
             reference: reference,
             projection: normalReplyProjection(for: reference),
             parent: parent)
+        let targetTurnID = item.projection?.openTargetTurnID ?? local?.earliestUnseenReply?.turnID
         Button {
             let targetSequence = (reference.unseenCount ?? 0) > 0
                 ? reference.openAtConversationSequence
                 : reference.conversationSequence
             lastViewedReplyTarget = reference.key
             openReplyItem(reference.key,
-                          item.projection?.openTargetTurnID ?? local?.earliestUnseenReply?.turnID,
+                          targetTurnID,
                           targetSequence)
         } label: {
             ReplyItemNormalRowContent(
@@ -2268,12 +2273,18 @@ struct InboxList: View {
                 selected: isSelected)
         }
         .buttonStyle(.plain)
+        .disabled(targetTurnID == nil)
+        .task(id: targetTurnID == nil) {
+            guard targetTurnID == nil, let conversationStore else { return }
+            _ = await conversationStore.loadDiscussionOnOpen(reference.key)
+        }
         .tint(.clear)
         .tag(InboxSelection.request(reference.key))
         .id(InboxListRowScrollTarget(tab: tab,
                                      selection: .request(reference.key),
                                      placement: .normalReplyItem))
         .accessibilityIdentifier("normal-reply-item-\(reference.key.messageID.rawValue)")
+        .accessibilityValue(Text("\(reference.unseenCount ?? 0) unread"))
         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
         .listRowSeparator(.hidden)
         .listRowBackground(rowSurface)
@@ -2367,8 +2378,8 @@ struct InboxList: View {
     }
 
     private func showFirstRow(using proxy: ScrollViewProxy, in tab: InboxWorkspaceTab) {
-        if showsFreeOrder || normalOrder == .posted {
-            for entry in normalListEntries {
+        if tab == .inbox {
+            for entry in InboxNormalListProjection.inboxSections(normalListEntries).mixed {
                 switch entry {
                 case .heading: continue
                 case let .reply(reference):
@@ -2705,6 +2716,55 @@ struct InboxList: View {
     }
 
     @ViewBuilder
+    private func retractedSection(rows: [InboxRetractionRow]) -> some View {
+        let count = rows.count
+        if count > 0 {
+            Button {
+                withAnimation(reduceMotion ? nil : .default) {
+                    isRetractedExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Text("Retracted")
+                        .harklightType(.sectionHeading)
+                    Text(count.formatted())
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(.thinMaterial, in: Capsule())
+                        .accessibilityHidden(true)
+                    Spacer()
+                    Image(systemName: isRetractedExpanded ? "chevron.down" : "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(designPalette.label)
+                .padding(.horizontal, HarklightDesignSystem.shape(.rowHorizontalPadding))
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("inbox-retracted-section")
+            .accessibilityValue(Text(count.formatted()))
+            .accessibilityHint(isRetractedExpanded ? Text("Collapses retracted messages") : Text("Expands retracted messages"))
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+            .listRowSeparator(.hidden)
+            .listRowBackground(rowSurface)
+            if isRetractedExpanded {
+                ForEach(rows) { row in
+                    switch row {
+                    case let .current(item):
+                        listRow(for: item, in: .inbox)
+                            .id(InboxNormalListDisplayEntry.ID.message(.row(item.id)))
+                    case let .history(item):
+                        expiredRetractionHistoryRow(item, in: .inbox)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
     private func listContent(for tab: InboxWorkspaceTab,
                              using proxy: ScrollViewProxy) -> some View {
         let progressRows = tab == .inbox
@@ -2714,7 +2774,9 @@ struct InboxList: View {
         let shownProgressRows = ProgressInboxProjection.shown(progressRows, expanded: isProgressExpanded)
         let localReplies = localReplyEntries
         let repliesByParent = Dictionary(uniqueKeysWithValues: localReplies.map { ($0.parent, $0) })
-        let normalEntries = normalListEntries(localReplies: localReplies)
+        let entries = normalListEntries(localReplies: localReplies)
+        let sections = tab == .inbox ? InboxNormalListProjection.inboxSections(entries) : (mixed: entries, retracted: [])
+        let normalEntries = sections.mixed
         let pendingSortScroll = sortScroll.pending
         let historyIDs = freeHistoryIDs
         let historyRows = matchingExpiredRetractionRows
@@ -2813,7 +2875,12 @@ struct InboxList: View {
             .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
             .listRowSeparator(.hidden)
             .listRowBackground(rowSurface)
-            if !historyRows.isEmpty {
+            if tab == .inbox {
+                retractedSection(rows: InboxNormalListProjection.retractedRows(
+                    current: sections.retracted, history: historyRows,
+                    order: inboxOrder?.wrappedValue ?? .priority,
+                    serverItems: conversationStore?.presentation.inboxViewListItems))
+            } else if !historyRows.isEmpty {
                 Section {
                     ForEach(historyRows) { row in
                         expiredRetractionHistoryRow(row, in: tab)
@@ -2830,7 +2897,7 @@ struct InboxList: View {
                         .accessibilityIdentifier("expired-retraction-history-header")
                 }
             }
-            if normalEntries.isEmpty, historyRows.isEmpty, let triggerNotification {
+            if normalEntries.isEmpty, sections.retracted.isEmpty, historyRows.isEmpty, let triggerNotification {
                 Button("Open notification", action: triggerNotification)
                     .accessibilityIdentifier("harklight-test-notification")
             }
@@ -2915,6 +2982,8 @@ struct InboxList: View {
                     sortScroll.start(target, in: sortScrollContext)
                     return
                 }
+                placement = .normal
+            } else if isRetractedExpanded, sections.retracted.contains(where: { $0.id == selected }) {
                 placement = .normal
             } else {
                 return

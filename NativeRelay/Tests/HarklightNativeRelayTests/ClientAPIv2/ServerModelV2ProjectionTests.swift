@@ -103,12 +103,20 @@ final class ServerModelV2ProjectionTests: XCTestCase {
         XCTAssertEqual(view.freeOrderVersion, 1)
     }
 
-    func testAReplyRowWaitsForItsReplyInsteadOfShowingNothing() throws {
+    func testRankedReplyKeepsItsPositionWhileItsEntriesLoad() throws {
         let store = try store([V2Fixture.item("i", rev: 1, rankKey: "a",
-            chat: #"{"started":true,"last_origin_reply":"r9","unread_replies":1,"reply_group":"earlier_chat_replies","reply_rank_key":"a5"}"#)])
+            chat: #"{"started":true,"last_origin_reply":"r9","unread_replies":1,"reply_group":null,"reply_rank_key":"A"}"#)])
         let rows = try XCTUnwrap(ServerModelV2Projection.cachedState(store.snapshot, identity: identity).inboxView?.listItems)
-        XCTAssertEqual(rows.map(\.kind), [.message], "No reply row until its reply is held.")
-        XCTAssertEqual(store.snapshot.itemsNeedingEntries, [ExactText("i")])
+        XCTAssertEqual(rows.map(\.kind), [.reply, .message])
+        XCTAssertEqual(rows.first?.unseenCount, 1)
+        XCTAssertNil(rows.first?.openAtConversationSequence)
+        try store.apply(kind: "entry", rev: 2,
+                        data: V2Fixture.json(V2Fixture.entry("r9", item: "i", rev: 2, position: 9)))
+        let loaded = try XCTUnwrap(ServerModelV2Projection.cachedState(store.snapshot, identity: identity)
+            .inboxView?.listItems?.first)
+        XCTAssertEqual(loaded.kind, .reply)
+        XCTAssertEqual(loaded.conversationSequence, 9)
+        XCTAssertEqual(loaded.openAtConversationSequence, 9)
     }
 
     func testAMessageArrivingAfterARemovalStillCountsAsNew() throws {

@@ -57,8 +57,7 @@ public struct APIChat: Equatable, Codable, Sendable {
     public let lastOriginReply: ExactText?
     /// Server-computed count of agent replies after the read position.
     public let unreadReplies: Int?
-    /// earlier_chat_replies or earlier_chat_replies_unknown; present only
-    /// while there are unread replies (the inbox draws a reply row).
+    /// The reply row's group in free order. Ranked rows can omit this field.
     public let replyGroup: String?
     /// Where that reply row sorts, in `Rank.key`'s space.
     public let replyRankKey: ExactText?
