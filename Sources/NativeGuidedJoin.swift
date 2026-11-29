@@ -644,12 +644,6 @@ final class NativeGuidedJoinStore {
             guard let operation = try savedDeparture(for: record), !operation.removed else {
                 throw NativeJoinError.superseded
             }
-            if let latest = try enrollment.load(), !sameInstallation(latest, record) {
-                // A confirmed old removal must not overwrite or clear a newer
-                // approved account that was connected while it was pending.
-                guard latest.isApproved else { throw NativeJoinError.superseded }
-                _ = try enrollment.material(from: latest)
-            }
             try acceptStatus(reply.statusCode, data: reply.data)
             let receipt = try JSONDecoder().decode(RemovalReply.self, from: reply.data)
             guard receipt.state == "removed", NativeAuthorityBinding.samePerson(receipt.personID, record.personID),
@@ -688,7 +682,7 @@ final class NativeGuidedJoinStore {
         if saved.cleanupPending == true {
             if saved.v2SignOut == true {
                 try NativeRelayLifecycle.clearV2Storage(for: record)
-                if try enrollment.load().map({ sameInstallation($0, record) }) ?? true {
+                if try enrollment.accounts().allSatisfy({ sameInstallation($0, record) }) {
                     try enrollment.clearV2APNsToken()
                 }
             }
@@ -697,7 +691,7 @@ final class NativeGuidedJoinStore {
         if let attempt = try loadAttempt(), attempt.deviceID == record.deviceID {
             try deleteData(account: "guided-request")
         }
-        if let current = try enrollment.load(), sameInstallation(current, record) {
+        if try enrollment.accounts().contains(where: { sameInstallation($0, record) }) {
             try enrollment.clearAfterConfirmedRemoval(of: record)
         }
         let finished = NativeAccountDeparture(record: record.removalArchiveRecord(),

@@ -1607,6 +1607,19 @@ final class NativeGuidedJoinTests: XCTestCase {
         XCTAssertEqual(try enrollment.accounts(), [first, second])
         _ = try enrollment.material(from: first)
         XCTAssertNil(try reopened.departure())
+
+        try enrollment.storeV2APNsToken(Data([1, 2]))
+        reopened.prepareV2Removal = { _ in }
+        _ = try reopened.prepareAccountDeparture(second)
+        try enrollment.selectAccount(try XCTUnwrap(first.accountIdentity))
+        transport.removalHandler = { _, _, _, _ in
+            try response(["state": "removed", "person_id": invitation.personID,
+                          "device_id": second.deviceID, "enrollment_revision": 1])
+        }
+        try await reopened.removeCurrentAccount(second)
+        XCTAssertEqual(try enrollment.accounts(), [first])
+        XCTAssertEqual(try enrollment.load(), first)
+        XCTAssertEqual(try enrollment.v2APNsAddress(), "0102")
     }
 
     func testSecondInvitationCanProceedWhileReplacementRemovalIsUnconfirmed() async throws {

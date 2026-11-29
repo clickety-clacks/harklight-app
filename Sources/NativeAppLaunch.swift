@@ -322,6 +322,21 @@ final class NativeAppLaunch {
         refreshArchivedAccounts()
         if let departure = try? guidedJoinStore.departure(),
            departure.replacement == nil, departure.removed || departure.v2SignOut != true {
+            if departure.removed {
+                try? guidedJoinStore.finishConfirmedDeparture(departure)
+                if let selected = try? enrollment.load(), selected.v2Revoked != true,
+                   selected.accountIdentity != departure.record.accountIdentity {
+                    refreshArchivedAccounts()
+                    guidedJoin.returnToDisconnectedAccount()
+                    do { try await switchToSelectedAccount(selected) }
+                    catch {
+                        diagnostics.record(area: .connection, phase: .approvedConnection, transition: .failed,
+                                           error: error)
+                    }
+                    await guidedJoin.restorePendingAddition()
+                    return
+                }
+            }
             disconnectedAccount = departure
             let attempt = try? guidedJoinStore.loadAttempt()
             let active = try? enrollment.load()
@@ -343,7 +358,6 @@ final class NativeAppLaunch {
                 return
             }
             if departure.removed {
-                try? guidedJoinStore.finishConfirmedDeparture(departure)
                 disconnectedAccount = try? guidedJoinStore.departure() ?? departure
             }
             let archive = try? makeDisconnectedPresentation(for: departure)
