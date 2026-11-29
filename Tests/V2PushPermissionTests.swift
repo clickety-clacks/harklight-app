@@ -137,6 +137,50 @@ final class V2PushPermissionTests: XCTestCase {
         XCTAssertNotEqual(final.last?.idempotencyKey, saved.operationID)
         await lifecycle.deactivate()
     }
+
+    @MainActor
+    func testTransientRegistrationFailureRetriesTheSavedPUTWithoutAnotherTrigger() async throws {
+        let (enrollment, record, cleanup) = try saveEnrollment()
+        defer { cleanup() }
+        try enrollment.storeV2APNsToken(Data(repeating: 0x2a, count: 32))
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText(record.profileAuthority),
+                                       personID: ExactText("person"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let transport = V2PermissionTransport(failFirstPut: true)
+        let connection = try ClientAPIv2Connection(transport: transport, repository: repository, context: context,
+                                                    directory: nil, errors: NoopErrorLog(), foregroundOnlyWrites: true)
+        let retries = RetryCounter()
+        let lifecycle = NativeRelayLifecycle(
+            v2NotificationPermission: NativeNotificationPermission(status: { .authorized },
+                                                                   request: { true }, register: {}),
+            enrollment: enrollment,
+            v2PushRetryBackoff: { _, _ in await retries.increment() })
+        lifecycle.installV2Connection(connection, context: context)
+        lifecycle.sceneActivityChanged(isActive: true)
+        _ = await lifecycle.refreshAfterPushAddressStored()
+        XCTAssertNil(connection.model.snapshot.routablePushBindingID, "The first PUT failed transiently.")
+        let saved = try XCTUnwrap(enrollment.load()?.v2PushRegistration?.registration?.operationID)
+
+        // Nothing else happens: no token, lifecycle or account change.
+        var binding: String?
+        for _ in 0..<300 where binding == nil {
+            try await Task.sleep(nanoseconds: 10_000_000)
+            binding = connection.model.snapshot.routablePushBindingID
+        }
+        let writes = await transport.writes
+        let retryCount = await retries.count
+        await lifecycle.deactivate()
+        XCTAssertNotNil(binding, "A backoff retry must register the saved PUT on its own.")
+        XCTAssertEqual(writes.map(\.method), [.put, .put])
+        XCTAssertEqual(writes.map(\.idempotencyKey), [saved, saved], "The retry reuses the saved operation key.")
+        XCTAssertEqual(retryCount, 1)
+    }
+}
+
+private actor RetryCounter {
+    private(set) var count = 0
+    func increment() { count += 1 }
 }
 
 private actor V2PermissionTransport: ClientAPITransport {
@@ -145,10 +189,12 @@ private actor V2PermissionTransport: ClientAPITransport {
     private var revision: Int
     private var environment: String?
     private var failFirstDelete = true
+    private var failFirstPut: Bool
     private var holdFirstDelete: Bool
     private var firstDeleteRelease: CheckedContinuation<Void, Never>?
 
-    init(hasServerBinding: Bool = false, holdFirstDelete: Bool = false) {
+    init(hasServerBinding: Bool = false, holdFirstDelete: Bool = false, failFirstPut: Bool = false) {
+        self.failFirstPut = failFirstPut
         revision = hasServerBinding ? 7 : 0
         self.holdFirstDelete = holdFirstDelete
         environment = hasServerBinding ? "sandbox" : nil
@@ -173,6 +219,10 @@ private actor V2PermissionTransport: ClientAPITransport {
                 revision += 1
                 environment = nil
             } else {
+                if failFirstPut {
+                    failFirstPut = false
+                    throw URLError(.networkConnectionLost)
+                }
                 let body = try JSONValue.parse(XCTUnwrap(request.body))
                 revision = try XCTUnwrap(body.uniqueValue(named: "revision")?.integerValue)
                 environment = body.uniqueValue(named: "environment")?.stringValue?.rawValue
