@@ -982,6 +982,41 @@ final class HarklightTests: XCTestCase {
     }
 
     @MainActor
+    func testRepliedCardNavigationFollowsServerOrderAndCurrentSearch() {
+        func row(_ id: String, title: String, replied: Bool) -> InboxRequestRow {
+            InboxRequestRow(key: RequestKey(accountScope: ExactText("person"), senderID: ExactText("sender"),
+                                            messageID: ExactText(id)),
+                title: title, sender: "Assistant", status: "", isResolved: replied,
+                hasUserAction: replied, hasInboxViewEntry: true)
+        }
+        let first = row("first", title: "Garden plans", replied: true)
+        let second = row("second", title: "Studio booking", replied: true)
+        let third = row("third", title: "Garden schedule", replied: true)
+        let inbox = row("inbox", title: "New garden request", replied: false)
+        let rows = [third, second, inbox, first].map(InboxItem.request)
+        let serverItems = [first, inbox, second, third].map { InboxViewListItem(kind: .message, key: $0.key) }
+
+        func ids(_ rows: [InboxItem], in tab: InboxWorkspaceTab, search: String = "",
+                 serverItems: [InboxViewListItem]?) -> [InboxSelection] {
+            InboxNormalListProjection.entries(rows: rows, serverItems: serverItems, in: tab, search: search)
+                .flatMap { entry -> [InboxSelection] in
+                    guard case let .message(message) = entry else { return [] }
+                    return message.members.map(\.id)
+                }
+        }
+
+        XCTAssertEqual(ids(rows, in: .replied, serverItems: serverItems),
+                       [.request(first.key), .request(second.key), .request(third.key)])
+        XCTAssertEqual(ids(rows, in: .replied, search: " Garden ", serverItems: serverItems),
+                       [.request(first.key), .request(third.key)])
+        XCTAssertEqual(ids(rows.filter { $0.id != .request(second.key) }, in: .replied, serverItems: serverItems),
+                       [.request(first.key), .request(third.key)])
+        XCTAssertEqual(ids(rows, in: .replied, serverItems: nil),
+                       [.request(third.key), .request(second.key), .request(first.key)])
+        XCTAssertEqual(ids(rows, in: .inbox, serverItems: serverItems), [.request(inbox.key)])
+    }
+
+    @MainActor
     func testNormalReplyRowsFollowReplyAttentionStateAndFallbackDoesNotInventThem() {
         let parent = InboxRequestRow(
             key: RequestKey(accountScope: ExactText("person"), senderID: ExactText("sender"),
