@@ -245,6 +245,9 @@ final class HarklightUITests: XCTestCase {
     }
 
     func testHorizontalSwipeKeepsUnavailableChatStatusAndCloseReturns() throws {
+        if ProcessInfo.processInfo.environment["HARKLIGHT_CHAT_TEST_LANDSCAPE"] == "1" {
+            XCUIDevice.shared.orientation = .landscapeLeft
+        }
         let app = launchFreshApp(additionalArguments: ["--harklight-test-connection-warning"])
         selectFacilitiesRequest(in: app)
         let requestHeading = app.buttons["request-heading"]

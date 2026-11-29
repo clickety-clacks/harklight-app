@@ -1690,6 +1690,55 @@ private struct RequestDetailLifecycleContent: View {
     }
 }
 
+/// Keep the presenting navigation stack from starting an interactive pop
+/// while Chat owns the interaction. Restore its recognizers on dismissal.
+private struct ChatPopoverNavigationGestures: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) {
+        controller.restoreGestures()
+    }
+
+    final class Controller: UIViewController {
+        private var suspendedGestures: [UIGestureRecognizer] = []
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            if parent == nil {
+                restoreGestures()
+            } else {
+                suspendGestures()
+            }
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            suspendGestures()
+        }
+
+        private func suspendGestures() {
+            guard let navigationController else { return }
+            let gestures = [
+                navigationController.interactivePopGestureRecognizer,
+                navigationController.interactiveContentPopGestureRecognizer
+            ].compactMap { $0 }
+            for gesture in gestures where gesture.isEnabled {
+                suspendedGestures.append(gesture)
+                gesture.isEnabled = false
+            }
+        }
+
+        func restoreGestures() {
+            for gesture in suspendedGestures {
+                gesture.isEnabled = true
+            }
+            suspendedGestures.removeAll()
+        }
+    }
+}
+
 struct LiveRequestDetail: View {
     private struct StorePresentationSnapshot: Equatable {
         let conversationRevision: UInt64?
@@ -2757,6 +2806,13 @@ struct LiveRequestDetail: View {
             refreshRequestPresentation: refreshRequestPresentation,
             activateReplyFocus: activateReplyFocus,
             resetReplyForRequest: resetReplyForRequest))
+        .background {
+            if chatPresented {
+                ChatPopoverNavigationGestures()
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+            }
+        }
         .preference(key: ReplyEditorFocusKey.self, value: focusedReplyActionID != nil)
     }
 

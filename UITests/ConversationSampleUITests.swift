@@ -679,8 +679,13 @@ final class ConversationSampleUITests: XCTestCase {
         capture("sent-chat-status-listening-light", app)
     }
 
+    private var chatStatusTestOrientation: UIDeviceOrientation {
+        ProcessInfo.processInfo.environment["HARKLIGHT_CHAT_TEST_LANDSCAPE"] == "1"
+            ? .landscapeLeft : .portrait
+    }
+
     func testSentChatStatusDarkHighlightsUnreachableAndAgedWaitingWithoutClaimingFailure() {
-        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.orientation = chatStatusTestOrientation
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-samples", "--harklight-test-chat-status-dark"]
         app.launch()
@@ -739,7 +744,7 @@ final class ConversationSampleUITests: XCTestCase {
     }
 
     func testTwoAckStatusLightShowsSendingWaitingRerouteAndNegativeReason() {
-        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.orientation = chatStatusTestOrientation
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-samples", "--harklight-test-chat-status-light",
                                "--harklight-test-chat-status-two-ack"]
@@ -802,7 +807,7 @@ final class ConversationSampleUITests: XCTestCase {
     }
 
     func testTwoAckStatusDarkKeepsWaitingQuietAndDeliveredCaptionStable() {
-        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.orientation = chatStatusTestOrientation
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-samples", "--harklight-test-chat-status-dark",
                                "--harklight-test-chat-status-two-ack"]
