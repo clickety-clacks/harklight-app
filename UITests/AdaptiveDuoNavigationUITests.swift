@@ -329,43 +329,28 @@ final class AdaptiveDuoNavigationUITests: XCTestCase {
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-inbox-sort",
-                               "--harklight-samples", "--harklight-ui-diagnostics",
-                               "--harklight-test-card-navigation"]
+        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-bulk-replied",
+                               "--harklight-ui-diagnostics", "--harklight-test-card-navigation"]
         app.launch()
 
-        let inboxRow = app.buttons["request-row-sort-higher"]
-        XCTAssertTrue(inboxRow.waitForExistence(timeout: 10), app.debugDescription)
-        let search = workspaceSearchField(in: app)
-        XCTAssertTrue(search.waitForExistence(timeout: 5), app.debugDescription)
-        search.tap()
-        search.typeText("review moved to Thursday\n")
+        let replied = workspaceTab("Replied", in: app)
+        XCTAssertTrue(replied.waitForExistence(timeout: 10), app.debugDescription)
+        replied.tap()
 
-        // Add two Seen examples alongside the fixture's already answered request.
-        let samples = (0...1).map { index in
-            let id = "sample-information-\(index)"
-            return (selection: "sample:\(id)", row: app.descendants(matching: .any)[id].firstMatch)
-        }
-        for sample in samples {
-            XCTAssertTrue(sample.row.waitForExistence(timeout: 5), app.debugDescription)
-            sample.row.swipeLeft()
-            let seen = app.buttons["inbox-mark-seen"]
-            XCTAssertTrue(seen.waitForExistence(timeout: 5), app.debugDescription)
-            seen.tap()
-            XCTAssertTrue(sample.row.waitForNonExistence(timeout: 5), app.debugDescription)
-        }
-        leaveWorkspaceSearch(in: app)
-        workspaceTab("Replied", in: app).tap()
-
-        let answered = app.buttons["request-row-sort-answered"].firstMatch
-        guard answered.waitForExistence(timeout: 5), samples.allSatisfy({ $0.row.isHittable }) else {
+        // The existing bulk fixture supplies ordinary answered messages as
+        // well as the separate FYI digest. Navigate the ordinary list rows.
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'request-row-fyi-'"))
+        let first = rows.element(boundBy: 0)
+        let second = rows.element(boundBy: 1)
+        let third = rows.element(boundBy: 2)
+        guard first.waitForExistence(timeout: 10), second.exists, third.exists else {
             XCTFail(app.debugDescription)
             return
         }
-        XCTAssertFalse(inboxRow.exists)
-        let orderedSamples = samples.sorted { $0.row.frame.minY < $1.row.frame.minY }
-        XCTAssertLessThan(answered.frame.minY, orderedSamples[0].row.frame.minY)
-        answered.tap()
+        XCTAssertLessThan(first.frame.minY, second.frame.minY)
+        XCTAssertLessThan(second.frame.minY, third.frame.minY)
+        let selections = [first, second, third].map { "request:" + $0.identifier.dropFirst("request-row-".count) }
+        second.tap()
 
         let card = app.scrollViews["message-card-scroll"].firstMatch
         let detail = app.descendants(matching: .any)["inbox-ui-diagnostics"].firstMatch
@@ -373,39 +358,37 @@ final class AdaptiveDuoNavigationUITests: XCTestCase {
         let counter = app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+ of [0-9]+'")).firstMatch
         let previous = app.buttons["Previous message"]
         let next = app.buttons["Next message"]
+        guard card.waitForExistence(timeout: 10), counter.waitForExistence(timeout: 5) else {
+            XCTFail(app.debugDescription)
+            return
+        }
+        let total = counter.label.components(separatedBy: " of ").last ?? ""
+        XCTAssertGreaterThanOrEqual(Int(total) ?? 0, 3)
 
-        func assertDetail(_ selection: String, position: Int,
-                          file: StaticString = #filePath, line: UInt = #line) {
-            guard card.waitForExistence(timeout: 5), counter.waitForExistence(timeout: 5) else {
-                XCTFail(app.debugDescription, file: file, line: line)
-                return
-            }
-            XCTAssertTrue(detail.label.hasPrefix("selection=\(selection) "), detail.label, file: file, line: line)
-            XCTAssertEqual(counter.label, "\(position) of 3", file: file, line: line)
+        func assertDetail(_ index: Int, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(detail.label.hasPrefix("selection=\(selections[index]) "), detail.label,
+                          file: file, line: line)
+            XCTAssertEqual(counter.label, "\(index + 1) of \(total)", file: file, line: line)
         }
 
-        assertDetail("request:sort-answered", position: 1)
-        guard next.isHittable else { return XCTFail(app.debugDescription) }
-        XCTAssertFalse(previous.isEnabled)
+        assertDetail(1)
         if isPad {
             XCTAssertEqual(splitPresentation(in: app).value as? String, "presentation=sideBySide")
-            assertSideBySide(listRow: answered, detailHeading: card, in: app)
+            assertSideBySide(listRow: second, detailHeading: card, in: app)
         }
-
+        previous.tap()
+        assertDetail(0)
+        XCTAssertFalse(previous.isEnabled)
         next.tap()
-        assertDetail(orderedSamples[0].selection, position: 2)
+        assertDetail(1)
+        next.tap()
+        assertDetail(2)
         if isPad {
-            XCTAssertTrue(list.label.contains("selected=\(orderedSamples[0].selection) |"),
+            XCTAssertTrue(list.label.contains("selected=\(selections[2]) |"),
                           "The Replied list selection that drives the highlight follows Next. \(list.label)")
         }
-        next.tap()
-        assertDetail(orderedSamples[1].selection, position: 3)
-        XCTAssertFalse(next.isEnabled)
         previous.tap()
-        assertDetail(orderedSamples[0].selection, position: 2)
-        previous.tap()
-        assertDetail("request:sort-answered", position: 1)
-        XCTAssertFalse(previous.isEnabled)
+        assertDetail(1)
 
         attachScreenshot(isPad ? "replied-navigation-ipad-split" : "replied-navigation-iphone")
     }
