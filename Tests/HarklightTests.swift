@@ -419,6 +419,20 @@ final class HarklightTests: XCTestCase {
             try JSONValue.parse(Data(#"{"attention":{"v":2,"type":"sync","server":"\#(serverID)","locator":{"v":2,"binding_id":"\#(binding.rawValue)","person_id":"\#(person)","device_id":"device","item_id":"item","rev":1}}}"#.utf8))
         }
 
+        var another = record
+        another.personID = "other"
+        let current = try XCTUnwrap(another.accountIdentity)
+        let candidates = [another, record]
+        XCTAssertEqual(NativeRelayLifecycle.inactivePushRecipient(
+            try payload(person: "person"), accounts: candidates, active: current
+        ) { _ in connection.model.snapshot }, record)
+        XCTAssertNil(NativeRelayLifecycle.inactivePushRecipient(
+            try payload(person: "other"), accounts: candidates, active: current
+        ) { _ in connection.model.snapshot })
+        XCTAssertNil(NativeRelayLifecycle.inactivePushRecipient(
+            try payload(person: "person", serverID: "wrong-server"), accounts: candidates, active: current
+        ) { _ in connection.model.snapshot })
+
         let on = NativeRelayLifecycle(
             v2NotificationPermission: NativeNotificationPermission(status: { .authorized },
                                                                    request: { true }, register: {}))

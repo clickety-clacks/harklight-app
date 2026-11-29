@@ -1559,6 +1559,13 @@ final class NativeAppLaunch {
     func handleNotification(lifecycle: NativeRelayLifecycle = .shared) async {
         guard didFinishRestoring, let payload = notificationRouter.pendingV2Tap else { return }
         notificationRouter.pendingV2Tap = nil
+        if let recipient = await lifecycle.inactivePushRecipient(payload) {
+            do { try await switchAccount(to: recipient) }
+            catch {
+                notificationNavigationMessage = "Could not open the account for this notification."
+                return
+            }
+        }
         guard let destination = await lifecycle.v2DestinationForPush(payload),
               case let .live(presentation) = state,
               !presentation.isReadOnly, !presentation.isLocalExample,

@@ -402,6 +402,13 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     }
 
     public func matchPush(_ payload: JSONValue) -> ClientAPIPushMatch? {
+        Self.matchPush(payload, snapshot: model.snapshot, identity: context.identity) {
+            reportPushIdentityMismatch()
+        }
+    }
+
+    public static func matchPush(_ payload: JSONValue, snapshot: ServerModelV2, identity: ProfileIdentity,
+                                 identityMismatch: () -> Void = {}) -> ClientAPIPushMatch? {
         guard let attention = payload.uniqueValue(named: "attention"),
               attention.uniqueValue(named: "v")?.integerValue == 2,
               attention.uniqueValue(named: "type")?.stringValue?.rawValue == "sync" else { return nil }
@@ -410,20 +417,19 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             return nil
         }
 
-        let held = model.snapshot
-        guard let principal = held.pushPrincipal,
+        guard let principal = snapshot.pushPrincipal,
               let device = principal.deviceID,
-              principal.personID == context.identity.personID, device == context.identity.deviceID,
+              principal.personID == identity.personID, device == identity.deviceID,
               attention.uniqueValue(named: "server")?.stringValue == principal.serverID else {
-            reportPushIdentityMismatch()
+            identityMismatch()
             return nil
         }
         guard let locator else { return .syncOnly(serverID: principal.serverID) }
-        guard let binding = held.routablePushBindingID, !binding.rawValue.isEmpty,
+        guard let binding = snapshot.routablePushBindingID, !binding.rawValue.isEmpty,
               locator.uniqueValue(named: "person_id")?.stringValue == principal.personID,
               locator.uniqueValue(named: "device_id")?.stringValue == device,
               locator.uniqueValue(named: "binding_id")?.stringValue == binding else {
-            reportPushIdentityMismatch()
+            identityMismatch()
             return nil
         }
         guard let item = locator.uniqueValue(named: "item_id")?.stringValue, !item.rawValue.isEmpty,

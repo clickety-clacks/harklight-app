@@ -1022,6 +1022,34 @@ final class NativeRelayLifecycle {
         await v2DestinationForPush(payload)?.locator
     }
 
+    func inactivePushRecipient(_ payload: JSONValue) async -> NativeEnrollmentRecord? {
+        guard NativeNotificationPermission.allowed(await v2NotificationPermission.status()),
+              let accounts = try? enrollment.accounts() else { return nil }
+        return Self.inactivePushRecipient(payload, accounts: accounts, active: context?.identity) { identity in
+            guard let directory = try? Self.v2Directory(for: identity) else { return nil }
+            return ServerModelV2Store(fileURL: directory.appendingPathComponent("server-model-v2.json")).snapshot
+        }
+    }
+
+    static func inactivePushRecipient(_ payload: JSONValue, accounts: [NativeEnrollmentRecord],
+                                      active: ProfileIdentity?,
+                                      snapshot: (ProfileIdentity) -> ServerModelV2?) -> NativeEnrollmentRecord? {
+        guard let locator = payload.uniqueValue(named: "attention")?.uniqueValue(named: "locator"),
+              let person = locator.uniqueValue(named: "person_id")?.stringValue,
+              let device = locator.uniqueValue(named: "device_id")?.stringValue else { return nil }
+        let recipients = accounts.filter { account in
+            guard account.v2Revoked != true, account.v2PushRegistration?.removalID == nil,
+                  account.v2PushRegistration?.permissionRemovalID == nil,
+                  let identity = account.accountIdentity, identity != active,
+                  identity.personID == person, identity.deviceID == device,
+                  let saved = snapshot(identity),
+                  case .located = ClientAPIv2Connection.matchPush(payload, snapshot: saved, identity: identity)
+            else { return false }
+            return true
+        }
+        return recipients.count == 1 ? recipients.first : nil
+    }
+
     func v2DestinationForPush(_ payload: JSONValue) async -> NativePushDestination? {
         guard let connection = v2Connection, let context,
               await allowsV2PushRouting(connection),
