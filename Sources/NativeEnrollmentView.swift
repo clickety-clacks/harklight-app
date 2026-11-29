@@ -270,8 +270,8 @@ struct NativeEnrollmentView: View {
                 labeled("Joined as", flow.currentAccount?.savedAccountName ?? "Your account")
             }
             destination(serverLabel: "Invited server")
-            primary("Keep current account") { Task { await flow.keepCurrentAccount() } }
-            Button("Replace with this invitation…") { flow.considerReplacement() }.buttonStyle(.bordered)
+            primary("Add account") { flow.considerAddingAccount() }
+            Button("Keep current account") { Task { await flow.keepCurrentAccount() } }.buttonStyle(.bordered)
         case .replacementConfirmation:
             heading("Replace this account?", symbol: "arrow.triangle.2.circlepath")
             Text("The current server must confirm removing this device before Harklight replaces its account. You would need another invitation to return.")
@@ -370,6 +370,7 @@ struct NativeSharedSignInView: View {
     @State private var origin: URL?
     @State private var methods: [NativeSignInMethod] = []
     @State private var code = ""
+    @State private var pastedInvitation = ""
     @State private var rememberMethod = false
     @State private var rememberedMethod: NativeSignInMethod?
     @State private var showingUnsentQueue = false
@@ -423,6 +424,20 @@ struct NativeSharedSignInView: View {
                     Button("View unsent messages") { showingUnsentQueue = true }
                         .font(.footnote)
                 }
+                DisclosureGroup("Use an invitation") {
+                    SecureField("Full invitation", text: $pastedInvitation)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Check invitation") {
+                        let value = pastedInvitation.trimmingCharacters(in: .whitespacesAndNewlines)
+                        pastedInvitation = ""
+                        guard let url = URL(string: value), url.scheme == "harklight", url.host == "join" else {
+                            message = "Paste the full invitation the owner sent you."
+                            return
+                        }
+                        run { await launch.receiveInvitation(url) }
+                    }
+                }
+                .font(.footnote)
                 if let message {
                     Text(message).font(.footnote)
                     ShareLink(item: launch.diagnostics.shareText) {

@@ -118,7 +118,8 @@ struct HarklightApp: App {
                    let departure = launch.selectedArchivedAccount {
                     LiveContentView(store: archive, samples: samples, launch: launch,
                                     archiveDeparture: departure)
-                } else if launch.guidedJoin.isShowing, launch.activeEnrollmentRecord != nil {
+                } else if launch.guidedJoin.isShowing,
+                          launch.activeEnrollmentRecord != nil || launch.guidedJoin.screen != .welcome {
                     NativeEnrollmentView(launch: launch)
                 } else if launch.canOpenDisconnectedArchive && launch.isShowingDisconnectedArchive,
                           let archive = launch.disconnectedArchive {
@@ -170,7 +171,9 @@ struct HarklightApp: App {
                 if payload != nil { Task { await launch.handleNotification() } }
             }
             .onOpenURL { url in
-                guard NativeMessageDeepLink.recognizes(url) else { return }
+                guard NativeMessageDeepLink.recognizes(url) || (url.scheme == "harklight" && url.host == "join") else {
+                    return
+                }
                 Task { await launch.receiveInvitation(url) }
             }
             .task(id: scenePhase) {

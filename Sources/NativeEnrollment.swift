@@ -345,12 +345,24 @@ struct NativeEnrollmentStore {
     func retainApprovedGuided(_ record: NativeEnrollmentRecord,
                               expectedPersonID: String,
                               expectedDeviceID: String,
-                              replacingUnconfirmedAccount: NativeEnrollmentRecord? = nil) throws {
+                              replacingUnconfirmedAccount: NativeEnrollmentRecord? = nil,
+                              addingAccount: Bool = false) throws {
         guard NativeAuthorityBinding.samePerson(record.personID, expectedPersonID),
               record.deviceID == expectedDeviceID, record.isApproved else {
             throw NativeEnrollmentError.wrongApprovedDevice
         }
         _ = try material(from: record)
+        if addingAccount {
+            if let existing = try accounts().first(where: { $0.accountIdentity == record.accountIdentity }) {
+                guard let identity = existing.accountIdentity, existing.sameNotificationProfile(as: record) else {
+                    throw NativeJoinError.superseded
+                }
+                try selectAccount(identity)
+            } else {
+                try retainAccount(record)
+            }
+            return
+        }
         if let current = try load(), current.isApproved {
             let isSameEnrollment = current.deviceID == record.deviceID &&
                 NativeAuthorityBinding.samePerson(current.personID, record.personID) &&

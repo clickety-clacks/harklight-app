@@ -1583,6 +1583,32 @@ final class NativeGuidedJoinTests: XCTestCase {
         XCTAssertEqual(removalCalls[next.deviceID], 2)
     }
 
+    func testAddingAnInvitationAfterRestartKeepsTheExistingCertificateAccount() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let transport = FakeTransport()
+        let store = NativeGuidedJoinStore(namespace: fixture.namespace, transport: transport)
+        let (_, first) = try await approvedInstallation(fixture, store: store, transport: transport)
+        let invitation = try fixture.invitationWith(token: String(repeating: "2", count: 64), person: "second-person")
+        let attempt = try store.prepare(invitation, deviceLabel: "Phone", addingAccount: true)
+        fixture.retainForCleanup(attempt)
+        XCTAssertNotEqual(attempt.identityLabel, first.identityLabel)
+        XCTAssertEqual(try store.approvedRecord(), first)
+
+        let reopened = NativeGuidedJoinStore(namespace: fixture.namespace, transport: transport)
+        XCTAssertEqual(try reopened.loadAttempt()?.addingAccount, true)
+        transport.handler = { _, _, _ in
+            try response(["state": "approved", "person_id": invitation.personID, "device_id": attempt.deviceID])
+        }
+        _ = try await reopened.checkApproval()
+        let second = try XCTUnwrap(reopened.approvedRecord())
+        XCTAssertEqual(second.personID, "second-person")
+        let enrollment = NativeEnrollmentStore(service: fixture.namespace)
+        XCTAssertEqual(try enrollment.accounts(), [first, second])
+        _ = try enrollment.material(from: first)
+        XCTAssertNil(try reopened.departure())
+    }
+
     func testSecondInvitationCanProceedWhileReplacementRemovalIsUnconfirmed() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }

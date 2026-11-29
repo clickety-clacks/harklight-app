@@ -363,9 +363,11 @@ final class NativeAppLaunch {
             catch {
                 diagnostics.record(area: .connection, phase: .approvedConnection, transition: .failed, error: error)
             }
+            await guidedJoin.restorePendingAddition()
             return
         }
         await guidedJoin.restore()
+        await guidedJoin.restorePendingAddition()
     }
 
     func disconnectCurrentAccount() async {
@@ -468,6 +470,14 @@ final class NativeAppLaunch {
         activationGeneration = UUID()
         guidedJoin.holdForDisconnectedAccount(departure)
         clearForegroundConnectionDetails()
+        if let next = try? enrollment.load(), next.v2Revoked != true,
+           next.accountIdentity != departure.record.accountIdentity {
+            guidedJoin.returnToDisconnectedAccount()
+            do { try await switchToSelectedAccount(next) }
+            catch {
+                diagnostics.record(area: .connection, phase: .approvedConnection, transition: .failed, error: error)
+            }
+        }
     }
 
     var canRetryUnconfirmedDisconnectRemoval: Bool {
