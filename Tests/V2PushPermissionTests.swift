@@ -163,7 +163,7 @@ final class V2PushPermissionTests: XCTestCase {
         let saved = try XCTUnwrap(enrollment.load()?.v2PushRegistration?.registration?.operationID)
 
         // Nothing else happens: no token, lifecycle or account change.
-        var binding: String?
+        var binding: ExactText?
         for _ in 0..<300 where binding == nil {
             try await Task.sleep(nanoseconds: 10_000_000)
             binding = connection.model.snapshot.routablePushBindingID
