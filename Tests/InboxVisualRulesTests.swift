@@ -874,6 +874,46 @@ final class InboxVisualRulesTests: XCTestCase {
         XCTAssertEqual(InboxOrder.priority.sortedFYIs(rows).map(\.key), InboxOrder.posted.sortedFYIs(rows).map(\.key))
     }
 
+    func testFYIDigestShowsTheStrongestBlockerAndPriorityAmongItsFYIs() {
+        let plain = fyiRow("plain")
+        var blocker = fyiRow("blocker")
+        blocker.declaredMessageKind = .blocker
+        var high = fyiRow("high")
+        high.inboxScore = 0.8
+        var urgent = fyiRow("urgent")
+        urgent.inboxScore = 0.95
+        var low = fyiRow("low")
+        low.inboxScore = 0.1
+
+        XCTAssertTrue(FYIDigestImportance(items: [plain, low]).isEmpty)
+        XCTAssertEqual(FYIDigestImportance(items: [plain, blocker]),
+                       FYIDigestImportance(hasBlocker: true, priority: nil))
+        XCTAssertEqual(FYIDigestImportance(items: [plain, high]).priority, .high)
+        XCTAssertEqual(FYIDigestImportance(items: [high, urgent, low]).priority, .urgent)
+        XCTAssertEqual(FYIDigestImportance(items: [blocker, high]),
+                       FYIDigestImportance(hasBlocker: true, priority: .high))
+
+        // An answered or confirmed FYI keeps its FYI priority after the
+        // general Inbox fields are cleared.
+        var seenUrgent = fyiRow("seen-urgent")
+        seenUrgent.fyiPriorityScore = 0.95
+        XCTAssertNil(seenUrgent.inboxScore)
+        XCTAssertEqual(FYIDigestImportance(items: [plain, seenUrgent]).priority, .urgent)
+        var seenHigh = fyiRow("seen-high")
+        seenHigh.fyiPriority = .high
+        XCTAssertEqual(FYIDigestImportance(items: [seenHigh]).priority, .high)
+    }
+
+    func testFYIDigestDropsAModelAddedLabelButKeepsRealHighlights() {
+        XCTAssertEqual(FYIDigest.withoutDigestLabel("FYI Digest:\n1. **Usage limit hit** on the account"),
+                       "1. **Usage limit hit** on the account")
+        XCTAssertEqual(FYIDigest.withoutDigestLabel("**FYI Digest:** Usage limit hit"), "Usage limit hit")
+        XCTAssertEqual(FYIDigest.withoutDigestLabel("## Highlights\n- Build shipped"), "- Build shipped")
+        XCTAssertEqual(FYIDigest.withoutDigestLabel("Summary of the build passed"), "Summary of the build passed")
+        XCTAssertEqual(FYIDigest.withoutDigestLabel("Digest fixes landed"), "Digest fixes landed")
+        XCTAssertEqual(FYIDigest.withoutDigestLabel("Highlights:"), "Highlights:")
+    }
+
     private func fyiRow(_ id: String) -> InboxRequestRow {
         var row = InboxRequestRow(
             key: RequestKey(accountScope: ExactText("person"), senderID: ExactText("sender"),
