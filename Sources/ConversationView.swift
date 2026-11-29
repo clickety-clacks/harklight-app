@@ -942,7 +942,7 @@ private struct ConversationComposerSendButton: View {
                 if state == .connecting {
                     ProgressView()
                         .controlSize(.mini)
-                        .tint(.hkOnAccent)
+                        .tint(HarklightColor(token: .onAccent))
                 }
             }
             .frame(width: 30, height: 30)
