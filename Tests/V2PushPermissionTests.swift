@@ -40,6 +40,38 @@ final class V2PushPermissionTests: XCTestCase {
     }
 
     @MainActor
+    func testInactivePushTokenUpdatesOnlyTheAuthenticatedAccount() async throws {
+        let (enrollment, inactive, cleanup) = try saveEnrollment()
+        defer { cleanup() }
+        var selected = inactive
+        selected.personID = "selected-person"
+        try enrollment.retainAccount(selected)
+        try enrollment.storeV2APNsToken(Data(repeating: 0x2a, count: 32))
+        let transport = V2PermissionTransport()
+        let lifecycle = NativeRelayLifecycle(enrollment: enrollment)
+        let model = ServerModelV2Store(fileURL: nil)
+        try await lifecycle.reconcileInactivePush(selected, model: model, allowed: true) { transport }
+        let wrongPrincipalWrites = await transport.writes
+        XCTAssertTrue(wrongPrincipalWrites.isEmpty)
+
+        try await lifecycle.reconcileInactivePush(inactive, model: model, allowed: true) { transport }
+        let first = try XCTUnwrap(enrollment.accounts().first?.v2PushRegistration?.registration)
+        XCTAssertTrue(first.accepted)
+        XCTAssertNotNil(model.snapshot.routablePushBindingID)
+        XCTAssertEqual(try enrollment.load(), selected)
+
+        try enrollment.storeV2APNsToken(Data(repeating: 0x3b, count: 32))
+        let latest = try XCTUnwrap(enrollment.accounts().first)
+        try await lifecycle.reconcileInactivePush(latest, model: model, allowed: true) { transport }
+        let second = try XCTUnwrap(enrollment.accounts().first?.v2PushRegistration?.registration)
+        XCTAssertEqual(second.token, ExactText(String(repeating: "3b", count: 32)))
+        XCTAssertNotEqual(first.operationID, second.operationID)
+        let writes = await transport.writes
+        XCTAssertEqual(writes.map(\.idempotencyKey), [first.operationID, second.operationID])
+        XCTAssertEqual(try enrollment.load(), selected)
+    }
+
+    @MainActor
     func testFirstDeniedForegroundLooksUpAndRemovesAnUncachedBinding() async throws {
         let (enrollment, record, cleanup) = try saveEnrollment()
         defer { cleanup() }

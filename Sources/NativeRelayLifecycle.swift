@@ -1242,7 +1242,22 @@ final class NativeRelayLifecycle {
             guard let identity = record.accountIdentity, identity != active, record.v2Revoked != true,
                   record.v2PushRegistration?.removalID == nil else { continue }
             do {
-                try await reconcileInactivePush(record, identity: identity, allowed: allowed)
+                let directory = try Self.v2Directory(for: identity)
+                let model = ServerModelV2Store(fileURL: directory.appendingPathComponent("server-model-v2.json"))
+                try await reconcileInactivePush(record, model: model, allowed: allowed) {
+                    switch record.sessionMigration {
+                    case let .active(origin, proof):
+                        return try HTTPSClientAPITransport(origin: origin, bearer: proof.bearer)
+                    case .activating:
+                        // Resolve the credential cutover only when this account is opened.
+                        return nil
+                    default:
+                        let material = try self.enrollment.material(from: record)
+                        return try HTTPSClientAPITransport(baseURL: material.deviceURL,
+                            clientIdentity: TrustedKeychainIdentity(material.keychainIdentity),
+                            trustedRootDER: material.trustedRootDER)
+                    }
+                }
             } catch is CancellationError {
                 return
             } catch let error as APIError where error.status == 401 || error.status == 403 {
@@ -1253,10 +1268,9 @@ final class NativeRelayLifecycle {
         }
     }
 
-    private func reconcileInactivePush(_ record: NativeEnrollmentRecord, identity: ProfileIdentity,
-                                       allowed: Bool) async throws {
-        let directory = try Self.v2Directory(for: identity)
-        let model = ServerModelV2Store(fileURL: directory.appendingPathComponent("server-model-v2.json"))
+    func reconcileInactivePush(_ record: NativeEnrollmentRecord, model: ServerModelV2Store, allowed: Bool,
+                               makeTransport: () throws -> (any ClientAPITransport)?) async throws {
+        guard let identity = record.accountIdentity else { return }
         let journal = record.v2PushRegistration
         let address = try enrollment.v2APNsAddress().map { ExactText($0) }
         let environment: APIPushEnvironment = PushRegistrationProfile.current == .sandbox ? .sandbox : .production
@@ -1269,19 +1283,7 @@ final class NativeRelayLifecycle {
         if !allowed {
             try model.setPushRoutingEnabled(false)
         }
-        let transport: HTTPSClientAPITransport
-        switch record.sessionMigration {
-        case let .active(origin, proof):
-            transport = try HTTPSClientAPITransport(origin: origin, bearer: proof.bearer)
-        case .activating:
-            // Resolve the credential cutover only when this account is opened.
-            return
-        default:
-            let material = try enrollment.material(from: record)
-            transport = try HTTPSClientAPITransport(baseURL: material.deviceURL,
-                clientIdentity: TrustedKeychainIdentity(material.keychainIdentity),
-                trustedRootDER: material.trustedRootDER)
-        }
+        guard let transport = try makeTransport() else { return }
         defer { transport.close() }
         let response = try await transport.send(.get("/v2/me"))
         try Task.checkCancellation()

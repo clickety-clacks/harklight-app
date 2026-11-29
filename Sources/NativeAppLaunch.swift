@@ -310,6 +310,12 @@ final class NativeAppLaunch {
         if isIsolatedRelayTestSeed { return }
 #endif
         try? guidedJoinStore.resumeArchivedDepartureCleanup()
+        if let selected = try? enrollment.load(), !canOpenStoredCredential(selected),
+           let alternate = signedInAccounts.first(where: {
+               $0.accountIdentity != selected.accountIdentity && canOpenStoredCredential($0)
+           }), let identity = alternate.accountIdentity {
+            try? enrollment.selectAccount(identity)
+        }
         if let record = try? enrollment.load(), record.v2Revoked == true {
             refreshArchivedAccounts()
             let archived = NativeAccountDeparture(record: record, replacement: nil, removed: true)
@@ -1213,14 +1219,30 @@ final class NativeAppLaunch {
         (try? enrollment.accounts().filter { $0.isApproved && $0.v2Revoked != true }) ?? []
     }
 
+    private func canOpenStoredCredential(_ record: NativeEnrollmentRecord) -> Bool {
+        guard record.isApproved, record.v2Revoked != true else { return false }
+        switch record.sessionMigration {
+        case .active, .activating: return true
+        default: return (try? enrollment.material(from: record)) != nil
+        }
+    }
+
     func switchAccount(to record: NativeEnrollmentRecord) async throws {
-        guard !signingOutSession else { throw NativeJoinError.superseded }
+        guard !signingOutSession, disconnectRemovalBusyIDs.isEmpty else { throw NativeJoinError.superseded }
         guard let identity = record.accountIdentity else { throw NativeEnrollmentError.invalidIdentity }
         if activeEnrollmentRecord?.accountIdentity == identity, case .live = state { return }
         guard let selected = signedInAccounts.first(where: { $0.accountIdentity == identity }) else {
             throw NativeJoinError.superseded
         }
+        try persistDraftsBeforeChangingAccounts()
         try await switchToSelectedAccount(selected)
+    }
+
+    private func persistDraftsBeforeChangingAccounts() throws {
+        if case let .live(presentation) = state, !presentation.isReadOnly,
+           !presentation.flushPendingDrafts() {
+            throw NativeEnrollmentError.identityStorage
+        }
     }
 
     private func switchToSelectedAccount(_ selected: NativeEnrollmentRecord) async throws {
@@ -1280,6 +1302,7 @@ final class NativeAppLaunch {
         }
         guard let redemption = pending.redemption else { throw NativeEnrollmentError.invalidIdentity }
         let result = try await api.redeem(redemption)
+        if pending.addingAccount == true { try persistDraftsBeforeChangingAccounts() }
         if result.oldDevice != .attached {
             try await restoreAuthorizedOutboxes(origin: pending.origin, result: result, proof: redemption.proof,
                                                   provedDeviceID: legacy?.deviceID)
@@ -3976,10 +3999,15 @@ final class LivePresentationStore {
         return true
     }
 
-    func flushPendingDrafts() {
+    @discardableResult
+    func flushPendingDrafts() -> Bool {
+        var saved = true
         for bufferKey in Array(pendingDrafts.keys) {
-            flushPendingDraft(for: bufferKey.request, requestRevision: bufferKey.revision)
+            if !flushPendingDraft(for: bufferKey.request, requestRevision: bufferKey.revision) {
+                saved = false
+            }
         }
+        return saved
     }
 
     func recoveredPreviousProtocolText() throws -> [ExactText] {
