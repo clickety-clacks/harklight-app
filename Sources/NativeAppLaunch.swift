@@ -212,6 +212,9 @@ final class NativeAppLaunch {
         }
         guidedJoin.connectApproved = { [weak self] record in
             guard let self else { return false }
+            guard let selected = try self.enrollment.load(), selected.sameNotificationProfile(as: record) else {
+                throw NativeJoinError.superseded
+            }
             let material = try self.enrollment.material(from: record)
             self.activeEnrollmentRecord = record
             try await self.activate(material)
@@ -858,6 +861,12 @@ final class NativeAppLaunch {
         disconnectMessage = nil
         if case let .live(previous) = state {
             if !previous.isReadOnly { previous.flushPendingDrafts() }
+            if previous.notificationContext.identity != context.identity {
+                pendingMessageDeepLink = nil
+                notificationNavigationMessage = nil
+                pushedViewUnavailableMessage = nil
+                notificationRouter.resetAccountNavigation()
+            }
             previous.stopObserving()
         }
         state = .enrollmentRequired
@@ -1628,8 +1637,13 @@ final class NativeAppLaunch {
         notificationRouter.consumed()
     }
     func retryForegroundConnection() async {
-        guard case .live = state else { return }
-        await guidedJoin.retryApprovedConnection()
+        guard case .live = state, let record = activeEnrollmentRecord else { return }
+        if guidedJoin.currentAccount?.sameNotificationProfile(as: record) == true,
+           !hasDeviceSession {
+            await guidedJoin.retryApprovedConnection()
+        } else {
+            await refreshLive()
+        }
     }
 }
 
