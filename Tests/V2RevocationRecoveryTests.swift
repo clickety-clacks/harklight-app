@@ -7,6 +7,46 @@ import XCTest
 
 final class V2RevocationRecoveryTests: XCTestCase {
     @MainActor
+    func testLegacyEnrollmentSurvivesAddingSwitchingAndRemovingAnotherAccount() throws {
+        let namespace = "account-upgrade-test-" + UUID().uuidString
+        let store = NativeEnrollmentStore(service: namespace)
+        let keychainKey: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                         kSecAttrService as String: namespace]
+        defer { _ = SecItemDelete(keychainKey as CFDictionary) }
+        let legacy = NativeEnrollmentRecord(host: "legacy.example", enrollmentPort: 18444, relayPort: 18443,
+            trustedRootDER: Data([1]), identityLabel: "legacy-certificate", deviceID: "device",
+            approvalCode: "TEST", statusSecret: "test", expiresAt: nil, statusExpiresAt: nil, personID: "person")
+        var entry = keychainKey
+        entry[kSecAttrAccount as String] = "current-installation"
+        entry[kSecValueData as String] = try JSONEncoder().encode(legacy)
+        XCTAssertEqual(SecItemAdd(entry as CFDictionary, nil), errSecSuccess)
+        XCTAssertEqual(try store.load(), legacy)
+
+        let hosted = NativeEnrollmentRecord(host: "hosted.example", enrollmentPort: 443, relayPort: 443,
+            trustedRootDER: Data(), identityLabel: "", deviceID: "device",
+            approvalCode: "", statusSecret: "", expiresAt: nil, statusExpiresAt: nil, personID: "person",
+            localProfileAuthority: "https://hosted.example")
+        try store.retainAccount(hosted)
+        let reopened = NativeEnrollmentStore(service: namespace)
+        XCTAssertEqual(try reopened.accounts(), [legacy, hosted])
+        XCTAssertEqual(try reopened.load(), hosted)
+
+        let removal = UUID()
+        try reopened.updateV2PushRegistration(for: legacy) { $0.permissionRemovalID = removal }
+        XCTAssertEqual(try reopened.load(), hosted)
+        XCTAssertEqual(try reopened.accounts().first?.v2PushRegistration?.permissionRemovalID, removal)
+
+        try reopened.selectAccount(try XCTUnwrap(legacy.accountIdentity))
+        var updatedLegacy = legacy
+        updatedLegacy.v2PushRegistration = ClientAPIPushRegistrationState()
+        updatedLegacy.v2PushRegistration?.permissionRemovalID = removal
+        XCTAssertEqual(try reopened.load(), updatedLegacy)
+        try reopened.clearAfterConfirmedRemoval(of: hosted)
+        XCTAssertEqual(try reopened.accounts(), [updatedLegacy])
+        XCTAssertEqual(try reopened.load(), updatedLegacy)
+    }
+
+    @MainActor
     func testRevocationKeepsQueuedTextAndFlushedDraftBeforeAndAfterReenrolment() async throws {
         let namespace = "v2-revocation-test-" + UUID().uuidString
         let enrollment = NativeEnrollmentStore(service: namespace)

@@ -69,6 +69,13 @@ struct NativeEnrollmentRecord: Codable, Equatable {
     }
     var profileAuthority: String { localProfileAuthority ?? host }
 
+    var accountIdentity: ProfileIdentity? {
+        personID.map {
+            ProfileIdentity(trustedRelayAuthority: ExactText(profileAuthority),
+                            personID: ExactText($0), deviceID: ExactText(deviceID))
+        }
+    }
+
     var deviceURL: URL? {
         // The existing record stores the device listener port as relayPort.
         var origin = URLComponents()
@@ -119,6 +126,26 @@ struct NativePendingSignIn: Codable {
     let rememberMethod: Bool
     let allowsLegacyRecovery: Bool
     var redemption: NativeSessionRedemption?
+}
+
+private struct NativeEnrollmentAccounts: Codable {
+    var records: [NativeEnrollmentRecord]
+    var selected: ProfileIdentity?
+
+    var selectedRecord: NativeEnrollmentRecord? {
+        guard let selected else { return nil }
+        return records.first { $0.accountIdentity == selected }
+    }
+
+    mutating func retain(_ record: NativeEnrollmentRecord, select: Bool) throws {
+        guard let identity = record.accountIdentity else { throw NativeEnrollmentError.invalidIdentity }
+        if let index = records.firstIndex(where: { $0.accountIdentity == identity }) {
+            records[index] = record
+        } else {
+            records.append(record)
+        }
+        if select { selected = identity }
+    }
 }
 
 struct NativeEnrollmentStore {
@@ -174,7 +201,38 @@ struct NativeEnrollmentStore {
     }
 
     func load() throws -> NativeEnrollmentRecord? {
-        try loadData(account: Self.account).map { try JSONDecoder().decode(NativeEnrollmentRecord.self, from: $0) }
+        try loadAccounts().selectedRecord
+    }
+
+    func accounts() throws -> [NativeEnrollmentRecord] {
+        try loadAccounts().records
+    }
+
+    func selectAccount(_ identity: ProfileIdentity) throws {
+        var accounts = try loadAccounts()
+        guard accounts.records.contains(where: { $0.accountIdentity == identity && $0.v2Revoked != true }) else {
+            throw NativeJoinError.superseded
+        }
+        accounts.selected = identity
+        try saveAccounts(accounts)
+    }
+
+    func retainAccount(_ record: NativeEnrollmentRecord) throws {
+        var accounts = try loadAccounts()
+        try accounts.retain(record, select: true)
+        try saveAccounts(accounts)
+    }
+
+    private func loadAccounts() throws -> NativeEnrollmentAccounts {
+        guard let data = try loadData(account: Self.account) else {
+            return NativeEnrollmentAccounts(records: [], selected: nil)
+        }
+        let decoder = JSONDecoder()
+        if let accounts = try? decoder.decode(NativeEnrollmentAccounts.self, from: data) {
+            return accounts
+        }
+        let legacy = try decoder.decode(NativeEnrollmentRecord.self, from: data)
+        return NativeEnrollmentAccounts(records: [legacy], selected: legacy.accountIdentity)
     }
 
     private func loadData(account: String) throws -> Data? {
@@ -344,11 +402,21 @@ struct NativeEnrollmentStore {
     }
 
     func clearAfterConfirmedRemoval(of expected: NativeEnrollmentRecord) throws {
-        guard let current = try load() else { return }
-        guard current.deviceID == expected.deviceID, NativeAuthorityBinding.samePerson(current.personID, expected.personID),
-              current.host == expected.host, current.trustedRootDER == expected.trustedRootDER,
-              current.profileAuthority == expected.profileAuthority else {
+        var accounts = try loadAccounts()
+        guard !accounts.records.isEmpty else { return }
+        guard let index = accounts.records.firstIndex(where: {
+            $0.accountIdentity == expected.accountIdentity && $0.host == expected.host &&
+                $0.trustedRootDER == expected.trustedRootDER
+        }) else {
             throw NativeJoinError.superseded
+        }
+        let removed = accounts.records.remove(at: index)
+        if accounts.selected == removed.accountIdentity {
+            accounts.selected = accounts.records.first { $0.v2Revoked != true }?.accountIdentity
+        }
+        guard accounts.records.isEmpty else {
+            try saveAccounts(accounts)
+            return
         }
         let status = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
                                    kSecAttrService as String: service,
@@ -379,26 +447,30 @@ struct NativeEnrollmentStore {
     @MainActor func updateV2PushRegistration<T>(
         for expected: NativeEnrollmentRecord, _ update: (inout ClientAPIPushRegistrationState) throws -> T
     ) throws -> T {
-        guard var record = try load(), record.sameNotificationProfile(as: expected) else {
+        var accounts = try loadAccounts()
+        guard let index = accounts.records.firstIndex(where: { $0.sameNotificationProfile(as: expected) }) else {
             throw NativeJoinError.superseded
         }
+        var record = accounts.records[index]
         let prior = record.v2PushRegistration ?? ClientAPIPushRegistrationState()
         var next = prior
         let result = try update(&next)
         if next != prior {
             record.v2PushRegistration = next
-            try save(record)
+            accounts.records[index] = record
+            try saveAccounts(accounts)
         }
         return result
     }
 
     @MainActor func markV2Revoked(_ expected: NativeEnrollmentRecord) throws {
-        guard var record = try load(), record.sameNotificationProfile(as: expected) else {
+        var accounts = try loadAccounts()
+        guard let index = accounts.records.firstIndex(where: { $0.sameNotificationProfile(as: expected) }) else {
             throw NativeJoinError.superseded
         }
-        guard record.v2Revoked != true else { return }
-        record.v2Revoked = true
-        try save(record)
+        guard accounts.records[index].v2Revoked != true else { return }
+        accounts.records[index].v2Revoked = true
+        try saveAccounts(accounts)
     }
 
     private func identity(label: String) -> SecIdentity? {
@@ -414,7 +486,21 @@ struct NativeEnrollmentStore {
     }
 
     private func save(_ record: NativeEnrollmentRecord) throws {
-        try saveData(JSONEncoder().encode(record), account: Self.account)
+        var accounts = try loadAccounts()
+        if let selected = accounts.selected, selected != record.accountIdentity {
+            accounts.records.removeAll { $0.accountIdentity == selected }
+        }
+        try accounts.retain(record, select: true)
+        try saveAccounts(accounts)
+    }
+
+    private func saveAccounts(_ accounts: NativeEnrollmentAccounts) throws {
+        let encoder = JSONEncoder()
+        if accounts.records.count == 1, let selected = accounts.selectedRecord {
+            try saveData(encoder.encode(selected), account: Self.account)
+        } else {
+            try saveData(encoder.encode(accounts), account: Self.account)
+        }
     }
 
     private func saveData(_ data: Data, account: String) throws {
