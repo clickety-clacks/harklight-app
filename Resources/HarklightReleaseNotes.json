@@ -483,6 +483,12 @@
           "symbol": "square.on.square",
           "title": "Clear bar behind Inbox and Search",
           "detail": "The Inbox, Replied and Search controls float over your messages with no frosted bar behind them."
+        },
+        {
+          "id": "inbox-fyi-row-transitions",
+          "symbol": "arrow.up.arrow.down",
+          "title": "Follow changes in Inbox and FYIs",
+          "detail": "Rows shrink away when you act on them and return to their place if the action fails. Priority changes animate after rows enter or leave, and the lists respect Reduce Motion."
         }
       ]
     }

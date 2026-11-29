@@ -378,7 +378,42 @@ final class SampleWorkspaceUITests: XCTestCase {
     }
 
 
-    func testFinishedProgressSeenButtonShowsPendingWithoutOfferingAnotherSwipe() {
+    func testFYISeenFailureRestoresOriginalRow() {
+        if UIDevice.current.userInterfaceIdiom == .pad || UIScreen.main.nativeBounds.height > 2_700 {
+            XCUIDevice.shared.orientation = .landscapeLeft
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-seen-refusal"]
+        app.launch()
+        defer { app.terminate() }
+        openFYIListIfNeeded(app)
+
+        let list = app.collectionViews["fyi-list"]
+        let garden = fyiHeading("Community garden", in: list)
+        let museum = fyiHeading("Museum hours", in: list)
+        XCTAssertTrue(garden.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(museum.exists)
+        let originalY = garden.frame.minY
+        capture("FYI before Seen", app)
+
+        fyiGardenBody(in: app).swipeRight()
+        let seen = app.buttons["Seen"].firstMatch
+        XCTAssertTrue(seen.waitForExistence(timeout: 3), app.debugDescription)
+        seen.tap()
+        XCTAssertTrue(garden.waitForNonExistence(timeout: 3),
+                      "Seen should remove the FYI before the outbox receives a result.")
+        XCTAssertTrue(museum.exists)
+        capture("FYI hidden while Seen is pending", app)
+
+        let failure = list.staticTexts["Seen could not be confirmed."]
+        XCTAssertTrue(failure.waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertTrue(garden.waitForExistence(timeout: 5))
+        XCTAssertLessThan(garden.frame.minY, museum.frame.minY)
+        XCTAssertEqual(garden.frame.minY, originalY, accuracy: 2)
+        capture("FYI restored with the compact error", app)
+    }
+
+    func testFinishedProgressSeenButtonShowsPendingAndRemovesTheFYIRow() {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-finished-progress",
                                "--harklight-test-fyi-plain-seen"]
@@ -403,14 +438,11 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Seen pending confirmation"].waitForExistence(timeout: 5))
         XCTAssertFalse(seen.exists)
         app.navigationBars.buttons["FYIs"].tap()
-        let pending = list.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == %@", "Seen pending confirmation")).firstMatch
-        XCTAssertTrue(pending.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(list.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Waiting for confirmation"].exists)
         XCTAssertFalse(app.buttons["Mark All Seen"].isEnabled)
-        capture("Progress FYI Seen pending in list", app)
-        row.swipeLeft()
-        XCTAssertFalse(app.buttons["Seen"].exists)
+        capture("Progress FYI hidden while Seen is pending", app)
     }
 
     func testProgressItemIDFromInboxAndNotificationNavigation() {

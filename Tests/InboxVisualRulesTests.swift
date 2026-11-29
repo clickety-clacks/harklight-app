@@ -6,6 +6,28 @@ import HarklightNativeRelay
 import SwiftUI
 
 final class InboxVisualRulesTests: XCTestCase {
+    func testServerMembershipChangesFinishBeforePriorityReorder() {
+        let previous = ["first", "removed", "last"]
+        let desired = ["inserted", "last", "first"]
+
+        let membership = ["first", "inserted", "last"]
+        XCTAssertEqual(InboxListMotion.nextStage(from: previous, to: desired), .membership(membership))
+        XCTAssertEqual(InboxListMotion.nextStage(from: membership, to: desired), .reorder(desired))
+        XCTAssertNil(InboxListMotion.nextStage(from: desired, to: desired))
+    }
+
+    func testFailedSubmissionReturnsToOriginalIndexBeforeApplyingNewPriority() {
+        let previous = ["first", "submitted", "last"]
+        let withoutSubmission = ["first", "last"]
+        XCTAssertEqual(InboxListMotion.nextStage(from: previous, to: withoutSubmission),
+                       .membership(withoutSubmission))
+
+        let desired = ["submitted", "last", "first"]
+        XCTAssertEqual(InboxListMotion.nextStage(from: withoutSubmission, to: desired,
+                                                restoring: ["submitted": 1]), .membership(previous))
+        XCTAssertEqual(InboxListMotion.nextStage(from: previous, to: desired), .reorder(desired))
+    }
+
     @MainActor
     func testOpeningStoreWithBuild351NewAreaDefaultsKeepsNormalRows() throws {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("fixture.invalid"),

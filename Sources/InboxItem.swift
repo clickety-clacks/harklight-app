@@ -440,3 +440,47 @@ enum InboxNormalListProjection {
             item.key.messageID.rawValue.localizedCaseInsensitiveContains(query)
     }
 }
+
+/// Membership changes retain the relative order of surviving rows. A failed
+/// optimistic removal takes its old slot before priority order is applied.
+enum InboxListMotion {
+    enum Stage<ID: Hashable>: Equatable {
+        case membership([ID])
+        case reorder([ID])
+    }
+
+    static func nextStage<ID: Hashable>(from previous: [ID], to next: [ID],
+                                       restoring positions: [ID: Int] = [:]) -> Stage<ID>? {
+        guard previous != next else { return nil }
+        let oldIDs = Set(previous)
+        let newIDs = Set(next)
+        guard oldIDs != newIDs else { return .reorder(next) }
+        let restored = next.filter { !oldIDs.contains($0) && positions[$0] != nil }
+            .sorted { positions[$0, default: 0] < positions[$1, default: 0] }
+        let restoredIDs = Set(restored)
+
+        // Place new rows near their priority neighbors without moving any of
+        // the survivors. Walking backwards finds each insertion's next anchor.
+        var anchor: ID?
+        var before: [ID: [ID]] = [:]
+        var trailing: [ID] = []
+        for id in next.reversed() {
+            if oldIDs.contains(id) {
+                anchor = id
+            } else if !restoredIDs.contains(id) {
+                if let anchor { before[anchor, default: []].append(id) }
+                else { trailing.append(id) }
+            }
+        }
+        var result: [ID] = []
+        for id in previous where newIDs.contains(id) {
+            result.append(contentsOf: before[id, default: []].reversed())
+            result.append(id)
+        }
+        result.append(contentsOf: trailing.reversed())
+        for id in restored {
+            result.insert(id, at: min(positions[id, default: 0], result.count))
+        }
+        return .membership(result)
+    }
+}

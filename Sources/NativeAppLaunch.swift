@@ -182,6 +182,7 @@ final class NativeAppLaunch {
                 repliedFixture: arguments.contains("--harklight-test-fyi-tab-switch"),
                 includeBulkReplied: arguments.contains("--harklight-test-fyi-bulk-replied"),
                 includeInboxSortRows: arguments.contains("--harklight-test-inbox-sort")) {
+                seeded.rejectFYIOpenInUITest = arguments.contains("--harklight-test-fyi-seen-refusal")
                 state = .live(seeded)
                 isIsolatedRelayTestSeed = true
             } else {
@@ -1287,6 +1288,18 @@ final class LivePresentationStore {
     private struct ConversationReadKey: Hashable, Sendable {
         let request: RequestKey
         let turnID: ExactText
+    }
+
+    /// Explicit Seen taps are optimistic. Background reports of a passive
+    /// content open continue to follow the Server's normal list membership.
+    private var explicitFYIOpens: [RequestKey: ExplicitFYIOpen] = [:]
+    #if DEBUG
+    fileprivate var rejectFYIOpenInUITest = false
+    #endif
+
+    private struct ExplicitFYIOpen {
+        let requestRevision: UInt64
+        let storeRevision: UInt64
     }
 
     private(set) var submissionProgress: [RequestKey: InboxSubmissionProgress] = [:]
@@ -2503,6 +2516,7 @@ final class LivePresentationStore {
             orderingReason: request.inboxReason?.rawValue,
             defaultAnswerStatus: request.defaultAnswerStatusText)
 
+        row.hidesDuringInboxSubmission = request.intentReceipt != nil && receiptStatus == .pendingOrAccepted
         if row.isFYI {
             row.usesSharedSeenFlag = thread?.shared.map { $0.answerPolicy == nil } == true
             row.fyiGroupingEnabled = !isReadOnly
@@ -2536,7 +2550,17 @@ final class LivePresentationStore {
         if row.isFYI, !isReadOnly {
             let usesOpenedFlag = row.usesSharedSeenFlag || request.informationalSeenStatus == nil ||
                 (row.isProgressFYI && !row.fyiProgressIsFinished)
-            row.fyiOpenedFlagPending = usesOpenedFlag && request.itemOpenPending
+            let awaitingExplicitSeen = explicitFYIOpens[request.key].map { explicit in
+                explicit.requestRevision == request.requestRevision &&
+                    (request.itemOpenPending || presentation.revision < explicit.storeRevision)
+            } ?? false
+            row.fyiOpenedFlagPending = usesOpenedFlag && (request.itemOpenPending || awaitingExplicitSeen)
+            // Running Progress remains useful after Seen and stays in its
+            // current list throughout the write.
+            let runningProgress = row.isProgressFYI && !row.fyiHasEnded && !row.fyiProgressIsFinished
+            if awaitingExplicitSeen && !runningProgress {
+                row.hidesDuringInboxSubmission = true
+            }
             row.fyiOpenedFlagFailed = usesOpenedFlag && request.itemOpenFailed && row.isActiveFYI
             let answerIsRetryable: Bool = switch submissionPhases[request.key]?.phase {
             case .sending, .confirmed: request.intentReceipt != nil
@@ -2713,7 +2737,7 @@ final class LivePresentationStore {
         }
         switch action {
         case .openedFlag:
-            if enqueueOpenedFlag(request) {
+            if enqueueOpenedFlag(request, explicitFYISeen: true) {
                 clearActionError()
                 return true
             }
@@ -2746,15 +2770,32 @@ final class LivePresentationStore {
     }
 
     @discardableResult
-    private func enqueueOpenedFlag(_ request: PresentedRequest) -> Bool {
+    private func enqueueOpenedFlag(_ request: PresentedRequest, explicitFYISeen: Bool = false) -> Bool {
         // Catch-up never gates the report. The saved open waits in the outbox
         // until the relay can send it, and the server's reply settles it.
         guard permitsDelivery, !isReadOnly, !isLocalExample,
               request.requestRevision > 0 else { return false }
         do {
-            _ = try attentionStore.enqueueMessageOpen(request.key,
-                                                       requestRevision: request.requestRevision,
-                                                       context: profileContext)
+            let operation = try attentionStore.enqueueMessageOpen(request.key,
+                requestRevision: request.requestRevision, context: profileContext)
+            if explicitFYISeen {
+                let revision = (try? attentionStore.presentationRevision(context: profileContext))
+                    ?? presentation.revision
+                explicitFYIOpens[request.key] = ExplicitFYIOpen(
+                    requestRevision: operation.requestRevision, storeRevision: revision)
+                #if DEBUG
+                if rejectFYIOpenInUITest {
+                    // Exercise the same durable refusal projection as the relay.
+                    Task { [weak self] in
+                        try await Task.sleep(for: .seconds(4))
+                        guard let self else { return }
+                        try self.attentionStore.retireMessageOpen(operation.operationID, rejected: true,
+                                                                  context: self.profileContext)
+                        try self.refreshFromDurableStore()
+                    }
+                }
+                #endif
+            }
         } catch {
             // Opening remains available when the local report cannot be saved.
             // Without a durable outbox entry, no relay report is attempted.
@@ -2766,6 +2807,15 @@ final class LivePresentationStore {
         }
         Task { await NativeRelayLifecycle.shared.sendPendingMessageOpens(expected: profileContext) }
         return true
+    }
+
+    private func reconcileExplicitFYIOpens() {
+        guard !explicitFYIOpens.isEmpty else { return }
+        explicitFYIOpens = explicitFYIOpens.filter { key, open in
+            if presentation.revision < open.storeRevision { return true }
+            guard let request = requestsByKey[key] else { return false }
+            return request.requestRevision == open.requestRevision && request.itemOpenPending
+        }
     }
 
     func failedResponseWarning(for key: RequestKey,
@@ -3694,6 +3744,7 @@ final class LivePresentationStore {
         }
         presentation = snapshot
         requestsByKey = Dictionary(uniqueKeysWithValues: snapshot.requests.map { ($0.key, $0) })
+        reconcileExplicitFYIOpens()
         if !locallyReconciledRead { reconcileReplyItemArea() }
         refreshFailedResponseWarnings(for: snapshot.requests)
         recordNoReplyRoutingChanges(from: previousRoutingStates, in: snapshot.requests)
@@ -3822,6 +3873,7 @@ final class LivePresentationStore {
                 locallyReconciledConversationReadRevisions.filter { $0 > snapshot.revision })
             presentation = snapshot
             requestsByKey = prepared.requestsByKey
+            reconcileExplicitFYIOpens()
             failedResponseWarnings = prepared.failedResponseWarnings
             failedResponseWarningGeneration &+= 1
             recordNoReplyRoutingChanges(prepared.noReplyRoutingChanges)

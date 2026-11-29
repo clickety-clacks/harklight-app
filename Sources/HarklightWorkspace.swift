@@ -714,6 +714,9 @@ struct InboxRequestRow: Identifiable {
     var localSeenSelected = false
     var hasUserAction = false
     var hasFailedResponse = false
+    /// List-only visibility for an operation saved to the outbox. Details
+    /// continue to show its existing pending or delivery status.
+    var hidesDuringInboxSubmission = false
     var hasDeliveryWarning = false
     var hasMessageLoadWarning = false
     var isRetracted = false
@@ -1014,6 +1017,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     private func fyis(for tab: InboxWorkspaceTab) -> [InboxRequestRow] {
         guard activeFYIsOnly else { return tab == .inbox ? requests.filter(\.isFYI) : [] }
         return requests.filter(tab == .inbox ? \.isActiveFYI : \.isRepliedFYI)
+    }
+
+    private func visibleFYIs(for tab: InboxWorkspaceTab) -> [InboxRequestRow] {
+        fyis(for: tab).filter { tab != .inbox || !$0.hidesDuringInboxSubmission }
     }
 
     private var visibleWarnings: [String] {
@@ -1463,7 +1470,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                             .id(id)
                     }
                 case .fyis?:
-                    FYIList(items: fyis(for: tab), activeFYIsOnly: activeFYIsOnly,
+                    FYIList(items: fyis(for: tab), visibleItems: visibleFYIs(for: tab),
+                            activeFYIsOnly: activeFYIsOnly,
                             isReplied: tab == .replied, actionError: tab == .inbox ? fyiSeenActionError : nil,
                             clearActionError: { fyiSeenActionError = nil },
                             markSeen: markFYISeen, retrySeen: retryFYISeen) { key in
@@ -1604,7 +1612,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     }
 
     private func fyiInboxRow(for tab: InboxWorkspaceTab) -> FYIInboxRow? {
-        let items = fyis(for: tab)
+        let items = visibleFYIs(for: tab)
         guard !items.isEmpty else { return nil }
         let summary = tab == .inbox
             ? fyiDigest.summary(for: fyiDigestScope, visibleKeys: Set(items.map(\.key))) : nil
@@ -1982,6 +1990,145 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
 }
 
 @MainActor
+/// Retains the outgoing content long enough to scale it even in a native
+/// List cell. The List still owns scrolling, selection, and swipe actions.
+struct AnimatedInboxRows<Row: Identifiable, Content: View>: View {
+    let rows: [Row]
+    let rollbackKeys: Set<RequestKey>
+    let requestKeys: (Row) -> [RequestKey]
+    @ViewBuilder let content: ([Row], Set<Row.ID>) -> Content
+
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
+    private var reduceMotion: Bool { reduceMotionOverride ?? systemReduceMotion }
+
+    @State private var displayed: [Row]?
+    @State private var target: [Row] = []
+    @State private var removalPositions: [Row.ID: (index: Int, key: RequestKey)] = [:]
+    @State private var shrinking: Set<Row.ID> = []
+    @State private var animating = false
+    @State private var generation = 0
+
+    var body: some View {
+        let ids = rows.map(\.id)
+        content(currentRows(ids: ids), reduceMotion ? [] : shrinking)
+            .transaction { transaction in
+                if reduceMotion {
+                    transaction.animation = nil
+                    transaction.disablesAnimations = true
+                }
+            }
+            .onChange(of: ids, initial: true) { _, _ in
+                target = rows
+                captureRemovalPositions(nextIDs: Set(ids))
+                advance()
+            }
+            .onChange(of: rollbackKeys) { _, keys in
+                removalPositions = removalPositions.filter { keys.contains($0.value.key) }
+            }
+            .onChange(of: reduceMotion) { _, _ in
+                target = rows
+                snapToTarget()
+            }
+    }
+
+    private func currentRows(ids: [Row.ID]) -> [Row] {
+        guard !reduceMotion, let displayed, displayed.map(\.id) != ids else { return rows }
+        let latest = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return displayed.map { latest[$0.id] ?? $0 }
+    }
+
+    private func snapToTarget() {
+        generation += 1
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            displayed = target
+            shrinking = []
+            animating = false
+            removalPositions.removeAll()
+        }
+    }
+
+    private func captureRemovalPositions(nextIDs: Set<Row.ID>) {
+        guard let displayed, !rollbackKeys.isEmpty else { return }
+        for (index, row) in displayed.enumerated() where !nextIDs.contains(row.id) {
+            if removalPositions[row.id] == nil,
+               let key = requestKeys(row).first(where: rollbackKeys.contains) {
+                removalPositions[row.id] = (index, key)
+            }
+        }
+    }
+
+    private func advance() {
+        guard !reduceMotion else { snapToTarget(); return }
+        guard !animating else { return }
+        guard let displayed else { self.displayed = target; return }
+
+        let previousIDs = displayed.map(\.id)
+        let nextIDs = target.map(\.id)
+        guard let stage = InboxListMotion.nextStage(from: previousIDs, to: nextIDs,
+            restoring: removalPositions.mapValues(\.index)) else { return }
+        switch stage {
+        case .reorder:
+            let ordered = target
+            animate { self.displayed = ordered } completion: { advance() }
+
+        case let .membership(order):
+            let oldIDs = Set(previousIDs)
+            let newIDs = Set(nextIDs)
+            let removed = oldIDs.subtracting(newIDs)
+            let inserted = newIDs.subtracting(oldIDs)
+            let byID = Dictionary(target.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let membership = order.compactMap { byID[$0] }
+            for id in inserted { removalPositions.removeValue(forKey: id) }
+
+            func applyMembership() {
+                animate {
+                    self.displayed = membership
+                    shrinking = removed.union(inserted)
+                } completion: {
+                    if inserted.isEmpty {
+                        shrinking = []
+                        advance()
+                    } else {
+                        // Native List also transitions the cell's height. Scale
+                        // its content in after mounting it at the staged slot.
+                        animate { shrinking = [] } completion: { advance() }
+                    }
+                }
+            }
+            if removed.isEmpty {
+                applyMembership()
+            } else {
+                animate { shrinking = removed } completion: { applyMembership() }
+            }
+        }
+    }
+
+    private func animate(_ change: () -> Void, completion: @escaping () -> Void) {
+        animating = true
+        let ticket = generation
+        withAnimation(.easeInOut(duration: 0.22), completionCriteria: .removed) {
+            change()
+        } completion: {
+            guard ticket == generation else { return }
+            animating = false
+            completion()
+        }
+    }
+}
+
+extension View {
+    func inboxRowMotion(shrinking: Bool) -> some View {
+        scaleEffect(shrinking ? 0.01 : 1)
+            .opacity(shrinking ? 0 : 1)
+            .allowsHitTesting(!shrinking)
+            .accessibilityHidden(shrinking)
+            .transition(.scale(scale: 0.01).combined(with: .opacity))
+    }
+}
+
 struct InboxList: View {
     let tab: InboxWorkspaceTab
     let rows: [InboxItem]
@@ -2013,11 +2160,6 @@ struct InboxList: View {
     /// floating sidebar. Read from the scene by the owner: inside a split
     /// view the sidebar column itself always reports a compact width.
     var isRegularSidebar = false
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
-    private var reduceMotion: Bool {
-        reduceMotionOverride ?? systemReduceMotion
-    }
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var canRequestOlderPageOnDrag = false
@@ -2029,6 +2171,47 @@ struct InboxList: View {
     @State private var sortScroll = InboxSortScrollState()
     @State private var isProgressExpanded = false
     @State private var lastViewedReplyTarget: RequestKey?
+
+    private enum AnimatedRow: Identifiable {
+        case progress(InboxRequestRow)
+        case normal(InboxNormalListDisplayEntry)
+        case member(group: InboxListEntryID, item: InboxItem)
+        case history(InboxRequestRow)
+        case digest(FYIInboxRow)
+
+        enum ID: Hashable {
+            case progress(RequestKey)
+            case normal(InboxNormalListDisplayEntry.ID)
+            case member(InboxListEntryID, InboxSelection)
+            case history(RequestKey)
+            case digest
+        }
+
+        var id: ID {
+            switch self {
+            case let .progress(row): .progress(row.id)
+            case let .normal(entry): .normal(entry.id)
+            case let .member(group, item): .member(group, item.id)
+            case let .history(row): .history(row.id)
+            case .digest: .digest
+            }
+        }
+
+        var requestKeys: [RequestKey] {
+            switch self {
+            case let .progress(row): [row.key]
+            case let .normal(.message(entry)):
+                entry.members.compactMap(Self.requestKey)
+            case let .member(_, item): Self.requestKey(item).map { [$0] } ?? []
+            default: []
+            }
+        }
+
+        private static func requestKey(_ item: InboxItem) -> RequestKey? {
+            if case let .request(row) = item { return row.key }
+            return nil
+        }
+    }
 
     private struct NormalReplyItemListRow: Identifiable {
         let reference: InboxViewListItem
@@ -2103,8 +2286,16 @@ struct InboxList: View {
 
     private func normalListEntries(localReplies: [ReplyItemEntry]) -> [InboxNormalListDisplayEntry] {
         let dates = Dictionary(uniqueKeysWithValues: localReplies.map { ($0.parent, $0.receivedAt) })
+        let historyIDs = freeHistoryIDs
         return InboxNormalListProjection.entries(
-            rows: rows.filter { !isBundledFYI($0) },
+            rows: rows.filter { item in
+                guard !isBundledFYI(item) else { return false }
+                guard tab.messageTab == .inbox, case let .request(row) = item else { return true }
+                // Free order can retain an answered row under History. Hide
+                // the active row while its response is still being recorded.
+                return !row.hidesDuringInboxSubmission ||
+                    historyIDs.contains(.message(.row(item.id)))
+            },
             serverItems: conversationStore?.presentation.inboxViewListItems,
             freeOrderVersion: conversationStore?.presentation.inboxFreeOrderVersion,
             in: tab,
@@ -2572,6 +2763,8 @@ struct InboxList: View {
     private func normalListRow(_ entry: InboxNormalListDisplayEntry,
                                in tab: InboxWorkspaceTab,
                                localReplies: [RequestKey: ReplyItemEntry],
+                               threadMembers: [InboxListEntryID: [InboxItem]],
+                               shrinking: Set<AnimatedRow.ID>,
                                using proxy: ScrollViewProxy) -> some View {
         switch entry {
         case let .heading(heading):
@@ -2594,12 +2787,14 @@ struct InboxList: View {
             switch messageEntry {
             case let .row(row):
                 listRow(for: row, in: tab)
-            case let .thread(_, members):
+            case let .thread(_, originalMembers):
+                let members = threadMembers[messageEntry.id] ?? originalMembers
                 let request = sortScroll.pending
                 let group = InboxListRowScrollTarget(tab: tab, selection: members[0].id, placement: .threadGroup)
                 DisclosureGroup(isExpanded: threadExpansionBinding(for: messageEntry.id)) {
                     ForEach(members.map { InboxThreadListMember(item: $0, tab: tab) }) { member in
                         listRow(for: member.item, in: tab)
+                            .inboxRowMotion(shrinking: shrinking.contains(.member(messageEntry.id, member.item.id)))
                             .onScrollVisibilityChange(threshold: 0.001) { isVisible in
                                 // The children are ready to scroll once the first one is visible.
                                 guard isVisible, member.item.id == members[0].id,
@@ -2632,19 +2827,68 @@ struct InboxList: View {
     private func listContent(for tab: InboxWorkspaceTab,
                              using proxy: ScrollViewProxy) -> some View {
         let progressRows = tab == .inbox
-            ? ProgressInboxProjection.rows(rows, search: search,
-                enabled: NativeRelayLifecycle.shared.featureFlags.isEnabled(.progressInbox))
+            ? ProgressInboxProjection.rows(rows.filter {
+                if case let .request(row) = $0 { return !row.hidesDuringInboxSubmission }
+                return true
+            }, search: search, enabled: NativeRelayLifecycle.shared.featureFlags.isEnabled(.progressInbox))
             : []
         let shownProgressRows = ProgressInboxProjection.shown(progressRows, expanded: isProgressExpanded)
         let localReplies = localReplyEntries
-        let repliesByParent = Dictionary(uniqueKeysWithValues: localReplies.map { ($0.parent, $0) })
         let normalEntries = normalListEntries(localReplies: localReplies)
+        let digest = search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? fyiInboxRow.map { [AnimatedRow.digest($0)] } ?? [] : []
+        let normalRows = normalEntries.flatMap { entry -> [AnimatedRow] in
+            guard case let .message(group) = entry, case let .thread(_, members) = group,
+                  expandedThreadGroups.contains(group.id) else { return [.normal(entry)] }
+            return [.normal(entry)] + members.map { .member(group: group.id, item: $0) }
+        }
+        let desired = digest + shownProgressRows.map(AnimatedRow.progress)
+            + normalRows + matchingExpiredRetractionRows.map(AnimatedRow.history)
+        let pending = Set(rows.compactMap { item -> RequestKey? in
+            guard case let .request(row) = item,
+                  row.hidesDuringInboxSubmission || row.hasFailedResponse || row.fyiOpenedFlagFailed else { return nil }
+            return row.key
+        })
+        AnimatedInboxRows(rows: desired, rollbackKeys: pending, requestKeys: \.requestKeys) {
+            shown, shrinking in
+            stagedList(for: tab, using: proxy, shown: shown, shrinking: shrinking,
+                       progressRowCount: progressRows.count, localReplies: localReplies,
+                       desiredNormalEntries: normalEntries)
+        }
+        .id(tab)
+    }
+
+    private func stagedList(for tab: InboxWorkspaceTab, using proxy: ScrollViewProxy,
+                            shown: [AnimatedRow], shrinking: Set<AnimatedRow.ID>,
+                            progressRowCount: Int, localReplies: [ReplyItemEntry],
+                            desiredNormalEntries: [InboxNormalListDisplayEntry]) -> some View {
+        let repliesByParent = Dictionary(uniqueKeysWithValues: localReplies.map { ($0.parent, $0) })
+        let shownProgressRows = shown.compactMap {
+            if case let .progress(row) = $0 { return row }
+            return nil
+        }
+        let normalEntries = shown.compactMap {
+            if case let .normal(entry) = $0 { return entry }
+            return nil
+        }
+        var threadMembers: [InboxListEntryID: [InboxItem]] = [:]
+        for case let .member(group, item) in shown {
+            threadMembers[group, default: []].append(item)
+        }
+        let historyRows = shown.compactMap {
+            if case let .history(row) = $0 { return row }
+            return nil
+        }
+        let digest = shown.compactMap {
+            if case let .digest(row) = $0 { return row }
+            return nil
+        }.first
         let pendingSortScroll = sortScroll.pending
         let historyIDs = freeHistoryIDs
-        let historyRows = matchingExpiredRetractionRows
-        List(selection: listSelection) {
-            if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let fyiInboxRow {
-                fyiInboxRow
+        return List(selection: listSelection) {
+            if let digest {
+                digest
+                    .inboxRowMotion(shrinking: shrinking.contains(.digest))
                     .listRowInsets(EdgeInsets(top: HarklightDesignSystem.shape(.fyiDigestTopInset),
                                               leading: HarklightDesignSystem.shape(.fyiDigestHorizontalInset),
                                               bottom: HarklightDesignSystem.shape(.fyiDigestBottomInset),
@@ -2672,7 +2916,7 @@ struct InboxList: View {
                 .listRowSeparator(.hidden)
                 .accessibilityIdentifier("notification-pending-row")
             }
-            if !progressRows.isEmpty {
+            if !shownProgressRows.isEmpty {
                 Section {
                     ForEach(shownProgressRows) { row in
                         NavigationLink(value: InboxSelection.request(row.key)) {
@@ -2688,8 +2932,9 @@ struct InboxList: View {
                         .tag(InboxSelection.request(row.key))
                         .id(InboxListRowScrollTarget(tab: tab, selection: .request(row.key)))
                         .accessibilityIdentifier("progress-row-\(row.key.messageID.rawValue)")
+                        .inboxRowMotion(shrinking: shrinking.contains(.progress(row.id)))
                     }
-                    if progressRows.count > 5 && !isProgressExpanded {
+                    if progressRowCount > 5 && !isProgressExpanded {
                         Button("More…") { isProgressExpanded = true }
                             .harklightType(.more)
                             .foregroundStyle(designPalette.text)
@@ -2698,7 +2943,7 @@ struct InboxList: View {
                             .accessibilityIdentifier("progress-more")
                     }
                 } header: {
-                    Text("Progress · \(shownProgressRows.count) of \(progressRows.count)")
+                    Text("Progress · \(shownProgressRows.count) of \(progressRowCount)")
                         .harklightType(.sectionHeading)
                         .foregroundStyle(designPalette.label)
                         .textCase(nil)
@@ -2720,8 +2965,10 @@ struct InboxList: View {
                     .accessibilityIdentifier("inbox-basic-order")
             }
             ForEach(normalEntries) { entry in
-                normalListRow(entry, in: tab, localReplies: repliesByParent, using: proxy)
+                normalListRow(entry, in: tab, localReplies: repliesByParent,
+                              threadMembers: threadMembers, shrinking: shrinking, using: proxy)
                     .opacity(historyIDs.contains(entry.id) ? 0.7 : 1)
+                    .inboxRowMotion(shrinking: shrinking.contains(.normal(entry.id)))
             }
             // Row modifiers inside the conditional row builders do not reach
             // the list, so the list-row surface is set on each ForEach.
@@ -2732,6 +2979,7 @@ struct InboxList: View {
                 Section {
                     ForEach(historyRows) { row in
                         expiredRetractionHistoryRow(row, in: tab)
+                            .inboxRowMotion(shrinking: shrinking.contains(.history(row.id)))
                     }
                     .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
                     .listRowSeparator(.hidden)
@@ -2754,12 +3002,10 @@ struct InboxList: View {
                     .listRowSeparator(.hidden)
             }
         }
-        .id(inboxOrder?.wrappedValue)
         .listStyle(.plain)
         .listSectionSeparator(.hidden)
         .contentMargins(.horizontal, 0, for: .scrollContent)
         .tint(listTint)
-        .animation(reduceMotion ? nil : .default, value: normalEntries.map(\.id))
         .scrollContentBackground(.hidden)
         .background { rowSurface.ignoresSafeArea() }
         .foregroundStyle(designPalette.text)
@@ -2830,9 +3076,9 @@ struct InboxList: View {
             guard workspaceTab == tab, showsInboxSort, let selected else { return }
             let placement: InboxListRowPlacement
             if case let .request(key) = selected, lastViewedReplyTarget == key,
-               normalEntries.contains(where: { $0.id == .reply(key) }) {
+               desiredNormalEntries.contains(where: { $0.id == .reply(key) }) {
                 placement = .normalReplyItem
-            } else if let message = normalEntries.compactMap({
+            } else if let message = desiredNormalEntries.compactMap({
                 if case let .message(entry) = $0 { return entry }
                 return nil
             }).first(where: { $0.members.contains { $0.id == selected } }) {
@@ -3831,6 +4077,7 @@ private struct InboxSortMenu: View {
 
 private struct FYIList: View {
     let items: [InboxRequestRow]
+    let visibleItems: [InboxRequestRow]
     let activeFYIsOnly: Bool
     let isReplied: Bool
     let actionError: String?
@@ -3853,10 +4100,17 @@ private struct FYIList: View {
     var body: some View {
         let palette = HarklightDesignSystem.palette(for: colorScheme)
         let disabledReason = markAllDisabledReason
-        List(order.sortedFYIs(items)) { item in
-            fyiRow(item, foregroundColor: palette.text)
+        let pending = Set(items.lazy.filter {
+            $0.hidesDuringInboxSubmission || $0.hasFailedResponse || $0.fyiOpenedFlagFailed
+        }.map(\.id))
+        AnimatedInboxRows(rows: order.sortedFYIs(visibleItems), rollbackKeys: pending,
+                          requestKeys: { [$0.id] }) { shown, shrinking in
+            List(shown) { item in
+                fyiRow(item, foregroundColor: palette.text)
+                    .inboxRowMotion(shrinking: shrinking.contains(item.id))
+            }
+            .harklightListSurface()
         }
-        .harklightListSurface()
         .overlay {
             if items.isEmpty {
                 ContentUnavailableView(isReplied ? "No seen FYIs yet" :
