@@ -294,7 +294,9 @@ final class DetailChatButtonUITests: XCTestCase {
         let revised = app.descendants(matching: .any)["sample-approval-2"]
         XCTAssertTrue(revised.waitForExistence(timeout: 10), app.debugDescription)
         let list = app.collectionViews.firstMatch
-        for _ in 0..<8 where !revised.isHittable { list.swipeUp() }
+        for _ in 0..<8 where !revised.isHittable {
+            if revised.frame.midY < list.frame.midY { list.swipeDown() } else { list.swipeUp() }
+        }
         XCTAssertTrue(revised.isHittable, app.debugDescription)
         revised.tap()
 
@@ -336,11 +338,13 @@ final class DetailChatButtonUITests: XCTestCase {
             let search = workspaceSearchField(in: app)
             XCTAssertTrue(search.waitForExistence(timeout: 5), app.debugDescription)
             search.tap()
-            search.typeText("Thursday\n")
+            search.typeText("library review\n")
         }
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
         let list = app.collectionViews.firstMatch
-        for _ in 0..<4 where !row.isHittable { list.swipeUp() }
+        for _ in 0..<4 where !row.isHittable {
+            if row.frame.midY < list.frame.midY { list.swipeDown() } else { list.swipeUp() }
+        }
         XCTAssertTrue(row.isHittable, app.debugDescription)
         row.tap()
     }
