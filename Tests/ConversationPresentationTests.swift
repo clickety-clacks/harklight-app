@@ -10,6 +10,21 @@ import HarklightNativeRelay
 
 @MainActor
 final class ConversationPresentationTests: XCTestCase {
+    func testSendButtonCarriesConnectionStateInsteadOfAStatusLine() {
+        let listening = ConversationAvailabilityObservation(state: .listening)
+        let notListening = ConversationAvailabilityObservation(state: .notListening(lastDetachedAt: nil))
+        let unsupported = ConversationAvailabilityObservation(state: .unsupported(reason: ExactText("No listener")))
+        let gone = ConversationAvailabilityObservation(state: .gone)
+        typealias S = ConversationSendButtonState
+        XCTAssertEqual(S.state(connectionWarning: nil, availability: nil), .ready)
+        XCTAssertEqual(S.state(connectionWarning: nil, availability: listening), .ready)
+        XCTAssertEqual(S.state(connectionWarning: "Waiting", availability: nil), .connecting)
+        XCTAssertEqual(S.state(connectionWarning: "Waiting", availability: listening), .connecting)
+        XCTAssertEqual(S.state(connectionWarning: nil, availability: notListening), .waitingForListener)
+        XCTAssertEqual(S.state(connectionWarning: nil, availability: unsupported), .unavailable)
+        XCTAssertEqual(S.state(connectionWarning: "Waiting", availability: gone), .unavailable)
+    }
+
     func testSharedChatIdentifiesPeopleByIDAndCountsOnlyIncomingTurns() throws {
         var model = ServerModelV2()
         try model.putForTesting(sharedItem())

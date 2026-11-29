@@ -884,6 +884,29 @@ private struct ConversationComposerTextInput: View {
 }
 
 @MainActor
+/// Connection state shown on the send button itself, so Chat needs no
+/// separate status line.
+enum ConversationSendButtonState: Equatable {
+    case ready
+    /// The app is reconnecting; messages still queue and send when it's back.
+    case connecting
+    /// Nothing is listening right now; a message waits for a listener.
+    case waitingForListener
+    /// Nobody can receive messages in this chat.
+    case unavailable
+
+    static func state(connectionWarning: String?,
+                      availability: ConversationAvailabilityObservation?) -> Self {
+        switch availability?.state {
+        case .unsupported?, .gone?: return .unavailable
+        default: break
+        }
+        if connectionWarning != nil { return .connecting }
+        if case .notListening? = availability?.state { return .waitingForListener }
+        return .ready
+    }
+}
+
 private struct ConversationComposerSendButton: View {
     let session: ConversationComposerTextSession
     let isLocalExample: Bool
@@ -891,22 +914,60 @@ private struct ConversationComposerSendButton: View {
     let isSendingDiscussion: Bool
     let allowsDiscussion: Bool
     let hasFiles: Bool
+    var state: ConversationSendButtonState = .ready
     let action: () -> Void
+    @State private var explainingUnavailable = false
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: frozen ? "arrow.clockwise" : "arrow.up")
-                .font(.headline)
-                .foregroundStyle(.hkOnAccent)
-                .frame(width: 30, height: 30)
-                .contentShape(Circle())
+        Button {
+            if state == .unavailable { explainingUnavailable = true } else { action() }
+        } label: {
+            ZStack {
+                Image(systemName: symbol)
+                    .font(.headline)
+                    .foregroundStyle(.hkOnAccent)
+                    .opacity(state == .connecting ? 0.45 : 1)
+                if state == .connecting {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(.hkOnAccent)
+                }
+            }
+            .frame(width: 30, height: 30)
+            .contentShape(Circle())
         }
         .buttonStyle(.glassProminent).buttonBorderShape(.circle).controlSize(.regular)
-        .tint(HarklightColor(token: .accentFill))
-        .accessibilityLabel(isLocalExample ? "Send locally" : frozen ? "Retry" : "Send message")
+        .tint(state == .unavailable ? HarklightColor(token: .coral) : HarklightColor(token: .accentFill))
+        .accessibilityLabel(accessibilityLabel)
         .accessibilityIdentifier("sample-chat-send")
-        .disabled(isSendingDiscussion || !allowsDiscussion ||
-                  (!frozen && session.stagedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasFiles))
+        .accessibilityValue(Text(verbatim: accessibilityState))
+        .disabled(state != .unavailable && (isSendingDiscussion || !allowsDiscussion ||
+                  (!frozen && session.stagedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasFiles)))
+        .alert("Nobody can receive this chat", isPresented: $explainingUnavailable) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("The agent's system reported that it can't receive chat messages right now. Your draft is kept.")
+        }
+    }
+
+    private var symbol: String {
+        if state == .unavailable { return "exclamationmark" }
+        return frozen ? "arrow.clockwise" : "arrow.up"
+    }
+
+    private var accessibilityLabel: String {
+        if isLocalExample { return "Send locally" }
+        if state == .unavailable { return "Can't send: nobody can receive this chat" }
+        return frozen ? "Retry" : "Send message"
+    }
+
+    private var accessibilityState: String {
+        switch state {
+        case .ready: return ""
+        case .connecting: return "Reconnecting. Your message will send when the connection is back."
+        case .waitingForListener: return "Nothing is listening right now. Your message will wait."
+        case .unavailable: return "Nobody can receive this chat."
+        }
     }
 }
 
@@ -1008,6 +1069,9 @@ private struct ConversationComposer: View {
                 isSendingDiscussion: store.isSendingDiscussion(for: key, revision: revision),
                 allowsDiscussion: allowsDiscussion,
                 hasFiles: !draft.files.isEmpty,
+                state: store.isLocalExample ? .ready : .state(
+                    connectionWarning: store.connectionWarning,
+                    availability: store.discussionAvailability(for: key)),
                 action: sendStagedText)
         }
         }
