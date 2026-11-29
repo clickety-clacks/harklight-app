@@ -22,7 +22,9 @@ final class ConversationPresentationTests: XCTestCase {
         XCTAssertEqual(S.state(connectionWarning: "Waiting", availability: listening), .connecting)
         XCTAssertEqual(S.state(connectionWarning: nil, availability: notListening), .waitingForListener)
         XCTAssertEqual(S.state(connectionWarning: nil, availability: unsupported), .unavailable)
-        XCTAssertEqual(S.state(connectionWarning: "Waiting", availability: gone), .unavailable)
+        XCTAssertEqual(S.state(connectionWarning: nil, availability: gone), .unavailable)
+        XCTAssertEqual(S.state(connectionWarning: "Waiting", availability: gone), .connecting,
+                       "A retained negative report may be stale while reconnecting.")
         XCTAssertTrue(S.unavailableReason(for: gone).contains("ended"))
         XCTAssertTrue(S.unavailableReason(for: unsupported).contains("Retry"))
     }
