@@ -45,9 +45,12 @@ final class ChoiceNotesTests: XCTestCase {
                        #"{"request_revision":2,"choice":"yes","comment":"Only on Friday"}"#)
     }
 
-    func testANoteGoesOutAsTypedLikeAReply() throws {
-        XCTAssertEqual(try body([.compatibilityChoiceNote(action: ExactText("yes"), note: ExactText(" hi\n"))]),
-                       #"{"request_revision":2,"choice":"yes","comment":" hi\n"}"#)
+    func testANoteIsSentTrimmedWhileTheDraftKeepsWhatWasTyped() throws {
+        let typed = ExactText("  hi there\n")
+        let record = TypedInputRecord.compatibilityChoiceNote(action: ExactText("yes"), note: typed)
+        XCTAssertEqual(try body([record]), #"{"request_revision":2,"choice":"yes","comment":"hi there"}"#)
+        XCTAssertEqual(record, .compatibilityChoiceNote(action: ExactText("yes"), note: typed),
+                       "The stored record, which rebuilds the draft, is untouched.")
     }
 
     func testABlankNoteSendsOnlyTheChoice() throws {

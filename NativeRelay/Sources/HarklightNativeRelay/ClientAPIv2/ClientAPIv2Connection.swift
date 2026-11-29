@@ -107,6 +107,13 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 relay.connection?.invalidateSettingsETag()
                 await relay.connection?.refreshSettings()
             }
+            if entry.operation == "answer", error.token == .invalidField,
+               ClientAPIWrites.isChoiceWithNote(entry.write) {
+                // A Server without `choice_notes` (for example after a downgrade)
+                // refuses a note on a choice. Read its capabilities again, so the
+                // note is no longer offered; the person's draft stays editable.
+                _ = try? await relay.connection?.refreshMe()
+            }
             await relay.connection?.settleItemAction(entry, rejection: error)
             await onRejected(entry, error)
         }, onAcceptedResult: { entry, result in
