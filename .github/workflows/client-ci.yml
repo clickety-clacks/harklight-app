@@ -8,6 +8,10 @@ name: Client CI
 #     main always run it (when App sources changed).
 #   * The iPhone UI suites and the iPad layout tests run weekly (Mondays, only
 #     if App sources changed in the last week) or on demand, never per push.
+# Runner choice: when the repository variable HARKLIGHT_SELF_HOSTED is 'true',
+# jobs run on our self-hosted runners (Mac: harklight-app-macos; Linux:
+# harklight-app-linux); otherwise on GitHub-hosted images. Switching back is a
+# settings change, not a code change.
 on:
   pull_request:
     branches:
@@ -54,7 +58,7 @@ jobs:
   # jobs report as skipped, which branch protection treats as passing.
   changes:
     name: Detect App source changes
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.HARKLIGHT_SELF_HOSTED == 'true' && '["self-hosted","Linux","X64","harklight-app-linux"]' || '"ubuntu-latest"') }}
     timeout-minutes: 10
     outputs:
       app: ${{ steps.detect.outputs.app }}
@@ -122,7 +126,7 @@ jobs:
   release-notes:
     name: In-app What's New
     if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.HARKLIGHT_SELF_HOSTED == 'true' && '["self-hosted","Linux","X64","harklight-app-linux"]' || '"ubuntu-latest"') }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -140,7 +144,7 @@ jobs:
     name: iOS unit tests
     needs: changes
     if: needs.changes.outputs.macos == 'true'
-    runs-on: xcode-27
+    runs-on: ${{ fromJSON(vars.HARKLIGHT_SELF_HOSTED == 'true' && '["self-hosted","macOS","ARM64","harklight-app-macos"]' || '"xcode-27"') }}
     # Measured 8 to 14 minutes; the limit only stops a stuck runner.
     timeout-minutes: 40
     steps:
@@ -169,7 +173,7 @@ jobs:
     concurrency:
       group: harklight-heavy-ios-ui
       cancel-in-progress: false
-    runs-on: xcode-27
+    runs-on: ${{ fromJSON(vars.HARKLIGHT_SELF_HOSTED == 'true' && '["self-hosted","macOS","ARM64","harklight-app-macos"]' || '"xcode-27"') }}
     # Measured 109 minutes on a slow runner (run 44294069733). The limit only
     # stops a stuck runner; the per-test allowance catches a hung test.
     timeout-minutes: 160
@@ -198,7 +202,7 @@ jobs:
     concurrency:
       group: harklight-heavy-ios-ui
       cancel-in-progress: false
-    runs-on: xcode-27
+    runs-on: ${{ fromJSON(vars.HARKLIGHT_SELF_HOSTED == 'true' && '["self-hosted","macOS","ARM64","harklight-app-macos"]' || '"xcode-27"') }}
     # Measured 58 minutes on a slow runner (run 44294069733).
     timeout-minutes: 120
     steps:
@@ -223,7 +227,7 @@ jobs:
     concurrency:
       group: harklight-heavy-ipad-layout
       cancel-in-progress: false
-    runs-on: xcode-27
+    runs-on: ${{ fromJSON(vars.HARKLIGHT_SELF_HOSTED == 'true' && '["self-hosted","macOS","ARM64","harklight-app-macos"]' || '"xcode-27"') }}
     timeout-minutes: 60
     steps:
       - name: Check out source
@@ -271,7 +275,7 @@ jobs:
     name: NativeHost tests
     needs: changes
     if: needs.changes.outputs.macos == 'true'
-    runs-on: xcode-27
+    runs-on: ${{ fromJSON(vars.HARKLIGHT_SELF_HOSTED == 'true' && '["self-hosted","macOS","ARM64","harklight-app-macos"]' || '"xcode-27"') }}
     # Measured under 2 minutes.
     timeout-minutes: 15
     steps:
