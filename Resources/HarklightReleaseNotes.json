@@ -500,8 +500,8 @@
         {
           "id": "inbox-fyi-row-transitions",
           "symbol": "arrow.up.arrow.down",
-          "title": "Follow changes in Inbox and FYIs",
-          "detail": "Rows shrink away when you act on them and return to their place if the action fails. Priority changes animate after rows enter or leave, and the lists respect Reduce Motion."
+          "title": "Inbox and FYI rows return if an action fails",
+          "detail": "Rows shrink as Harklight sends your action. Priority changes animate after rows enter or leave. The lists respect Reduce Motion."
         }
       ]
     }
