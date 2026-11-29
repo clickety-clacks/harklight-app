@@ -3092,7 +3092,7 @@ struct LiveRequestDetail: View {
         .accessibilityHint(conversationIndicator == true ? "Unread conversation" : "")
         // Chat opens as a system popover anchored to its button, on iPhone too.
         // Tapping outside or Close dismisses it; drags inside never do.
-        .popover(isPresented: $chatPresented, arrowEdge: .bottom) {
+        .popover(isPresented: $detailState.chatPresented, arrowEdge: .bottom) {
             conversationPanel
                 .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
                                                  testOpen: testOpenForegroundChatIndicator)
