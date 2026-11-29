@@ -6,8 +6,8 @@ name: Client CI
 #   * Pull requests run macOS only while they carry the "run-macos-ci" label,
 #     so the label is the release-candidate / ready-to-merge request. Pushes to
 #     main always run it (when App sources changed).
-#   * The iPhone UI suites and the iPad layout tests run nightly (only if App
-#     sources changed in the last day) or on demand, never per push.
+#   * The iPhone UI suites and the iPad layout tests run weekly (Mondays, only
+#     if App sources changed in the last week) or on demand, never per push.
 on:
   pull_request:
     branches:
@@ -17,7 +17,7 @@ on:
     branches:
       - main
   schedule:
-    - cron: "17 9 * * *"
+    - cron: "17 9 * * 1"
   workflow_dispatch:
     inputs:
       run_ui:
@@ -75,7 +75,7 @@ jobs:
           case "$EVENT" in
             workflow_dispatch) app=true ;;
             pull_request) files=$(git diff --name-only "$BASE_SHA...$GITHUB_SHA") ;;
-            schedule) files=$(git log --since='24 hours ago' --name-only --pretty=format: "$GITHUB_SHA") ;;
+            schedule) files=$(git log --since='7 days ago' --name-only --pretty=format: "$GITHUB_SHA") ;;
             push)
               if git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
                 files=$(git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA")
@@ -120,7 +120,7 @@ jobs:
 
   # Runner budget: the two short macOS jobs below run on main pushes and on
   # labelled pull requests, only when App sources changed. The long simulator
-  # jobs run nightly or on request, at most one at a time each.
+  # jobs run weekly or on request, at most one at a time each.
   ios-unit-tests:
     name: iOS unit tests
     needs: changes
@@ -148,7 +148,7 @@ jobs:
   # one job they took about 112 minutes and hit the limit without a result.
   ios-ui-tests:
     name: iOS UI tests
-    # Nightly or on request only.
+    # Weekly or on request only.
     needs: changes
     if: needs.changes.outputs.ui == 'true'
     concurrency:
