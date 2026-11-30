@@ -970,6 +970,12 @@ final class NativeRelayLifecycle {
         await connection.queuedReplyWasEdited(operation)
     }
 
+    /// The server's per-file upload limit from `GET /v2/me`, or nil while it is unknown.
+    func v2UploadCap(expected: ProfileContext) -> APIUploadCap? {
+        guard let connection = v2Connection, context == expected else { return nil }
+        return connection.presentation.uploadCap
+    }
+
     func cancelV2QueuedAttachmentReply(_ operation: UUID, for key: RequestKey,
                                        expected: ProfileContext) async throws {
         guard let connection = v2Connection, context == expected else { throw ClientConnectionError.inactive }

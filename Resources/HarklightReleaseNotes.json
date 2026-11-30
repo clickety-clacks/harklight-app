@@ -553,6 +553,12 @@
           "detail": "When a request offers choices, the last one is always Other, where you write your own answer. Pick any other choice and you can add a note to it. Your note shows under your answer, and under each person\u2019s answer on a shared message. If your Server doesn\u2019t support notes yet, the app stops offering them."
         },
         {
+          "id": "chat-photos-camera-paste",
+          "symbol": "photo.on.rectangle",
+          "title": "Attach photos, take a picture, or paste an image",
+          "detail": "The + button now offers Photos, Camera and Files. You can also paste an image into the message box. Large images are shrunk to fit your server’s file limit."
+        },
+        {
           "id": "inbox-fyi-row-transitions",
           "symbol": "arrow.up.arrow.down",
           "title": "Inbox and FYI rows return if an action fails",

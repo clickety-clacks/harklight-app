@@ -1161,6 +1161,106 @@ final class ConversationPresentationTests: XCTestCase {
         XCTAssertNil(store.historicalRequest(for: key, revision: 2))
     }
 
+    func testImageBatchKeepsFailuresVisibleAfterSavingAValidAttachment() async throws {
+        let library = SampleLibrary()
+        library.populate()
+        let response = try XCTUnwrap(library.responses["sample-information-0"])
+        let store = response.viewModel
+        let revision = try XCTUnwrap(store.conversation(for: response.key)).currentRevision
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        let inputs = [
+            ConversationImageInput(data: Data(), baseName: "Unreadable photo"),
+            ConversationImageInput(data: try XCTUnwrap(image.pngData()), baseName: "Valid photo")
+        ]
+
+        await store.importConversationImages(inputs, for: response.key, revision: revision, unreadableCount: 1)
+
+        XCTAssertEqual(response.attachments, ["Valid photo.png"])
+        let notice = try XCTUnwrap(store.conversationError(for: response.key, revision: revision))
+        XCTAssertTrue(notice.contains("One selected image could not be opened."))
+        XCTAssertTrue(notice.contains("Unreadable photo"))
+    }
+
+    func testImportNoticesStayInTheirChatAndClearWhenItsComposerExits() async throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("fixture"),
+                                       personID: ExactText("person"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .fixture)
+        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let first = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"), messageID: ExactText("first"))
+        let second = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"), messageID: ExactText("second"))
+        let payload = try JSONValue.parse(Data(#"{"title":"Open chat"}"#.utf8))
+        let revision: UInt64 = 1
+        try domain.registerFixtureRequests([first, second].map {
+            StoredRequest(key: $0, originalPayload: payload)
+        }, context: context)
+        for (index, key) in [first, second].enumerated() {
+            let binding = ConversationBinding(request: key, revision: revision)
+            try domain.applyConversation(ConversationEvent(sequence: UInt64(index + 1), binding: binding,
+                fact: .request(sessionHandle: key.messageID, payload: payload)), context: context)
+        }
+        let store = try LivePresentationStore(localFixtureStore: domain, context: context)
+        let generation = store.conversationImportGeneration(for: first, revision: revision)
+
+        XCTAssertTrue(store.updateConversation(for: second, revision: revision, text: "Draft in the second chat"))
+
+        let unreadable = ConversationImageInput(data: Data(), baseName: "First chat photo")
+        await store.importConversationImages([unreadable], for: first, revision: revision,
+                                             generation: generation)
+
+        let notice = try XCTUnwrap(store.conversationError(for: first, revision: revision))
+        XCTAssertTrue(notice.contains("First chat photo"))
+        XCTAssertNil(store.conversationError(for: second, revision: revision))
+
+        XCTAssertTrue(store.updateConversation(for: second, revision: revision, text: "Saved again"))
+        XCTAssertEqual(store.conversationError(for: first, revision: revision), notice)
+        XCTAssertNil(store.conversationError(for: second, revision: revision))
+
+        store.endConversationImports(for: first, revision: revision)
+        await store.importConversationImages([], for: first, revision: revision,
+                                             unreadableCount: 1, generation: generation)
+
+        XCTAssertNil(store.conversationError(for: first, revision: revision))
+    }
+
+    func testOverlappingAttachmentImportsKeepNewFilesAndHonorRemoval() async throws {
+        let library = SampleLibrary()
+        library.populate()
+        let response = try XCTUnwrap(library.responses["sample-information-0"])
+        let store = response.viewModel
+        let key = response.key
+        let revision = try XCTUnwrap(store.conversation(for: key)).currentRevision
+        let generation = store.conversationImportGeneration(for: key, revision: revision)
+        response.attachments = ["Removed.txt"]
+
+        func retainedFile(_ name: String) -> ConversationFile {
+            let bytes = Data(name.utf8)
+            let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+            return ConversationFile(id: ExactText(name), name: ExactText(name), byteCount: UInt64(bytes.count),
+                                    sha256: ExactText(digest), content: .inline(bytes))
+        }
+
+        let firstSaved = await store.appendImportedConversationFile(for: key, revision: revision, generation: generation) {
+            XCTAssertTrue(store.updateConversation(for: key, revision: revision, files: []))
+            let secondSaved = await store.appendImportedConversationFile(for: key, revision: revision, generation: generation) {
+                retainedFile("Second.txt")
+            }
+            XCTAssertTrue(secondSaved)
+            return retainedFile("First.txt")
+        }
+        XCTAssertTrue(firstSaved)
+        XCTAssertEqual(response.attachments, ["Second.txt", "First.txt"])
+
+        let staleSaved = await store.appendImportedConversationFile(for: key, revision: revision, generation: generation) {
+            response.sendLocalChat()
+            return retainedFile("Stale.txt")
+        }
+        XCTAssertFalse(staleSaved)
+        XCTAssertTrue(response.attachments.isEmpty)
+    }
+
     func testShakeConversationUsesTheDomainAndOrdinaryViewModelAndCannotPrepareDelivery() throws {
         let library = SampleLibrary()
         library.populate()

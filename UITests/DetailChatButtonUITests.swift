@@ -225,7 +225,7 @@ final class DetailChatButtonUITests: XCTestCase {
         for _ in 0..<4 {
             XCTAssertTrue(addAttachment.isHittable, app.debugDescription)
             addAttachment.tap()
-            let photo = app.buttons["Sample photo"]
+            let photo = app.buttons["Photos"]
             XCTAssertTrue(photo.waitForExistence(timeout: 5), app.debugDescription)
             photo.tap()
         }

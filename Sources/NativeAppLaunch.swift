@@ -1311,6 +1311,8 @@ final class LivePresentationStore {
     private(set) var priorityLevelsLocalError: LocalizedStringResource?
     private(set) var priorityLevelsRelayConfirmed = false
     private var pendingConversationTextByBinding: [ConversationBinding: String] = [:]
+    @ObservationIgnored private var conversationImportGenerations: [ConversationBinding: UInt64] = [:]
+    private var conversationImportNotices: [ConversationBinding: String] = [:]
     private var conversationEditErrorBinding: ConversationBinding?
     private(set) var conversationError: String? {
         didSet { conversationEditErrorBinding = nil }
@@ -1327,6 +1329,8 @@ final class LivePresentationStore {
     func conversationError(for key: RequestKey, revision: UInt64) -> String? {
         if let conversationError { return conversationError }
         let binding = ConversationBinding(request: key, revision: revision)
+        if let notice = conversationImportNotices[binding],
+           !permitsDelivery || NativeRelayLifecycle.shared.isActive(for: profileContext) { return notice }
         guard let notice = discussionSubmissionNotices[binding], notice.context == profileContext else { return nil }
         return notice.text
     }
@@ -2005,8 +2009,9 @@ final class LivePresentationStore {
         return (try? conversationFiles.cachedPreview(for: file)) != nil
     }
 
-    func reportConversationImportError(_ error: Error, for key: RequestKey, revision: UInt64) {
-        conversationError = "The selected file could not be opened: " + error.localizedDescription + ". Your saved draft is retained."
+    func reportConversationImportError(_ error: Error, for key: RequestKey, revision: UInt64, generation: UInt64) {
+        guard conversationImportIsCurrent(for: key, revision: revision, generation: generation) else { return }
+        conversationImportNotices[ConversationBinding(request: key, revision: revision)] = "The selected file could not be opened: " + error.localizedDescription + ". Your saved draft is retained."
         diagnose(.fileAccess, .fileRetention,
                  NativeDiagnosticCauseCode.failureTransition(for: error), error: error,
                  request: key, revision: revision)
@@ -2051,7 +2056,7 @@ final class LivePresentationStore {
 
     @discardableResult
     func updateConversation(for key: RequestKey, revision: UInt64, text: String? = nil,
-                            files: [ConversationFile]? = nil) -> Bool {
+                            files: [ConversationFile]? = nil, appendingFile: ConversationFile? = nil) -> Bool {
         guard !isReadOnly else { return false }
         do {
             // Presentation adoption is asynchronous. Validate against the latest
@@ -2060,7 +2065,7 @@ final class LivePresentationStore {
                 throw ConversationError.missingRequest
             }
             guard thread.isComposerOpen else { throw ConversationError.closed }
-            if let text, files == nil {
+            if let text, files == nil, appendingFile == nil {
                 let binding = ConversationBinding(request: key, revision: revision)
                 let updated = try port.updateConversationDraftText(ExactText(text), for: binding,
                     context: port.context)
@@ -2074,6 +2079,7 @@ final class LivePresentationStore {
             var draft = thread.drafts[revision] ?? ConversationDraft(binding: ConversationBinding(request: key, revision: revision))
             if let text { draft.text = ExactText(text) }
             if let files { draft.files = files }
+            if let appendingFile { draft.files.append(appendingFile) }
             draft.disposition = .saved
             try port.saveConversationDraft(draft, context: port.context)
             discussionSubmissionNotices.removeValue(forKey: draft.binding)
@@ -2091,7 +2097,7 @@ final class LivePresentationStore {
                     conversationError = "Your latest discussion edit could not be saved. It remains in this session; the earlier saved draft is unchanged."
                     diagnose(.localStore, .draftSave, .failed, error: error, request: key, revision: revision)
                 }
-            } else {
+            } else if appendingFile == nil {
                 conversationError = "Your discussion edit could not be saved. The earlier saved draft is unchanged."
             }
             diagnose(.localStore, .draftSave, .failed, error: error,
@@ -2182,6 +2188,7 @@ final class LivePresentationStore {
                 // enabled, and the message is handed to the outbox; nothing
                 // waits for an earlier message to finish.
                 let message = try attentionStore.queueChatMessage(binding, context: profileContext)
+                endConversationImports(for: key, revision: revision)
                 if conversationEditErrorBinding == binding { conversationError = nil }
                 try refreshFromDurableStore()
                 onQueued?()
@@ -2189,6 +2196,7 @@ final class LivePresentationStore {
                 return
             }
             try port.appendFixtureDiscussion(binding, context: port.context)
+            endConversationImports(for: key, revision: revision)
             try refreshFromDurableStore()
             onQueued?()
             conversationError = nil
@@ -2302,19 +2310,133 @@ final class LivePresentationStore {
         updateConversation(for: key, revision: revision, files: files)
     }
 
-    func importConversationFiles(_ urls: [URL], for key: RequestKey, revision: UInt64) async {
+    func conversationImportGeneration(for key: RequestKey, revision: UInt64) -> UInt64 {
+        conversationImportGenerations[ConversationBinding(request: key, revision: revision), default: 0]
+    }
+
+    func endConversationImports(for key: RequestKey, revision: UInt64) {
+        let binding = ConversationBinding(request: key, revision: revision)
+        conversationImportGenerations[binding, default: 0] += 1
+        conversationImportNotices.removeValue(forKey: binding)
+    }
+
+    private func conversationImportIsCurrent(for key: RequestKey, revision: UInt64, generation: UInt64) -> Bool {
+        guard !Task.isCancelled, !isReadOnly,
+              !permitsDelivery || NativeRelayLifecycle.shared.isActive(for: profileContext),
+              generation == conversationImportGeneration(for: key, revision: revision),
+              let thread = try? attentionStore.conversationSnapshot(context: profileContext).threads[key] else {
+            return false
+        }
+        return thread.currentRevision == revision && thread.isComposerOpen
+    }
+
+    func appendImportedConversationFile(for key: RequestKey, revision: UInt64, generation: UInt64,
+                                        retain: () async throws -> ConversationFile) async rethrows -> Bool {
+        guard conversationImportIsCurrent(for: key, revision: revision, generation: generation) else { return false }
+        let file = try await retain()
+        guard conversationImportIsCurrent(for: key, revision: revision, generation: generation) else { return false }
+        return updateConversation(for: key, revision: revision, appendingFile: file)
+    }
+
+    func importConversationFiles(_ urls: [URL], for key: RequestKey, revision: UInt64, generation: UInt64) async {
         guard permitsDelivery, let conversationFiles else { return }
-        var files = conversationDraft(for: key, revision: revision).files
+        var failures: [String] = []
         for url in urls {
-            let access = url.startAccessingSecurityScopedResource()
-            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            if let failure = await retainConversationFile(url, in: conversationFiles, for: key, revision: revision, generation: generation) {
+                failures.append(failure)
+            }
+        }
+        if !failures.isEmpty, conversationImportIsCurrent(for: key, revision: revision, generation: generation) {
+            conversationImportNotices[ConversationBinding(request: key, revision: revision)] = failures.joined(separator: "\n")
+        }
+    }
+
+    private func retainConversationFile(_ url: URL, in conversationFiles: ConversationFileStorage,
+                                        for key: RequestKey, revision: UInt64, generation: UInt64) async -> String? {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let saved = try await appendImportedConversationFile(for: key, revision: revision, generation: generation) {
+                try await Task.detached { try conversationFiles.retain(url) }.value
+            }
+            if saved || !conversationImportIsCurrent(for: key, revision: revision, generation: generation) { return nil }
+            return "\(url.lastPathComponent) could not be added to the saved draft."
+        } catch {
+            diagnose(.fileAccess, .fileRetention, .failed, error: error, request: key, revision: revision)
+            return "\(url.lastPathComponent): the file could not be retained. Your text and other saved files are retained."
+        }
+    }
+
+    /// The local example keeps real image bytes in memory; nothing is uploaded.
+    private func addLocalImages(_ images: [ConversationImageInput], for key: RequestKey, revision: UInt64, generation: UInt64) async -> [String] {
+        guard !isReadOnly else { return [] }
+        var failures: [String] = []
+        for image in images {
+            guard let prepared = try? await Task.detached(operation: {
+                try ConversationImageImport.prepare(image.data, baseName: image.baseName, cap: nil)
+            }).value else {
+                failures.append(ConversationImageImport.message(for: ConversationImageError.unreadable, name: image.baseName))
+                continue
+            }
+            let digest = SHA256.hash(data: prepared.data).map { String(format: "%02x", $0) }.joined()
+            let file = ConversationFile(id: ExactText(UUID().uuidString.lowercased()), name: ExactText(prepared.fileName),
+                byteCount: UInt64(prepared.data.count), sha256: ExactText(digest), content: .inline(prepared.data))
+            guard conversationImportIsCurrent(for: key, revision: revision, generation: generation) else { break }
+            if !updateConversation(for: key, revision: revision, appendingFile: file) {
+                failures.append("\(prepared.fileName) could not be added to the saved draft.")
+            }
+        }
+        return failures
+    }
+
+    /// Imports photos, camera captures and pasted images. Each becomes a JPEG or PNG
+    /// in a temporary file, shrunk to the server's per-file limit when that is known,
+    /// then goes through the same retention path as a file from Files.
+    func importConversationImages(_ images: [ConversationImageInput], for key: RequestKey,
+                                  revision: UInt64, unreadableCount: Int = 0, generation: UInt64? = nil) async {
+        let generation = generation ?? conversationImportGeneration(for: key, revision: revision)
+        var failures: [String] = []
+        if unreadableCount > 0 {
+            failures.append(unreadableCount == 1
+                ? "One selected image could not be opened."
+                : "\(unreadableCount) selected images could not be opened.")
+        }
+        defer {
+            if !failures.isEmpty, conversationImportIsCurrent(for: key, revision: revision, generation: generation) {
+                conversationImportNotices[ConversationBinding(request: key, revision: revision)] = failures.joined(separator: "\n")
+            }
+        }
+        if !permitsDelivery {
+            failures += await addLocalImages(images, for: key, revision: revision, generation: generation)
+            return
+        }
+        guard let conversationFiles else { return }
+        var cap: UInt64?
+        if case let .bytes(limit)? = NativeRelayLifecycle.shared.v2UploadCap(expected: profileContext) {
+            cap = limit
+        }
+        let uploadLimit = cap
+        let scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chat-images-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        for image in images {
+            guard conversationImportIsCurrent(for: key, revision: revision, generation: generation) else { break }
             do {
-                let file = try await Task.detached { try conversationFiles.retain(url) }.value
-                files.append(file)
-                updateConversation(for: key, revision: revision, files: files)
+                let prepared = try await Task.detached {
+                    try ConversationImageImport.prepare(image.data, baseName: image.baseName, cap: uploadLimit)
+                }.value
+                guard conversationImportIsCurrent(for: key, revision: revision, generation: generation) else { break }
+                try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+                let url = scratch.appendingPathComponent(prepared.fileName)
+                try prepared.data.write(to: url, options: .atomic)
+                if let failure = await retainConversationFile(url, in: conversationFiles, for: key, revision: revision, generation: generation) {
+                    failures.append(failure)
+                }
+                try? FileManager.default.removeItem(at: url)
             } catch {
-                conversationError = "\(url.lastPathComponent): the file could not be retained. Your text and other selected files remain saved."
-                diagnose(.fileAccess, .fileRetention, .failed, error: error,
+                failures.append(ConversationImageImport.message(for: error, name: image.baseName))
+                diagnose(.fileAccess, .fileRetention,
+                         NativeDiagnosticCauseCode.failureTransition(for: error), error: error,
                          request: key, revision: revision)
             }
         }
