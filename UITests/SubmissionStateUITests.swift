@@ -61,6 +61,11 @@ final class SubmissionStateUITests: XCTestCase {
         openSentMessage(app)
         XCTAssertEqual(app.buttons["request-finish"].label, "Sending")
         capture("06-reply-sending", app)
+        simulate("ownOperationAccepted", app)
+        let confirmed = element("request-answered", in: app)
+        XCTAssertTrue(confirmed.waitForExistence(timeout: 5))
+        XCTAssertTrue(confirmed.descendants(matching: .any)["submission-status-mark"].exists)
+        capture("06-reply-confirmed", app)
 
         // A real definitively failed written reply, seeded through the store.
         app.terminate()

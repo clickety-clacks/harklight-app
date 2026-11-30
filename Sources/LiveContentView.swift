@@ -1885,6 +1885,7 @@ struct LiveRequestDetail: View {
     }
 
     @State private var detailState: DetailPresentationState
+    @State private var showsUnconfirmedAnswerDetails = false
 
     private var chatPresented: Bool {
         get { detailState.chatPresented }
@@ -2378,6 +2379,11 @@ struct LiveRequestDetail: View {
         context.dismissToList?()
     }
 
+    private var hasUnconfirmedAnswer: Bool {
+        request.intentReceipt?.localState == .terminalUnconfirmed ||
+            (request.receiptFacts?.ownOutcome == .unconfirmed && request.intentReceipt != nil)
+    }
+
     private var answerStatusText: String? {
         return Self.answerStatusText(lifecycleStatus: request.lifecycleStatus,
                                      ownOutcome: request.receiptFacts?.ownOutcome,
@@ -2580,17 +2586,20 @@ struct LiveRequestDetail: View {
 
     private var answerConfirmation: AnswerConfirmationCard? {
         if showsAnsweredConfirmation {
+            let confirmsAnswer = isDurablyAccepted(.answer) ||
+                request.receiptFacts?.ownOutcome == .accepted || request.accountAnswerOutcome != nil
+            let symbol = confirmsAnswer || request.isDefaultAnswered
+                ? MessageIconRole.answered.token.sfSymbol : "questionmark.circle"
             return AnswerConfirmationCard(
                 title: Self.answeredConfirmationTitle(isDefaultAnswered: request.isDefaultAnswered),
                 answer: confirmedAnswerText,
                 identifier: "request-answered",
                 accessibilityValue: "Completed",
-                symbolName: MessageIconRole.answered.token.sfSymbol,
+                symbolName: symbol,
                 answerIdentifier: request.isDefaultAnswered
                     ? "request-default-answer" : "request-account-answer",
                 note: AnswerConfirmationText.note(accountAnswerOutcome: request.accountAnswerOutcome),
-                showsSentMark: !request.isDefaultAnswered && (isDurablyAccepted(.answer) ||
-                    request.receiptFacts?.ownOutcome == .accepted || request.accountAnswerOutcome != nil))
+                showsSentMark: !request.isDefaultAnswered && confirmsAnswer)
         } else if showsNoCommentConfirmation {
             return AnswerConfirmationCard(title: "No comment", answer: nil,
                 identifier: "request-no-comment-status",
@@ -2824,10 +2833,26 @@ struct LiveRequestDetail: View {
                         .accessibilityIdentifier("request-action-unavailable")
                 }
                 if let statusText = answerStatusText {
-                    Text(statusText)
-                        .font(.subheadline)
-                        .foregroundStyle(detailColors.secondary)
-                        .accessibilityIdentifier("request-receipt-evidence")
+                    if hasUnconfirmedAnswer {
+                        Button {
+                            showsUnconfirmedAnswerDetails = true
+                        } label: {
+                            Image(systemName: "questionmark.circle")
+                        }
+                        .accessibilityLabel("View delivery details")
+                        .accessibilityValue(Text(statusText))
+                        .accessibilityIdentifier("request-unconfirmed-answer")
+                        .alert("Response delivery", isPresented: $showsUnconfirmedAnswerDetails) {
+                            Button("Done", role: .cancel) {}
+                        } message: {
+                            Text(statusText)
+                        }
+                    } else {
+                        Text(statusText)
+                            .font(.subheadline)
+                            .foregroundStyle(detailColors.secondary)
+                            .accessibilityIdentifier("request-receipt-evidence")
+                    }
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 18)
@@ -3199,6 +3224,7 @@ struct LiveRequestDetail: View {
         .disabled(submissionIsSendingAnswer || (isEditingLocalReply
                   ? !canSubmitCurrentAnswer
                   : (fixtureStore.map { !$0.canSend(for: request.key) } ?? !canSubmitCurrentAnswer)))
+        .accessibilityLabel(submissionIsSendingAnswer ? Text("Sending") : Text(submitLabel))
         .accessibilityIdentifier("request-finish")
     }
 
