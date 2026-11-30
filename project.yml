@@ -33,6 +33,7 @@ targets:
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_ENTITLEMENTS: Signing/ReceiverDevelopment.entitlements
         INFOPLIST_KEY_CFBundleDisplayName: Harklight
+        INFOPLIST_KEY_NSCameraUsageDescription: Harklight uses the camera when you take a photo to attach to a chat message.
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: Configuration/HarklightInfo.plist
         IPHONEOS_DEPLOYMENT_TARGET: "27.0"
@@ -60,6 +61,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.attentionclient.duo-prototype.uitesthost
         INFOPLIST_KEY_CFBundleDisplayName: Harklight Conversation UI Tests
+        INFOPLIST_KEY_NSCameraUsageDescription: Harklight uses the camera when you take a photo to attach to a chat message.
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: Configuration/HarklightInfo.plist
         IPHONEOS_DEPLOYMENT_TARGET: "27.0"

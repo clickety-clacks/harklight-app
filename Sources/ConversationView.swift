@@ -1,6 +1,7 @@
 import HarklightNativeRelay
 import AttentionDomain
 import Observation
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 import QuickLook
@@ -861,6 +862,7 @@ private struct ConversationComposerTextInput: View {
     let onTextChange: () -> Void
     let onFocusChange: (Bool) -> Void
     let onReturn: () -> Void
+    var onPasteImages: ([NSItemProvider]) -> Void = { _ in }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -869,7 +871,8 @@ private struct ConversationComposerTextInput: View {
                 session.textEditRevision &+= 1
                 session.stagedText = text
                 onTextChange()
-            }), isEnabled: isEnabled, onReturn: onReturn, onFocusChange: onFocusChange)
+            }), isEnabled: isEnabled, onReturn: onReturn, onFocusChange: onFocusChange,
+                onPasteImages: onPasteImages)
                 .padding(.vertical, 11)
             if session.stagedText.isEmpty {
                 Text("Write a message…")
@@ -992,7 +995,10 @@ private struct ConversationComposer: View {
     let inspect: (ConversationFile, UInt64) -> Void
     let onContentTouch: () -> Void
     @State private var pickingFiles = false
-    @State private var attachmentChoices = false
+    @State private var pickingPhotos = false
+    @State private var takingPhoto = false
+    @State private var pickerImportGeneration: UInt64?
+    @State private var photoSelection: [PhotosPickerItem] = []
     @State private var textSession = ConversationComposerTextSession()
     @State private var retryTask: Task<Void, Never>?
     @Environment(\.scenePhase) private var scenePhase
@@ -1043,25 +1049,44 @@ private struct ConversationComposer: View {
         }
         // Each regular glass button adds 7 points around its label, for a 44-point target.
         HStack(alignment: .bottom, spacing: 10) {
-            Button {
-                guard persistStagedText() else { return }
-                if store.isLocalExample { attachmentChoices = true } else { pickingFiles = true }
+            Menu {
+                Button("Photos", systemImage: "photo.on.rectangle") {
+                    guard persistStagedText() else { return }
+                    if store.isLocalExample { addExample("Photo") } else {
+                        pickerImportGeneration = store.conversationImportGeneration(for: key, revision: revision)
+                        pickingPhotos = true
+                    }
+                }
+                .accessibilityIdentifier("sample-chat-add-photos")
+                if ConversationCameraPicker.isAvailable {
+                    Button("Camera", systemImage: "camera") {
+                        guard persistStagedText() else { return }
+                        if store.isLocalExample { addExample("Camera") } else {
+                            pickerImportGeneration = store.conversationImportGeneration(for: key, revision: revision)
+                            takingPhoto = true
+                        }
+                    }
+                    .accessibilityIdentifier("sample-chat-add-camera")
+                }
+                Button("Files", systemImage: "folder") {
+                    guard persistStagedText() else { return }
+                    if store.isLocalExample { addExample("Document") } else {
+                        pickerImportGeneration = store.conversationImportGeneration(for: key, revision: revision)
+                        pickingFiles = true
+                    }
+                }
+                .accessibilityIdentifier("sample-chat-add-files")
             } label: {
                 Image(systemName: "plus")
                     .foregroundStyle(.hkText)
                     .frame(width: 30, height: 30)
                     .contentShape(Circle())
             }
+                .menuIndicator(.hidden)
                 .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.regular)
                 .accessibilityLabel(store.isLocalExample ? "Add sample attachment" : "Add attachment")
                 .accessibilityIdentifier("sample-chat-add-attachment")
                 .disabled(frozen || !allowsDraftEditing)
-                .confirmationDialog("Add a local example", isPresented: $attachmentChoices, titleVisibility: .visible) {
-                    Button("Sample photo") { addExample("Photo") }
-                    Button("Sample file") { addExample("Document") }
-                    Button("Sample camera image") { addExample("Camera") }
-                    Button("Cancel", role: .cancel) {}
-                }
             VStack(alignment: .leading, spacing: 8) {
                 ConversationComposerTextInput(session: textSession,
                     isEnabled: !frozen && allowsDraftEditing,
@@ -1073,7 +1098,8 @@ private struct ConversationComposer: View {
                         if $0 { onContentTouch() }
                         NativePushedViewCoordinator.shared.conversationComposerFocusChanged($0)
                     },
-                    onReturn: sendStagedText)
+                    onReturn: sendStagedText,
+                    onPasteImages: importPastedImages)
             }
             .padding(.horizontal, 12)
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20))
@@ -1093,7 +1119,10 @@ private struct ConversationComposer: View {
         }
         }
         .onChange(of: ConversationBinding(request: key, revision: revision), initial: true) { _, binding in
-            if let stagedBinding = textSession.stagedBinding, stagedBinding != binding { _ = persistStagedText() }
+            if let stagedBinding = textSession.stagedBinding, stagedBinding != binding {
+                store.endConversationImports(for: stagedBinding.request, revision: stagedBinding.revision)
+                _ = persistStagedText()
+            }
             textSession.textSaveTask?.cancel()
             textSession.stagedBinding = binding
             let current = store.conversationDraft(for: binding.request, revision: binding.revision)
@@ -1123,6 +1152,7 @@ private struct ConversationComposer: View {
             textSession.savedText = textSession.stagedText
         }
         .onDisappear {
+            if !takingPhoto { store.endConversationImports(for: key, revision: revision) }
             retryTask?.cancel()
             retryTask = nil
             textSession.textSaveTask?.cancel()
@@ -1134,12 +1164,33 @@ private struct ConversationComposer: View {
                 _ = persistStagedText()
             }
         }
+        .photosPicker(isPresented: $pickingPhotos, selection: $photoSelection, matching: .images)
+        .onChange(of: photoSelection) { _, items in
+            guard !items.isEmpty, let generation = pickerImportGeneration else { return }
+            photoSelection = []
+            importPickedPhotos(items, generation: generation)
+        }
+        .fullScreenCover(isPresented: $takingPhoto) {
+            ConversationCameraPicker { image in
+                takingPhoto = false
+                guard let generation = pickerImportGeneration else { return }
+                if let data = image.jpegData(compressionQuality: 0.9) {
+                    importImages([data], generation: generation)
+                } else {
+                    importImages([], unreadableCount: 1, generation: generation)
+                }
+            } onCancel: { takingPhoto = false }
+            .ignoresSafeArea()
+        }
         .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard let generation = pickerImportGeneration else { return }
             if case let .success(urls) = result {
                 let addressedRevision = revision
-                Task { await store.importConversationFiles(urls, for: key, revision: addressedRevision) }
+                Task {
+                    await store.importConversationFiles(urls, for: key, revision: addressedRevision, generation: generation)
+                }
             } else if case let .failure(error) = result {
-                store.reportConversationImportError(error, for: key, revision: revision)
+                store.reportConversationImportError(error, for: key, revision: revision, generation: generation)
             }
         }
     }
@@ -1208,6 +1259,45 @@ private struct ConversationComposer: View {
     }
 
 
+
+    private func importPickedPhotos(_ items: [PhotosPickerItem], generation: UInt64) {
+        Task { @MainActor in
+            var loaded: [Data] = []
+            for item in items {
+                if let data = try? await item.loadTransferable(type: Data.self) { loaded.append(data) }
+            }
+            importImages(loaded, unreadableCount: items.count - loaded.count, generation: generation)
+        }
+    }
+
+    private func importPastedImages(_ providers: [NSItemProvider]) {
+        let generation = store.conversationImportGeneration(for: key, revision: revision)
+        Task { @MainActor in
+            var loaded: [Data] = []
+            for provider in providers {
+                if let data = await ConversationPasteRouting.loadImageData(from: provider) { loaded.append(data) }
+            }
+            importImages(loaded, unreadableCount: providers.count - loaded.count, generation: generation)
+        }
+    }
+
+    private func importImages(_ datas: [Data], unreadableCount: Int = 0, generation: UInt64? = nil) {
+        guard !datas.isEmpty || unreadableCount > 0 else { return }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let stamp = formatter.string(from: Date())
+        let inputs = datas.enumerated().map { index, data in
+            ConversationImageInput(data: data,
+                                   baseName: "Photo \(stamp)" + (datas.count > 1 ? " \(index + 1)" : ""))
+        }
+        let key = key, revision = revision
+        let generation = generation ?? store.conversationImportGeneration(for: key, revision: revision)
+        Task {
+            await store.importConversationImages(inputs, for: key, revision: revision,
+                                                 unreadableCount: unreadableCount, generation: generation)
+        }
+    }
 
     private func addExample(_ kind: String) {
         var number = 1

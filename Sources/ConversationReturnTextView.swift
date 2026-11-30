@@ -8,13 +8,18 @@ struct ConversationReturnTextView: UIViewRepresentable {
     let isEnabled: Bool
     let onReturn: () -> Void
     let onFocusChange: (Bool) -> Void
+    /// Receives pasted images; pasted text still goes into the composer.
+    var onPasteImages: ([NSItemProvider]) -> Void = { _ in }
 
     private let placeholder = "Write a message…"
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
+        let view = PasteAwareTextView()
+        view.onPasteImages = { [weak coordinator = context.coordinator] providers in
+            coordinator?.parent.onPasteImages(providers)
+        }
         view.delegate = context.coordinator
         view.pasteDelegate = context.coordinator
         view.backgroundColor = .clear
@@ -65,6 +70,31 @@ struct ConversationReturnTextView: UIViewRepresentable {
         let size = CGSize(width: width, height: min(max(measured.height, lineHeight), lineHeight * 5))
         context.coordinator.cacheSizeThatFits(size, for: uiView, width: width)
         return size
+    }
+
+    /// Offers Paste for an image on the pasteboard and sends it to the attachment
+    /// strip instead of the text.
+    final class PasteAwareTextView: UITextView {
+        var onPasteImages: (([NSItemProvider]) -> Void)?
+
+        override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+            if action == #selector(UIResponder.paste(_:)), isEditable, onPasteImages != nil,
+               UIPasteboard.general.hasImages, !UIPasteboard.general.hasStrings {
+                return true
+            }
+            return super.canPerformAction(action, withSender: sender)
+        }
+
+        override func paste(_ sender: Any?) {
+            if UIPasteboard.general.hasImages, !UIPasteboard.general.hasStrings {
+                let providers = UIPasteboard.general.itemProviders
+                if case let .images(indices) = ConversationPasteRouting.route(providers: providers) {
+                    onPasteImages?(indices.map { providers[$0] })
+                    return
+                }
+            }
+            super.paste(sender)
+        }
     }
 
     final class Coordinator: NSObject, UITextViewDelegate, UITextPasteDelegate {
@@ -153,6 +183,20 @@ struct ConversationReturnTextView: UIViewRepresentable {
 
         func textViewDidEndEditing(_ textView: UITextView) {
             parent.onFocusChange(false)
+        }
+
+        /// Images that arrive through the paste delegate (for example a drop)
+        /// become attachments. Text items keep the default paste.
+        func textPasteConfigurationSupporting(
+            _ support: any UITextPasteConfigurationSupporting,
+            transform item: UITextPasteItem
+        ) {
+            if case .images = ConversationPasteRouting.route(items: [item.itemProvider.registeredTypeIdentifiers]) {
+                parent.onPasteImages([item.itemProvider])
+                item.setNoResult()
+            } else {
+                item.setDefaultResult()
+            }
         }
 
         func textPasteConfigurationSupporting(
