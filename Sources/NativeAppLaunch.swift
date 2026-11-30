@@ -575,6 +575,9 @@ final class NativeAppLaunch {
         guard case let .live(presentation) = state,
               !presentation.isReadOnly, !presentation.isLocalExample else { return }
 
+        selectedArchivedAccount = nil
+        selectedArchivedPresentation = nil
+        isShowingDisconnectedArchive = false
         let key = messageKey(for: deepLink, in: presentation)
         navigateToMessage(key, in: presentation, from: deepLink)
         if presentation.isRetracted(key) {
@@ -943,6 +946,9 @@ final class NativeAppLaunch {
             guard activationGeneration == generation else { return }
         }
         isShowingDisconnectedArchive = false
+        // A URL can arrive while restoration is still opening the local store.
+        // A cached target is ready as soon as that store becomes active.
+        await resolveMessageDeepLink(synchronized: false)
         Task { [weak self] in
             guard let self else { return }
             await notifications.resume { self.activationGeneration == generation }

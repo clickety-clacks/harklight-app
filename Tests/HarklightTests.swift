@@ -1322,6 +1322,40 @@ final class HarklightTests: XCTestCase {
             for: .request(shown), route: visibleRoute))
     }
 
+    @MainActor
+    func testChatDeepLinkTargetsTheExactAnsweredRequestBeforeHistoryArrives() async throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+                                       personID: ExactText("person"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let store = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let target = RequestKey(accountScope: identity.personID,
+                                senderID: ExactText("sender"), messageID: ExactText("answered"))
+        let other = RequestKey(accountScope: identity.personID,
+                               senderID: ExactText("other"), messageID: target.messageID)
+        let payload = try JSONValue.parse(Data(#"{"title":"Request"}"#.utf8))
+        try store.apply(RelayEvent(sequence: 1,
+            body: .delivery(StoredRequest(key: target, originalPayload: payload), .message)), context: context)
+        try store.apply(RelayEvent(sequence: 2,
+            body: .delivery(StoredRequest(key: other, originalPayload: payload), .message)), context: context)
+        try store.apply(RelayEvent(sequence: 3, body: .terminal(target, .answered, nil)), context: context)
+
+        let presentation = try LivePresentationStore(store: store, context: context)
+        presentation.selectRequest(other)
+        XCTAssertEqual(presentation.request(for: target)?.lifecycleStatus, .answered)
+        XCTAssertNil(presentation.conversation(for: target))
+        let launch = NativeAppLaunch(initialState: .live(presentation))
+        await launch.receiveInvitation(try XCTUnwrap(URL(string: "harklight://chat/sender/answered")))
+
+        let route = try XCTUnwrap(launch.notificationNavigation)
+        XCTAssertEqual(route.request, target)
+        XCTAssertEqual(presentation.selectedRequestKey, target)
+        XCTAssertTrue(route.opensChat)
+        XCTAssertFalse(route.chatTargetFallsBackToMessage)
+        launch.notificationChatRouteWasOpened(serial: route.serial)
+        XCTAssertEqual(launch.notificationNavigation?.opensChat, false)
+        XCTAssertEqual(launch.notificationNavigation?.request, target)
+    }
+
     func testMessageDeepLinkDecodesEachIdentityAsOnePathSegment() {
         let url = URL(string: "harklight://message/app%3Aone/message%2Fwith%25")!
         let deepLink = NativeMessageDeepLink(url: url)
