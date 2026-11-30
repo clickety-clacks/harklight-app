@@ -48,6 +48,8 @@ enum SharedAnswerPresentation {
         let id: ExactText
         let name: String
         let answer: String
+        /// The person's note on a chosen answer (`features.choice_notes`).
+        var note: String? = nil
     }
 
     static func rows(in shared: APISharedItem) -> [Row] {
@@ -66,12 +68,20 @@ enum SharedAnswerPresentation {
             case "result": answer.value?.jsonString ?? String(localized: "Answered")
             default: String(localized: "Answered")
             }
-            return Row(id: entry.personID, name: name.rawValue, answer: summary)
+            return Row(id: entry.personID, name: name.rawValue, answer: summary,
+                       note: answer.kind == "choice" ? answer.note?.rawValue : nil)
         }
     }
 }
 
 enum AnswerConfirmationText {
+    /// The note under a chosen answer, when the person added one.
+    static func note(accountAnswerOutcome: AccountAnswerOutcome?) -> String? {
+        guard case let .some(.choice(_, _, note)) = accountAnswerOutcome,
+              let note, !note.rawValue.isEmpty else { return nil }
+        return note.rawValue
+    }
+
     static func formatted(accountAnswerOutcome: AccountAnswerOutcome?,
                          submittedAnswer: RequestDraft?,
                          projection: AdmittedRequestProjection,
@@ -86,7 +96,7 @@ enum AnswerConfirmationText {
                 return action.label.rawValue
             }
             return nil
-        case let .some(.choice(_, label)):
+        case let .some(.choice(_, label, _)):
             return label.rawValue
         case .some(.result):
             // Shown as today's answered-with-result: the answer given here, if any.
@@ -202,6 +212,8 @@ private struct AnswerConfirmationCard: View {
     let accessibilityValue: LocalizedStringResource
     let symbolName: String?
     var answerIdentifier: String? = nil
+    /// The person's note under the chosen answer.
+    var note: String? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.harklightMessageType) private var messageType
@@ -246,6 +258,16 @@ private struct AnswerConfirmationCard: View {
             if title != nil, let answer, !answer.isEmpty {
                 answerText(answer)
                     .padding(.leading, symbolName == nil ? 0 : symbolWidth + symbolSpacing)
+            }
+            if let note, !note.isEmpty {
+                Text(note)
+                    .harklightType(.messageBody)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .foregroundStyle(messageColors.secondary)
+                    .padding(.leading, symbolName == nil ? 0 : symbolWidth + symbolSpacing)
+                    .accessibilityIdentifier("\(answerIdentifier ?? "\(identifier)-answer")-note")
             }
         }
         .padding(HarklightDesignSystem.shape(.answeredCardPadding))
@@ -2571,7 +2593,8 @@ struct LiveRequestDetail: View {
                 accessibilityValue: "Completed",
                 symbolName: MessageIconRole.answered.token.sfSymbol,
                 answerIdentifier: request.isDefaultAnswered
-                    ? "request-default-answer" : "request-account-answer")
+                    ? "request-default-answer" : "request-account-answer",
+                note: AnswerConfirmationText.note(accountAnswerOutcome: request.accountAnswerOutcome))
         } else if showsNoCommentConfirmation {
             return AnswerConfirmationCard(title: "No comment", answer: nil,
                 identifier: "request-no-comment-status",
@@ -2651,7 +2674,15 @@ struct LiveRequestDetail: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 ForEach(answers) { answer in
                                     LabeledContent {
-                                        Text(verbatim: answer.answer).textSelection(.enabled)
+                                        VStack(alignment: .trailing, spacing: 2) {
+                                            Text(verbatim: answer.answer).textSelection(.enabled)
+                                            if let note = answer.note {
+                                                Text(verbatim: note)
+                                                    .foregroundStyle(detailColors.secondary)
+                                                    .textSelection(.enabled)
+                                                    .accessibilityIdentifier("request-shared-answer-note")
+                                            }
+                                        }
                                     } label: {
                                         Text(verbatim: answer.name)
                                     }
@@ -4231,6 +4262,51 @@ private struct InformationalSeenControl: View {
     }
 }
 
+/// The optional note on the chosen choice (`features.choice_notes`): an
+/// "Add a note" field under it, or the saved note once it is read-only.
+private struct ChoiceNoteField: View {
+    @Binding var text: String
+    @FocusState.Binding var focusedID: String?
+    let fieldID: String
+    let actionID: String
+    let isReadOnly: Bool
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.harklightMessageType) private var messageType
+    @Environment(\.harklightSubmissionDisplay) private var submission
+
+    private var messageColors: HarklightMessageColors {
+        HarklightDesignSystem.palette(for: colorScheme).message(messageType)
+    }
+
+    var body: some View {
+        let locked = isReadOnly || submission.isFailed(.answer)
+        Group {
+            if locked {
+                Text(text)
+                    .harklightType(.messageBody)
+                    .foregroundStyle(messageColors.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("request-choice-note-saved")
+            } else {
+                TextField("Add a note", text: $text, axis: .vertical)
+                    .lineLimit(1...6)
+                    .harklightType(.messageBody)
+                    .foregroundStyle(messageColors.text)
+                    .tint(messageColors.text)
+                    .focused($focusedID, equals: fieldID)
+                    .accessibilityLabel("Add a note")
+                    .accessibilityIdentifier("request-choice-note-\(actionID)")
+            }
+        }
+        .padding(.horizontal, HarklightDesignSystem.shape(.replyEditorHorizontalPadding))
+        .padding(.vertical, HarklightDesignSystem.shape(.replyEditorVerticalPadding))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(messageColors.replyPane,
+                    in: RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.card)))
+    }
+}
+
 private struct LiveCompatibilityActions: View {
     let request: PresentedRequest
     let actions: [ProjectedAction]
@@ -4299,6 +4375,25 @@ private struct LiveCompatibilityActions: View {
         }
     }
 
+    /// `features.choice_notes`: the request has choices, so its one text
+    /// action is Other (the last choice) and a chosen choice takes a note.
+    private var choiceNotesMode: Bool {
+        AnswerScreenRules.current.choiceNotes && actions.contains(where: Self.isChoice)
+    }
+
+    private static func isChoice(_ action: ProjectedAction) -> Bool {
+        action.kind == .value && action.id != ExactText("seen")
+    }
+
+    /// Other is never styled, even when the sender styles the other choices.
+    private func style(for action: ProjectedAction) -> MessageChoiceStyle? {
+        choiceNotesMode && action.kind == .text ? nil : action.style
+    }
+
+    private func title(for action: ProjectedAction) -> String {
+        choiceNotesMode && action.kind == .text ? String(localized: "Other") : action.label.rawValue
+    }
+
     @ViewBuilder
     private func compatibilityChoice(_ action: ProjectedAction,
                                      selected: Bool,
@@ -4308,12 +4403,12 @@ private struct LiveCompatibilityActions: View {
         let suggested = localExample?.message.options.first { $0.id == action.id.rawValue }.map {
             if case .suggested = $0.role { true } else { false }
         } ?? false
-        ReplyChoiceCard(title: action.label.rawValue, detail: detail,
+        ReplyChoiceCard(title: title(for: action), detail: detail,
                         selected: selected, text: replyTextBinding(target),
                         focusedActionID: $focusedReplyActionID,
                         isEditing: activeReplyEditor == target,
                         multiple: false, suggested: suggested, ownAnswer: false,
-                        style: action.style,
+                        style: style(for: action),
                         target: target, isReadOnly: readOnly,
                         onOpen: { activate(action) })
     }
@@ -4362,15 +4457,24 @@ private struct LiveCompatibilityActions: View {
                         compatibilityChoice(action, selected: isSelected, detail: option?.detail ?? "",
                                             text: replyText)
                     } else {
-                        liveChoiceButton(style: action.style, selected: isSelected, readOnly: readOnly,
+                        liveChoiceButton(style: style(for: action), selected: isSelected, readOnly: readOnly,
                                          perform: { activate(action) }) {
-                            MessageChoiceLabel(title: action.label.rawValue,
+                            MessageChoiceLabel(title: title(for: action),
                                     detail: option?.detail ?? "",
                                     selected: isSelected, multiple: false,
                                     suggested: option.map { if case .suggested = $0.role { true } else { false } } ?? false)
                         }
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
                         .accessibilityValue(isSelected ? "Selected" : "Not selected")
+                        if choiceNotesMode, Self.isChoice(action), isSelected,
+                           !(readOnly && replyText.isEmpty) {
+                            ChoiceNoteField(
+                                text: replyTextBinding(ReplyEditorTarget(inputID: nil, actionID: action.id.rawValue)),
+                                focusedID: $focusedReplyActionID,
+                                fieldID: "note:" + action.id.rawValue,
+                                actionID: action.id.rawValue,
+                                isReadOnly: readOnly)
+                        }
                     }
                 }
                 if canOfferNoComment {

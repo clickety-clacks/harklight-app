@@ -312,6 +312,44 @@ final class ClientAPIv2ConnectionTests: XCTestCase {
         second.cancel()
     }
 
+    /// §5 "Choices and Other": a Server without `choice_notes` refuses a choice
+    /// with a note (`400 invalid_field`); the client reads `/v2/me` again and
+    /// stops offering notes, and the refused answer stays failed for Edit.
+    func testAnOldServersRefusalOfAChoiceNoteRefreshesTheCapability() async throws {
+        let withNotes = me.replacingOccurrences(of: #""features":{}"#, with: #""features":{"choice_notes":true}"#)
+        let server = FakeClientAPIServer()
+        let transport = WithMe(server, me: withNotes)
+        let v2 = try connection(transport, try ClientRepository(context: context,
+                                                                persistence: MemoryPendingActionPersistence()))
+        try await v2.refreshMe()
+        XCTAssertTrue(AnswerScreenRules.current.choiceNotes, "The Server advertised notes.")
+        // The Server is downgraded: it no longer advertises them, and refuses a note.
+        transport.me = me
+        server.nextWriteFailures = [APIError(status: 400, token: .invalidField, retryable: false, requestID: "r")]
+        let reads = transport.meReads
+        let note = FrozenWrite(method: .post, path: "/v2/items/a/answer",
+                               body: Data(#"{"request_revision":1,"choice":"yes","comment":"Friday"}"#.utf8))
+        _ = try await v2.outbox.submit(target: "item:a", operation: "answer", write: note)
+        await soon("the capability is read again") { transport.meReads > reads }
+        await soon("notes are no longer offered") { !AnswerScreenRules.current.choiceNotes }
+        let failed = await v2.outbox.failedWrites
+        XCTAssertEqual(failed.map(\.operation), ["answer"], "The refused answer stays failed, so the person can Edit it.")
+    }
+
+    /// Only a choice with a note triggers it: a plain choice refused the same way does not.
+    func testOtherInvalidFieldRefusalsDoNotRefreshTheCapability() async throws {
+        let server = FakeClientAPIServer()
+        let transport = WithMe(server, me: me)
+        let v2 = try connection(transport, try ClientRepository(context: context,
+                                                                persistence: MemoryPendingActionPersistence()))
+        server.nextWriteFailures = [APIError(status: 400, token: .invalidField, retryable: false, requestID: "r")]
+        let plain = FrozenWrite(method: .post, path: "/v2/items/a/answer",
+                                body: Data(#"{"request_revision":1,"choice":"yes"}"#.utf8))
+        _ = try await v2.outbox.submit(target: "item:a", operation: "answer", write: plain)
+        await soon("refused") { await v2.outbox.failedWrites.count == 1 }
+        XCTAssertEqual(transport.meReads, 0)
+    }
+
     func testSuccessfulPublishClearsOnlyTheRecoveredInboxWarning() async throws {
         let server = FakeClientAPIServer()
         server.inboxItems = [V2Fixture.item("a", rev: 1, rankKey: "a")]

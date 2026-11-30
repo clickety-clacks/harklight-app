@@ -104,7 +104,7 @@ public enum ServerModelV2Projection {
         case "default": return .defaultAnswer(value: answer.value, text: answer.text)
         case "choice":
             guard let id = answer.id, let label = answer.label else { return nil }
-            return .choice(id: id, label: label)
+            return .choice(id: id, label: label, note: answer.note)
         case "result":
             // Chosen by the screen, never by the value's shape; null is a value.
             guard let value = answer.value else { return nil }

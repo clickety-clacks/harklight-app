@@ -98,6 +98,28 @@ final class ConversationPresentationTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(store.inboxRow(for: key)).belongsToReplied)
     }
 
+    /// `features.choice_notes`: another recipient's note shows under their
+    /// chosen label, as a written reply would; an answer without one is as before.
+    func testSharedRowsShowAPersonsNoteUnderTheirChoice() throws {
+        let answers = #"[{"person_id":"other","terminal":{"state":"answered","at_ms":300,"answer":{"kind":"choice","id":"yes","label":"Yes","note":"After lunch"},"by_this_person":false,"answer_id":"a1","speaker":{"kind":"person","id":"other","display_name":"Dana"}}},{"person_id":"third","terminal":{"state":"answered","at_ms":310,"answer":{"kind":"choice","id":"no","label":"No"},"by_this_person":false,"answer_id":"a2","speaker":{"kind":"person","id":"third","display_name":"Eli"}}}]"#
+        let item = try sharedItem(policy: #"{"kind":"everyone"}"#, canAnswer: true,
+                                  settled: false, answers: answers)
+        let (store, _, key) = try sharedStore(item)
+        let shared = try XCTUnwrap(store.conversation(for: key)?.shared)
+        let rows = SharedAnswerPresentation.rows(in: shared)
+        XCTAssertEqual(rows.map(\.answer), ["Yes", "No"])
+        XCTAssertEqual(rows.map(\.note), ["After lunch", nil])
+    }
+
+    func testAnAnsweredCardTakesTheNoteOfAChoiceOutcomeOnly() {
+        let noted = AccountAnswerOutcome.choice(id: ExactText("yes"), label: ExactText("Yes"), note: ExactText("Friday"))
+        XCTAssertEqual(AnswerConfirmationText.note(accountAnswerOutcome: noted), "Friday")
+        XCTAssertNil(AnswerConfirmationText.note(
+            accountAnswerOutcome: .choice(id: ExactText("yes"), label: ExactText("Yes"))))
+        XCTAssertNil(AnswerConfirmationText.note(accountAnswerOutcome: .reply(ExactText("Friday"))))
+        XCTAssertNil(AnswerConfirmationText.note(accountAnswerOutcome: nil))
+    }
+
     func testNamedNonDeciderHasNoQuickActionAndCannotQueueAnAnswer() throws {
         let item = try sharedItem(policy: #"{"kind":"named","people":["other"]}"#, settled: false)
         let (store, repository, key) = try sharedStore(item)
