@@ -1,9 +1,8 @@
 import XCTest
 
 /// Each answer, No comment and Seen state shows in the control that sent it.
-/// Sending, confirmed and closed come from real fixture sends; failed and
-/// changed come from the debug phase hook after a relaunch. Screenshots are
-/// written when `HL_CAPTURE_DIR` is set.
+/// Sends use the offline fixture or real operations seeded in an in-memory
+/// store. The changed-message copy test uses a projected phase override.
 @MainActor
 final class SubmissionStateUITests: XCTestCase {
     private let message = "review-01"
@@ -27,7 +26,8 @@ final class SubmissionStateUITests: XCTestCase {
 
         simulate("ownOperationAccepted", app)
         XCTAssertTrue(element("request-answered", in: app).waitForExistence(timeout: 10))
-        XCTAssertFalse(app.staticTexts["Answered"].exists, "The answered card carries no Answered label.")
+        XCTAssertTrue(element("submission-status-mark", in: app).waitForExistence(timeout: 5))
+        XCTAssertNoStatusText(app)
         app.scrollViews["message-card-scroll"].swipeDown()
         capture("03-choice-confirmed", app)
     }
@@ -105,11 +105,20 @@ final class SubmissionStateUITests: XCTestCase {
         for _ in 0..<4 where !noComment.isHittable { card.swipeUp() }
         capture("08-no-comment-sending", app)
 
-        relaunch(app, phase: "noComment:failed")
-        openSentMessage(app)
-        for _ in 0..<4 where !noComment.isHittable { card.swipeUp() }
-        XCTAssertTrue(element("request-choice-retry", in: app).waitForExistence(timeout: 5))
-        capture("09-no-comment-failed", app)
+        simulate("ownOperationAccepted", app)
+        XCTAssertTrue(element("request-no-comment-status", in: app).waitForExistence(timeout: 5))
+        capture("09-no-comment-sent", app)
+
+        app.terminate()
+        let failed = launchSeeded("--harklight-test-relay-failed-no-comment")
+        openSentMessage(failed)
+        let failedControl = failed.buttons["request-no-comment"]
+        let failedCard = failed.scrollViews["message-card-scroll"]
+        for _ in 0..<4 where !failedControl.isHittable { failedCard.swipeUp() }
+        XCTAssertEqual(failedControl.value as? String, "Did not send")
+        XCTAssertTrue(element("request-choice-retry", in: failed).waitForExistence(timeout: 5))
+        XCTAssertNoStatusText(failed)
+        capture("09-no-comment-failed", failed)
     }
 
     func testClosedMessageReturnsTheControlsWithoutRetry() {
@@ -134,23 +143,32 @@ final class SubmissionStateUITests: XCTestCase {
         capture("11-changed", app)
     }
 
-    func testSeenSpinsWhileSendingAndBecomesRetrySeenWhenItFails() {
-        let information = (0..<3).map { "sample-information-\($0)" }
-        let app = XCUIApplication()
-        app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"] +
-            information.map { hook + $0 + ":seen:sending" }
-        app.launch()
-        openInformation(app)
-        capture("12-seen-sending", app)
+    func testSeenShowsPendingConfirmedAndFailedOperationsWithReducedMotion() {
+        let pending = launchSeeded("--harklight-test-relay-seen-pending", reduceMotion: true)
+        openInformation(pending)
+        let control = pending.buttons["request-seen-action"]
+        XCTAssertTrue(control.waitForExistence(timeout: 5))
+        XCTAssertFalse(control.isEnabled)
+        XCTAssertNoStatusText(pending)
+        capture("12-seen-sending-reduced-motion", pending)
+        pending.terminate()
 
-        app.terminate()
-        app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"] +
-            information.map { hook + $0 + ":seen:failed" }
-        app.launch()
-        openInformation(app)
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Retry Seen")).firstMatch
-            .waitForExistence(timeout: 5))
-        capture("13-seen-failed", app)
+        let confirmed = launchSeeded("--harklight-test-relay-seen-confirmed", reduceMotion: true)
+        openInformation(confirmed)
+        XCTAssertTrue(element("request-seen-confirmation", in: confirmed).waitForExistence(timeout: 5))
+        XCTAssertNoStatusText(confirmed)
+        capture("13-seen-sent-reduced-motion", confirmed)
+        confirmed.terminate()
+
+        let failed = launchSeeded("--harklight-test-relay-seen-failed", reduceMotion: true)
+        openInformation(failed)
+        let retry = failed.buttons["request-seen-action"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        XCTAssertEqual(retry.label, "Retry Seen")
+        XCTAssertEqual(retry.value as? String, "Did not send")
+        XCTAssertTrue(retry.isEnabled)
+        XCTAssertNoStatusText(failed)
+        capture("14-seen-failed-reduced-motion", failed)
     }
 
     // MARK: - Steps
@@ -167,10 +185,10 @@ final class SubmissionStateUITests: XCTestCase {
 
     /// Launches with a debug seed that records a real failed answer for this
     /// message in an in-memory store; nothing connects anywhere.
-    private func launchSeeded(_ argument: String) -> XCUIApplication {
+    private func launchSeeded(_ argument: String, reduceMotion: Bool = false) -> XCUIApplication {
         XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
         let app = XCUIApplication()
-        app.launchArguments = [argument]
+        app.launchArguments = [argument] + (reduceMotion ? ["--harklight-test-reduce-motion-on"] : [])
         app.launch()
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 20), app.debugDescription)
         return app
@@ -187,16 +205,9 @@ final class SubmissionStateUITests: XCTestCase {
 
     /// A failed send shows only its mark and Retry, with no status words.
     private func XCTAssertNoStatusText(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        for word in ["Not sent", "Pending", "Answered", "Answer not delivered"] {
+        for word in ["Sending", "Sent", "Not sent", "Pending", "Answered", "Answer accepted", "Answer not delivered"] {
             XCTAssertFalse(app.staticTexts[word].exists, "No \(word) label.", file: file, line: line)
         }
-    }
-
-    private func relaunch(_ app: XCUIApplication, phase: String) {
-        app.terminate()
-        app.launchArguments = ["--attention-fixture", hook + message + ":" + phase]
-        app.launch()
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 20), app.debugDescription)
     }
 
     private func openMessage(_ app: XCUIApplication) {
@@ -221,11 +232,13 @@ final class SubmissionStateUITests: XCTestCase {
     }
 
     private func openInformation(_ app: XCUIApplication) {
-        let information = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", "review moved to Thursday")).firstMatch
-        XCTAssertTrue(information.waitForExistence(timeout: 20), app.debugDescription)
+        let information = element("request-row-status-seen-01", in: app)
+        if !information.waitForExistence(timeout: 2) {
+            workspaceTab("Replied", in: app).tap()
+        }
+        XCTAssertTrue(information.waitForExistence(timeout: 10), app.debugDescription)
         information.tap()
-        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(app.scrollViews["message-card-scroll"].waitForExistence(timeout: 5))
     }
 
     private func send(_ app: XCUIApplication) {

@@ -193,3 +193,60 @@ enum SubmissionPhaseTestHook {
         #endif
     }
 }
+
+/// The mark on an answer control. The store remains the source of its state.
+struct SubmissionStatusMark: View {
+    enum State: Equatable {
+        case sending, sent, failed
+
+        var label: LocalizedStringResource {
+            switch self {
+            case .sending: "Sending"
+            case .sent: "Sent"
+            case .failed: "Did not send"
+            }
+        }
+    }
+
+    let state: State
+    let tint: Color
+    var sentSymbol = "checkmark"
+
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var settled = false
+
+    private var reduceMotion: Bool { reduceMotionOverride ?? systemReduceMotion }
+
+    var body: some View {
+        Group {
+            if state == .sending && !reduceMotion {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(tint)
+            } else {
+                Image(systemName: switch state {
+                case .sending: "clock"
+                case .sent: sentSymbol
+                case .failed: "exclamationmark.circle"
+                })
+                .foregroundStyle(state == .failed
+                    ? HarklightDesignSystem.palette(for: colorScheme).coral : tint)
+                .scaleEffect(reduceMotion || settled ? 1 : 0.75)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(state.label))
+        .accessibilityIdentifier("submission-status-mark")
+        .task(id: state) {
+            guard !reduceMotion else { return }
+            settled = false
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.62)) {
+                settled = true
+            }
+        }
+    }
+}

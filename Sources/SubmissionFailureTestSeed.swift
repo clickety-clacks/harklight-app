@@ -2,30 +2,27 @@
 import AttentionDomain
 import Foundation
 
-/// UI-test seed for the failed submission states. With
-/// `--harklight-test-relay-failed-choice` or `--harklight-test-relay-failed-reply`
-/// the app presents an in-memory relay-context store in which the bundled
-/// review-01 request has a definitively failed answer, recorded through the
-/// same store calls production uses. The relay lifecycle is never activated,
-/// so nothing connects anywhere. Debug builds only; with neither argument the
-/// app launches as usual.
+/// Seeds real operations in an in-memory relay-context store for UI tests.
+/// The relay lifecycle is never started.
 enum SubmissionFailureTestSeed {
     enum Kind: Equatable {
-        case choice, reply
+        case choice, reply, noComment, seenPending, seenConfirmed, seenFailed
     }
 
     static let choiceArgument = "--harklight-test-relay-failed-choice"
     static let replyArgument = "--harklight-test-relay-failed-reply"
+    static let noCommentArgument = "--harklight-test-relay-failed-no-comment"
     static let replyText = "Book the Avenida, and ask for a quiet room"
 
     /// The requested seed, or nil for an ordinary launch. Both arguments
     /// together are ambiguous and select neither.
     static func requestedKind(in arguments: [String]) -> Kind? {
-        switch (arguments.contains(choiceArgument), arguments.contains(replyArgument)) {
-        case (true, false): .choice
-        case (false, true): .reply
-        default: nil
-        }
+        let requested = [(choiceArgument, Kind.choice), (replyArgument, .reply),
+                         (noCommentArgument, .noComment),
+                         ("--harklight-test-relay-seen-pending", .seenPending),
+                         ("--harklight-test-relay-seen-confirmed", .seenConfirmed),
+                         ("--harklight-test-relay-seen-failed", .seenFailed)].filter { arguments.contains($0.0) }
+        return requested.count == 1 ? requested.first?.1 : nil
     }
 
     @MainActor
@@ -39,25 +36,42 @@ enum SubmissionFailureTestSeed {
         guard let fixture = fixtures.requests.first(where: { $0.key.messageID == ExactText("review-01") }) else {
             throw AttentionStoreError.intentMissing
         }
+        let isSeen = [.seenPending, .seenConfirmed, .seenFailed].contains(kind)
         let key = RequestKey(accountScope: identity.personID, senderID: fixture.key.senderID,
-                             messageID: fixture.key.messageID)
+                             messageID: isSeen ? ExactText("status-seen-01") : fixture.key.messageID)
+        let payload = isSeen ? try JSONValue.parse(Data(#"""
+        {"title":"Schedule reminder","answer_ui":{"schema":"attention-client.actions/1","actions":[
+          {"id":"seen","label":"Seen","kind":"value","value":{"acknowledgment":"seen"}}]}}
+        """#.utf8)) : fixture.originalPayload
         _ = try repository.apply(RelayEvent(sequence: 1,
-            body: .delivery(StoredRequest(key: key, originalPayload: fixture.originalPayload), .message)),
+            body: .delivery(StoredRequest(key: key, originalPayload: payload), .message)),
             context: context)
 
         let port = AttentionDomainPort(store: repository)
         guard let selector = try port.inspect(context: port.context, request: key).requests.first?.selector else {
             throw AttentionStoreError.intentMissing
         }
-        let input = ExactText("review")
-        let inputs: [TypedInputRecord] = switch kind {
-        case .choice: [.responseValue(input: input, action: ExactText("cover-a"))]
-        case .reply: [.responseText(input: input, action: ExactText("note"), text: ExactText(replyText))]
+        if isSeen {
+            let receipt = try port.submit(SubmitIntent(context: port.context, selector: selector, intentID: UUID(),
+                inputs: [.compatibilityValue(action: ExactText("seen"))]))
+            if kind == .seenConfirmed {
+                _ = try repository.apply(RelayEvent(sequence: 2, body: .terminal(key, .answered, nil),
+                    accountAnswerOutcome: .seen), context: context)
+            } else if kind == .seenFailed {
+                try repository.recordAnswerNotDelivered(receipt.intentID, operationID: receipt.opID, context: context)
+            }
+        } else if kind == .noComment {
+            let receipt = try port.submitNoComment(context: port.context, selector: selector, intentID: UUID())
+            try repository.recordNoCommentUnsupported(receipt.intentID, operationID: receipt.opID, context: context)
+        } else {
+            let input = ExactText("review")
+            let inputs: [TypedInputRecord] = kind == .choice
+                ? [.responseValue(input: input, action: ExactText("cover-a"))]
+                : [.responseText(input: input, action: ExactText("note"), text: ExactText(replyText))]
+            let receipt = try port.submit(SubmitIntent(context: port.context, selector: selector, intentID: UUID(),
+                                                       inputs: inputs, persistAnswerDraft: kind == .choice))
+            try repository.recordAnswerNotDelivered(receipt.intentID, operationID: receipt.opID, context: context)
         }
-        // A Reply box send keeps no saved draft; the failed answer carries the text.
-        let receipt = try port.submit(SubmitIntent(context: port.context, selector: selector, intentID: UUID(),
-                                                   inputs: inputs, persistAnswerDraft: kind == .choice))
-        try repository.recordAnswerNotDelivered(receipt.intentID, operationID: receipt.opID, context: context)
 
         return try LivePresentationStore(store: repository, context: context,
             clearedRetractionDefaults: UserDefaults(suiteName: "harklight-submission-failure-seed") ?? .standard)
