@@ -474,6 +474,36 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(copyButton.exists, "The warning dialog exposes Copy beside Retry.")
     }
 
+    func testLongFailedResponseDetailScrollsBelowPinnedActions() {
+        let app = launchFreshApp(additionalArguments: ["--harklight-test-long-failure-detail"])
+        selectFacilitiesRequest(in: app)
+
+        let warning = app.buttons["request-delivery-warning"]
+        XCTAssertTrue(warning.waitForExistence(timeout: 5), app.debugDescription)
+        warning.tap()
+
+        let title = app.staticTexts["failed-response-title"]
+        let copy = app.buttons["failed-response-copy"]
+        let retry = app.buttons["failed-response-retry"]
+        let scroll = app.scrollViews["failed-response-detail-scroll"]
+        let detail = app.staticTexts["failed-response-detail"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(detail.exists)
+        let initialOffset = detail.frame.minY - scroll.frame.minY
+
+        for _ in 0..<3 {
+            if detail.frame.minY - scroll.frame.minY < initialOffset - 20 { break }
+            scroll.swipeUp()
+        }
+
+        XCTAssertLessThan(detail.frame.minY - scroll.frame.minY, initialOffset - 20)
+        XCTAssertTrue(title.isHittable)
+        XCTAssertTrue(copy.isHittable)
+        XCTAssertTrue(retry.exists)
+        XCTAssertLessThanOrEqual(title.frame.maxY, scroll.frame.minY)
+        XCTAssertLessThanOrEqual(retry.frame.maxY, scroll.frame.minY)
+    }
+
     func testNativeBackKeepsInboxListPositionForUntouchedRequest() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples", "--harklight-ui-diagnostics"]

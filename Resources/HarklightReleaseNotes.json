@@ -509,6 +509,12 @@
           "symbol": "text.alignleft",
           "title": "Fewer extra titles",
           "detail": "The FYI digest card goes straight to the summary, and progress updates no longer add a separate Progress title."
+        },
+        {
+          "id": "failed-answer-diagnostic-detail",
+          "symbol": "exclamationmark.triangle",
+          "title": "See why a response failed",
+          "detail": "When the server refuses a response with a recognized reason, the delivery warning explains what went wrong."
         }
       ]
     }

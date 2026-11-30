@@ -1821,15 +1821,22 @@ struct LiveRequestDetail: View {
 
     private var failedResponseWarning: LivePresentationStore.FailedResponseWarning? {
 #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--harklight-test-copy-dialog"),
-           request.key.messageID.rawValue == "facilities-01" {
+        let arguments = ProcessInfo.processInfo.arguments
+        let longDetail = arguments.contains("--harklight-test-long-failure-detail")
+        if request.key.messageID.rawValue == "facilities-01",
+           longDetail || arguments.contains("--harklight-test-copy-dialog") {
+            let detail: LocalizedStringResource = if longDetail {
+                "\(Array(repeating: "The server reported that a field in the response was invalid.", count: 32).joined(separator: "\n\n"))"
+            } else {
+                "A generated response was rejected for this test."
+            }
             return LivePresentationStore.FailedResponseWarning(
                 requestRevision: request.requestRevision,
                 failedOperationID: nil,
                 answerKind: .answer,
                 submittedInputs: [],
                 answerDraft: nil,
-                detail: "A generated response was rejected for this test.",
+                detail: detail,
                 retryOperationID: nil)
         }
 #endif
