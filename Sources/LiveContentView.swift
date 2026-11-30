@@ -227,7 +227,7 @@ private struct AnswerConfirmationCard: View {
 
     private func answerText(_ answer: String) -> some View {
         Text(answer)
-            .harklightType(.messageBody)
+            .harklightType(.messageBody, scalesWithMessageText: true)
             .fontWeight(.semibold)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
@@ -518,7 +518,7 @@ private struct ReplyChoiceCard: View {
                                ownAnswer: ownAnswer, drawsSurface: false, showsFailure: false)
             if showsEditor {
                 TextEditor(text: $text)
-                    .harklightType(.messageBody)
+                    .harklightType(.messageBody, scalesWithMessageText: true)
                     .foregroundStyle(messageColors.text)
                     .tint(messageColors.text)
                     .scrollContentBackground(.hidden)
@@ -534,7 +534,7 @@ private struct ReplyChoiceCard: View {
                     .disabled(isReadOnly || !selected)
             } else if showsPane {
                 Text(text)
-                    .harklightType(.messageBody)
+                    .harklightType(.messageBody, scalesWithMessageText: true)
                     .foregroundStyle(savedReplyForeground(appearance))
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, minHeight: HarklightDesignSystem.shape(.replyPaneMinHeight),
@@ -941,7 +941,7 @@ struct MessageHeading: View {
                 .foregroundStyle(palette.typeColor(messageType))
                 .accessibilityHidden(true)
             titleText
-                .harklightType(inFYIList ? .inboxMessageTitle : .messageTitle)
+                .harklightType(inFYIList ? .inboxMessageTitle : .messageTitle, scalesWithMessageText: true)
                 .foregroundStyle(palette.text)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel(metadata.accessibilityTitle(titleText))
@@ -1038,6 +1038,7 @@ struct LiveInboxSettings: View {
                     }
                     .accessibilityIdentifier("settings-features")
                 }
+                MessageTextSizeSettingsSection()
                 if let connectionStatus {
                     HarklightFormSection("Connection status") {
                         Text(connectionStatus).foregroundStyle(.hkSecondary)
@@ -1618,7 +1619,7 @@ private struct RequestDetailMetadata: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(secondaryTextColor)
                     Text(MessageMarkdown.attributed(stake))
-                        .font(.body)
+                        .harklightType(.messageBody, scalesWithMessageText: true, standardFont: .body)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                         .accessibilityIdentifier("request-stake")
@@ -3354,9 +3355,10 @@ struct HistoricalAnswerDraftView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(MessageMarkdown.attributed(request.title?.rawValue ?? "Earlier question"))
-                .font(.headline)
+                .harklightMessageFont(.headline, relativeTo: .headline, weight: .semibold)
             if let body = request.body {
-                Text(MessageMarkdown.attributed(body.rawValue)).font(.body)
+                Text(MessageMarkdown.attributed(body.rawValue))
+                    .harklightType(.messageBody, scalesWithMessageText: true, standardFont: .body)
             }
             Text(retracted ? "Saved answer · request retracted. Its original wording and choices are retained." : "Not delivered · this selection belongs to the earlier question")
                 .font(.caption).foregroundStyle(.hkSecondary)
@@ -3530,12 +3532,12 @@ private struct HistoricalMessageOverview: View {
                 .foregroundStyle(.hkSecondary)
                 .accessibilityIdentifier("historical-version-number")
             Text(title)
-                .font(.title2.weight(.semibold))
+                .harklightMessageFont(.title2.weight(.semibold), relativeTo: .title2, weight: .semibold)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("historical-version-title")
             if let messageBody {
                 Text(MessageMarkdown.attributed(messageBody))
-                    .font(.body)
+                    .harklightType(.messageBody, scalesWithMessageText: true, standardFont: .body)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                     .accessibilityIdentifier("historical-version-body")
@@ -3544,7 +3546,8 @@ private struct HistoricalMessageOverview: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("What’s at stake").font(.caption.weight(.semibold))
                     Text(MessageMarkdown.attributed(stake))
-                        .font(.body).fixedSize(horizontal: false, vertical: true)
+                        .harklightType(.messageBody, scalesWithMessageText: true, standardFont: .body)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -3910,7 +3913,7 @@ private struct LiveProjectedInputView: View {
         )
             .lineLimit(4...8)
             .textFieldStyle(.plain)
-            .harklightType(.messageBody)
+            .harklightType(.messageBody, scalesWithMessageText: true)
             .foregroundStyle(detailColors.text)
             .tint(detailColors.text)
             .padding(12)

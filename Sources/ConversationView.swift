@@ -118,6 +118,7 @@ struct ConversationPanel: View {
     @State private var visibleContentTop: CGFloat = 0
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.messageTextSize) private var messageTextSize
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.isFYIDetail) private var isFYIDetail
@@ -210,6 +211,7 @@ struct ConversationPanel: View {
                     hasNotAcceptedCardForRetainedAnswer: hasNotAcceptedCard,
                     initialScrollTurnID: initialScrollTurnID,
                     dynamicTypeSize: dynamicTypeSize,
+                    messageTextSize: messageTextSize,
                     inspect: { file, fileRevision in
                         fileError = nil
                         inspectedFile = file
@@ -413,6 +415,7 @@ private struct ConversationHistoryContent: View, Equatable {
     let hasNotAcceptedCardForRetainedAnswer: Bool
     let initialScrollTurnID: ExactText?
     let dynamicTypeSize: DynamicTypeSize
+    let messageTextSize: MessageTextSize
     let inspect: (ConversationFile, UInt64) -> Void
     @State private var visibleAgentReplyTurnIDs = Set<ExactText>()
     @State private var focusTurnTracker = NativeFocusVisibleTurnTracker()
@@ -444,7 +447,8 @@ private struct ConversationHistoryContent: View, Equatable {
         lhs.local == rhs.local &&
         lhs.hasNotAcceptedCardForRetainedAnswer == rhs.hasNotAcceptedCardForRetainedAnswer &&
         lhs.initialScrollTurnID == rhs.initialScrollTurnID &&
-        lhs.dynamicTypeSize == rhs.dynamicTypeSize
+        lhs.dynamicTypeSize == rhs.dynamicTypeSize &&
+        lhs.messageTextSize == rhs.messageTextSize
         // `inspect` writes through the same ConversationPanel @State slots;
         // closure identity changes on body re-evaluation but its target does not.
     }
@@ -1568,7 +1572,8 @@ private struct ConversationTurnView: View {
             }.harklightType(.chatSpeaker).foregroundStyle(.hkSecondary)
             if let replyContext {
                 Text(MessageMarkdown.attributed(replyContext, prefixedBy: "Replying to: "))
-                    .lineLimit(2).font(.caption2).foregroundStyle(.hkSecondary)
+                    .harklightMessageFont(.caption2, relativeTo: .caption2, weight: .regular)
+                    .lineLimit(2).foregroundStyle(.hkSecondary)
             }
             if turn.contentRedacted == true {
                 Text("Person-authored content is not included in this device projection.")
@@ -1581,7 +1586,7 @@ private struct ConversationTurnView: View {
                 }
                 if !turn.text.rawValue.isEmpty {
                     Text(MessageMarkdown.attributed(turn.text.rawValue))
-                        .harklightType(.chatTurn)
+                        .harklightType(.chatTurn, scalesWithMessageText: true)
                         .foregroundStyle(.hkText)
                         .textSelection(.enabled)
                 }

@@ -2,6 +2,34 @@ import CoreText
 import SwiftUI
 import UIKit
 
+enum MessageTextSize: String, CaseIterable, Sendable {
+    case standard
+    case large
+    case larger
+
+    static let preferenceKey = "harklight.messageTextSize"
+
+    var title: LocalizedStringResource {
+        switch self {
+        case .standard: "Standard"
+        case .large: "Large"
+        case .larger: "Larger"
+        }
+    }
+
+    var multiplier: CGFloat {
+        switch self {
+        case .standard: 1
+        case .large: 1.2
+        case .larger: 1.4
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var messageTextSize: MessageTextSize = .standard
+}
+
 /// Type roles from the revision 7 design. Headings use the bundled Fraunces;
 /// everything else uses the system font. Sizes are at the default text size
 /// and scale with Dynamic Type.
@@ -154,11 +182,13 @@ enum HarklightTypography {
     }
 
     static func resolve(_ style: HarklightTextStyle,
-                        dynamicTypeSize: DynamicTypeSize = .large) -> HarklightResolvedType {
+                        dynamicTypeSize: DynamicTypeSize = .large,
+                        messageTextSize: MessageTextSize = .standard) -> HarklightResolvedType {
         let token = HarklightDesignSystem.source.type.token(for: style)
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
-        let size = UIFontMetrics(forTextStyle: token.relativeTo.uiKit)
+        let baseline = UIFontMetrics(forTextStyle: token.relativeTo.uiKit)
             .scaledValue(for: CGFloat(token.size), compatibleWith: traits)
+        let size = baseline * messageTextSize.multiplier
         let font = switch token.face {
         case .heading: heading(size: size, weight: token.weight)
         case .system: UIFont.systemFont(ofSize: size, weight: systemWeight(token.weight))
@@ -185,14 +215,21 @@ extension HarklightTypography {
 
 private struct HarklightTypeModifier: ViewModifier {
     let style: HarklightTextStyle
+    let scalesWithMessageText: Bool
+    let standardFont: Font?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.messageTextSize) private var messageTextSize
 
     func body(content: Content) -> some View {
-        if HarklightTypography.usesNativeDigestPreview(style) {
+        let size = scalesWithMessageText ? messageTextSize : .standard
+        if size == .standard, let standardFont {
+            content.font(standardFont)
+        } else if size == .standard && HarklightTypography.usesNativeDigestPreview(style) {
             // SwiftUI's semantic font supplies the digest's existing multiline leading.
             content.font(.subheadline)
         } else {
-            let resolved = HarklightTypography.resolve(style, dynamicTypeSize: dynamicTypeSize)
+            let resolved = HarklightTypography.resolve(style, dynamicTypeSize: dynamicTypeSize,
+                                                        messageTextSize: size)
             content
                 .font(resolved.swiftUIFont)
                 .tracking(resolved.tracking)
@@ -201,10 +238,36 @@ private struct HarklightTypeModifier: ViewModifier {
     }
 }
 
+private struct MessageSystemFontModifier: ViewModifier {
+    let standardFont: Font
+    let textStyle: UIFont.TextStyle
+    let weight: Font.Weight
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.messageTextSize) private var messageTextSize
+
+    func body(content: Content) -> some View {
+        if messageTextSize == .standard {
+            content.font(standardFont)
+        } else {
+            let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
+            let size = UIFont.preferredFont(forTextStyle: textStyle, compatibleWith: traits).pointSize
+            content.font(.system(size: size * messageTextSize.multiplier, weight: weight))
+        }
+    }
+}
+
 extension View {
     /// Sets a design type role: face, size, weight, tracking and line height.
-    func harklightType(_ style: HarklightTextStyle) -> some View {
-        modifier(HarklightTypeModifier(style: style))
+    func harklightType(_ style: HarklightTextStyle, scalesWithMessageText: Bool = false,
+                       standardFont: Font? = nil) -> some View {
+        modifier(HarklightTypeModifier(style: style, scalesWithMessageText: scalesWithMessageText,
+                                       standardFont: standardFont))
+    }
+
+    /// Scales message text that uses a native font at Standard.
+    func harklightMessageFont(_ standardFont: Font, relativeTo textStyle: UIFont.TextStyle,
+                              weight: Font.Weight) -> some View {
+        modifier(MessageSystemFontModifier(standardFont: standardFont, textStyle: textStyle, weight: weight))
     }
 }
 
