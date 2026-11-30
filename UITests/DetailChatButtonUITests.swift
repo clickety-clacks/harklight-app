@@ -293,12 +293,7 @@ final class DetailChatButtonUITests: XCTestCase {
         search.typeText("Archive\n")
         let revised = app.descendants(matching: .any)["sample-approval-2"]
         XCTAssertTrue(revised.waitForExistence(timeout: 10), app.debugDescription)
-        let list = app.collectionViews.firstMatch
-        for _ in 0..<8 where !revised.isHittable {
-            if revised.frame.midY < list.frame.midY { list.swipeDown() } else { list.swipeUp() }
-        }
-        XCTAssertTrue(revised.isHittable, app.debugDescription)
-        revised.tap()
+        tapWorkspaceRow(revised, in: app)
 
         let versionIndicator = app.descendants(matching: .any)["request-update-fact"]
         XCTAssertTrue(versionIndicator.waitForExistence(timeout: 5), app.debugDescription)
@@ -341,12 +336,32 @@ final class DetailChatButtonUITests: XCTestCase {
             search.typeText("library review\n")
         }
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
-        let list = app.collectionViews.firstMatch
-        for _ in 0..<4 where !row.isHittable {
-            if row.frame.midY < list.frame.midY { list.swipeDown() } else { list.swipeUp() }
+        tapWorkspaceRow(row, in: app)
+    }
+
+    private func tapWorkspaceRow(_ row: XCUIElement, in app: XCUIApplication) {
+        if row.isHittable {
+            row.tap()
+            return
         }
-        XCTAssertTrue(row.isHittable, app.debugDescription)
-        row.tap()
+        // The landscape split sidebar can expose a visible row while XCTest
+        // reports the accessibility element itself as unhittable.
+        let window = app.windows.firstMatch
+        let frame = window.frame
+        let list = app.collectionViews.firstMatch
+        let viewport = list.frame.intersection(frame).insetBy(dx: 12, dy: 70)
+        var visible = row.frame.intersection(viewport)
+        for _ in 0..<4 where visible.isNull || visible.height < 20 {
+            if row.frame.midY < viewport.midY { list.swipeDown() } else { list.swipeUp() }
+            visible = row.frame.intersection(viewport)
+        }
+        guard !visible.isNull, visible.height >= 20 else {
+            XCTFail("Expected a visible workspace row. \(app.debugDescription)")
+            return
+        }
+        window.coordinate(withNormalizedOffset: CGVector(
+            dx: (visible.midX - frame.minX) / frame.width,
+            dy: (visible.midY - frame.minY) / frame.height)).tap()
     }
 
     private func verifyToolbarChatButton(appearance: String) {
