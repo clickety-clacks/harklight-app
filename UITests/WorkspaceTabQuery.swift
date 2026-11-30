@@ -65,3 +65,31 @@ func listVisibleBesideDetail(in app: XCUIApplication) -> Bool {
     guard list.exists else { return false }
     return list.cells.allElementsBoundByIndex.prefix(8).contains { $0.isHittable }
 }
+
+@MainActor
+func tapOutside(_ popover: XCUIElement, in app: XCUIApplication) {
+    let window = app.windows.firstMatch
+    let frame = window.frame
+    let presentation = popover.frame
+    // Exclude system bars and the popover arrow when looking for a backdrop point.
+    var usable = frame.insetBy(dx: frame.width > frame.height ? 64 : 3, dy: 72)
+    let keyboard = app.keyboards.firstMatch
+    if keyboard.exists {
+        usable.size.height = max(0, min(usable.maxY, keyboard.frame.minY) - usable.minY)
+    }
+    let arrowClearance: CGFloat = 12
+    let candidates = [
+        CGPoint(x: usable.midX, y: (presentation.maxY + arrowClearance + usable.maxY) / 2),
+        CGPoint(x: (usable.minX + presentation.minX) / 2, y: usable.midY),
+        CGPoint(x: (presentation.maxX + usable.maxX) / 2, y: usable.midY),
+        CGPoint(x: usable.midX, y: (usable.minY + presentation.minY - arrowClearance) / 2)
+    ]
+    guard let point = candidates.first(where: { usable.contains($0) && !presentation.contains($0) })
+    else {
+        XCTFail("Expected room for an outside tap around the popover. \(app.debugDescription)")
+        return
+    }
+    window.coordinate(withNormalizedOffset: CGVector(
+        dx: (point.x - frame.minX) / frame.width,
+        dy: (point.y - frame.minY) / frame.height)).tap()
+}

@@ -1203,9 +1203,14 @@ final class HarklightTests: XCTestCase {
                             messageID: ExactText("answered")),
             title: "Answered request", sender: "Planning assistant", status: "Answered",
             hasUserAction: true)
+        let differentAccount = InboxRequestRow(
+            key: RequestKey(accountScope: ExactText("other"), senderID: replied.key.senderID,
+                            messageID: replied.key.messageID),
+            title: "Different account", sender: "Planning assistant", status: "Open",
+            hasUserAction: false)
         let destination = InboxNotificationDestination(
-            route: NativeInboxNavigation(serial: 1, request: replied.key),
-            rows: [.request(replied)])
+            route: NativeInboxNavigation(serial: 1, request: replied.key, opensChat: true),
+            rows: [.request(differentAccount), .request(replied)])
 
         XCTAssertEqual(destination.selection, .request(replied.key))
         XCTAssertEqual(destination.selectedTab, .replied)
@@ -1323,6 +1328,13 @@ final class HarklightTests: XCTestCase {
 
         XCTAssertEqual(deepLink?.senderID, "app:one")
         XCTAssertEqual(deepLink?.messageID, "message/with%")
+        XCTAssertEqual(deepLink?.opensChat, false)
+
+        let chat = NativeMessageDeepLink(url: URL(string: "harklight://chat/app%3Aone/message%2Fwith%25")!)
+        XCTAssertEqual(chat?.senderID, deepLink?.senderID)
+        XCTAssertEqual(chat?.messageID, deepLink?.messageID)
+        XCTAssertEqual(chat?.opensChat, true)
+
         XCTAssertNil(NativeMessageDeepLink(url: URL(string: "harklight://message/app%3Aone/message/extra")!))
         XCTAssertNil(NativeMessageDeepLink(url: URL(string: "harklight://join#invitation")!))
     }

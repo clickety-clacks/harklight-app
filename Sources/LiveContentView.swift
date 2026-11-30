@@ -3325,20 +3325,22 @@ struct LiveRequestDetail: View {
         }
         // Capture the scroll target before didOpen, which may clear the route.
         pendingChatScrollTarget = context.chatScrollTargetTurnID
-        if !context.inlineChat {
+        if context.inlineChat, context.reopenInlineChat != nil {
+            context.notificationChatRouteDidOpen?()
+        } else if chatPresented {
+            context.notificationChatRouteDidOpen?()
+        } else if detailState.detailSettled {
+            // The popover acknowledges the route once its content appears.
+            chatPresented = true
+        } else {
             // The popover anchors to the Chat toolbar button. Presenting it
             // while the detail is still being pushed makes UIKit present from
             // a toolbar that is mid-transition, which aborts on iPhone. Wait
             // until the push has finished.
-            if !detailState.detailSettled {
-                // Keep the route pending until Chat really opens, so a detail
-                // that never finishes appearing doesn't swallow it.
-                detailState.chatOpenAwaitingSettle = true
-                return
-            }
-            chatPresented = true
+            // The route stays pending until Chat really opens, so a detail
+            // that never finishes appearing doesn't swallow it.
+            detailState.chatOpenAwaitingSettle = true
         }
-        context.notificationChatRouteDidOpen?()
     }
 
     private func detailDidSettle() {
@@ -3346,9 +3348,11 @@ struct LiveRequestDetail: View {
         guard detailState.chatOpenAwaitingSettle else { return }
         detailState.chatOpenAwaitingSettle = false
         if !context.inlineChat, !context.chatTargetFallsBackToMessage {
+            // The popover acknowledges the route once its content appears.
             chatPresented = true
+        } else {
+            context.notificationChatRouteDidOpen?()
         }
-        context.notificationChatRouteDidOpen?()
     }
 
     private func cancelChatOpenAwaitingSettle() {
@@ -3513,6 +3517,8 @@ struct LiveRequestDetail: View {
             conversationPanel
                 .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
                                                  testOpen: testOpenForegroundChatIndicator)
+                // A route is acknowledged only once Chat's content appears.
+                .onAppear { context.notificationChatRouteDidOpen?() }
                 .onDisappear { pendingChatScrollTarget = nil }
         }
     }

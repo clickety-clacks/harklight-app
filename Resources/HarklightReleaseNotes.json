@@ -653,6 +653,12 @@
           "symbol": "bubble.left",
           "title": "Chat from progress updates",
           "detail": "When the agent behind a progress update can take replies, its detail offers Chat next to Dismiss, the same as other messages."
+        },
+        {
+          "id": "chat-after-answer",
+          "symbol": "bubble.left",
+          "title": "Open Chat after answering",
+          "detail": "Open the conversation from the answered request or a Chat notification. Tap outside the popover to dismiss it, or use VoiceOver’s escape gesture."
         }
       ]
     }

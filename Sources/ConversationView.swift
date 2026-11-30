@@ -193,7 +193,8 @@ struct ConversationPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !showsSavedHistoryOnly {
+            if !showsSavedHistoryOnly, onDismissChat != nil {
+                // Close has its own row so it never covers a banner or its action.
                 HStack {
                     Spacer()
                     Button(role: .close) { dismissChat() }
@@ -344,6 +345,7 @@ struct ConversationPanel: View {
                 NativeNotificationRouter.shared.conversationBecameHidden(key)
             }
         }
+        .accessibilityAction(.escape) { dismissChat() }
         .accessibilityAction(named: "Dismiss chat") { dismissChat() }
         .uiDiagnostics("conversation-ui-diagnostics", store.uiDiagnosticSummary(for: key, revision: revision))
         .sheet(item: $inspectedFile) { file in

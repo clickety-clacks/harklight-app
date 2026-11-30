@@ -307,7 +307,7 @@ final class HarklightUITests: XCTestCase {
                     withVelocity: .slow, thenHoldForDuration: 0.1)
 
         XCTAssertTrue(unavailable.exists, "A sideways swipe never closes Chat. \(app.debugDescription)")
-        app.buttons["conversation-close"].tap()
+        tapOutside(app.popovers.firstMatch, in: app)
         XCTAssertTrue(unavailable.waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(requestHeading.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(requestHeading.label, selectedRequestLabel,
@@ -810,6 +810,16 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(answeredCard.waitForExistence(timeout: 5),
                       "An accepted answer shows the selected Answered card in Replied.")
         attachScreenshot("Replied answered card", from: app)
+        let chat = app.buttons["Chat"]
+        XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
+        chat.tap()
+        let popover = app.popovers.firstMatch
+        XCTAssertTrue(popover.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(popover.buttons["conversation-close"].exists)
+        tapOutside(popover, in: app)
+        XCTAssertTrue(popover.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(answeredCard.exists)
+
     }
 
     private func applyFixtureOutcome(_ scenario: String, in app: XCUIApplication) {
