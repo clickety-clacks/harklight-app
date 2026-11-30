@@ -349,6 +349,65 @@ final class LiveAnswerConfirmationTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(live.inboxRows.first { $0.key == key }).hasDeliveryWarning)
     }
 
+    func testTypedV2AnswerRejectionShowsSafeDetailAndRetriesTheSameWrite() async throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+            personID: ExactText("private-account-identifier"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let store = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let journal = NativeClientDiagnosticJournal(fileURL: nil)
+        let transport = AnswerRefusalTransport()
+        let rejected = expectation(description: "V2 refusal settled")
+        let connection = try ClientAPIv2Connection(transport: transport, repository: store, context: context,
+            directory: nil, errors: NoopErrorLog(), onRejected: { _, _ in rejected.fulfill() },
+            onAnswerFailureDiagnostic: { journal.record($0) })
+        let item = try APIItem(json: JSONValue.parse(Data(#"""
+            {"item_id":"question","rev":1,"sender":"sender","request_revision":1,
+             "message":{"title":"Question","answer_ui":{"schema":"attention-client.actions/1",
+             "actions":[{"id":"got-it","label":"Got it","kind":"value","value":"got-it"}]}},
+             "files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":true,"started":false}}
+            """#.utf8)))
+        try connection.model.rebaseline(items: [item], counts: APICounts(unresolved: 1), position: 1)
+        let cached = ServerModelV2Projection.cachedState(connection.model.snapshot, identity: identity)
+        try store.restoreCachedServerState(cached, context: context)
+        let key = ServerModelV2Projection.key(for: item.itemID, sender: item.sender, identity: identity)
+        let live = try LivePresentationStore(store: store, context: context, diagnostics: journal)
+        live.selectAction(ExactText("got-it"), input: nil, for: key)
+        let original = try live.submit(key)
+        try await connection.sendSavedAnswer(original.intentID)
+        await fulfillment(of: [rejected], timeout: 5)
+        try live.refreshFromDurableStore()
+
+        let warning = try XCTUnwrap(live.failedResponseWarning(for: key))
+        let detail = String(localized: warning.detail)
+        XCTAssertEqual(detail, "The server reported that a field in the response was invalid.")
+        let copy = FailedResponseDialogCopyContent(summary: String(localized: warning.summary), detail: detail)
+        XCTAssertEqual(copy.text, "Your response was not delivered.\n\n" + detail)
+        let diagnostic = try XCTUnwrap(journal.events.last { $0.causeCode == "server_invalid_field" })
+        XCTAssertEqual(diagnostic.operationID, original.opID)
+        let encodedDiagnostic = String(decoding: try JSONEncoder().encode(diagnostic), as: UTF8.self)
+        for privateValue in ["private-account-identifier", "private-field-name", "private-request-id", "private-response-body"] {
+            XCTAssertFalse(copy.text.contains(privateValue))
+            XCTAssertFalse(encodedDiagnostic.contains(privateValue))
+        }
+
+        XCTAssertTrue(live.retryFailedResponse(for: key))
+        try await connection.sendSavedAnswer(original.intentID)
+        let deadline = ContinuousClock.now + .seconds(5)
+        var disposition = try store.lookupIntent(original.intentID, context: context)?.disposition
+        while disposition == .pending, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+            disposition = try store.lookupIntent(original.intentID, context: context)?.disposition
+        }
+        XCTAssertEqual(disposition, .accepted(sequence: 2))
+        let writes = await transport.writes
+        XCTAssertEqual(writes.count, 2)
+        XCTAssertEqual(writes.map(\.idempotencyKey), [original.opID, original.opID])
+        XCTAssertNotNil(writes.first?.body)
+        XCTAssertEqual(writes.first?.body, writes.last?.body)
+        try live.refreshFromDurableStore()
+        XCTAssertNil(live.failedResponseWarning(for: key))
+    }
+
     func testFailedNoCommentWarningRetriesTheSameNoCommentResponse() async throws {
         let (context, store, live, key) = try await setupReplyOnly()
         XCTAssertTrue(live.submitNoCommentFromUser(key))
@@ -642,4 +701,29 @@ final class LiveAnswerConfirmationTests: XCTestCase {
         XCTAssertEqual(live.request(for: key)?.receiptFacts?.ownOutcome, .accepted)
     }
 
+}
+
+private actor AnswerRefusalTransport: ClientAPITransport {
+    private(set) var writes: [APIRequest] = []
+
+    func send(_ request: APIRequest) async throws -> APIResponse {
+        guard request.path == "/v2/items/question/answer" else { throw URLError(.unsupportedURL) }
+        writes.append(request)
+        if writes.count == 1 {
+            let body = Data(#"""
+                {"error":"invalid_field","retryable":false,"field":"private-field-name",
+                 "request_id":"private-request-id","detail":"private-response-body"}
+                """#.utf8)
+            throw APIError(status: 400, body: body, requestID: nil, retryAfter: nil)
+        }
+        return APIResponse(status: 200, requestID: nil, body: Data(#"{"rev":2}"#.utf8))
+    }
+
+    nonisolated func changeFeed(after: Rev) -> AsyncThrowingStream<FeedEvent, any Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+
+    func changeBatch(after: Rev) async throws -> FeedBatch {
+        throw URLError(.unsupportedURL)
+    }
 }

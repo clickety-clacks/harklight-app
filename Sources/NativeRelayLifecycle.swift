@@ -823,6 +823,8 @@ final class NativeRelayLifecycle {
                 }
             }, onShow: { data in
                 await focus.received(feedShow: data)
+            }, onAnswerFailureDiagnostic: { [weak diagnostics] event in
+                diagnostics?.record(event)
             }, onMe: { [weak self] me in
                 Task { @MainActor [weak self] in
                     guard let self, self.context == context, self.activeTransportAttemptID == attempt else { return }
