@@ -52,6 +52,8 @@ final class ServerModelV2ProjectionTests: XCTestCase {
         XCTAssertEqual(cached.remoteStates[key("answered")]?.state, .answered)
         XCTAssertEqual(cached.remoteStates[key("answered")]?.accountAnswerOutcome, .reply(ExactText("Ship it")))
         XCTAssertEqual(cached.remoteStates[key("nocomment")]?.state, .noComment)
+        XCTAssertEqual(cached.conversations[key("nocomment")]?.terminal, .noComment)
+        XCTAssertEqual(cached.conversations[key("nocomment")]?.isComposerOpen, true)
         XCTAssertTrue(cached.conversations[key("retracted")]?.isRetracted == true)
     }
 
@@ -165,7 +167,49 @@ final class ServerModelV2ProjectionTests: XCTestCase {
         XCTAssertEqual(view.replies?.map(\.priority), [.low, .high])
         let row = try XCTUnwrap(view.listItems?.first { $0.kind == .reply })
         XCTAssertEqual(row.score, 0.8)
+        XCTAssertEqual(row.priority, .high)
         XCTAssertEqual(row.scoreKind, .current)
+
+        let seenChat = #"{"started":true,"read_position":"r2","last_origin_reply":"r2","unread_replies":0,"reply_group":"earlier_chat_replies","reply_rank_key":"a5","reply_priority":{"level":"high"}}"#
+        try store.apply(kind: "item", rev: 4, data: V2Fixture.json(V2Fixture.item("i", rev: 4, rankKey: "a", chat: seenChat)))
+        let seenView = try XCTUnwrap(ServerModelV2Projection.cachedState(store.snapshot, identity: identity).inboxView)
+        let seenRow = try XCTUnwrap(seenView.listItems?.first { $0.kind == .reply })
+        XCTAssertEqual(seenRow.scoreKind, .historical)
+        XCTAssertNil(seenRow.score)
+        XCTAssertNil(seenRow.priority)
+    }
+
+    func testTheEffectiveThreadReachesTheInboxViewAndFollowsAMemberChange() throws {
+        let store = ServerModelV2Store(fileURL: nil)
+        for (id, rev, key) in [("a", 1, "a1"), ("b", 2, "a2")] {
+            try store.apply(kind: "item", rev: UInt64(rev),
+                            data: V2Fixture.json(V2Fixture.item(id, rev: rev, rankKey: key, extra: #""thread":"release""#)))
+        }
+        var entries = try XCTUnwrap(ServerModelV2Projection.cachedState(store.snapshot, identity: identity).inboxView?.entries)
+        XCTAssertEqual(entries.map(\.thread), [ExactText("release"), ExactText("release")],
+                       "Adjacent items sharing (sender, thread) feed today's thread row.")
+        try store.apply(kind: "item", rev: 3, data: V2Fixture.json(V2Fixture.item("b", rev: 3, rankKey: "a2")))
+        entries = try XCTUnwrap(ServerModelV2Projection.cachedState(store.snapshot, identity: identity).inboxView?.entries)
+        XCTAssertEqual(entries.map(\.thread), [ExactText("release"), nil], "A member change updates the row.")
+    }
+
+    func testAnActedOnEntryCountsAsDelivered() throws {
+        let store = ServerModelV2Store(fileURL: nil)
+        try store.apply(kind: "item", rev: 1, data: V2Fixture.json(V2Fixture.item("i", rev: 1, rankKey: "a")))
+        try store.open("i")
+        let entry = #"{"entry_id":"p","item_id":"i","rev":2,"position":1,"kind":"reply","author":"person","request_revision":1,"text":"hi","delivery":{"acted":true}}"#
+        try store.apply(kind: "entry", rev: 2, data: V2Fixture.json(entry))
+        let thread = try XCTUnwrap(ServerModelV2Projection.cachedState(store.snapshot, identity: identity).conversations.values.first)
+        XCTAssertEqual(thread.facts[ExactText("p")]?.delivered, true)
+    }
+
+    func testUnsupportedAvailabilityRetainsItsState() throws {
+        let item = V2Fixture.item("i", rev: 1, rankKey: "a")
+            .replacingOccurrences(of: #"{"state":"not_listening","last_detached_at_ms":5}"#,
+                                  with: #"{"state":"unsupported"}"#)
+        let store = try store([item])
+        let thread = ServerModelV2Projection.cachedState(store.snapshot, identity: identity).conversations[key("i")]
+        XCTAssertEqual(thread?.availability, .unsupported(reason: ExactText("unsupported")))
     }
 
     func testResultEntriesBecomeResultStatusTurns() throws {

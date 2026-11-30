@@ -24,6 +24,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     private let context: ProfileContext
     private let errors: any ErrorLogging
     private let meURL: URL?
+    private let onAnswerFailureDiagnostic: @MainActor @Sendable (NativeClientDiagnosticEvent) -> Void
     private let onPublished: @Sendable () -> Void
     private let onMe: @Sendable (APIMe) -> Void
     private let onPriorityLevelsChanged: @Sendable () -> Void
@@ -60,6 +61,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 onLiveState: @escaping @Sendable (ChangeFeedSync.LiveState) -> Void = { _ in },
                 onShow: @escaping @Sendable (Data) async -> Void = { _ in },
                 onRejected: @escaping @Sendable (OutboxEntry, APIError) async -> Void = { _, _ in },
+                onAnswerFailureDiagnostic: @escaping @MainActor @Sendable (NativeClientDiagnosticEvent) -> Void = { _ in },
                 onMe: @escaping @Sendable (APIMe) -> Void = { _ in },
                 onPriorityLevelsChanged: @escaping @Sendable () -> Void = {},
                 onPublished: @escaping @Sendable () -> Void = {}) throws {
@@ -86,6 +88,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         self.context = context
         self.errors = errors
         self.onPublished = onPublished
+        self.onAnswerFailureDiagnostic = onAnswerFailureDiagnostic
         self.onMe = onMe
         self.onPriorityLevelsChanged = onPriorityLevelsChanged
         self.meWaitBeforeRetry = meWaitBeforeRetry
@@ -1188,6 +1191,7 @@ extension ClientAPIv2Connection {
         case .notFound:
             try repository.recordAnswerRefusedClosed(intent, operationID: operationID, requestNotFound: true,
                                                      context: context)
+            return
         case .alreadyAnswered, .alreadyRetracted:
             let terminal: V2AnswerTerminalRefusal = error.token == .alreadyAnswered ? .alreadyAnswered : .alreadyRetracted
             try repository.recordAnswerRefusedClosed(intent, operationID: operationID, v2Terminal: terminal,
@@ -1197,8 +1201,10 @@ extension ClientAPIv2Connection {
                model.snapshot.items[itemID]?.shared != nil {
                 _ = try? await fetchCurrentItem(itemID)
             }
+            return
         case .alreadyClosed:
             try repository.recordAnswerRefusedClosed(intent, operationID: operationID, context: context)
+            return
         case .staleRequest:
             if let saved = try repository.lookupIntent(intent, context: context), let revision = saved.requestRevision {
                 let itemID = saved.requestKey.messageID
@@ -1212,10 +1218,24 @@ extension ClientAPIv2Connection {
                     return
                 }
             }
-            try repository.recordAnswerNotDelivered(intent, operationID: operationID, context: context)
         default:
-            try repository.recordAnswerNotDelivered(intent, operationID: operationID, context: context)
+            break
         }
+
+        // Record the safe cause before the repository publishes the failed answer.
+        // The warning reads this journal, independently of the transport Error Log.
+        let cause: String
+        switch error.token {
+        case .staleRequest: cause = "revision_mismatch"
+        case .idempotencyConflict: cause = "conflict"
+        case .payloadTooLarge: cause = "too_large"
+        case .unsupported: cause = "not_supported"
+        default: cause = error.token.rawValue
+        }
+        await onAnswerFailureDiagnostic(NativeClientDiagnosticEvent(
+            area: .answer, phase: .originalOperationDelivery, transition: .failed,
+            causeCode: NativeDiagnosticCauseCode.serverReason(cause), operationID: operationID))
+        try repository.recordAnswerNotDelivered(intent, operationID: operationID, context: context)
     }
 
     private func reportItemAction(_ error: any Error, operation: String, phase: String, operationID: UUID? = nil) {
