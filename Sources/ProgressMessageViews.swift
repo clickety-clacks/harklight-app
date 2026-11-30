@@ -166,7 +166,6 @@ struct ProgressMessageDetail: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(.hkBackground)
-        .navigationTitle("Progress")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let onSeen {

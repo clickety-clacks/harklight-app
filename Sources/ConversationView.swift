@@ -155,15 +155,13 @@ struct ConversationPanel: View {
         onDismissChat == nil ? 96 : max(96, visibleContentTop + 46)
     }
 
+    /// The inline side panel closes with a downward drag from its top. Sideways
+    /// drags never close Chat: they move the composer's cursor and selection.
     private var chatDismissGesture: some Gesture {
         DragGesture(minimumDistance: 80, coordinateSpace: .global)
             .onEnded { value in
                 let horizontal = value.translation.width
                 let vertical = value.translation.height
-                if abs(horizontal) >= 80, abs(horizontal) > abs(vertical) * 1.35 {
-                    dismissChat()
-                    return
-                }
                 guard vertical >= 80, vertical > abs(horizontal) * 1.35,
                       value.startLocation.y <= topDragLimit else { return }
                 dismissChat()
@@ -191,6 +189,14 @@ struct ConversationPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Close has its own row so it never covers a banner or its action.
+            HStack {
+                Spacer()
+                Button(role: .close) { dismissChat() }
+                    .accessibilityIdentifier("conversation-close")
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
             ErrorLogContextBanner(surface: .thread)
             if let thread {
                 let request = store.request(for: key)
@@ -256,9 +262,6 @@ struct ConversationPanel: View {
                                 .padding(verticalSizeClass == .compact ? 4 : 12)
                         }
                     } else {
-                        ConversationAvailabilityNotice(
-                            observation: store.discussionAvailability(for: key))
-                            .padding(.horizontal)
                         ConversationComposer(store: store, key: key, revision: revision,
                             inspect: { file, fileRevision in
                                 fileError = nil
@@ -303,7 +306,9 @@ struct ConversationPanel: View {
                 .contentShape(Rectangle())
             }
         }
-        .simultaneousGesture(chatDismissGesture)
+        // Only the inline side panel keeps the pull-down from its top edge;
+        // the popover closes by Close or a tap outside, never by a drag inside.
+        .simultaneousGesture(chatDismissGesture, isEnabled: onDismissChat != nil)
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.frame(in: .global).minY + proxy.safeAreaInsets.top
         } action: { visibleContentTop = $0 }
@@ -517,6 +522,9 @@ private struct ConversationHistoryContent: View, Equatable {
             // Room under the sheet's grabber, inside the history so a drag from
             // its top still reaches the chat's dismissal gesture.
             .contentMargins(.top, 20, for: .scrollContent)
+            // Breathing room so the last message always rests clear of the
+            // composer, with the keyboard up or down.
+            .contentMargins(.bottom, 16, for: .scrollContent)
             .accessibilityIdentifier("conversation-history-scroll")
             .uiDiagnostics("conversation-history-diagnostics",
                 "renderedTurns=\(thread.turns.count) pending=\(pendingSubmissions.count) latestTurn=\(thread.turns.last?.id.rawValue ?? "nil")")
@@ -876,6 +884,39 @@ private struct ConversationComposerTextInput: View {
 }
 
 @MainActor
+/// Connection state shown on the send button itself, so Chat needs no
+/// separate status line.
+enum ConversationSendButtonState: Equatable {
+    case ready
+    /// The app is reconnecting; messages still queue and send when it's back.
+    case connecting
+    /// Nothing is listening right now; a message waits for a listener.
+    case waitingForListener
+    /// Nobody can receive messages in this chat.
+    case unavailable
+
+    static func state(connectionWarning: String?,
+                      availability: ConversationAvailabilityObservation?) -> Self {
+        // While reconnecting, a retained negative report may be stale, so
+        // reconnecting wins over it.
+        if connectionWarning != nil { return .connecting }
+        switch availability?.state {
+        case .unsupported?, .gone?: return .unavailable
+        default: break
+        }
+        if case .notListening? = availability?.state { return .waitingForListener }
+        return .ready
+    }
+
+    /// Plain-language explanation shown when the red send button is tapped.
+    static func unavailableReason(for availability: ConversationAvailabilityObservation?) -> String {
+        if case .gone? = availability?.state {
+            return "This chat has ended, so nobody can receive new messages in it. Your draft is kept."
+        }
+        return "The agent can't receive chat messages right now. Your draft is kept. Retry checks again and sends it if someone can receive it."
+    }
+}
+
 private struct ConversationComposerSendButton: View {
     let session: ConversationComposerTextSession
     let isLocalExample: Bool
@@ -883,22 +924,63 @@ private struct ConversationComposerSendButton: View {
     let isSendingDiscussion: Bool
     let allowsDiscussion: Bool
     let hasFiles: Bool
+    var state: ConversationSendButtonState = .ready
+    var unavailableReason: String = ConversationSendButtonState.unavailableReason(for: nil)
+    var retry: () -> Void = {}
     let action: () -> Void
+    @State private var explainingUnavailable = false
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: frozen ? "arrow.clockwise" : "arrow.up")
-                .font(.headline)
-                .foregroundStyle(.hkOnAccent)
-                .frame(width: 30, height: 30)
-                .contentShape(Circle())
+        Button {
+            if state == .unavailable { explainingUnavailable = true } else { action() }
+        } label: {
+            ZStack {
+                Image(systemName: symbol)
+                    .font(.headline)
+                    .foregroundStyle(.hkOnAccent)
+                    .opacity(state == .connecting ? 0.45 : 1)
+                if state == .connecting {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(HarklightColor(token: .onAccent))
+                }
+            }
+            .frame(width: 30, height: 30)
+            .contentShape(Circle())
         }
         .buttonStyle(.glassProminent).buttonBorderShape(.circle).controlSize(.regular)
-        .tint(HarklightColor(token: .accentFill))
-        .accessibilityLabel(isLocalExample ? "Send locally" : frozen ? "Retry" : "Send message")
+        .tint(state == .unavailable ? HarklightColor(token: .coral) : HarklightColor(token: .accentFill))
+        .accessibilityLabel(accessibilityLabel)
         .accessibilityIdentifier("sample-chat-send")
-        .disabled(isSendingDiscussion || !allowsDiscussion ||
-                  (!frozen && session.stagedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasFiles))
+        .accessibilityValue(Text(verbatim: accessibilityState))
+        .disabled(state != .unavailable && (isSendingDiscussion || !allowsDiscussion ||
+                  (!frozen && session.stagedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasFiles)))
+        .alert("Nobody can receive this chat", isPresented: $explainingUnavailable) {
+            Button("Retry") { retry() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(unavailableReason)
+        }
+    }
+
+    private var symbol: String {
+        if state == .unavailable { return "exclamationmark" }
+        return frozen ? "arrow.clockwise" : "arrow.up"
+    }
+
+    private var accessibilityLabel: String {
+        if isLocalExample { return "Send locally" }
+        if state == .unavailable { return "Can't send: nobody can receive this chat" }
+        return frozen ? "Retry" : "Send message"
+    }
+
+    private var accessibilityState: String {
+        switch state {
+        case .ready: return ""
+        case .connecting: return "Reconnecting. Your message will send when the connection is back."
+        case .waitingForListener: return "Nothing is listening right now. Your message will wait."
+        case .unavailable: return "Nobody can receive this chat."
+        }
     }
 }
 
@@ -912,6 +994,7 @@ private struct ConversationComposer: View {
     @State private var pickingFiles = false
     @State private var attachmentChoices = false
     @State private var textSession = ConversationComposerTextSession()
+    @State private var retryTask: Task<Void, Never>?
     @Environment(\.scenePhase) private var scenePhase
     private var thread: ConversationThread? { store.conversation(for: key) }
     private var draft: ConversationDraft { store.conversationDraft(for: key, revision: revision) }
@@ -1000,6 +1083,12 @@ private struct ConversationComposer: View {
                 isSendingDiscussion: store.isSendingDiscussion(for: key, revision: revision),
                 allowsDiscussion: allowsDiscussion,
                 hasFiles: !draft.files.isEmpty,
+                state: store.isLocalExample ? .ready : .state(
+                    connectionWarning: store.connectionWarning,
+                    availability: store.discussionAvailability(for: key)),
+                unavailableReason: ConversationSendButtonState.unavailableReason(
+                    for: store.discussionAvailability(for: key)),
+                retry: retryUnavailableSend,
                 action: sendStagedText)
         }
         }
@@ -1034,6 +1123,8 @@ private struct ConversationComposer: View {
             textSession.savedText = textSession.stagedText
         }
         .onDisappear {
+            retryTask?.cancel()
+            retryTask = nil
             textSession.textSaveTask?.cancel()
             _ = persistStagedText()
         }
@@ -1068,6 +1159,33 @@ private struct ConversationComposer: View {
     @discardableResult
     private func persistStagedText() -> Bool {
         textSession.persist(in: store)
+    }
+
+    /// Re-checks the connection, then sends the draft once if someone can now
+    /// receive it. sendStagedText's in-flight guard keeps a repeat tap from
+    /// sending the message twice.
+    ///
+    /// Only one Retry runs at a time. It sends only the draft the person was
+    /// looking at when they tapped Retry: an edit, a different chat, closing
+    /// Chat, an attachment change or a newer Retry cancels it, and it sends only once the refresh
+    /// confirms someone can receive (not while still reconnecting).
+    private func retryUnavailableSend() {
+        retryTask?.cancel()
+        let binding = textSession.stagedBinding
+        let edit = textSession.textEditRevision
+        let files = draft.files
+        retryTask = Task { @MainActor in
+            await store.refreshDiscussionHistory()
+            guard !Task.isCancelled,
+                  textSession.stagedBinding == binding,
+                  textSession.textEditRevision == edit,
+                  draft.files == files else { return }
+            let state = ConversationSendButtonState.state(
+                connectionWarning: store.connectionWarning,
+                availability: store.discussionAvailability(for: key))
+            guard state == .ready || state == .waitingForListener else { return }
+            sendStagedText()
+        }
     }
 
     private func sendStagedText() {
@@ -1243,49 +1361,6 @@ enum ConversationSentChatStatusPresentation {
                                             facts: ConversationTurnFacts) -> Bool {
         turn.author == .person && turn.kind == .discussion &&
             (turn.deliveryAcks == true || facts.deliveryAck1 != nil || facts.deliveryAck2 != nil)
-    }
-}
-
-enum ConversationAvailabilityNoticePresentation: Equatable {
-    case connected
-    case unconfirmed
-    case nothingListening
-    case noOneWillGetThis
-
-    static func notice(for observation: ConversationAvailabilityObservation?) -> Self {
-        guard let observation else { return .unconfirmed }
-        switch observation.state {
-        case .listening: return .connected
-        case .notListening: return .nothingListening
-        case .unsupported, .gone: return .noOneWillGetThis
-        }
-    }
-}
-
-private struct ConversationAvailabilityNotice: View {
-    let observation: ConversationAvailabilityObservation?
-
-    var body: some View {
-        Group {
-            switch ConversationAvailabilityNoticePresentation.notice(for: observation) {
-            case .connected:
-                Label("Chat · Connected", systemImage: "checkmark.circle")
-                    .foregroundStyle(.hkSecondary)
-            case .unconfirmed:
-                Label("Messaging · Connection unconfirmed", systemImage: "exclamationmark.circle")
-                    .foregroundStyle(.hkAmber)
-            case .nothingListening:
-                Label("Nothing's listening right now", systemImage: "exclamationmark.circle.fill")
-                    .foregroundStyle(.hkAmber)
-            case .noOneWillGetThis:
-                Label("Nobody can receive", systemImage: "xmark.circle.fill")
-                    .foregroundStyle(.hkCoral)
-            }
-        }
-        .font(.caption.weight(.semibold))
-        .fixedSize(horizontal: false, vertical: true)
-        .accessibilityHint("Based on the latest availability reported for this chat.")
-        .accessibilityIdentifier("conversation-availability-notice")
     }
 }
 

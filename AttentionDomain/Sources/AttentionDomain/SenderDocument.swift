@@ -15,10 +15,15 @@ public enum UnsupportedInterfaceReason: Equatable, Sendable {
 public struct AnswerScreenRules: Equatable, Sendable {
     public var limits: SenderDocumentLimits
     public var degradesUnshowableScreens: Bool
+    /// `GET /v2/me` `features.choice_notes`: a request with choices always
+    /// offers Other as its last choice, and every listed choice may carry a
+    /// note. Off keeps every form exactly as the sender sent it.
+    public var choiceNotes: Bool
 
-    public init(limits: SenderDocumentLimits, degradesUnshowableScreens: Bool) {
+    public init(limits: SenderDocumentLimits, degradesUnshowableScreens: Bool, choiceNotes: Bool = false) {
         self.limits = limits
         self.degradesUnshowableScreens = degradesUnshowableScreens
+        self.choiceNotes = choiceNotes
     }
 
     public static let today = AnswerScreenRules(limits: .builtIn, degradesUnshowableScreens: false)
@@ -26,7 +31,8 @@ public struct AnswerScreenRules: Equatable, Sendable {
     /// The v2 rules: render up to the limits `GET /v2/me` publishes (the
     /// built-in ones if it published no complete set) and degrade the rest.
     public static func v2(_ me: APIMe) -> AnswerScreenRules {
-        AnswerScreenRules(limits: me.answerUILimits ?? .builtIn, degradesUnshowableScreens: true)
+        AnswerScreenRules(limits: me.answerUILimits ?? .builtIn, degradesUnshowableScreens: true,
+                          choiceNotes: me.features["choice_notes"] == true)
     }
 
     private static let lock = NSLock()
@@ -65,6 +71,9 @@ public enum RequestInterface: Equatable, Sendable {
                                  deliveredFileNames: Set<ExactText> = [],
                                  rules: AnswerScreenRules = .current) -> RequestInterface {
         let recognized = recognizeAsSent(description, deliveredFileNames: deliveredFileNames, limits: rules.limits)
+        if rules.choiceNotes, case let .compatibility(form) = recognized {
+            return .compatibility(form.withOther())
+        }
         if case .unsupported = recognized, rules.degradesUnshowableScreens {
             // Unknown, over a published limit or malformed: the plain reply
             // (with Seen and No comment where they apply), never a refusal.

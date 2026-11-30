@@ -3758,7 +3758,11 @@ public final class ClientRepository: @unchecked Sendable {
             return true
         case let .compatibility(form):
             guard draft.inputs.isEmpty,
-                  draft.compatibility.textByActionID.keys.allSatisfy({ id in form.action(withID: id)?.kind == .text }),
+                  draft.compatibility.textByActionID.keys.allSatisfy({ id in
+                      guard let action = form.action(withID: id) else { return false }
+                      // A listed choice may hold a note (`features.choice_notes`).
+                      return action.kind == .text || AnswerForm.isChoice(action)
+                  }),
                   draft.compatibility.selectedActionID.map({ form.action(withID: $0) != nil }) ?? true else { return false }
             return true
         case .unsupported:
@@ -3825,7 +3829,10 @@ public final class ClientRepository: @unchecked Sendable {
             }
             switch action.kind {
             case .value:
-                guard text == nil else { throw AttentionStoreError.invalidSubmission }
+                // Only a listed choice carries a note, never Seen.
+                guard text == nil || (AnswerForm.isChoice(action) && text?.rawValue.isEmpty == false) else {
+                    throw AttentionStoreError.invalidSubmission
+                }
             case .text:
                 guard text != nil else { throw AttentionStoreError.invalidSubmission }
             }
@@ -4468,7 +4475,8 @@ private struct PreviousProtocolInput: Codable {
             if case .accepted = answer.disposition { return [] }
             return answer.typedInputs.compactMap {
                 switch $0 {
-                case let .responseText(_, _, text), let .text(_, text), let .compatibilityText(_, text): text
+                case let .responseText(_, _, text), let .text(_, text), let .compatibilityText(_, text),
+                     let .compatibilityChoiceNote(_, text): text
                 default: nil
                 }
             }

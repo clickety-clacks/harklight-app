@@ -702,12 +702,15 @@ final class NativeRelayLifecycle {
         return await self.refreshSnapshot()
     }
     private let enrollment: NativeEnrollmentStore
+    private let v2PushRetryBackoff: @Sendable (Int, TimeInterval?) async throws -> Void
 
     init(v2FocusReporter: NativeFocusReporter = .shared,
          v2ShowCoordinator: NativePushedViewCoordinator = .shared,
          v2NotificationPermission: NativeNotificationPermission = .system,
          enrollment: NativeEnrollmentStore = NativeEnrollmentStore(),
-         foregroundProgress: ForegroundConnectProgressTracker = ForegroundConnectProgressTracker()) {
+         foregroundProgress: ForegroundConnectProgressTracker = ForegroundConnectProgressTracker(),
+         v2PushRetryBackoff: @escaping @Sendable (Int, TimeInterval?) async throws -> Void = ActionOutbox.backoff) {
+        self.v2PushRetryBackoff = v2PushRetryBackoff
         self.v2FocusReporter = v2FocusReporter
         self.v2ShowCoordinator = v2ShowCoordinator
         self.v2NotificationPermission = v2NotificationPermission
@@ -823,6 +826,8 @@ final class NativeRelayLifecycle {
                 }
             }, onShow: { data in
                 await focus.received(feedShow: data)
+            }, onAnswerFailureDiagnostic: { [weak diagnostics] event in
+                diagnostics?.record(event)
             }, onMe: { [weak self] me in
                 Task { @MainActor [weak self] in
                     guard let self, self.context == context, self.activeTransportAttemptID == attempt else { return }
@@ -1148,6 +1153,7 @@ final class NativeRelayLifecycle {
             }
             guard let accepted, !Task.isCancelled, v2Connection === connection else { return false }
             try enrollment.updateV2PushRegistration(for: record) { $0.confirmRegistration(accepted) }
+            cancelV2PushRetry()
             let latestPermission = await v2NotificationPermission.status()
             guard !Task.isCancelled, v2Connection === connection else { return false }
             let stillAllowed = NativeNotificationPermission.allowed(latestPermission)
@@ -1160,6 +1166,10 @@ final class NativeRelayLifecycle {
                     v2PushWaitsForInternalError = true
                     v2PushRegistrationRequested = false
                     cancelV2PushRetry()
+                } else if Self.v2PushFailureIsTransient(error) {
+                    // The saved registration keeps its operation key, so the
+                    // retry replays the same PUT or recovery GET.
+                    scheduleV2PushRetry(connection: connection, retryAfter: (error as? APIError)?.retryAfter)
                 }
                 recordPushRegistrationFailure(error)
             }
@@ -1173,12 +1183,31 @@ final class NativeRelayLifecycle {
         v2PushRetryAttempt = 0
     }
 
-    private func scheduleV2PushRetry(connection: ClientAPIv2Connection) {
+    /// Only failures that can clear on their own are retried: retryable
+    /// server answers and transient connectivity. Trust, authentication,
+    /// cancellation and other permanent URL failures wait for a new trigger.
+    static func v2PushFailureIsTransient(_ error: Error) -> Bool {
+        if let error = error as? APIError { return error.retryable }
+        guard let error = error as? URLError else { return false }
+        switch error.code {
+        case .timedOut, .notConnectedToInternet, .networkConnectionLost, .cannotConnectToHost,
+             .cannotFindHost, .dnsLookupFailed:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// The registration attempt in flight, for tests that wait on a retry.
+    var v2PushRegistrationInFlight: Task<Bool, Never>? { v2PushRegistrationTask }
+
+    private func scheduleV2PushRetry(connection: ClientAPIv2Connection, retryAfter: TimeInterval? = nil) {
         guard sceneIsActive, v2PushRetryTask == nil, v2DepartureTask == nil else { return }
         v2PushRetryAttempt = min(v2PushRetryAttempt + 1, 6)
         let attempt = v2PushRetryAttempt
+        let backoff = v2PushRetryBackoff
         v2PushRetryTask = Task { [weak self] in
-            do { try await ActionOutbox.backoff(attempt, nil) } catch { return }
+            do { try await backoff(attempt, retryAfter) } catch { return }
             guard !Task.isCancelled, let self, self.v2Connection === connection else { return }
             self.v2PushRetryTask = nil
             self.requestV2PushRegistration()

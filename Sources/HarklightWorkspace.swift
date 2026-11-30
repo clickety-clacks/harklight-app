@@ -4037,7 +4037,6 @@ struct FYIInboxRow: View {
                 }
                 if !importance.isEmpty { importanceLine(importance) }
                 if let summary {
-                    Text("Highlights").harklightType(.fyiDigestTitle)
                     Text(MessageMarkdown.attributed(summary))
                         .harklightType(.fyiDigestPreview)
                         .foregroundStyle(Color(harklightToken: colors.preview))

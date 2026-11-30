@@ -3219,7 +3219,7 @@ final class LivePresentationStore {
                 // Whitespace-only text is as incomplete as empty text; real text
                 // still goes out exactly as typed, surrounding spaces included.
                 return text.rawValue.contains { !$0.isWhitespace }
-            case .responseValue, .point, .compatibilityValue:
+            case .responseValue, .point, .compatibilityValue, .compatibilityChoiceNote:
                 return true
             }
         }
@@ -3663,6 +3663,13 @@ final class LivePresentationStore {
             }
             switch action.kind {
             case .value:
+                // A listed choice may carry a note (`features.choice_notes`); a
+                // blank note is no note.
+                if AnswerScreenRules.current.choiceNotes, selected != ExactText("seen"),
+                   let note = answerDraft.compatibility.textByActionID[selected],
+                   note.rawValue.contains(where: { !$0.isWhitespace }) {
+                    return [.compatibilityChoiceNote(action: selected, note: note)]
+                }
                 return [.compatibilityValue(action: selected)]
             case .text:
                 return [.compatibilityText(action: selected,
@@ -4080,6 +4087,9 @@ final class LivePresentationStore {
             case let .compatibilityText(action, text):
                 draft.compatibility.selectedActionID = action
                 draft.compatibility.textByActionID[action] = text
+            case let .compatibilityChoiceNote(action, note):
+                draft.compatibility.selectedActionID = action
+                draft.compatibility.textByActionID[action] = note
             }
         }
         guard let rebuilt = try? resolvedTypedInputs(for: request, draft: draft),
@@ -4113,6 +4123,13 @@ final class LivePresentationStore {
             }
         }
         if let code = meaningfulFailureCode(in: events) {
+            // An older Server refuses a choice that carries a note with a plain
+            // invalid request; say what to do. The answer stays as a draft.
+            if ["server_invalid_request", "server_invalid_field"].contains(code), submission.typedInputs.contains(where: {
+                if case .compatibilityChoiceNote = $0 { true } else { false }
+            }) {
+                return "This Server does not accept a note with a choice yet. Your answer is still here. Remove the note, or choose Other and write it there."
+            }
             return failureDescription(for: code)
         }
         return "No additional safe failure detail was retained."
@@ -4127,6 +4144,8 @@ final class LivePresentationStore {
     private nonisolated static func failureDescription(for code: String) -> LocalizedStringResource {
         switch code {
         case "server_invalid_request": "The server reported that the request was invalid."
+        case "server_invalid_field": "The server reported that a field in the response was invalid."
+        case "server_not_supported": "The server does not support this response."
         case "server_revision_mismatch": "The server reported that the message revision did not match."
         case "server_unauthorized": "The server did not authorize the request."
         case "server_forbidden": "The server did not allow the request."

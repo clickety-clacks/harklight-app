@@ -253,15 +253,19 @@ public struct FixtureTerminal: Equatable, Codable, Sendable {
     public let evidenceLabel: String
     public let authorizedAnswer: JSONValue?
     public let ownOutcome: OwnOutcome
+    /// The person-facing outcome a fixture simulates, where it has one.
+    public let accountAnswerOutcome: AccountAnswerOutcome?
 
     public init(state: TerminalState,
                 evidenceLabel: String,
                 authorizedAnswer: JSONValue?,
-                ownOutcome: OwnOutcome) {
+                ownOutcome: OwnOutcome,
+                accountAnswerOutcome: AccountAnswerOutcome? = nil) {
         self.state = state
         self.evidenceLabel = evidenceLabel
         self.authorizedAnswer = authorizedAnswer
         self.ownOutcome = ownOutcome
+        self.accountAnswerOutcome = accountAnswerOutcome
     }
 }
 
@@ -447,6 +451,8 @@ public struct InboxViewListItem: Equatable, Codable, Sendable {
     public let freeSection: InboxFreeSection?
     /// The quoted agent reply's original server time, when known.
     public let postedAtMilliseconds: UInt64?
+    /// The server reply row’s level, used when there is no usable score.
+    public let priority: InboxMessagePriority?
 
     public init(kind: InboxViewListItemKind,
                 key: RequestKey,
@@ -456,7 +462,8 @@ public struct InboxViewListItem: Equatable, Codable, Sendable {
                 score: Double? = nil,
                 scoreKind: InboxViewScoreKind? = nil,
                 freeSection: InboxFreeSection? = nil,
-                postedAtMilliseconds: UInt64? = nil) {
+                postedAtMilliseconds: UInt64? = nil,
+                priority: InboxMessagePriority? = nil) {
         self.kind = kind
         self.key = key
         self.conversationSequence = conversationSequence
@@ -466,6 +473,7 @@ public struct InboxViewListItem: Equatable, Codable, Sendable {
         self.scoreKind = scoreKind
         self.freeSection = freeSection
         self.postedAtMilliseconds = postedAtMilliseconds
+        self.priority = priority
     }
 }
 
@@ -514,7 +522,9 @@ public enum AccountAnswerOutcome: Equatable, Codable, Sendable {
     case noComment
     case defaultAnswer(value: JSONValue?, text: ExactText?)
     /// A value action chosen, shown by its label (client API v2 round 15).
-    case choice(id: ExactText, label: ExactText)
+    /// With the person's optional note (`features.choice_notes`); stored state
+    /// from before the note decodes with none.
+    case choice(id: ExactText, label: ExactText, note: ExactText? = nil)
     /// A UI/1 screen's structured result, any JSON, `null` included
     /// (client API v2 round 16).
     case result(JSONValue)
