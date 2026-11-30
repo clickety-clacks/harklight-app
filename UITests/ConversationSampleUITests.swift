@@ -335,7 +335,7 @@ final class ConversationSampleUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let scenarios: [(String, String?)] = [
             ("now", "Urgent"), ("high", "High priority"), ("normal", nil), ("low", nil),
-            ("normal-score", nil), ("historical", "Previous priority: Urgent"),
+            ("normal-score", nil), ("row-level", "High priority"), ("historical", "Previous priority: Urgent"),
             ("history-scoreless", nil)
         ]
         for (scenario, label) in scenarios {
