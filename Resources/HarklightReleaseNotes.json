@@ -539,6 +539,12 @@
           "symbol": "arrow.up.circle",
           "title": "The send button shows the connection",
           "detail": "It dims with a small spinner while reconnecting, and turns red when nobody can receive the chat. Tap it to see why and retry."
+        },
+        {
+          "id": "push-registration-retry",
+          "symbol": "bell.badge",
+          "title": "Notification setup retries after a dropped connection",
+          "detail": "If a temporary connection or server problem interrupts notification setup, Harklight tries again automatically."
         }
       ]
     }
