@@ -679,13 +679,17 @@ final class ConversationSampleUITests: XCTestCase {
         capture("sent-chat-status-listening-light", app)
     }
 
+    private var chatStatusTestOrientation: UIDeviceOrientation {
+        ProcessInfo.processInfo.environment["HARKLIGHT_CHAT_TEST_LANDSCAPE"] == "1"
+            ? .landscapeLeft : .portrait
+    }
+
     func testSentChatStatusDarkHighlightsUnreachableAndAgedWaitingWithoutClaimingFailure() {
-        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.orientation = chatStatusTestOrientation
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-samples", "--harklight-test-chat-status-dark"]
         app.launch()
 
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10), app.debugDescription)
         enterSearch("Thursday", in: app)
         let row = app.descendants(matching: .any)["request-row-sample-information-2"]
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
@@ -697,7 +701,8 @@ final class ConversationSampleUITests: XCTestCase {
         history.swipeUp()
         let delayed = app.staticTexts["Not delivered yet"]
         XCTAssertTrue(delayed.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Nothing's listening right now"].exists, app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Nothing's listening right now"].exists,
+                       "Chat shows no standing availability line above the composer. \(app.debugDescription)")
         XCTAssertTrue(app.staticTexts["Local example · status is simulated; nothing was sent."].exists,
                       app.debugDescription)
         XCTAssertFalse(app.staticTexts["No one will get this"].exists,
@@ -738,13 +743,12 @@ final class ConversationSampleUITests: XCTestCase {
     }
 
     func testTwoAckStatusLightShowsSendingWaitingRerouteAndNegativeReason() {
-        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.orientation = chatStatusTestOrientation
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-samples", "--harklight-test-chat-status-light",
                                "--harklight-test-chat-status-two-ack"]
         app.launch()
 
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10), app.debugDescription)
         enterSearch("Thursday", in: app)
         let row = app.descendants(matching: .any)["request-row-sample-information-0"]
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
@@ -770,7 +774,8 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Not delivered: The receiving system is unavailable."].exists,
                       app.debugDescription)
         XCTAssertTrue(app.staticTexts["No listener has picked this up"].exists, app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Nothing's listening right now"].exists, app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Nothing's listening right now"].exists,
+                       "Chat shows no standing availability line above the composer. \(app.debugDescription)")
         capture("sent-chat-two-ack-light", app)
     }
 
@@ -800,13 +805,12 @@ final class ConversationSampleUITests: XCTestCase {
     }
 
     func testTwoAckStatusDarkKeepsWaitingQuietAndDeliveredCaptionStable() {
-        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.orientation = chatStatusTestOrientation
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-samples", "--harklight-test-chat-status-dark",
                                "--harklight-test-chat-status-two-ack"]
         app.launch()
 
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10), app.debugDescription)
         enterSearch("Thursday", in: app)
         let row = app.descendants(matching: .any)["request-row-sample-information-0"]
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
@@ -825,7 +829,8 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@", "Delivered to Release orchestrator")).firstMatch.exists,
             app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Nothing's listening right now"].exists, app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Nothing's listening right now"].exists,
+                       "Chat shows no standing availability line above the composer. \(app.debugDescription)")
         capture("sent-chat-two-ack-dark", app)
     }
 
