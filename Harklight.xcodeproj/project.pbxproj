@@ -707,8 +707,6 @@
 				579221C23F35915E70DA3221 /* UITests */,
 				6E8E45F8386F230FA1D5124D /* Products */,
 			);
-				D8F836028D6CFB87F23BF665 /* guided-local-tls.p12 */,
-				3164F49B43CFC112CA59EEC1 /* guided-local-tls.pem */,
 			sourceTree = "<group>";
 		};
 		C259D61950650AD31404EE35 /* TestResources */ = {
@@ -720,6 +718,8 @@
 				0EBB9C23159B0ED5ABBDCEEC /* free-reactivated.json */,
 				54D51DB3A8FADFD828C0FA96 /* free-restored.json */,
 				A754EC65677C37CDD30EA826 /* free-unchanged.json */,
+				D8F836028D6CFB87F23BF665 /* guided-local-tls.p12 */,
+				3164F49B43CFC112CA59EEC1 /* guided-local-tls.pem */,
 			);
 			path = TestResources;
 			sourceTree = "<group>";
@@ -886,8 +886,6 @@
 			files = (
 				09DF56C0F9A249D2933FADD1 /* Assets.xcassets in Resources */,
 				3D2FE94BD07F6F50460B5F39 /* Fraunces-OFL.txt in Resources */,
-				6F8B653EFDDB407D6807F428 /* guided-local-tls.p12 in Resources */,
-				AE6AF11D3D9954200571D903 /* guided-local-tls.pem in Resources */,
 				503FA126271540CD387F443B /* Fraunces.ttf in Resources */,
 				6FBFD563E7455BEC855DB24D /* HarklightBuildProvenance.plist in Resources */,
 				6C9582DF806871E4146BB8DA /* HarklightReleaseNotes.json in Resources */,
@@ -899,6 +897,8 @@
 				4679FDBDA2F2CFB0A1726448 /* free-reactivated.json in Resources */,
 				D7234BCB2F360EB6DB83166F /* free-restored.json in Resources */,
 				D6E81CE2807B408CCB1EE71A /* free-unchanged.json in Resources */,
+				6F8B653EFDDB407D6807F428 /* guided-local-tls.p12 in Resources */,
+				AE6AF11D3D9954200571D903 /* guided-local-tls.pem in Resources */,
 				C847FB33CCA1E747A47034C5 /* tokens.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
