@@ -1712,6 +1712,135 @@ private struct RequestDetailLifecycleContent: View {
     }
 }
 
+/// Keep the presenting navigation stack from starting an interactive pop
+/// while Chat owns the interaction. Restore its recognizers on dismissal.
+private struct ChatPopoverNavigationGestures: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) {
+        controller.restoreGestures()
+    }
+
+    final class Controller: UIViewController {
+        private var suspendedGestures: [UIGestureRecognizer] = []
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            if parent == nil {
+                restoreGestures()
+            } else {
+                suspendGestures()
+            }
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            suspendGestures()
+        }
+
+        private func suspendGestures() {
+            guard let navigationController else { return }
+            let gestures = [
+                navigationController.interactivePopGestureRecognizer,
+                navigationController.interactiveContentPopGestureRecognizer
+            ].compactMap { $0 }
+            for gesture in gestures where gesture.isEnabled {
+                suspendedGestures.append(gesture)
+                gesture.isEnabled = false
+            }
+        }
+
+        func restoreGestures() {
+            for gesture in suspendedGestures {
+                gesture.isEnabled = true
+            }
+            suspendedGestures.removeAll()
+        }
+    }
+}
+
+/// Keep the native popover, with a tap-only backdrop and no interactive
+/// zoom dismissal. UIKit's default dismissal also responds to edge drags.
+private struct ChatPopoverTransition: UIViewControllerRepresentable {
+    let dismiss: () -> Void
+
+    func makeUIViewController(context: Context) -> Controller { Controller(dismiss: dismiss) }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.dismiss = dismiss
+    }
+
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) {
+        controller.removeBackdrop()
+    }
+
+    final class Controller: UIViewController {
+        var dismiss: () -> Void
+        private let backdrop = UIView()
+
+        init(dismiss: @escaping () -> Void) {
+            self.dismiss = dismiss
+            super.init(nibName: nil, bundle: nil)
+            backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            backdrop.accessibilityElementsHidden = true
+            backdrop.addGestureRecognizer(UITapGestureRecognizer(
+                target: self, action: #selector(didTapBackdrop)))
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            popoverHost?.preferredTransition = .crossDissolve
+            if parent == nil { removeBackdrop() }
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            popoverHost?.preferredTransition = .crossDissolve
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            installBackdrop()
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            installBackdrop()
+        }
+
+        private var popoverHost: UIViewController? {
+            var ancestor = parent
+            while let controller = ancestor {
+                if controller.modalPresentationStyle == .popover || controller.popoverPresentationController != nil {
+                    return controller
+                }
+                ancestor = controller.parent
+            }
+            return nil
+        }
+
+        private func installBackdrop() {
+            guard let presentation = popoverHost?.popoverPresentationController,
+                  let container = presentation.containerView,
+                  let presentedView = presentation.presentedView,
+                  presentedView.isDescendant(of: container) else { return }
+            var popover = presentedView
+            while let parent = popover.superview, parent !== container { popover = parent }
+            guard popover.superview === container, backdrop.superview !== container else { return }
+            backdrop.frame = container.bounds
+            container.insertSubview(backdrop, belowSubview: popover)
+        }
+
+        func removeBackdrop() { backdrop.removeFromSuperview() }
+
+        @objc private func didTapBackdrop() { dismiss() }
+    }
+}
+
 struct LiveRequestDetail: View {
     private struct StorePresentationSnapshot: Equatable {
         let conversationRevision: UInt64?
@@ -1843,15 +1972,22 @@ struct LiveRequestDetail: View {
 
     private var failedResponseWarning: LivePresentationStore.FailedResponseWarning? {
 #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--harklight-test-copy-dialog"),
-           request.key.messageID.rawValue == "facilities-01" {
+        let arguments = ProcessInfo.processInfo.arguments
+        let longDetail = arguments.contains("--harklight-test-long-failure-detail")
+        if request.key.messageID.rawValue == "facilities-01",
+           longDetail || arguments.contains("--harklight-test-copy-dialog") {
+            let detail: LocalizedStringResource = if longDetail {
+                "\(Array(repeating: "The server reported that a field in the response was invalid.", count: 32).joined(separator: "\n\n"))"
+            } else {
+                "A generated response was rejected for this test."
+            }
             return LivePresentationStore.FailedResponseWarning(
                 requestRevision: request.requestRevision,
                 failedOperationID: nil,
                 answerKind: .answer,
                 submittedInputs: [],
                 answerDraft: nil,
-                detail: "A generated response was rejected for this test.",
+                detail: detail,
                 retryOperationID: nil)
         }
 #endif
@@ -2781,6 +2917,13 @@ struct LiveRequestDetail: View {
             refreshRequestPresentation: refreshRequestPresentation,
             activateReplyFocus: activateReplyFocus,
             resetReplyForRequest: resetReplyForRequest))
+        .background {
+            if chatPresented {
+                ChatPopoverNavigationGestures()
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+            }
+        }
         .preference(key: ReplyEditorFocusKey.self, value: focusedReplyActionID != nil)
     }
 
@@ -2888,12 +3031,6 @@ struct LiveRequestDetail: View {
                 }
                 .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
                                                  testOpen: testOpenForegroundChatIndicator)
-            }
-            .sheet(isPresented: $chatPresented, onDismiss: { pendingChatScrollTarget = nil }) {
-                conversationPanel()
-                    .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
-                                                     testOpen: testOpenForegroundChatIndicator)
-                    .harklightSheetSurface()
             }
         }
     }
@@ -3120,6 +3257,24 @@ struct LiveRequestDetail: View {
         .badge(conversationIndicator == true ? 1 : 0)
         .accessibilityLabel("Chat")
         .accessibilityHint(conversationIndicator == true ? "Unread conversation" : "")
+        // Chat opens as a system popover anchored to its button, on iPhone too.
+        // Tapping outside or Close dismisses it; drags inside never do.
+        .popover(isPresented: $detailState.chatPresented, arrowEdge: .bottom) {
+            conversationPanel
+                .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
+                                                 testOpen: testOpenForegroundChatIndicator)
+                .harklightSheetSurface()
+                .frame(idealWidth: 420, idealHeight: 640)
+                .presentationCompactAdaptation(.popover)
+                .navigationTransition(.automatic)
+                .interactiveDismissDisabled()
+                .background {
+                    ChatPopoverTransition { chatPresented = false }
+                        .frame(width: 0, height: 0)
+                        .allowsHitTesting(false)
+                }
+                .onDisappear { pendingChatScrollTarget = nil }
+        }
     }
 
     private func activatePassivePushContent() {

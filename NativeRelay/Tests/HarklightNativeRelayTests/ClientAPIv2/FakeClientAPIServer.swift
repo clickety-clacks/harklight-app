@@ -361,11 +361,17 @@ final class RecordingOutcomes: OutboxOutcomeHandling, @unchecked Sendable {
     private var _rejected: [(UUID, APIError)] = []
     var rejected: [(UUID, APIError)] { lock.withLock { _rejected } }
     let modelGeneration: UInt64 = 0
+    private let onRejection: @Sendable (OutboxEntry, APIError) -> Void
+
+    init(onRejection: @escaping @Sendable (OutboxEntry, APIError) -> Void = { _, _ in }) {
+        self.onRejection = onRejection
+    }
 
     func accepted(_ entry: OutboxEntry, response: APIResponse, generation: UInt64) async {
         lock.withLock { _accepted.append((entry.idempotencyKey, response)) }
     }
     func rejected(_ entry: OutboxEntry, error: APIError) async {
+        onRejection(entry, error)
         lock.withLock { _rejected.append((entry.idempotencyKey, error)) }
     }
 }

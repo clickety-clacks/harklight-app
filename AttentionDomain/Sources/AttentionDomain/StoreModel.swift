@@ -451,6 +451,8 @@ public struct InboxViewListItem: Equatable, Codable, Sendable {
     public let freeSection: InboxFreeSection?
     /// The quoted agent reply's original server time, when known.
     public let postedAtMilliseconds: UInt64?
+    /// The server reply row’s level, used when there is no usable score.
+    public let priority: InboxMessagePriority?
 
     public init(kind: InboxViewListItemKind,
                 key: RequestKey,
@@ -460,7 +462,8 @@ public struct InboxViewListItem: Equatable, Codable, Sendable {
                 score: Double? = nil,
                 scoreKind: InboxViewScoreKind? = nil,
                 freeSection: InboxFreeSection? = nil,
-                postedAtMilliseconds: UInt64? = nil) {
+                postedAtMilliseconds: UInt64? = nil,
+                priority: InboxMessagePriority? = nil) {
         self.kind = kind
         self.key = key
         self.conversationSequence = conversationSequence
@@ -470,6 +473,7 @@ public struct InboxViewListItem: Equatable, Codable, Sendable {
         self.scoreKind = scoreKind
         self.freeSection = freeSection
         self.postedAtMilliseconds = postedAtMilliseconds
+        self.priority = priority
     }
 }
 

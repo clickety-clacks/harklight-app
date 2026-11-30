@@ -304,6 +304,7 @@ final class SampleFixtureDomain {
             }?.split(separator: "=", maxSplits: 1).last.map(String.init)
             let historical = priorityScenario == "historical" || priorityScenario == "history-scoreless"
             let priority = priorityScenario.flatMap(InboxMessagePriority.init(rawValue:))
+            let usesRowLevel = priorityScenario == "row-level"
             let groupScore: Double? = priorityScenario == nil || priorityScenario == "historical"
                 ? 0.93 : priorityScenario == "normal-score" ? 0.5 : nil
             let perReplyScores: [UInt64: Double] = priorityScenario == nil
@@ -313,7 +314,8 @@ final class SampleFixtureDomain {
                     conversationSequence: newestSequence,
                     openAtConversationSequence: historical ? newestSequence : earliestSequence,
                     unseenCount: historical ? 0 : groupedReplies.count, score: groupScore,
-                    scoreKind: groupScore == nil ? nil : historical ? .historical : .current),
+                    scoreKind: groupScore == nil && !usesRowLevel ? nil : historical ? .historical : .current,
+                    priority: usesRowLevel ? .high : nil),
                 InboxViewListItem(kind: .message, key: replyParent)
             ]
             try domain.setFixtureInboxView(InboxView(
@@ -322,7 +324,7 @@ final class SampleFixtureDomain {
                 replies: historical ? [] : groupedReplies.compactMap { turn in
                     guard let sequence = turn.conversationSequence else { return nil }
                     return InboxViewReply(key: replyParent, conversationSequence: sequence,
-                        priority: priorityScenario == nil ? nil
+                        priority: priorityScenario == nil || usesRowLevel ? nil
                             : sequence == earliestSequence ? (priority ?? .now) : .low,
                         score: perReplyScores[sequence])
                 },

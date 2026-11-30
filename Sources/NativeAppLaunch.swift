@@ -4092,6 +4092,8 @@ final class LivePresentationStore {
     private nonisolated static func failureDescription(for code: String) -> LocalizedStringResource {
         switch code {
         case "server_invalid_request": "The server reported that the request was invalid."
+        case "server_invalid_field": "The server reported that a field in the response was invalid."
+        case "server_not_supported": "The server does not support this response."
         case "server_revision_mismatch": "The server reported that the message revision did not match."
         case "server_unauthorized": "The server did not authorize the request."
         case "server_forbidden": "The server did not allow the request."

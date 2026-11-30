@@ -244,9 +244,21 @@ final class HarklightUITests: XCTestCase {
         attachScreenshot("chat-panel-from-visible-toolbar-tap", from: app)
     }
 
-    func testHorizontalSwipeDismissesUnavailableChatStatus() throws {
+    func testHorizontalSwipeKeepsUnavailableChatStatusAndCloseReturns() throws {
+        let landscape = ProcessInfo.processInfo.environment["HARKLIGHT_CHAT_TEST_LANDSCAPE"] == "1"
+        if landscape { XCUIDevice.shared.orientation = .landscapeLeft }
         let app = launchFreshApp(additionalArguments: ["--harklight-test-connection-warning"])
-        selectFacilitiesRequest(in: app)
+        if landscape {
+            let search = workspaceSearchField(in: app)
+            XCTAssertTrue(search.waitForExistence(timeout: 5), app.debugDescription)
+            search.tap()
+            search.typeText("Facilities\n")
+            let row = app.descendants(matching: .any)["request-row-facilities-01"]
+            XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+            row.tap()
+        } else {
+            selectFacilitiesRequest(in: app)
+        }
         let requestHeading = app.buttons["request-heading"]
         XCTAssertTrue(requestHeading.waitForExistence(timeout: 5), app.debugDescription)
         let selectedRequestLabel = requestHeading.label
@@ -269,6 +281,8 @@ final class HarklightUITests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: end,
                     withVelocity: .slow, thenHoldForDuration: 0.1)
 
+        XCTAssertTrue(unavailable.exists, "A sideways swipe never closes Chat. \(app.debugDescription)")
+        app.buttons["conversation-close"].tap()
         XCTAssertTrue(unavailable.waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(requestHeading.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(requestHeading.label, selectedRequestLabel,
@@ -472,6 +486,36 @@ final class HarklightUITests: XCTestCase {
         XCTAssertEqual(summary.label, "Your response was not delivered.")
         XCTAssertEqual(detail.label, "A generated response was rejected for this test.")
         XCTAssertTrue(copyButton.exists, "The warning dialog exposes Copy beside Retry.")
+    }
+
+    func testLongFailedResponseDetailScrollsBelowPinnedActions() {
+        let app = launchFreshApp(additionalArguments: ["--harklight-test-long-failure-detail"])
+        selectFacilitiesRequest(in: app)
+
+        let warning = app.buttons["request-delivery-warning"]
+        XCTAssertTrue(warning.waitForExistence(timeout: 5), app.debugDescription)
+        warning.tap()
+
+        let title = app.staticTexts["failed-response-title"]
+        let copy = app.buttons["failed-response-copy"]
+        let retry = app.buttons["failed-response-retry"]
+        let scroll = app.scrollViews["failed-response-detail-scroll"]
+        let detail = app.staticTexts["failed-response-detail"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(detail.exists)
+        let initialOffset = detail.frame.minY - scroll.frame.minY
+
+        for _ in 0..<3 {
+            if detail.frame.minY - scroll.frame.minY < initialOffset - 20 { break }
+            scroll.swipeUp()
+        }
+
+        XCTAssertLessThan(detail.frame.minY - scroll.frame.minY, initialOffset - 20)
+        XCTAssertTrue(title.isHittable)
+        XCTAssertTrue(copy.isHittable)
+        XCTAssertTrue(retry.exists)
+        XCTAssertLessThanOrEqual(title.frame.maxY, scroll.frame.minY)
+        XCTAssertLessThanOrEqual(retry.frame.maxY, scroll.frame.minY)
     }
 
     func testNativeBackKeepsInboxListPositionForUntouchedRequest() throws {

@@ -180,6 +180,8 @@ public struct APIItem: Equatable, Codable, Sendable {
     /// Today's per-person arrival counter; the new-messages area orders by it.
     /// Absent for items from before free order, which are earlier messages.
     public let arrival: UInt64?
+    /// The effective group thread for adjacent inbox items from the same sender.
+    public let thread: ExactText?
     public let shared: APISharedItem?
 }
 
@@ -483,6 +485,7 @@ extension APIItem {
                             level: try rank.optionalString("level")?.rawValue)
         createdAtMs = try reader.optionalUnsigned("created_at_ms")
         arrival = try reader.optionalUnsigned("arrival")
+        thread = try reader.optionalString("thread")
         shared = try reader.optionalObject("shared").map(APISharedItem.init)
         guard rev >= 1 else { throw ClientAPIModelError.invalid("item.rev") }
     }

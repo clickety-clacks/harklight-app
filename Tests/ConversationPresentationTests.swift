@@ -10,6 +10,25 @@ import HarklightNativeRelay
 
 @MainActor
 final class ConversationPresentationTests: XCTestCase {
+    func testSendButtonCarriesConnectionStateInsteadOfAStatusLine() {
+        let listening = ConversationAvailabilityObservation(state: .listening)
+        let notListening = ConversationAvailabilityObservation(state: .notListening(lastDetachedAt: nil))
+        let unsupported = ConversationAvailabilityObservation(state: .unsupported(reason: ExactText("No listener")))
+        let gone = ConversationAvailabilityObservation(state: .gone)
+        typealias S = ConversationSendButtonState
+        XCTAssertEqual(S.state(connectionWarning: nil, availability: nil), .ready)
+        XCTAssertEqual(S.state(connectionWarning: nil, availability: listening), .ready)
+        XCTAssertEqual(S.state(connectionWarning: "Waiting", availability: nil), .connecting)
+        XCTAssertEqual(S.state(connectionWarning: "Waiting", availability: listening), .connecting)
+        XCTAssertEqual(S.state(connectionWarning: nil, availability: notListening), .waitingForListener)
+        XCTAssertEqual(S.state(connectionWarning: nil, availability: unsupported), .unavailable)
+        XCTAssertEqual(S.state(connectionWarning: nil, availability: gone), .unavailable)
+        XCTAssertEqual(S.state(connectionWarning: "Waiting", availability: gone), .connecting,
+                       "A retained negative report may be stale while reconnecting.")
+        XCTAssertTrue(S.unavailableReason(for: gone).contains("ended"))
+        XCTAssertTrue(S.unavailableReason(for: unsupported).contains("Retry"))
+    }
+
     func testSharedChatIdentifiesPeopleByIDAndCountsOnlyIncomingTurns() throws {
         var model = ServerModelV2()
         try model.putForTesting(sharedItem())
@@ -879,21 +898,6 @@ final class ConversationPresentationTests: XCTestCase {
             facts: unacknowledged, availability: listening, hasReply: false,
             conversationAgentName: "Studio", nowMilliseconds: 160_000), .sent,
             "Answers and No comment keep the existing presentation regardless of ack facts.")
-    }
-
-    func testComposerNoticeUsesOnlyActuallyReportedLatestAvailability() {
-        XCTAssertEqual(ConversationAvailabilityNoticePresentation.notice(for: nil), .unconfirmed,
-                       "Missing legacy availability stays unknown.")
-        XCTAssertEqual(ConversationAvailabilityNoticePresentation.notice(for:
-            ConversationAvailabilityObservation(state: .listening)), .connected)
-        XCTAssertEqual(ConversationAvailabilityNoticePresentation.notice(for:
-            ConversationAvailabilityObservation(state: .notListening(lastDetachedAt: nil))),
-            .nothingListening)
-        XCTAssertEqual(ConversationAvailabilityNoticePresentation.notice(for:
-            ConversationAvailabilityObservation(state: .unsupported(reason: ExactText("Unsupported")))),
-            .noOneWillGetThis)
-        XCTAssertEqual(ConversationAvailabilityNoticePresentation.notice(for:
-            ConversationAvailabilityObservation(state: .gone)), .noOneWillGetThis)
     }
 
     func testConversationAvailabilityMustBeConfirmedBeforeShowingNoChatState() {
