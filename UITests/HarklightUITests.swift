@@ -772,7 +772,10 @@ final class HarklightUITests: XCTestCase {
     }
 
     func testAnsweredRequestMovesToRepliedAndKeepsInboxSelected() throws {
-        let app = launchFreshApp(diagnostics: true)
+        let routeArguments = ["--harklight-test-notification-navigation",
+                              "--harklight-test-notification-chat",
+                              "--harklight-test-notification-item=facilities-01"]
+        let app = launchFreshApp(diagnostics: true, additionalArguments: routeArguments)
         let facilities = app.descendants(matching: .any)["request-row-facilities-01"]
         XCTAssertTrue(facilities.waitForExistence(timeout: 10), app.debugDescription)
         _ = submitFacilitiesAnswer(in: app, x: 240, y: 610)
@@ -820,6 +823,29 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(popover.waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(answeredCard.exists)
 
+        let heading = app.buttons["request-heading"]
+        let answeredHeading = heading.label
+        workspaceBackButton(in: app).tap()
+        let notification = app.buttons["harklight-test-notification"]
+        let list = app.collectionViews.firstMatch
+        for _ in 0..<4 where !notification.isHittable { list.swipeUp() }
+        XCTAssertTrue(notification.isHittable, app.debugDescription)
+        notification.tap()
+        XCTAssertTrue(popover.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(answeredCard.exists)
+        XCTAssertEqual(heading.label, answeredHeading)
+        tapOutside(popover, in: app)
+        XCTAssertTrue(popover.waitForNonExistence(timeout: 5), app.debugDescription)
+
+        app.terminate()
+        app.launchArguments = ["--attention-fixture", "--harklight-samples",
+                               "--harklight-test-notification-at-launch"] + routeArguments
+        app.launch()
+        XCTAssertTrue(popover.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(answeredCard.exists)
+        XCTAssertEqual(heading.label, answeredHeading)
+        tapOutside(popover, in: app)
+        XCTAssertTrue(popover.waitForNonExistence(timeout: 5), app.debugDescription)
     }
 
     private func applyFixtureOutcome(_ scenario: String, in app: XCUIApplication) {
