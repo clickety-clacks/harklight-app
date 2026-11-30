@@ -325,6 +325,75 @@ final class AdaptiveDuoNavigationUITests: XCTestCase {
         XCTAssertEqual(counter.label, "\(position - 1) of \(total - 1)")
     }
 
+    func testNextAndPreviousFollowRepliedListOrder() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else {
+            throw XCTSkip("Exercises Replied navigation in the compact iPhone layout.")
+        }
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--reset-attention-fixture", "--harklight-samples",
+                               "--harklight-ui-diagnostics", "--harklight-test-card-navigation"]
+        app.launch()
+
+        let inboxRow = app.descendants(matching: .any)["request-row-facilities-01"].firstMatch
+        XCTAssertTrue(inboxRow.waitForExistence(timeout: 10), app.debugDescription)
+        let search = workspaceSearchField(in: app)
+        XCTAssertTrue(search.waitForExistence(timeout: 5), app.debugDescription)
+        search.tap()
+        search.typeText("review moved to Thursday\n")
+
+        // Seed Replied through the same Seen action available on Inbox rows.
+        let messages = ["studio", "garden", "library"].enumerated().map { index, context in
+            (row: app.descendants(matching: .any)["sample-information-\(index)"].firstMatch,
+             title: "The \(context) review moved to Thursday")
+        }
+        for message in messages {
+            XCTAssertTrue(message.row.waitForExistence(timeout: 5), app.debugDescription)
+            message.row.swipeLeft()
+            let seen = app.buttons["inbox-mark-seen"]
+            XCTAssertTrue(seen.waitForExistence(timeout: 5), app.debugDescription)
+            seen.tap()
+            XCTAssertTrue(message.row.waitForNonExistence(timeout: 5), app.debugDescription)
+        }
+        leaveWorkspaceSearch(in: app)
+        workspaceTab("Replied", in: app).tap()
+        for message in messages {
+            XCTAssertTrue(message.row.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(message.row.isHittable, app.debugDescription)
+        }
+        XCTAssertFalse(inboxRow.exists)
+
+        let ordered = messages.sorted { $0.row.frame.minY < $1.row.frame.minY }
+        let (first, second, third) = (ordered[0], ordered[1], ordered[2])
+        second.row.tap()
+        let heading = app.buttons["request-heading"].firstMatch
+        let counter = app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+ of [0-9]+'")).firstMatch
+        let previous = app.buttons["Previous message"]
+        let next = app.buttons["Next message"]
+
+        func assertDetail(_ title: String, position: Int,
+                          file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+            XCTAssertTrue(heading.label.contains(title), heading.label, file: file, line: line)
+            XCTAssertEqual(counter.label, "\(position) of 3", file: file, line: line)
+        }
+
+        assertDetail(second.title, position: 2)
+
+        previous.tap()
+        assertDetail(first.title, position: 1)
+        XCTAssertFalse(previous.isEnabled)
+        next.tap()
+        assertDetail(second.title, position: 2)
+        next.tap()
+        assertDetail(third.title, position: 3)
+        XCTAssertFalse(next.isEnabled)
+        previous.tap()
+        assertDetail(second.title, position: 2)
+
+        attachScreenshot("replied-navigation-iphone")
+    }
+
     private func splitPresentation(in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
     }
