@@ -496,12 +496,6 @@
           "symbol": "flag",
           "title": "Highlights flag what matters",
           "detail": "The FYI Highlights card shows a blocker or high-priority marker when one of its FYIs has it, formats text like messages do, and no longer starts with a stray \"FYI Digest:\" label."
-        },
-        {
-          "id": "inbox-fyi-row-transitions",
-          "symbol": "arrow.up.arrow.down",
-          "title": "Inbox and FYI rows return if an action fails",
-          "detail": "Rows shrink as Harklight sends your action. Priority changes animate after rows enter or leave. The lists respect Reduce Motion."
         }
       ]
     },
@@ -557,6 +551,12 @@
           "symbol": "text.bubble",
           "title": "Choices end with Other, and any choice takes a note",
           "detail": "When a request offers choices, the last one is always Other, where you write your own answer. Pick any other choice and you can add a note to it. Your note shows under your answer, and under each person\u2019s answer on a shared message. If your Server doesn\u2019t support notes yet, the app stops offering them."
+        },
+        {
+          "id": "inbox-fyi-row-transitions",
+          "symbol": "arrow.up.arrow.down",
+          "title": "Inbox and FYI rows return if an action fails",
+          "detail": "Rows shrink as Harklight sends your action. Priority changes animate after rows enter or leave. The lists respect Reduce Motion."
         }
       ]
     }
