@@ -405,7 +405,8 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(museum.exists)
         capture("FYI hidden while Seen is pending", app)
 
-        let failure = list.staticTexts["Seen could not be confirmed."]
+        let failure = list.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "Seen could not be confirmed.")).firstMatch
         XCTAssertTrue(failure.waitForExistence(timeout: 12), app.debugDescription)
         XCTAssertTrue(garden.waitForExistence(timeout: 5))
         XCTAssertLessThan(garden.frame.minY, museum.frame.minY)
