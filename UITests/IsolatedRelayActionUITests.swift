@@ -43,6 +43,41 @@ final class IsolatedRelayActionUITests: XCTestCase {
         snapshot("reply-confirmed", app)
     }
 
+    func testSupersedesOpensReadOnlyPredecessorAndPreservesReplacementChat() throws {
+        let replacement = try configuredMessage("SUPERSEDES")
+        let originalID = try XCTUnwrap(ProcessInfo.processInfo.environment["HARKLIGHT_SUPERSEDES_ORIGINAL_ID"])
+        let app = launchEnrolledApp()
+        try openMessage(replacement, in: app)
+        let link = app.buttons["request-supersedes-" + originalID]
+        let detail = app.scrollViews["message-card-scroll"]
+        for _ in 0..<4 where !link.isHittable { detail.swipeUp() }
+        try tap(link, stage: "supersedes-link", in: app)
+        let heading = app.buttons["request-heading"]
+        let earlierHeading = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@", "Supersedes Fixture Predecessor"),
+            object: heading)
+        XCTAssertEqual(XCTWaiter.wait(for: [earlierHeading], timeout: 10), .completed)
+        try tap(app.buttons["Chat"], stage: "predecessor-chat", in: app)
+        let oldReply = app.staticTexts["Predecessor fixture reply"]
+        XCTAssertTrue(oldReply.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Predecessor fixture question"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["conversation-read-only-reason"].firstMatch.exists)
+        XCTAssertFalse(app.textViews["sample-chat-composer"].exists)
+        XCTAssertFalse(app.staticTexts["Replacement fixture question"].exists)
+        snapshot("predecessor-chat-read-only", app)
+        app.terminate()
+
+        let reopened = launchEnrolledApp()
+        try openMessage(replacement, in: reopened)
+        try tap(reopened.buttons["Chat"], stage: "replacement-chat", in: reopened)
+        XCTAssertTrue(reopened.staticTexts["Replacement fixture question"].waitForExistence(timeout: 10))
+        XCTAssertFalse(reopened.staticTexts["Predecessor fixture reply"].exists)
+        let composer = reopened.textViews["sample-chat-composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        XCTAssertTrue(composer.isEnabled)
+        snapshot("replacement-chat-writable", reopened)
+    }
+
     private func exerciseSeen(edge: String, swipeLeft: Bool, control: String) throws {
         let message = try configuredMessage(edge)
         let app = launchEnrolledApp()

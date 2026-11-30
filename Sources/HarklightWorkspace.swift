@@ -225,7 +225,51 @@ enum InboxSelection: Hashable {
 enum RelatedMessageTarget: Hashable {
     case fyi(RequestKey)
     case supersedes(RequestKey)
+    case supersedesLookup(RequestKey, ExactText)
     case replacement(RequestKey)
+}
+
+private struct SupersedesLookupView<Detail: View>: View {
+    private enum Phase {
+        case loading, found(RequestKey), unavailable, failed
+    }
+
+    let load: () async throws -> RequestKey?
+    @ViewBuilder let detail: (RequestKey) -> Detail
+    @State private var state = Phase.loading
+    @State private var attempt = 0
+
+    var body: some View {
+        Group {
+            switch state {
+            case .loading:
+                ProgressView("Loading message")
+            case let .found(key):
+                detail(key)
+            case .unavailable:
+                ContentUnavailableView("Message not available", systemImage: "questionmark.folder")
+            case .failed:
+                ContentUnavailableView {
+                    Label("Couldn’t load message", systemImage: "exclamationmark.circle")
+                } actions: {
+                    Button("Retry") { attempt += 1 }
+                }
+            }
+        }
+        .task(id: attempt) {
+            state = .loading
+            do {
+                let key = try await load()
+                try Task.checkCancellation()
+                state = key.map(Phase.found) ?? .unavailable
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                state = .failed
+            }
+        }
+    }
 }
 
 enum InboxMessageTab: String, Hashable {
@@ -1392,6 +1436,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     private func detailRequest(selection: InboxSelection?, path: [RelatedMessageTarget]) -> RequestKey? {
         switch path.last {
         case let .fyi(key)?, let .supersedes(key)?, let .replacement(key)?: return key
+        case let .supersedesLookup(replacement, originalID)?:
+            return conversationStore?.cachedSupersedesTarget(originalID, relativeTo: replacement) ?? replacement
         case nil:
             if case let .request(key)? = selection { return key }
             return nil
@@ -1399,7 +1445,12 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     }
 
     private var visibleDetailFocus: FocusReport? {
-        NativeFocusSelection.report(for: selection, path: relatedMessageNavigationPath,
+        if case let .supersedesLookup(replacement, originalID)? = relatedMessageNavigationPath.last,
+           let store = conversationStore, !store.isReadOnly,
+           let key = store.cachedSupersedesTarget(originalID, relativeTo: replacement) {
+            return NativeFocusSelection.messageReport(for: key)
+        }
+        return NativeFocusSelection.report(for: selection, path: relatedMessageNavigationPath,
                                     isReadOnly: conversationStore?.isReadOnly == true)
     }
 
@@ -1539,6 +1590,20 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     } else {
                         ContentUnavailableView("Message not available", systemImage: "questionmark.folder")
                     }
+                case let .supersedesLookup(replacement, originalID):
+                    if let store = conversationStore {
+                        SupersedesLookupView(load: {
+                            try await store.resolveSupersedesTarget(originalID, relativeTo: replacement)
+                        }) { key in
+                            if store.request(for: key) != nil {
+                                requestDetail(key, .supersedesTarget)
+                                    .id(key)
+                                    .onAppear { reportVisibleDetailFocus() }
+                            } else {
+                                ContentUnavailableView("Message not available", systemImage: "questionmark.folder")
+                            }
+                        }
+                    }
                 case let .replacement(key):
                     if conversationStore?.request(for: key) != nil {
                         requestDetail(key, cardContext(for: .request(key), inlineChat: inlineChat))
@@ -1574,6 +1639,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             switch target {
             case let .fyi(targetKey), let .supersedes(targetKey), let .replacement(targetKey):
                 key = targetKey
+            case .supersedesLookup:
+                return
             }
             if newPath.count > oldPath.count {
                 NativePushedViewCoordinator.shared.recordOwnOpen()

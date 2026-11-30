@@ -3300,6 +3300,30 @@ final class LivePresentationStore {
         requestsByKey[key]
     }
 
+    func cachedSupersedesTarget(_ originalMessageID: ExactText, relativeTo replacement: RequestKey) -> RequestKey? {
+        guard request(for: replacement) != nil,
+              let key = try? attentionStore.cachedSupersedesTarget(originalMessageID: originalMessageID,
+                  relativeTo: replacement, context: profileContext),
+              request(for: key) != nil else { return nil }
+        return key
+    }
+
+    func supersedesDestination(_ originalID: ExactText, relativeTo replacement: RequestKey) -> RelatedMessageTarget? {
+        if let key = cachedSupersedesTarget(originalID, relativeTo: replacement) { return .supersedes(key) }
+        guard canSendToCurrentServer, request(for: replacement) != nil,
+              conversation(for: replacement)?.shared == nil else { return nil }
+        return .supersedesLookup(replacement, originalID)
+    }
+
+    func resolveSupersedesTarget(_ originalID: ExactText, relativeTo replacement: RequestKey) async throws -> RequestKey? {
+        if let key = cachedSupersedesTarget(originalID, relativeTo: replacement) { return key }
+        guard let key = try await NativeRelayLifecycle.shared.resolveSupersedesTarget(originalID,
+            relativeTo: replacement, expected: profileContext) else { return nil }
+        try refreshFromDurableStore()
+        guard request(for: key) != nil else { throw ClientConnectionError.inactive }
+        return key
+    }
+
     /// Relation labels use only messages already held by this profile, including
     /// superseded messages omitted from the lists. Navigation keeps the full key.
     func relatedMessageLabel(for key: RequestKey, fallback: String) -> String {
