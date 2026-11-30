@@ -138,6 +138,7 @@ final class V2PushPermissionTests: XCTestCase {
         await lifecycle.deactivate()
     }
 
+    @MainActor
     func testOnlyTransientFailuresRetryThePushRegistration() {
         for code in [URLError.Code.timedOut, .notConnectedToInternet, .networkConnectionLost,
                      .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed] {
@@ -255,7 +256,6 @@ private actor RetryGate {
         held?.resume()
         held = nil
     }
-}
 }
 
 private actor V2PermissionTransport: ClientAPITransport {
