@@ -414,6 +414,46 @@ final class SampleWorkspaceUITests: XCTestCase {
         capture("FYI restored with the compact error", app)
     }
 
+    func testOpeningFYIKeepsSeenAvailable() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-fyi-list"]
+        app.launch()
+        defer { app.terminate() }
+
+        openFYIListIfNeeded(app)
+        let list = app.collectionViews["fyi-list"]
+        let museum = fyiHeading("Museum hours", in: list)
+        XCTAssertTrue(museum.waitForExistence(timeout: 5))
+        museum.tap()
+        XCTAssertTrue(app.buttons["request-heading"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons["FYIs"].firstMatch.tap()
+
+        XCTAssertTrue(museum.waitForExistence(timeout: 5))
+        let body = list.textViews.matching(NSPredicate(format: "label BEGINSWITH %@", "The museum is open")).firstMatch
+        body.swipeLeft()
+        XCTAssertTrue(app.buttons["Seen"].firstMatch.waitForExistence(timeout: 5))
+        capture("Opened FYI still offers Seen", app)
+    }
+
+    func testOpeningRunningProgressKeepsSeenAvailable() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-running-progress",
+                               "--harklight-test-fyi-plain-seen"]
+        app.launch()
+        defer { app.terminate() }
+
+        openFYIListIfNeeded(app)
+        let list = app.collectionViews["fyi-list"]
+        let progress = fyiHeading("Progress with a Seen response", in: list)
+        XCTAssertTrue(progress.waitForExistence(timeout: 5))
+        progress.tap()
+        XCTAssertTrue(app.scrollViews["progress.detail"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["40%"].exists)
+        XCTAssertTrue(app.buttons["request-seen-action"].exists)
+        XCTAssertFalse(app.staticTexts["Seen pending confirmation"].exists)
+        capture("Opened running Progress still offers Seen", app)
+    }
+
     func testFinishedProgressSeenButtonShowsPendingAndRemovesTheFYIRow() {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-finished-progress",

@@ -563,6 +563,12 @@
           "symbol": "arrow.up.arrow.down",
           "title": "Inbox and FYI rows return if an action fails",
           "detail": "Rows shrink as Harklight sends your action. Priority changes animate after rows enter or leave. The lists respect Reduce Motion."
+        },
+        {
+          "id": "explicit-fyi-seen",
+          "symbol": "checkmark",
+          "title": "Mark FYIs Seen when you’re ready",
+          "detail": "Reading an FYI leaves it unseen until you choose Seen. Progress you mark Seen stays in Inbox FYIs while it’s running and moves to Replied when it finishes."
         }
       ]
     }
