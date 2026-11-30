@@ -58,11 +58,17 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launch()
         _ = openMessageTextSizeSample(in: app)
         let detail = app.scrollViews["message-card-scroll"]
-        let archive = detail.buttons.matching(
-            NSPredicate(format: "label BEGINSWITH %@", "Archive")
+        let choice = detail.buttons.matching(
+            NSPredicate(format: "label CONTAINS %@", "Remove the earlier sketches.")
         ).firstMatch
-        for _ in 0..<4 where !archive.isHittable { detail.swipeUp(velocity: .slow) }
-        XCTAssertTrue(archive.isHittable, app.debugDescription)
+        for _ in 0..<8 {
+            if choice.exists && detail.frame.intersection(choice.frame).height >= choice.frame.height * 0.8 {
+                break
+            }
+            detail.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(choice.exists, app.debugDescription)
+        XCTAssertGreaterThan(detail.frame.intersection(choice.frame).height, choice.frame.height * 0.75)
         capture("message-size-larger-ax5-choices", app)
 
         showList(app)
