@@ -483,12 +483,6 @@
           "symbol": "square.on.square",
           "title": "Clear bar behind Inbox and Search",
           "detail": "The Inbox, Replied and Search controls float over your messages with no frosted bar behind them."
-        },
-        {
-          "id": "choices-end-with-other",
-          "symbol": "text.bubble",
-          "title": "Choices end with Other, and any choice takes a note",
-          "detail": "When a request offers choices, the last one is always Other, where you write your own answer. Pick any other choice and you can add a note to it. Your note shows under your answer, and under each person\u2019s answer on a shared message. If your Server doesn\u2019t support notes yet, the app stops offering them."
         }
       ]
     },
@@ -551,6 +545,12 @@
           "symbol": "bell.badge",
           "title": "Notification setup retries after a dropped connection",
           "detail": "If a temporary connection or server problem interrupts notification setup, Harklight tries again automatically."
+        },
+        {
+          "id": "choices-end-with-other",
+          "symbol": "text.bubble",
+          "title": "Choices end with Other, and any choice takes a note",
+          "detail": "When a request offers choices, the last one is always Other, where you write your own answer. Pick any other choice and you can add a note to it. Your note shows under your answer, and under each person\u2019s answer on a shared message. If your Server doesn\u2019t support notes yet, the app stops offering them."
         }
       ]
     }
