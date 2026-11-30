@@ -1794,7 +1794,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         let composer = app.textViews["sample-chat-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
         app.buttons["Add sample attachment"].tap()
-        let photo = app.buttons["Sample photo"]
+        let photo = app.buttons["Photos"]
         XCTAssertTrue(photo.waitForExistence(timeout: 5))
         XCTAssertTrue(photo.isHittable, "The attachment choice must be usable above the keyboard")
         photo.tap()
@@ -1876,7 +1876,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         print("COMPOSER_FRAMES input=\(surface.frame) add=\(add.frame) send=\(send.frame)")
         capture("composer-glass-single-line", app)
         add.tap()
-        let photo = app.buttons["Sample photo"]
+        let photo = app.buttons["Photos"]
         XCTAssertTrue(photo.waitForExistence(timeout: 5))
         XCTAssertTrue(photo.isHittable)
         photo.tap()
