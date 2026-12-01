@@ -181,13 +181,13 @@ final class SampleWorkspaceUITests: XCTestCase {
     // beside it. The phone runs portrait (compact) and landscape (the
     // regular-width stand-in for an unfolded Duo); iPad runs the landscape
     // sidebar. Each runs before and after scrolling minimizes the toolbar.
-    func testInboxSettingsOpensSettingsNotSort() {
-        assertInboxSettingsOpensSettings(landscape: UIDevice.current.userInterfaceIdiom == .pad,
+    func testInboxSettingsOpensSettingsNotSort() throws {
+        try assertInboxSettingsOpensSettings(landscape: UIDevice.current.userInterfaceIdiom == .pad,
                                          afterScrollMinimize: false)
     }
 
-    func testInboxSettingsOpensSettingsNotSortAfterScrollMinimize() {
-        assertInboxSettingsOpensSettings(landscape: UIDevice.current.userInterfaceIdiom == .pad,
+    func testInboxSettingsOpensSettingsNotSortAfterScrollMinimize() throws {
+        try assertInboxSettingsOpensSettings(landscape: UIDevice.current.userInterfaceIdiom == .pad,
                                          afterScrollMinimize: true)
     }
 
@@ -195,8 +195,8 @@ final class SampleWorkspaceUITests: XCTestCase {
         guard UIDevice.current.userInterfaceIdiom == .phone else {
             throw XCTSkip("The iPad runs its landscape sidebar in the tests above.")
         }
-        assertInboxSettingsOpensSettings(landscape: true, afterScrollMinimize: false)
-        assertInboxSettingsOpensSettings(landscape: true, afterScrollMinimize: true)
+        try assertInboxSettingsOpensSettings(landscape: true, afterScrollMinimize: false)
+        try assertInboxSettingsOpensSettings(landscape: true, afterScrollMinimize: true)
     }
 
     // The owner's report: on an unfolded Duo the list's top bar folded Sort and
@@ -207,19 +207,19 @@ final class SampleWorkspaceUITests: XCTestCase {
         guard UIDevice.current.userInterfaceIdiom == .phone else {
             throw XCTSkip("The unfolded-Duo layout is a phone layout.")
         }
-        assertInboxSettingsOpensSettings(landscape: true, afterScrollMinimize: false, duoLayout: true)
-        assertInboxSettingsOpensSettings(landscape: true, afterScrollMinimize: true, duoLayout: true)
+        try assertInboxSettingsOpensSettings(landscape: true, afterScrollMinimize: false, duoLayout: true)
+        try assertInboxSettingsOpensSettings(landscape: true, afterScrollMinimize: true, duoLayout: true)
     }
 
     private func assertInboxSettingsOpensSettings(landscape: Bool, afterScrollMinimize: Bool,
                                                   duoLayout: Bool = false,
-                                                  file: StaticString = #filePath, line: UInt = #line) {
+                                                  file: StaticString = #filePath, line: UInt = #line) throws {
         XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
         // A list long enough to scroll, with the Inbox Sort menu showing.
         app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-inbox-sort-thread"]
-            + (duoLayout ? ["--harklight-test-duo-portrait-layout"] : [])
+            + (duoLayout ? ["--harklight-test-duo-portrait-layout", "--harklight-ui-diagnostics"] : [])
         app.launch()
         defer { app.terminate() }
         let state = "\(duoLayout ? "unfolded Duo " : "")\(landscape ? "landscape" : "portrait")"
@@ -227,6 +227,28 @@ final class SampleWorkspaceUITests: XCTestCase {
 
         let sort = app.buttons["inbox-sort"]
         let settings = app.buttons["inbox-settings"].firstMatch
+        if duoLayout {
+            // The Duo layout switch only takes effect on a regular-width phone. Prove the
+            // unfolded-Duo side panel is what is on screen: a regular-width split with the
+            // icon-tab picker. Then open a message and reopen the panel, as on the device.
+            let probe = app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
+            XCTAssertTrue(probe.waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
+            guard probe.value as? String != "presentation=compact" else {
+                throw XCTSkip("Needs a regular-width phone in landscape to stand in for an unfolded Duo.")
+            }
+            XCTAssertTrue(app.descendants(matching: .any)["inbox-mailbox-picker-icons"].firstMatch
+                .waitForExistence(timeout: 5), "The unfolded-Duo layout is active. \(app.debugDescription)",
+                file: file, line: line)
+            let row = app.buttons["request-row-filler-1"]
+            XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
+            row.tap()
+            XCTAssertTrue(app.scrollViews["message-card-scroll"].waitForExistence(timeout: 5),
+                          app.debugDescription, file: file, line: line)
+            let showSidebar = app.buttons["Show Sidebar"]
+            if !settings.isHittable, showSidebar.waitForExistence(timeout: 3), showSidebar.isHittable {
+                showSidebar.tap()
+            }
+        }
         XCTAssertTrue(sort.waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
         XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
         XCTAssertEqual(sort.label, "Sort: Priority", file: file, line: line)
@@ -248,15 +270,18 @@ final class SampleWorkspaceUITests: XCTestCase {
             capture("Inbox toolbar \(state) before Settings", app)
         }
 
+        // Settings is its own visible button, not folded into a More menu. Checked before
+        // Settings opens, while the toolbar is still in front.
         XCTAssertTrue(settings.isHittable, app.debugDescription, file: file, line: line)
+        XCTAssertFalse(app.buttons["OverflowBarButtonItem"].exists,
+                       "Settings and Sort must not be folded into a More menu (\(state)). \(app.debugDescription)",
+                       file: file, line: line)
         settings.tap()
         let textSize = app.buttons["message-text-size"].firstMatch
         XCTAssertTrue(textSize.waitForExistence(timeout: 5),
                       "Settings opens from the Inbox (\(state)). \(app.debugDescription)", file: file, line: line)
         XCTAssertFalse(app.buttons["Posted"].exists || app.buttons["Priority"].exists,
                        "Tapping Settings must not open the Sort menu (\(state)).", file: file, line: line)
-        XCTAssertFalse(app.buttons["OverflowBarButtonItem"].exists && !settings.exists,
-                       "Settings must not be folded into a More menu (\(state)).", file: file, line: line)
         capture("Settings opened from Inbox \(state)", app)
         app.buttons["Done"].firstMatch.tap()
 
