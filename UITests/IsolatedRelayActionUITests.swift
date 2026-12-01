@@ -78,6 +78,56 @@ final class IsolatedRelayActionUITests: XCTestCase {
         snapshot("replacement-chat-writable", reopened)
     }
 
+    func testDeclaredProcessNoticeShowsItsSenderAndKeepsSeenWithoutChat() throws {
+        let message = try configuredMessage("PROCESS")
+        let sender = try configuredValue("PROCESS_SENDER")
+        let app = launchEnrolledApp()
+        try openMessage(message, in: app, requireSettings: false)
+        let detail = app.scrollViews["message-card-scroll"]
+        XCTAssertTrue(detail.staticTexts["automated-notice-sender-kind"].waitForExistence(timeout: 5))
+        XCTAssertTrue(detail.staticTexts[sender].exists)
+        XCTAssertFalse(app.buttons["Chat"].exists)
+        XCTAssertFalse(app.popovers.firstMatch.exists)
+        XCTAssertFalse(app.textViews["sample-chat-composer"].exists)
+        snapshot("process-identity-and-no-chat", app)
+
+        let seen = app.buttons["request-seen-action"].firstMatch
+        if seen.exists && seen.isEnabled {
+            try tap(seen, stage: "process-seen", in: app)
+            try openRepliedMessage(message, in: app, requireSettings: false)
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["request-seen-confirmation"].firstMatch
+            .waitForExistence(timeout: observationTimeout), "The synthetic account must have a confirmed Seen.")
+        XCTAssertFalse(app.buttons["Chat"].exists)
+        snapshot("confirmed-process-seen", app)
+    }
+
+    func testRouteEnabledAgentConversationSendsAndReopensTheCorrelatedReply() throws {
+        let message = try configuredMessage("AGENT_CHAT")
+        let personText = try configuredValue("AGENT_CHAT_TEXT")
+        let originReply = try configuredValue("AGENT_CHAT_EXPECTED_REPLY")
+        let app = launchEnrolledApp()
+        try openMessage(message, in: app, requireSettings: false)
+        try tap(app.buttons["Chat"].firstMatch, stage: "agent-chat", in: app)
+        let composer = app.textViews["sample-chat-composer"].firstMatch
+        try tap(composer, stage: "agent-composer", in: app)
+        composer.typeText(personText)
+        let send = app.buttons["sample-chat-send"].firstMatch
+        try tap(send, stage: "agent-send", in: app)
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertTrue(history.staticTexts[originReply].waitForExistence(timeout: observationTimeout))
+        XCTAssertTrue(history.staticTexts[personText].exists)
+        snapshot("agent-correlated-reply", app)
+
+        app.terminate()
+        app.launch()
+        try openMessage(message, in: app, requireSettings: false)
+        try tap(app.buttons["Chat"].firstMatch, stage: "agent-reopen-chat", in: app)
+        XCTAssertTrue(history.staticTexts[originReply].waitForExistence(timeout: observationTimeout))
+        XCTAssertTrue(history.staticTexts[personText].exists)
+        snapshot("agent-reopened-saved-reply", app)
+    }
+
     private func exerciseSeen(edge: String, swipeLeft: Bool, control: String) throws {
         let message = try configuredMessage(edge)
         let app = launchEnrolledApp()
@@ -121,13 +171,14 @@ final class IsolatedRelayActionUITests: XCTestCase {
         guard environment["HARKLIGHT_ISOLATED_UI_DIAGNOSTIC"] == "1" else {
             throw XCTSkip("Requires explicit isolated-server/account/device custody; no default account is used.")
         }
-        func required(_ suffix: String) throws -> String {
-            guard let value = environment["HARKLIGHT_DIAGNOSTIC_\(name)_\(suffix)"],
-                  !value.isEmpty else { throw Failure.missing("\(name)_\(suffix) configuration") }
-            return value
-        }
         continueAfterFailure = true
-        return try Message(id: required("ID"), title: required("TITLE"))
+        return try Message(id: configuredValue(name + "_ID"), title: configuredValue(name + "_TITLE"))
+    }
+
+    private func configuredValue(_ name: String) throws -> String {
+        guard let value = ProcessInfo.processInfo.environment["HARKLIGHT_DIAGNOSTIC_" + name],
+              !value.isEmpty else { throw Failure.missing(name + " configuration") }
+        return value
     }
 
     private func launchEnrolledApp() -> XCUIApplication {
@@ -140,14 +191,15 @@ final class IsolatedRelayActionUITests: XCTestCase {
         return app
     }
 
-    private func findMessage(_ message: Message, in app: XCUIApplication) throws -> XCUIElement {
+    private func findMessage(_ message: Message, in app: XCUIApplication,
+                             requireSettings: Bool = true) throws -> XCUIElement {
         let back = workspaceBackButton(in: app)
         if back.exists && back.isHittable { back.tap() }
         leaveWorkspaceSearch(in: app)
-        if !app.buttons["inbox-settings"].exists {
+        if requireSettings && !app.buttons["inbox-settings"].exists {
             try tap(workspaceTab("Inbox", in: app), stage: "expand-inbox", in: app)
         }
-        guard app.buttons["inbox-settings"].waitForExistence(timeout: observationTimeout) else {
+        guard !requireSettings || app.buttons["inbox-settings"].waitForExistence(timeout: observationTimeout) else {
             // Do not capture an enrollment screen: invitation custody is
             // separate, and the diagnostic never enrolls or resets an account.
             throw Failure.missing("accepted signed-in inbox")
@@ -165,8 +217,9 @@ final class IsolatedRelayActionUITests: XCTestCase {
         return row
     }
 
-    private func openMessage(_ message: Message, in app: XCUIApplication) throws {
-        let row = try findMessage(message, in: app)
+    private func openMessage(_ message: Message, in app: XCUIApplication,
+                             requireSettings: Bool = true) throws {
+        let row = try findMessage(message, in: app, requireSettings: requireSettings)
         // The disposable messages have plain bodies without links; the row's
         // combined accessibility element is the actual navigation target.
         try tap(row, stage: "open-message", in: app)
@@ -177,13 +230,14 @@ final class IsolatedRelayActionUITests: XCTestCase {
         snapshot("detail-open", app)
     }
 
-    private func openRepliedMessage(_ message: Message, in app: XCUIApplication) throws {
+    private func openRepliedMessage(_ message: Message, in app: XCUIApplication,
+                                    requireSettings: Bool = true) throws {
         let back = workspaceBackButton(in: app)
         if back.exists && back.isHittable { back.tap() }
         leaveWorkspaceSearch(in: app)
         try tap(workspaceTab("Inbox", in: app), stage: "expand-inbox", in: app)
         try tap(workspaceTab("Replied", in: app), stage: "replied-tab", in: app)
-        try openMessage(message, in: app)
+        try openMessage(message, in: app, requireSettings: requireSettings)
     }
 
     private func tap(_ element: XCUIElement, stage: String, in app: XCUIApplication) throws {
