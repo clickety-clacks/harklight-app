@@ -663,6 +663,8 @@ final class NativeRelayLifecycle {
     private var v2ForegroundTask: Task<Void, Never>?
     private var v2PushRegistrationTask: Task<Bool, Never>?
     private var v2PushRegistrationRequested = false
+    private var inactivePushRegistrationTask: Task<Void, Never>?
+    private var inactivePushRegistrationRequested = false
     private var v2DepartureTask: Task<Void, Never>?
     private var v2PushRetryTask: Task<Void, Never>?
     private var v2PushRetryAttempt = 0
@@ -728,9 +730,11 @@ final class NativeRelayLifecycle {
             v2PushWaitsForInternalError = false
             startV2Foreground()
             _ = requestV2PushRegistration()
+            requestInactivePushRegistration()
         } else {
             v2ForegroundTask?.cancel()
             v2PushRegistrationTask?.cancel()
+            inactivePushRegistrationTask?.cancel()
             cancelV2PushRetry()
         }
     }
@@ -774,6 +778,14 @@ final class NativeRelayLifecycle {
             .appendingPathComponent(digest, isDirectory: true)
     }
 
+    static func transferOutbox(from source: ProfileIdentity, to destination: ProfileIdentity,
+                               legacyReceiptCutoff: Date?) throws {
+        guard source != destination else { return }
+        let original = FileOutboxPersistence(url: try v2Directory(for: source).appendingPathComponent("outbox-v2.json"))
+        let next = FileOutboxPersistence(url: try v2Directory(for: destination).appendingPathComponent("outbox-v2.json"))
+        try original.transferPending(to: next, legacyReceiptCutoff: legacyReceiptCutoff)
+    }
+
     static func clearV2Storage(for record: NativeEnrollmentRecord) throws {
         guard let person = record.personID else { throw NativeEnrollmentError.invalidIdentity }
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText(record.profileAuthority),
@@ -789,10 +801,16 @@ final class NativeRelayLifecycle {
 
 
     func activate(store: ClientRepository, context: ProfileContext, deviceURL: URL,
-                  clientIdentity: SecIdentity, trustedRootDER: Data,
+                  clientIdentity: SecIdentity, trustedRootDER: Data, legacyReceiptCutoff: Date?,
                   diagnostics: NativeClientDiagnosticJournal? = nil) throws {
         let transport = try HTTPSClientAPITransport(baseURL: deviceURL,
             clientIdentity: TrustedKeychainIdentity(clientIdentity), trustedRootDER: trustedRootDER)
+        try activate(store: store, context: context, transport: transport,
+                     legacyReceiptCutoff: legacyReceiptCutoff, diagnostics: diagnostics)
+    }
+
+    func activate(store: ClientRepository, context: ProfileContext, transport: HTTPSClientAPITransport,
+                  legacyReceiptCutoff: Date? = nil, diagnostics: NativeClientDiagnosticJournal? = nil) throws {
         let retainedFiles = try ConversationFileStorage(identity: context.identity)
         let attempt = UUID()
         let access = ClientAPIAccess(transport: transport) { [weak self] _ in
@@ -818,6 +836,7 @@ final class NativeRelayLifecycle {
         }
         let connection = try ClientAPIv2Connection(transport: access, repository: store, context: context,
             directory: Self.v2Directory(for: context.identity), errors: errorLog, foregroundOnlyWrites: true,
+            legacyReceiptCutoff: legacyReceiptCutoff, usesDeviceSessions: transport.usesDeviceSession,
             retainedUploadURL: { try retainedFiles.verifiedUploadURL(for: $0) },
             onLiveState: { [weak self] state in
                 guard state == .live else { return }
@@ -886,6 +905,7 @@ final class NativeRelayLifecycle {
         featureFlags.connect(context: context, connectionID: attempt)
         startV2Foreground()
         _ = requestV2PushRegistration()
+        requestInactivePushRegistration()
     }
 
     func installV2FocusChannel(_ focus: ClientAPIFocusChannel, attempt: UUID) {
@@ -1016,6 +1036,34 @@ final class NativeRelayLifecycle {
 
     func v2LocatorForPush(_ payload: JSONValue) async -> NativeNotificationLocator? {
         await v2DestinationForPush(payload)?.locator
+    }
+
+    func inactivePushRecipient(_ payload: JSONValue) async -> NativeEnrollmentRecord? {
+        guard NativeNotificationPermission.allowed(await v2NotificationPermission.status()),
+              let accounts = try? enrollment.accounts() else { return nil }
+        return Self.inactivePushRecipient(payload, accounts: accounts, active: context?.identity) { identity in
+            guard let directory = try? Self.v2Directory(for: identity) else { return nil }
+            return ServerModelV2Store(fileURL: directory.appendingPathComponent("server-model-v2.json")).snapshot
+        }
+    }
+
+    static func inactivePushRecipient(_ payload: JSONValue, accounts: [NativeEnrollmentRecord],
+                                      active: ProfileIdentity?,
+                                      snapshot: (ProfileIdentity) -> ServerModelV2?) -> NativeEnrollmentRecord? {
+        guard let locator = payload.uniqueValue(named: "attention")?.uniqueValue(named: "locator"),
+              let person = locator.uniqueValue(named: "person_id")?.stringValue,
+              let device = locator.uniqueValue(named: "device_id")?.stringValue else { return nil }
+        let recipients = accounts.filter { account in
+            guard account.v2Revoked != true, account.v2PushRegistration?.removalID == nil,
+                  account.v2PushRegistration?.permissionRemovalID == nil,
+                  let identity = account.accountIdentity, identity != active,
+                  identity.personID == person, identity.deviceID == device,
+                  let saved = snapshot(identity),
+                  case .located = ClientAPIv2Connection.matchPush(payload, snapshot: saved, identity: identity)
+            else { return false }
+            return true
+        }
+        return recipients.count == 1 ? recipients.first : nil
     }
 
     func v2DestinationForPush(_ payload: JSONValue) async -> NativePushDestination? {
@@ -1183,6 +1231,118 @@ final class NativeRelayLifecycle {
         }
     }
 
+    private func requestInactivePushRegistration() {
+        guard sceneIsActive, v2Connection != nil, let context,
+              let accounts = try? enrollment.accounts(), accounts.count > 1 else { return }
+        inactivePushRegistrationRequested = true
+        guard inactivePushRegistrationTask == nil else { return }
+        inactivePushRegistrationTask = Task { [weak self] in
+            guard let self else { return }
+            while self.inactivePushRegistrationRequested, self.context == context, !Task.isCancelled {
+                self.inactivePushRegistrationRequested = false
+                await self.reconcileInactivePushRegistrations(excluding: context.identity)
+            }
+            self.inactivePushRegistrationTask = nil
+            if self.inactivePushRegistrationRequested, self.context == context {
+                self.requestInactivePushRegistration()
+            }
+        }
+    }
+
+    private func reconcileInactivePushRegistrations(excluding active: ProfileIdentity) async {
+        let permission = await v2NotificationPermission.status()
+        let allowed = NativeNotificationPermission.allowed(permission)
+        guard allowed || permission == .denied, let accounts = try? enrollment.accounts() else { return }
+        for record in accounts {
+            guard !Task.isCancelled else { return }
+            guard let identity = record.accountIdentity, identity != active, record.v2Revoked != true,
+                  record.v2PushRegistration?.removalID == nil else { continue }
+            do {
+                let directory = try Self.v2Directory(for: identity)
+                let model = ServerModelV2Store(fileURL: directory.appendingPathComponent("server-model-v2.json"))
+                try await reconcileInactivePush(record, model: model, allowed: allowed) {
+                    switch record.sessionMigration {
+                    case let .active(origin, proof):
+                        return try HTTPSClientAPITransport(origin: origin, bearer: proof.bearer)
+                    case .activating:
+                        // Resolve the credential cutover only when this account is opened.
+                        return nil
+                    default:
+                        let material = try self.enrollment.material(from: record)
+                        return try HTTPSClientAPITransport(baseURL: material.deviceURL,
+                            clientIdentity: TrustedKeychainIdentity(material.keychainIdentity),
+                            trustedRootDER: material.trustedRootDER)
+                    }
+                }
+            } catch is CancellationError {
+                return
+            } catch let error as APIError where error.status == 401 || error.status == 403 {
+                // This retained account can be recovered when it is selected.
+            } catch {
+                recordPushRegistrationFailure(error)
+            }
+        }
+    }
+
+    func reconcileInactivePush(_ record: NativeEnrollmentRecord, model: ServerModelV2Store, allowed: Bool,
+                               makeTransport: () throws -> (any ClientAPITransport)?) async throws {
+        guard let identity = record.accountIdentity else { return }
+        let journal = record.v2PushRegistration
+        let address = try enrollment.v2APNsAddress().map { ExactText($0) }
+        let environment: APIPushEnvironment = PushRegistrationProfile.current == .sandbox ? .sandbox : .production
+        if allowed, journal?.permissionRemovalID == nil {
+            guard let address else { return }
+            if let registration = journal?.registration, registration.accepted,
+               registration.token == address, registration.environment == environment,
+               model.snapshot.routablePushBindingID != nil { return }
+        }
+        if !allowed {
+            try model.setPushRoutingEnabled(false)
+        }
+        guard let transport = try makeTransport() else { return }
+        defer { transport.close() }
+        let response = try await transport.send(.get("/v2/me"))
+        try Task.checkCancellation()
+        let me = try APIMe(json: JSONValue.parse(response.body))
+        guard let principal = me.pushPrincipal, principal.personID == identity.personID,
+              principal.deviceID == identity.deviceID, me.accountState != "paused" else { return }
+        try model.savePushPrincipal(principal)
+        let push = ClientAPIPush(transport: transport, model: model, errors: errorLog)
+        if !allowed || journal?.permissionRemovalID != nil {
+            let status = try await push.status()
+            try Task.checkCancellation()
+            if let removal = try enrollment.updateV2PushRegistration(for: record, {
+                $0.preparePermissionRemoval(hasBinding: status.bindingID != nil)
+            }) {
+                let result = try await push.remove(idempotencyKey: removal)
+                try Task.checkCancellation()
+                try enrollment.updateV2PushRegistration(for: record) {
+                    $0.confirmPermissionRemoval(removal, serverRevision: result.revision)
+                }
+            }
+        }
+        guard allowed, let address else { return }
+        let saved = try enrollment.updateV2PushRegistration(for: record) {
+            try $0.prepareRegistration(token: address, environment: environment,
+                                       sharedMessages: me.sharedMessagesServerID != nil)
+        }
+        if let saved {
+            let accepted = try await push.reconcileRegistration(saved) { revision in
+                try self.enrollment.updateV2PushRegistration(for: record) {
+                    try $0.replaceStaleRegistration(saved, serverRevision: revision)
+                }
+            }
+            try Task.checkCancellation()
+            if let accepted {
+                try enrollment.updateV2PushRegistration(for: record) { $0.confirmRegistration(accepted) }
+            }
+        } else {
+            _ = try await push.status()
+        }
+        try Task.checkCancellation()
+        try model.setPushRoutingEnabled(true)
+    }
+
     private func cancelV2PushRetry() {
         v2PushRetryTask?.cancel()
         v2PushRetryTask = nil
@@ -1243,6 +1403,8 @@ final class NativeRelayLifecycle {
         await task.value
     }
 
+    var migrationCursor: Rev? { v2Connection?.model.heldCursor }
+
     func isPreparingV2SignOut(for expected: ProfileContext) -> Bool {
         context == expected && v2DepartureTask != nil
     }
@@ -1251,6 +1413,9 @@ final class NativeRelayLifecycle {
         let v2Task = v2ForegroundTask
         let pushRegistration = v2PushRegistrationTask
         let priorV2 = v2Connection
+        let inactivePush = inactivePushRegistrationTask
+        inactivePushRegistrationRequested = false
+        inactivePush?.cancel()
         priorV2?.access.close()
         priorV2?.model.seal()
         cancelV2PushRetry()
@@ -1274,6 +1439,7 @@ final class NativeRelayLifecycle {
         refreshFlights.reset()
         await v2FocusReporter.accountConnectionWillBeRemoved(sendSignedOut: false)
         await focus?.stop()
+        await inactivePush?.value
         context = nil
         repository = nil
         conversationAvailability.reset()
@@ -1653,7 +1819,8 @@ final class NativeRelayLifecycle {
     /// the protected address. Queue one more authenticated pass in that case.
     @discardableResult
     func refreshAfterPushAddressStored() async -> Bool {
-        await requestV2PushRegistration()?.value ?? false
+        requestInactivePushRegistration()
+        return await requestV2PushRegistration()?.value ?? false
     }
 
     /// The current flight may already have read C's outbox before the person

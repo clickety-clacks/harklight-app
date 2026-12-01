@@ -563,6 +563,12 @@
           "symbol": "textformat.size",
           "title": "Choose your message text size",
           "detail": "Choose Standard, Large or Larger in Settings for messages, answer choices, and chats. Text still follows your device’s accessibility settings."
+        },
+        {
+          "id": "shared-sign-in-multiple-accounts",
+          "symbol": "person.2",
+          "title": "Keep several Harklight accounts signed in",
+          "detail": "Add and switch accounts in Settings. Each account keeps its own messages and drafts, and signing out of one leaves the others signed in."
         }
       ]
     }

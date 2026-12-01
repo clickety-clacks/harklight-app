@@ -7,6 +7,86 @@ import XCTest
 
 final class V2RevocationRecoveryTests: XCTestCase {
     @MainActor
+    func testStartupRetainsSelectedAccountWithUnavailableCertificate() async throws {
+        let namespace = "account-restore-test-" + UUID().uuidString
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        let join = NativeGuidedJoinStore(namespace: namespace)
+        defer { _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                                  kSecAttrService as String: namespace] as CFDictionary) }
+        let origin = try XCTUnwrap(URL(string: "https://other.example"))
+        let result = try JSONDecoder().decode(NativeSignInAPI.Result.self, from:
+            Data(#"{"person_id":"other-person","device_id":"other-device","duplicate":false}"#.utf8))
+        let other = try enrollment.retainSignedInSession(origin: origin, proof: NativeSessionProof(), result: result,
+            label: "Phone", attachedLegacy: nil, addingAccount: true)
+        let selected = NativeEnrollmentRecord(host: "relay.example", enrollmentPort: 18444, relayPort: 18443,
+            trustedRootDER: Data([1]), identityLabel: "missing-certificate", deviceID: "device",
+            approvalCode: "", statusSecret: "", expiresAt: nil, statusExpiresAt: nil, personID: "person")
+        try enrollment.retainAccount(selected)
+
+        let launch = NativeAppLaunch(arguments: [], enrollmentStore: enrollment, joinStore: join,
+            archivedPersistence: { MemoryPendingActionPersistence() })
+        await launch.restoreInstallation()
+        guard case let .reenrolmentRequired(recovery) = launch.state else {
+            return XCTFail("The unavailable account must remain selected for recovery.")
+        }
+        XCTAssertEqual(recovery, selected)
+        XCTAssertEqual(try enrollment.load(), selected)
+        XCTAssertEqual(try enrollment.accounts(), [other, selected])
+    }
+
+    @MainActor
+    func testLegacyEnrollmentSurvivesAddingSwitchingAndRemovingAnotherAccount() throws {
+        let namespace = "account-upgrade-test-" + UUID().uuidString
+        let store = NativeEnrollmentStore(service: namespace)
+        let keychainKey: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                         kSecAttrService as String: namespace]
+        defer { _ = SecItemDelete(keychainKey as CFDictionary) }
+        let legacy = NativeEnrollmentRecord(host: "legacy.example", enrollmentPort: 18444, relayPort: 18443,
+            trustedRootDER: Data([1]), identityLabel: "legacy-certificate", deviceID: "device",
+            approvalCode: "TEST", statusSecret: "test", expiresAt: nil, statusExpiresAt: nil, personID: "person")
+        var entry = keychainKey
+        entry[kSecAttrAccount as String] = "current-installation"
+        entry[kSecValueData as String] = try JSONEncoder().encode(legacy)
+        XCTAssertEqual(SecItemAdd(entry as CFDictionary, nil), errSecSuccess)
+        XCTAssertEqual(try store.load(), legacy)
+
+        let origin = try XCTUnwrap(URL(string: "https://hosted.example"))
+        let proof = try NativeSessionProof()
+        let hostedResult = try JSONDecoder().decode(NativeSignInAPI.Result.self, from:
+            Data(#"{"person_id":"person","device_id":"device","duplicate":false}"#.utf8))
+        XCTAssertThrowsError(try store.retainSignedInSession(origin: origin, proof: proof, result: hostedResult,
+            label: "Phone", attachedLegacy: nil))
+        let hosted = try store.retainSignedInSession(origin: origin, proof: proof, result: hostedResult,
+            label: "Phone", attachedLegacy: nil, addingAccount: true)
+        let reopened = NativeEnrollmentStore(service: namespace)
+        XCTAssertEqual(try reopened.accounts(), [legacy, hosted])
+        XCTAssertEqual(try reopened.load(), hosted)
+
+        let anotherProof = try NativeSessionProof()
+        let anotherResult = try JSONDecoder().decode(NativeSignInAPI.Result.self, from:
+            Data(#"{"person_id":"another-person","device_id":"another-device","duplicate":false}"#.utf8))
+        let another = try reopened.retainSignedInSession(origin: origin, proof: anotherProof, result: anotherResult,
+            label: "Phone", attachedLegacy: nil, addingAccount: true)
+        XCTAssertEqual(try reopened.accounts(), [legacy, hosted, another])
+        XCTAssertEqual(try reopened.load(), another)
+
+        let removal = try XCTUnwrap(reopened.updateV2PushRegistration(for: legacy) {
+            $0.preparePermissionRemoval(hasBinding: true)
+        })
+        XCTAssertEqual(try reopened.load(), another)
+        XCTAssertEqual(try reopened.accounts().first?.v2PushRegistration?.permissionRemovalID, removal)
+
+        try reopened.selectAccount(try XCTUnwrap(legacy.accountIdentity))
+        let updatedLegacy = try XCTUnwrap(reopened.load())
+        XCTAssertTrue(updatedLegacy.sameNotificationProfile(as: legacy))
+        XCTAssertEqual(updatedLegacy.v2PushRegistration?.permissionRemovalID, removal)
+        XCTAssertEqual(try reopened.load(), updatedLegacy)
+        try reopened.clearAfterConfirmedRemoval(of: hosted)
+        XCTAssertEqual(try reopened.accounts(), [updatedLegacy, another])
+        XCTAssertEqual(try reopened.load(), updatedLegacy)
+    }
+
+    @MainActor
     func testRevocationKeepsQueuedTextAndFlushedDraftBeforeAndAfterReenrolment() async throws {
         let namespace = "v2-revocation-test-" + UUID().uuidString
         let enrollment = NativeEnrollmentStore(service: namespace)
@@ -49,6 +129,7 @@ final class V2RevocationRecoveryTests: XCTestCase {
         XCTAssertEqual(try store.unsentText(context: context), text, "The staged draft was flushed before leaving the view.")
         let firstArchive = try XCTUnwrap(join.archivedDepartures().first)
         XCTAssertEqual(try launch.recoveredUnsentText(for: firstArchive), text)
+        XCTAssertEqual(try launch.signedOutQueueText(for: firstArchive), text)
 
         XCTAssertTrue(launch.beginV2Reenrolment())
         XCTAssertNil(try enrollment.load())
@@ -65,6 +146,15 @@ final class V2RevocationRecoveryTests: XCTestCase {
         let recovered = try XCTUnwrap(relaunched.enrollmentRecoveryArchives.first)
         XCTAssertEqual(recovered.archiveID, archive.archiveID)
         XCTAssertEqual(try relaunched.recoveredUnsentText(for: recovered), text)
+        var other = record
+        other.personID = "other-person"
+        other.v2Revoked = true
+        try enrollment.retainAccount(other)
+        let otherArchive = try join.archiveRevokedInstallation(other, stagedText: [ExactText("Other account draft")],
+                                                               clearActive: true, v2SignOut: true)
+        XCTAssertEqual(try relaunched.signedOutRecoveryProfiles().count, 2)
+        XCTAssertEqual(try relaunched.signedOutQueueText(for: recovered), text)
+        XCTAssertEqual(try relaunched.signedOutQueueText(for: otherArchive), [ExactText("Other account draft")])
         let replacement = ProfileIdentity(trustedRelayAuthority: identity.trustedRelayAuthority,
             personID: identity.personID, deviceID: ExactText("replacement-device"))
         let replacementContext = ProfileContext(identity: replacement, transportMode: .relay)

@@ -155,7 +155,7 @@ public struct FixtureSet: Equatable, Sendable {
         return try parse(Data(contentsOf: fixtureURL))
     }
 
-    public static func parse(_ data: Data) throws -> FixtureSet {
+    public static func parse(_ data: Data, rules: AnswerScreenRules = .today) throws -> FixtureSet {
         let root = try JSONValue.parse(data)
         guard let accountScope = root.uniqueValue(named: "account")?.stringValue,
               let requestValues = root.uniqueValue(named: "requests")?.arrayValues,
@@ -184,7 +184,7 @@ public struct FixtureSet: Equatable, Sendable {
             let answerDescription = descriptorValues.count == 1 ? descriptorValues[0].value : nil
             let interface: RequestInterface = descriptorValues.count > 1
                 ? .unsupported(.unfamiliar)
-                : RequestInterface.recognize(answerDescription)
+                : RequestInterface.recognize(answerDescription, rules: rules)
 
             return FixtureRequest(
                 key: RequestKey(accountScope: accountScope, senderID: senderID, messageID: messageID),

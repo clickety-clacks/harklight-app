@@ -185,4 +185,10 @@ final class NativeNotificationRouter {
         defaults.removeObject(forKey: key)
     }
 
+    func resetAccountNavigation() {
+        consumed()
+        foregroundChatIndicator = nil
+        visibleConversationKey = nil
+    }
+
 }

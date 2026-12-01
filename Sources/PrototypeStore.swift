@@ -37,6 +37,7 @@ enum DemoTerminalScenario: String, CaseIterable, Identifiable, Sendable {
 final class PrototypeStore {
     let fixtures: FixtureSet
     let loadError: String?
+    private let answerRules: AnswerScreenRules
     private(set) var selectedRequestKey: RequestKey?
     private(set) var persistenceError: String?
     private(set) var snapshot: AttentionStoreSnapshot?
@@ -52,7 +53,9 @@ final class PrototypeStore {
     init(fixtures: FixtureSet,
          loadError: String? = nil,
          persistence: (any PendingActionPersistence)? = nil,
-         resetFixtureAtLaunch: Bool = false) {
+         resetFixtureAtLaunch: Bool = false,
+         answerRules: AnswerScreenRules = .today) {
+        self.answerRules = answerRules
         self.fixtures = fixtures
         self.selectedRequestKey = fixtures.requests.first?.key
 
@@ -69,7 +72,8 @@ final class PrototypeStore {
         var initializationError: String?
         do {
             let store = try ClientRepository(context: profile,
-                                            persistence: persistence ?? MemoryPendingActionPersistence())
+                                            persistence: persistence ?? MemoryPendingActionPersistence(),
+                                            fixtureAnswerRules: answerRules)
             let requests = fixtures.requests.map { StoredRequest(key: $0.key, originalPayload: $0.originalPayload) }
             if resetFixtureAtLaunch {
                 try store.resetFixtureState(requests, context: profile)
@@ -95,9 +99,11 @@ final class PrototypeStore {
             let arguments = ProcessInfo.processInfo.arguments
             #if DEBUG
             if arguments.contains("--harklight-test-choice-notes") {
-                return PrototypeStore(fixtures: try choiceNotesFixtures(from: bundle),
+                let rules = AnswerScreenRules(limits: .builtIn, degradesUnshowableScreens: false, choiceNotes: true)
+                return PrototypeStore(fixtures: try choiceNotesFixtures(from: bundle, rules: rules),
                                       persistence: try FilePendingActionPersistence.applicationSupport(),
-                                      resetFixtureAtLaunch: arguments.contains("--reset-attention-fixture"))
+                                      resetFixtureAtLaunch: arguments.contains("--reset-attention-fixture"),
+                                      answerRules: rules)
             }
             #endif
             return PrototypeStore(fixtures: try FixtureSet.loadBundled(from: bundle),
@@ -119,8 +125,7 @@ final class PrototypeStore {
     /// The bundled fixtures plus one request as an older sender wrote it: two
     /// choices and a Reply. Choices-plus-Other and notes on choices are on
     /// (`features.choice_notes`), as against a Server that advertises them.
-    private static func choiceNotesFixtures(from bundle: Bundle) throws -> FixtureSet {
-        AnswerScreenRules.current.choiceNotes = true
+    private static func choiceNotesFixtures(from bundle: Bundle, rules: AnswerScreenRules) throws -> FixtureSet {
         guard let url = bundle.url(forResource: "attention-client-m2-fixtures", withExtension: "json"),
               let text = try? String(contentsOf: url, encoding: .utf8) else {
             throw CocoaError(.fileReadCorruptFile)
@@ -137,7 +142,7 @@ final class PrototypeStore {
         let spliced = text
             .replacingOccurrences(of: "\"requestOrder\": [", with: "\"requestOrder\": [\"choices-01\", ")
             .replacingOccurrences(of: "\"requests\": [", with: "\"requests\": [" + request)
-        return try FixtureSet.parse(Data(spliced.utf8))
+        return try FixtureSet.parse(Data(spliced.utf8), rules: rules)
     }
     #endif
 
@@ -247,7 +252,7 @@ final class PrototypeStore {
         } else if case let .compatibility(form) = request.interface,
                   inputID == nil, let actionID,
                   let action = form.action(withID: actionID),
-                  action.kind == .text || (AnswerScreenRules.current.choiceNotes && AnswerForm.isChoice(action)),
+                  action.kind == .text || (answerRules.choiceNotes && AnswerForm.isChoice(action)),
                   session.draft.compatibility.selectedActionID == actionID {
             session.draft.compatibility.textByActionID[actionID] = ExactText(text)
         } else {
@@ -498,7 +503,7 @@ final class PrototypeStore {
             guard let actionID = explicitCompatibilityAction ?? draft.compatibility.selectedActionID,
                   let action = form.action(withID: actionID) else { return nil }
             if action.kind == .value {
-                if AnswerScreenRules.current.choiceNotes, AnswerForm.isChoice(action),
+                if answerRules.choiceNotes, AnswerForm.isChoice(action),
                    let note = draft.compatibility.textByActionID[actionID],
                    note.rawValue.contains(where: { !$0.isWhitespace }) {
                     return [.compatibilityChoiceNote(action: actionID, note: note)]
