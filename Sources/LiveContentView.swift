@@ -2011,6 +2011,7 @@ struct LiveRequestDetail: View {
         var detailSettled: Bool = false
         /// A route asked for Chat before the detail settled.
         var chatOpenAwaitingSettle: Bool = false
+        var savedHistoryExpanded = false
         var pendingChatScrollTarget: ExactText? = nil
         var enlargedPicture: SampleOption? = nil
         var fixtureOutcomePresented: Bool = false
@@ -2794,6 +2795,17 @@ struct LiveRequestDetail: View {
                         .foregroundStyle(detailColors.secondary)
                         .accessibilityIdentifier("automated-notice-sender-kind")
                 }
+                if request.isProcessNotice,
+                   store.conversation(for: request.key)?.hasSavedDiscussion == true {
+                    DisclosureGroup("Saved conversation", isExpanded: $detailState.savedHistoryExpanded) {
+                        ConversationPanel(store: store, key: request.key,
+                            sender: detailSenderLabel, title: request.title?.rawValue ?? "",
+                            initialScrollTurnID: pendingChatScrollTarget,
+                            showsSavedHistoryOnly: true)
+                        .frame(height: 320)
+                    }
+                    .accessibilityIdentifier("process-notice-saved-history")
+                }
                 RequestDetailMetadata(isAlarm: request.isAlarm, inboxPriority: request.inboxPriority,
                     inboxScore: request.inboxScore,
                     deadline: byWhenDate, stake: request.stakeText?.rawValue,
@@ -2933,17 +2945,6 @@ struct LiveRequestDetail: View {
                     .environment(\.harklightSubmissionDisplay, submissionDisplay)
                     // While one answer is sending, the other controls step back.
                     .disabled(submissionDisplay.isSendingAny)
-                }
-                if request.isProcessNotice {
-                    if store.conversation(for: request.key)?.hasSavedDiscussion == true {
-                        DisclosureGroup("Saved conversation") {
-                            ConversationPanel(store: store, key: request.key,
-                                sender: detailSenderLabel, title: request.title?.rawValue ?? "",
-                                showsSavedHistoryOnly: true)
-                            .frame(height: 320)
-                        }
-                        .accessibilityIdentifier("process-notice-saved-history")
-                    }
                 }
                 RequestDetailLifecycleContent(
                     isCurrent: request.inboxStateIsCurrent,
@@ -3276,6 +3277,10 @@ struct LiveRequestDetail: View {
 
     private func openNotificationChat() {
         guard !request.isProcessNotice else {
+            if let target = context.chatScrollTargetTurnID {
+                pendingChatScrollTarget = target
+                detailState.savedHistoryExpanded = true
+            }
             context.notificationChatRouteDidOpen?()
             return
         }
