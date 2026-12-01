@@ -517,6 +517,12 @@
           "detail": "Reading an FYI leaves it unseen until you choose Seen. Progress you mark Seen stays in Inbox FYIs while it’s running and moves to Replied when it finishes."
         },
         {
+          "id": "unread-chat-bubble",
+          "symbol": "bubble.left.fill",
+          "title": "See unread Chat in a speech bubble",
+          "detail": "Unread Chat turns now appear with a tailed chat bubble in message lists, clearly identifying conversation activity."
+        },
+        {
           "id": "dismiss-progress",
           "symbol": "xmark.circle",
           "title": "Dismiss progress until it changes",
