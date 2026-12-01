@@ -123,12 +123,11 @@ final class NativePushedViewCoordinator {
     }
 
     @discardableResult
-    func contentWasTouched(_ key: RequestKey, perform action: () -> Void) -> Bool {
+    func contentWasTouched(_ key: RequestKey) -> Bool {
         guard isPassive(key) else { return false }
         lastTouchedPair = passivePair
         passivePair = nil
         contentTouchRevision &+= 1
-        action()
         return true
     }
 
