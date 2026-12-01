@@ -917,10 +917,8 @@ final class NativeAppLaunch {
         let directory = try NativeRelayLifecycle.v2Directory(for: context.identity)
         let log = ErrorLogStore(fileURL: directory.appendingPathComponent("error-log-v2.json"),
                                 build: Self.errorLogBuild())
-        let accountLabel = [activeEnrollmentRecord?.savedAccountName,
-                            activeEnrollmentRecord?.serverDisplayName ?? activeEnrollmentRecord?.host ??
-                                context.identity.trustedRelayAuthority.rawValue]
-            .compactMap { $0 }.joined(separator: " · ")
+        let accountLabel = activeEnrollmentRecord?.errorLogAccountLabel(among: signedInAccounts)
+            ?? context.identity.trustedRelayAuthority.rawValue
         v2ErrorLog = (log, ErrorLogModel(store: log, accountLabel: accountLabel))
         NativeRelayLifecycle.shared.errorLog = errorLog
         observeV2Connection(NativeRelayLifecycle.shared)

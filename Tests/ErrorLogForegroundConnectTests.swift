@@ -24,6 +24,29 @@ final class ErrorLogForegroundConnectTests: XCTestCase {
         return store
     }
 
+    func testWarningAccountLabelsReuseSettingsDisambiguationForSameServerAccounts() {
+        func account(_ person: String, name: String?) -> NativeEnrollmentRecord {
+            var record = NativeEnrollmentRecord(host: "relay.example", enrollmentPort: 18444, relayPort: 18443,
+                trustedRootDER: Data([1]), identityLabel: "test", deviceID: "device-" + person,
+                approvalCode: "TEST", statusSecret: "test", expiresAt: nil, statusExpiresAt: nil, personID: person)
+            record.serverDisplayName = "Example server"
+            record.accountDisplayName = name
+            return record
+        }
+        for name in [nil, "Work"] as [String?] {
+            let accounts = [account("person-A", name: name), account("person-B", name: name)]
+            for (index, record) in accounts.enumerated() {
+                let settingsTitle = record.accountTitle(among: accounts)
+                let bannerLabel = record.errorLogAccountLabel(among: accounts)
+                XCTAssertTrue(settingsTitle.contains("Account \(index + 1)"))
+                XCTAssertTrue(bannerLabel.contains(settingsTitle))
+                XCTAssertTrue(bannerLabel.contains("Example server"))
+            }
+            XCTAssertNotEqual(accounts[0].errorLogAccountLabel(among: accounts),
+                              accounts[1].errorLogAccountLabel(among: accounts))
+        }
+    }
+
     func testSnapshotBannerNamesTheFailingPartAndKeepsAccountContext() throws {
         let log = makeLog()
         let model = ErrorLogModel(store: log, accountLabel: "Work account · Example server")

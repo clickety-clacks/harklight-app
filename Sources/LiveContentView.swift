@@ -1093,7 +1093,7 @@ struct LiveInboxSettings: View {
                                         }
                                     }
                                 } label: {
-                                    Label(accountTitle(account, among: accounts),
+                                    Label(account.accountTitle(among: accounts),
                                           systemImage: isCurrent ? "checkmark" : "person")
                                 }
                                 .disabled(switchingAccount || isCurrent)
@@ -1281,19 +1281,6 @@ struct LiveInboxSettings: View {
             guard !store.isReadOnly && !store.isLocalExample else { return }
             await observeAlerts(expected: store.notificationContext)
         }
-    }
-
-    private func accountTitle(_ account: NativeEnrollmentRecord, among accounts: [NativeEnrollmentRecord]) -> String {
-        func label(_ record: NativeEnrollmentRecord) -> String {
-            record.savedAccountName ?? record.serverDisplayName ?? record.host
-        }
-        let name = label(account)
-        let matching = accounts.filter { label($0) == name }
-        guard matching.count > 1,
-              let index = matching.firstIndex(where: { $0.accountIdentity == account.accountIdentity }) else {
-            return name
-        }
-        return "\(name) · Account \(index + 1)"
     }
 
     private func observeAlerts(expected: ProfileContext) async {
