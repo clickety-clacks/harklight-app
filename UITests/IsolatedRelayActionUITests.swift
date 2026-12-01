@@ -102,6 +102,29 @@ final class IsolatedRelayActionUITests: XCTestCase {
         snapshot("confirmed-process-seen", app)
     }
 
+    func testLegacySessionlessNoticeRemainsUnclassifiedAndKeepsSeen() throws {
+        let message = try configuredMessage("LEGACY_NOTICE")
+        let app = launchEnrolledApp()
+        try openMessage(message, in: app, requireSettings: false)
+        XCTAssertFalse(app.staticTexts["automated-notice-sender-kind"].exists)
+
+        try tap(app.buttons["Chat"].firstMatch, stage: "legacy-notice-chat", in: app)
+        let noChat = app.descendants(matching: .any)["conversation-no-chat-empty-state"].firstMatch
+        XCTAssertTrue(noChat.waitForExistence(timeout: observationTimeout))
+        XCTAssertFalse(app.textViews["sample-chat-composer"].exists)
+        XCTAssertFalse(app.buttons["sample-chat-send"].exists)
+        try tap(app.buttons["conversation-close"], stage: "legacy-notice-close-chat", in: app)
+
+        let seen = app.buttons["request-seen-action"].firstMatch
+        if seen.exists && seen.isEnabled {
+            try tap(seen, stage: "legacy-notice-seen", in: app)
+            try openRepliedMessage(message, in: app, requireSettings: false)
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["request-seen-confirmation"].firstMatch
+            .waitForExistence(timeout: observationTimeout))
+        snapshot("confirmed-legacy-notice-seen", app)
+    }
+
     func testRouteEnabledAgentConversationSendsAndReopensTheCorrelatedReply() throws {
         let message = try configuredMessage("AGENT_CHAT")
         let personText = try configuredValue("AGENT_CHAT_TEXT")
