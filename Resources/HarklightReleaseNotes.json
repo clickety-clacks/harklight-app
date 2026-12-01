@@ -592,7 +592,7 @@
           "id": "optional-priority-settings",
           "symbol": "slider.horizontal.3",
           "title": "Settings match your server",
-          "detail": "Servers without optional settings no longer show a priority-level refresh warning. Available settings still report real failures and recover after a successful retry."
+          "detail": "Servers without optional settings no longer show a priority-level refresh warning. Existing warnings are checked against your server, so real settings failures stay visible until a successful retry."
         }
       ]
     }
