@@ -145,7 +145,11 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                     relay.connection?.canSendInCurrentScope == true &&
                     (entry.operation != "priority_levels" || relay.connection?.priorityLevelsEditingEnabled == true) &&
                     (entry.operation != "dismiss_progress" || relay.connection?.presentation.progressDismissalEnabled == true)
+            }, isCurrent: { entry in
+                entry.operation != "mark_seen" ||
+                    (try? repository.hasPendingMessageOpen(entry.id, context: context)) == true
             }, excludingSavedKeys: try repository.heldPreviousProtocolOperations(context: context),
+            savedSeenKeys: Set(try repository.snapshot(context: context).pendingMessageOpens.map(\.id)),
             legacyReceiptCutoff: legacyReceiptCutoff, onReconcile: { entry in
                 await relay.connection?.reconcileHeldWrite(entry) ?? false
             },
@@ -485,6 +489,10 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             if entry.operation == "reply", let itemID = entry.resourceID {
                 try await modelWriter.loadEntries(of: ExactText(itemID))
                 publishModel()
+            } else if entry.operation == "mark_seen", let itemID = entry.resourceID {
+                guard let item = model.snapshot.items[ExactText(itemID)] else { return false }
+                publishModel()
+                _ = try repository.retireMessageOpen(entry.id, rejected: !item.seen, context: context)
             }
             return true
         } catch {
@@ -1189,7 +1197,7 @@ extension ClientAPIv2Connection {
                 await handOffItemAction(write.operation, operationID: pending.id) {
                     try await outbox.submit(target: write.target, operation: write.operation, write: write.write,
                                             idempotencyKey: pending.id, retryRefused: false) { [repository, context] in
-                        try repository.snapshot(context: context).pendingMessageOpens.contains { $0.id == pending.id }
+                        try repository.hasPendingMessageOpen(pending.id, context: context)
                     }
                 }
             }
@@ -1277,6 +1285,8 @@ extension ClientAPIv2Connection {
         do {
             switch entry.operation {
             case "mark_seen":
+                // Publish the receipt's item before clearing the pending barrier.
+                if result != nil { publishModel() }
                 _ = try repository.retireMessageOpen(entry.id, rejected: rejection != nil, context: context)
             case "read_position":
                 try repository.settleV2ReadPosition(entry.id, accepted: rejection == nil, context: context)

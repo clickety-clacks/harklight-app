@@ -121,6 +121,7 @@ public enum ServerModelV2Projection {
     static func thread(for item: APIItem, key: RequestKey, entries: [APIEntry]) -> ConversationThread {
         var thread = ConversationThread(request: key, sessionHandle: item.itemID,
                                         revision: item.requestRevision, payload: item.message)
+        thread.currentItemFiles = item.files
         thread.terminal = terminalState(item.terminal)
         thread.chatNeverCloses = true
         thread.shared = item.shared

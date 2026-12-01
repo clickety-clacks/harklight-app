@@ -1098,7 +1098,8 @@ public final class AttentionDomainPort: @unchecked Sendable {
                         inboxViewEntry: inboxViewEntry,
                         usesSharedSeenFlag: thread?.shared.map { $0.answerPolicy == nil } == true,
                         itemOpenPending: opensByRequest[item.request.key]?.contains {
-                            $0.requestRevision == presentedRevision
+                            $0.requestRevision == presentedRevision ||
+                                (presentedRevision == conversationRevision && MessageProgress.read(from: currentRevisionRequest.originalPayload) != nil)
                         } == true,
                         itemOpenFailed: refusedOpensByRequest[item.request.key]?.contains {
                             $0.requestRevision == presentedRevision

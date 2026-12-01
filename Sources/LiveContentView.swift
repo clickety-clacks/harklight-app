@@ -3469,9 +3469,7 @@ struct LiveRequestDetail: View {
 
     private func activatePassivePushContent() {
         guard localExample == nil else { return }
-        NativePushedViewCoordinator.shared.contentWasTouched(request.key) {
-            store.reportMessageContentOpened(request)
-        }
+        NativePushedViewCoordinator.shared.contentWasTouched(request.key)
     }
 
     private var requestDetailsSheet: RequestDetailsSheet {
@@ -4127,9 +4125,7 @@ private struct LiveProjectedInputView: View {
 
     private func activatePassivePushContent() {
         guard localExample == nil else { return }
-        NativePushedViewCoordinator.shared.contentWasTouched(request.key) {
-            store.reportMessageContentOpened(request)
-        }
+        NativePushedViewCoordinator.shared.contentWasTouched(request.key)
     }
 
 

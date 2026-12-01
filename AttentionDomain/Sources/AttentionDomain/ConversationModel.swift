@@ -457,6 +457,7 @@ public struct ConversationThread: Equatable, Codable, Sendable {
     public var sessionHandle: ExactText
     public var revisions: [UInt64: JSONValue]
     public var currentRevision: UInt64
+    var currentItemFiles: [APIFileRef]?
     public var turns: [ConversationTurn] = []
     public var facts: [ExactText: ConversationTurnFacts] = [:]
     public var drafts: [UInt64: ConversationDraft] = [:]

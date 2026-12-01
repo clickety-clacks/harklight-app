@@ -729,7 +729,7 @@ struct InboxRowSubmissionProgress: Equatable {
 }
 
 enum FYISeenAction: Equatable {
-    case openedFlag
+    case seenFlag
     case answer
 }
 
@@ -790,8 +790,8 @@ struct InboxRequestRow: Identifiable {
     var fyiServerSeen: Bool? = nil
     var usesSharedSeenFlag = false
     var fyiHasEnded = false
-    var fyiOpenedFlagPending = false
-    var fyiOpenedFlagFailed = false
+    var fyiSeenFlagPending = false
+    var fyiSeenFlagFailed = false
     var fyiGroupingEnabled = true
     var fyiAnsweredOtherwise = false
     var fyiIsSuperseded = false
@@ -809,7 +809,7 @@ struct InboxRequestRow: Identifiable {
             (declaredMessageType == nil && informationalSeenStatus != nil)
     }
 
-    var isProgressFYI: Bool { hasProgressMarker && declaredMessageType == .fyi }
+    var isProgressFYI: Bool { hasProgressMarker && isFYI }
 
     var isUnseenFYI: Bool {
         guard !isRetracted, !localSeenSelected else { return false }
@@ -820,13 +820,18 @@ struct InboxRequestRow: Identifiable {
         return fyiServerSeen != true
     }
 
-    // Membership of unseen terminal items is decided here for all Inbox FYI surfaces.
+    private var isRunningProgressFYI: Bool {
+        isProgressFYI && !fyiHasEnded && !fyiProgressIsFinished
+    }
+
     var isActiveFYI: Bool {
-        isFYI && !progressDismissed && !fyiHasEnded && !isRepliedFYI && (isFYISeenPending || isUnseenFYI)
+        isFYI && !progressDismissed && !fyiHasEnded && !isRepliedFYI &&
+            (isRunningProgressFYI || isFYISeenPending || isUnseenFYI)
     }
 
     var isRepliedFYI: Bool {
-        guard !progressDismissed, fyiGroupingEnabled, isFYI, !isRetracted, !fyiIsSuperseded, !fyiAnsweredOtherwise else { return false }
+        guard !progressDismissed, fyiGroupingEnabled, isFYI, !isRetracted,
+              !fyiIsSuperseded, !fyiAnsweredOtherwise, !isRunningProgressFYI else { return false }
         if informationalSeenStatus == .confirmed { return true }
         return !isFYISeenPending && fyiServerSeen == true &&
             (hasProgressMarker || informationalSeenStatus == nil)
@@ -841,26 +846,26 @@ struct InboxRequestRow: Identifiable {
     }
 
     var isFYISeenPending: Bool {
-        informationalSeenStatus == .pending || (fyiOpenedFlagPending && fyiServerSeen != true)
+        informationalSeenStatus == .pending || (fyiSeenFlagPending && fyiServerSeen != true)
     }
 
     var isWaitingForFYISeen: Bool { isFYISeenPending && (!hasFailedResponse || canRetryFYISeen) }
 
     var isSettledFYI: Bool { isFYI && !isActiveFYI }
 
+    var usesFYISeenFlag: Bool {
+        usesSharedSeenFlag || informationalSeenStatus == nil || isRunningProgressFYI
+    }
+
     var fyiSeenAction: FYISeenAction? {
         guard !fyiHasEnded, isUnseenFYI, !isFYISeenPending else { return nil }
-        if usesSharedSeenFlag { return canReportFYISeen ? .openedFlag : nil }
-        if isProgressFYI {
-            if fyiProgressIsFinished { return canAnswerProgressFYISeen ? .answer : nil }
-            return canReportFYISeen ? .openedFlag : nil
-        }
-        if canMarkSeen { return .answer }
-        return canReportFYISeen ? .openedFlag : nil
+        if usesFYISeenFlag { return canSetFYISeenFlag ? .seenFlag : nil }
+        if isProgressFYI { return canAnswerProgressFYISeen ? .answer : nil }
+        return canMarkSeen ? .answer : nil
     }
 
     var canMarkFYISeen: Bool { fyiSeenAction != nil }
-    var canReportFYISeen = false
+    var canSetFYISeenFlag = false
 
 
     var visibleStatus: String {
@@ -1197,9 +1202,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         if case let .request(key)? = next {
             let pushes = NativePushedViewCoordinator.shared
             openedPassivePush = pushes.isPassive(key)
-            pushes.contentWasTouched(key) {
-                reportMessageContentOpen(for: key)
-            }
+            pushes.contentWasTouched(key)
             pushes.recordOwnOpen()
         }
         guard previous != next else { return }
@@ -1245,24 +1248,13 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
 
         if let next { lastViewedSelection = next }
         if let newRequest {
-            if replyChatRoute?.key != newRequest,
-               !NativePushedViewCoordinator.shared.isPassive(newRequest) {
-                reportMessageContentOpen(for: newRequest)
-            }
             selectRequest(newRequest)
         }
         samples.select(newSampleID, departingFrom: oldSampleID)
     }
 
-    private func reportMessageContentOpen(for key: RequestKey) {
-        guard let request = conversationStore?.request(for: key) else { return }
-        conversationStore?.reportMessageContentOpened(request)
-    }
-
     private func activatePassivePushContent(for key: RequestKey) {
-        NativePushedViewCoordinator.shared.contentWasTouched(key) {
-            reportMessageContentOpen(for: key)
-        }
+        NativePushedViewCoordinator.shared.contentWasTouched(key)
     }
 
     /// Opens a reply group's parent with its relevant reply in view.
@@ -1425,11 +1417,11 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         if item == .fyis { return tab == .inbox || activeFYIsOnly }
         guard let row = currentItem(for: item) else { return false }
         if case let .request(request) = row {
+            if request.isActiveFYI { return tab == .inbox }
+            if request.isRepliedFYI { return tab == .replied }
             if tab == .inbox, request.progress != nil, !request.isResolved, !request.isRetracted {
                 return true
             }
-            if request.isActiveFYI { return tab == .inbox }
-            if request.isRepliedFYI { return tab == .replied }
             if request.fyiUsesInboxSearchForProgress { return false }
         }
         return cardNavigationIDs(for: tab, query: "").contains(item)
@@ -1639,18 +1631,9 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 selectRequest(newFYI)
             }
         }
-        if let target = newPath.last {
-            let key: RequestKey
-            switch target {
-            case let .fyi(targetKey), let .supersedes(targetKey), let .replacement(targetKey):
-                key = targetKey
-            case .supersedesLookup:
-                return
-            }
-            if newPath.count > oldPath.count {
-                NativePushedViewCoordinator.shared.recordOwnOpen()
-                reportMessageContentOpen(for: key)
-            }
+        if case .supersedesLookup? = newPath.last { return }
+        if newPath.count > oldPath.count {
+            NativePushedViewCoordinator.shared.recordOwnOpen()
         }
         reportVisibleDetailFocus()
     }
@@ -1957,9 +1940,6 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 selection = destination.selection
                 rememberFYIRestoration(from: previous)
                 if let key = route.request {
-                    if !route.isPushed, !NativePushedViewCoordinator.shared.isPassive(key) {
-                        reportMessageContentOpen(for: key)
-                    }
                     lastViewedSelection = .request(key)
                     selectRequest(key)
                 }
@@ -4034,9 +4014,9 @@ private struct FYIList: View {
     private var markAllDisabledReason: LocalizedStringKey? {
         guard !items.contains(where: \.canMarkFYISeen) else { return nil }
         guard activeFYIsOnly, !isReplied else { return nil }
-        let active = items.filter(\.isActiveFYI)
-        if active.isEmpty { return "All FYIs are seen" }
-        if active.allSatisfy(\.isWaitingForFYISeen) { return "Waiting for confirmation" }
+        let unseen = items.filter(\.isUnseenFYI)
+        if unseen.isEmpty { return "All FYIs are seen" }
+        if unseen.allSatisfy(\.isWaitingForFYISeen) { return "Waiting for confirmation" }
         return "Seen is unavailable for these FYIs"
     }
 
@@ -4106,7 +4086,7 @@ private struct FYIList: View {
                     }
                 }
                 .font(.caption)
-            } else if activeFYIsOnly, !isReplied, item.hasFailedResponse || item.fyiOpenedFlagFailed, !item.fyiHasEnded {
+            } else if activeFYIsOnly, !isReplied, item.hasFailedResponse || item.fyiSeenFlagFailed, !item.fyiHasEnded {
                 Text("Seen could not be confirmed.").font(.caption)
             } else if item.hasDeliveryWarning, let status = item.localStatus {
                 Text(status).font(.caption)

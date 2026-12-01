@@ -208,8 +208,10 @@ extension ErrorLogForegroundConnectTests {
         XCTAssertGreaterThan(coalesced.lastAt, foreground.occurredAt)
 
         transport.restoreRequests()
-        _ = try await connection.outbox.submit(target: "item:one", operation: "mark_seen",
-            write: FrozenWrite(method: .put, path: "/v2/items/one/seen"))
+        let item = RequestKey(accountScope: context.identity.personID, senderID: ExactText("agent"),
+                              messageID: ExactText("one"))
+        try repository.enqueueMessageOpen(item, requestRevision: 1, context: context)
+        await connection.sendSavedContentOpens()
         try await waitUntil { await connection.outbox.pending.isEmpty }
         XCTAssertEqual(transport.successfulWrites, 1)
         XCTAssertTrue(inbox.presentsConnectionFailure, "A successful write does not reopen the feed.")
@@ -320,8 +322,10 @@ extension ErrorLogForegroundConnectTests {
             retryable: true, correlation: .init(attemptID: UUID(), transportAttemptID: UUID())))
         lifecycle.sceneActivityChanged(isActive: true)
 
-        _ = try await connection.outbox.submit(target: "item:refused", operation: "mark_seen",
-            write: FrozenWrite(method: .put, path: "/v2/items/refused/seen"))
+        let item = RequestKey(accountScope: context.identity.personID, senderID: ExactText("agent"),
+                              messageID: ExactText("refused"))
+        try repository.enqueueMessageOpen(item, requestRevision: 1, context: context)
+        await connection.sendSavedContentOpens()
         try await waitUntil { await connection.outbox.failedWrites.count == 1 }
         let failedBefore = await connection.outbox.failedWrites
         XCTAssertEqual(failedBefore.count, 1)
@@ -549,10 +553,10 @@ private final class ReconnectingFeedTransport: ClientAPITransport, @unchecked Se
             return APIResponse(status: 200, requestID: "me",
                 body: Data(#"{"account":{"state":"active"},"features":{}}"#.utf8))
         }
-        if request.method == .put, request.path == "/v2/items/refused/seen" {
+        if request.method == .post, request.path == "/v2/items/refused/seen" {
             throw APIError(status: 422, token: .invalidField, retryable: false, requestID: "refused")
         }
-        guard request.method == .put, request.path == "/v2/items/one/seen" else {
+        guard request.method == .post, request.path == "/v2/items/one/seen" else {
             throw URLError(.notConnectedToInternet)
         }
         return try lock.withLock {
