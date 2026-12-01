@@ -3200,7 +3200,7 @@ struct InboxRowContent: View {
         }
         // Only a chat with an unread turn is marked; a read chat shows nothing.
         if row.chatUnread == true {
-            Image(systemName: "flag.fill")
+            Image(systemName: "bubble.left.fill")
                 .font(.system(size: HarklightDesignSystem.shape(.rowStatusSymbolSize), weight: .semibold))
                 .frame(width: statusSize, height: statusSize)
                 .foregroundStyle(palette.amber)
