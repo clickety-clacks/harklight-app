@@ -3162,8 +3162,7 @@ final class LivePresentationStore {
         }
         row.progressDismissed = row.isProgressFYI && request.fyiInboxEntry?.progressDismissed == true
         row.canDismissProgress = row.isProgressFYI && !row.progressDismissed && !retracted &&
-            canSendToCurrentServer && NativeRelayLifecycle.shared.canDismissProgress(expected: profileContext) &&
-            (thread?.shared == nil || thread?.shared?.chatWritable == true)
+            canSendToCurrentServer && NativeRelayLifecycle.shared.canDismissProgress(expected: profileContext)
         let inboxEntry = request.fyiInboxEntry
         row.serverPostedAt = inboxEntry?.itemCreatedAtMilliseconds.map {
             Date(timeIntervalSince1970: Double($0) / 1_000)

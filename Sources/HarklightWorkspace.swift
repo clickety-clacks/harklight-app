@@ -1015,7 +1015,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
 
     private var activeFYIsOnly: Bool { conversationStore?.isReadOnly != true }
     private func fyis(for tab: InboxWorkspaceTab) -> [InboxRequestRow] {
-        guard activeFYIsOnly else { return tab == .inbox ? requests.filter(\.isFYI) : [] }
+        guard activeFYIsOnly else { return tab == .inbox ? requests.filter { $0.isFYI && !$0.progressDismissed } : [] }
         return requests.filter { !$0.progressDismissed }.filter(tab == .inbox ? \.isActiveFYI : \.isRepliedFYI)
     }
 
@@ -1469,7 +1469,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     FYIList(items: fyis(for: tab), activeFYIsOnly: activeFYIsOnly,
                             isReplied: tab == .replied, actionError: tab == .inbox ? fyiSeenActionError : nil,
                             clearActionError: { fyiSeenActionError = nil },
-                            markSeen: markFYISeen, retrySeen: retryFYISeen) { key in
+                            markSeen: markFYISeen, retrySeen: retryFYISeen,
+                            dismissProgress: { row in
+                                conversationStore?.dismissProgressFromUser(row.key, revision: row.requestRevision)
+                            }) { key in
                         guard fyis(for: tab).contains(where: { $0.key == key && !$0.isRetracted }) else { return }
                         relatedMessageNavigationPath.append(.fyi(key))
                     }
@@ -3956,6 +3959,7 @@ private struct FYIList: View {
     let clearActionError: () -> Void
     let markSeen: (InboxRequestRow) -> Void
     let retrySeen: (InboxRequestRow) -> Void
+    let dismissProgress: (InboxRequestRow) -> Void
     let open: (RequestKey) -> Void
     @State private var order = InboxOrder.priority
     @Environment(\.colorScheme) private var colorScheme
@@ -4051,7 +4055,13 @@ private struct FYIList: View {
         .accessibilityAction { open(item.key) }
         .accessibilityIdentifier("fyi-row-\(item.key.messageID.rawValue)")
         .swipeActions(edge: .leading, allowsFullSwipe: false) { seenAction(for: item) }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) { seenAction(for: item) }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if item.canDismissProgress {
+                Button { dismissProgress(item) } label: { Label("Dismiss", systemImage: "xmark") }
+                    .accessibilityIdentifier("progress-dismiss")
+            }
+            seenAction(for: item)
+        }
     }
 
     @ViewBuilder
