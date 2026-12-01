@@ -187,7 +187,7 @@ final class ClientAPIPriorityLevelsTests: XCTestCase {
         XCTAssertNil(alerts)
     }
 
-    func testDisabledPriorityCapabilityRetiresLegacyReadWarningButKeepsHistory() async throws {
+    func testDisabledPriorityCapabilityRevalidatesLegacyWarningBeforeRetiringIt() async throws {
         let transport = PrioritySettingsTransport()
         let (connection, log) = try loggedConnection(transport)
         try await connection.refreshMe()
@@ -195,9 +195,46 @@ final class ClientAPIPriorityLevelsTests: XCTestCase {
         await connection.refreshPriorityLevels(userInitiated: true)
         XCTAssertTrue(log.records.contains { !$0.isResolved })
         await transport.disablePriorityEditing()
-        try await connection.refreshMe()
+        await transport.setSettingsFailure(settingsFailure(.notFound, status: 404))
+        try await connection.refreshMe(userInitiated: true)
+        let reads = await transport.settingsReads
+        XCTAssertEqual(reads, 2, "Only the defined absence retires the earlier shared read warning.")
         XCTAssertFalse(connection.priorityLevelsCanSave)
         XCTAssertEqual(log.records.count, 1)
+        XCTAssertTrue(log.records.allSatisfy(\.isResolved))
+    }
+
+    func testUpgradeWithPriorityFlagAlwaysFalseKeepsRealSettingsFailureAndRetry() async throws {
+        let transport = PrioritySettingsTransport(featureEnabled: false)
+        let (connection, log) = try loggedConnection(transport)
+        // Old refreshSettings used this label even when priority editing was off.
+        log.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
+            operation: "priority_levels", phase: "read", reason: .api(settingsFailure()),
+            retryable: false, correlation: .request("old-settings-error"), httpStatus: 500))
+        await transport.setSettingsFailure(settingsFailure())
+        try await connection.refreshMe(userInitiated: true)
+        let reads = await transport.settingsReads
+        XCTAssertEqual(reads, 1, "Discovery must revalidate the shared resource, not hide its warning.")
+        guard case let .failing(current)? = ErrorLogDisplay.inContext(records: log.records, surface: .inbox, now: Date()) else {
+            return XCTFail("A real Settings failure must retain its banner and Try again.")
+        }
+        XCTAssertEqual(current.operation, "settings")
+        XCTAssertEqual(current.code, APIErrorToken.internalError.rawValue)
+        XCTAssertTrue(log.records.contains { $0.operation == "priority_levels" && $0.isResolved })
+        await transport.setSettingsFailure(nil)
+        try await connection.retryInternalError(current)
+        XCTAssertTrue(log.records.allSatisfy(\.isResolved))
+    }
+
+    func testLegacyPriorityWarningCanRetrySharedSettingsWhileCapabilityIsFalse() async throws {
+        let transport = PrioritySettingsTransport(featureEnabled: false)
+        let (connection, log) = try loggedConnection(transport)
+        log.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
+            operation: "priority_levels", phase: "read", reason: .api(settingsFailure()), retryable: false))
+        let old = try XCTUnwrap(log.records.first)
+        try await connection.retryInternalError(old)
+        let reads = await transport.settingsReads
+        XCTAssertEqual(reads, 1)
         XCTAssertTrue(log.records.allSatisfy(\.isResolved))
     }
 

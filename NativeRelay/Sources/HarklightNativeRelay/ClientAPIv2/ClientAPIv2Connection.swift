@@ -257,18 +257,18 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             return (editingEnabled, wasPaused && available, scopeChanged)
         }
         guard let update else { return me }
-        if me.features["priority_level_editing"] != true {
-            // Capability absence is availability, not a failed priority read.
-            errors.resolve(concern: .snapshot, operation: "priority_levels", resolvedBy: nil) {
-                $0.phase == "read"
-            }
-        }
         if update.scopeChanged {
             await sync.projectionScopeChanged()
             publishModel(allowUnbaselined: true)
         }
         if update.resumed, access.state == .available { await outbox.resumeAfterReenrolment() }
         onMe(me)
+        if access.state == .available, me.features["priority_level_editing"] != true,
+           errors.hasUnresolved(concern: .snapshot, operation: "priority_levels", phase: "read") {
+            // Older builds labeled shared Settings/alerts failures as priority
+            // reads. A disabled editor does not prove that resource recovered.
+            await refreshSettings(userInitiated: userInitiated)
+        }
         signalQueuedReplies()
         if update.editingEnabled {
             await recoverPendingPriorityLevels()
@@ -891,11 +891,19 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                     if settingsReadID == readID { pausedPriorityLevelsRead = true }
                 }
             }
+            let operation = priorityLevelsEditingEnabled ? "priority_levels" : "settings"
             errors.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
-                operation: priorityLevelsEditingEnabled ? "priority_levels" : "settings", phase: "read", reason: .api(error),
+                operation: operation, phase: "read", reason: .api(error),
                 initiator: .forFailure(error), retryable: api?.token != .internalError,
                 correlation: .request(api?.requestID ?? response?.requestID),
                 httpStatus: api?.status ?? response?.status))
+            if operation == "settings" {
+                // The revalidated failure is now visible with its correct label
+                // and retry route. Keep the old record as superseded history.
+                errors.resolve(concern: .snapshot, operation: "priority_levels", resolvedBy: "reclassified_settings") {
+                    $0.phase == "read"
+                }
+            }
         }
     }
 
@@ -1144,7 +1152,9 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 try await loadEntriesIfNeeded(itemID: ExactText(resource))
             }
         case (.snapshot, "priority_levels"):
-            await refreshPriorityLevels(userInitiated: true)
+            // Also handles warnings persisted by an older app while editing
+            // was off: they came from the shared Settings/alerts endpoint.
+            await refreshSettings(userInitiated: true)
         case (.snapshot, "settings"):
             await refreshSettings(userInitiated: true)
         case (.actions, "stage_reply_upload"):
