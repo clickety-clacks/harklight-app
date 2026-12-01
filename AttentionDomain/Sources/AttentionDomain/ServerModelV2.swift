@@ -55,7 +55,8 @@ public struct ServerModelV2: Equatable, Codable, Sendable {
     /// app reads their entries so reply rows can show the reply.
     public var itemsNeedingEntries: [ExactText] {
         orderedItems.compactMap { item in
-            guard item.chat.replyGroup != nil, let last = item.chat.lastOriginReply,
+            guard item.chat.replyGroup != nil || item.chat.replyRankKey != nil,
+                  let last = item.chat.lastOriginReply,
                   entries[item.itemID]?[last] == nil else { return nil }
             return item.itemID
         }
@@ -140,8 +141,10 @@ public struct ServerModelV2: Equatable, Codable, Sendable {
         // Items with agent chat replies keep their feed entries so their reply
         // rows can show the reply; other unopened items wait for the read on
         // open. Only a full entries page marks an item loaded.
-        if fromFeed, !loadedEntryItems.contains(entry.itemID),
-           items[entry.itemID]?.chat.replyGroup == nil { return false }
+        if fromFeed, !loadedEntryItems.contains(entry.itemID) {
+            let chat = items[entry.itemID]?.chat
+            guard chat?.replyGroup != nil || chat?.replyRankKey != nil else { return false }
+        }
         let sameRevisionRefresh = refreshingCaption && handoffCaptionsEnabled == true &&
             needsHandoffCaptionRefresh(entry) && entries[entry.itemID]?[entry.entryID]?.rev == entry.rev
         guard sameRevisionRefresh || gate.admit(Self.entryKey(entry.entryID), rev: entry.rev) else { return false }

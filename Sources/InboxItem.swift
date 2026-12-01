@@ -91,14 +91,15 @@ enum InboxItem: Identifiable {
     func usesNormalMessageList(inInboxSearch: Bool) -> Bool {
         guard case let .request(row) = self else { return true }
         guard !row.progressDismissed else { return false }
-        if row.isRepliedFYI || row.isSharedAnswerSettled { return true }
+        if row.isRetracted || row.isRepliedFYI || row.isSharedAnswerSettled { return true }
         if row.fyiUsesInboxSearchForProgress { return inInboxSearch }
         return row.progress == nil || row.fyiUsesRepliedForProgress
     }
 
     @MainActor
     func belongsToMessageTab(_ tab: InboxMessageTab) -> Bool {
-        belongsToReplied == (tab == .replied)
+        if isRetracted { return tab == .inbox }
+        return belongsToReplied == (tab == .replied)
     }
 
     var isSettledFYI: Bool {
@@ -303,6 +304,25 @@ extension InboxViewListItem {
     }
 }
 
+enum InboxRetractionRow: Identifiable {
+    case current(InboxItem)
+    case history(InboxRequestRow)
+
+    var id: InboxSelection {
+        switch self {
+        case let .current(item): item.id
+        case let .history(row): .request(row.key)
+        }
+    }
+
+    var postedAt: Date? {
+        switch self {
+        case let .current(item): item.postedAt
+        case let .history(row): row.postedAt
+        }
+    }
+}
+
 @MainActor
 enum InboxNormalListProjection {
     /// Uses the server's mixed sequence when present. The old-server path keeps
@@ -409,6 +429,66 @@ enum InboxNormalListProjection {
         return sortsByPosted ? postedEntries(result, replyReceiptDate: replyReceiptDate) : result
     }
 
+    /// Split an already ordered Inbox, preserving the order within each result.
+    static func inboxSections(_ entries: [InboxNormalListDisplayEntry])
+        -> (mixed: [InboxNormalListDisplayEntry], retracted: [InboxItem]) {
+        var mixed: [InboxNormalListDisplayEntry] = []
+        var retracted: [InboxItem] = []
+        var historyHeading: InboxFreeHeading?
+
+        func append(_ entry: InboxNormalListDisplayEntry) {
+            if let heading = historyHeading {
+                mixed.append(.heading(heading))
+                historyHeading = nil
+            }
+            mixed.append(entry)
+        }
+
+        for entry in entries {
+            switch entry {
+            case let .heading(heading):
+                if heading.kind == .history { historyHeading = heading }
+            case .reply:
+                append(entry)
+            case let .message(message):
+                let visible = message.members.filter { item in
+                    guard item.isRetracted else { return true }
+                    retracted.append(item)
+                    return false
+                }
+                guard let first = visible.first else { continue }
+                if case let .thread(thread, _) = message, visible.count > 1 {
+                    append(.message(.thread(thread: thread, members: visible)))
+                } else {
+                    append(.message(.row(first)))
+                }
+            }
+        }
+        return (mixed, retracted)
+    }
+
+    static func retractedRows(current: [InboxItem], history: [InboxRequestRow],
+                              order: InboxOrder, serverItems: [InboxViewListItem]?) -> [InboxRetractionRow] {
+        let currentIDs = Set(current.map(\.id))
+        let combined = current.map(InboxRetractionRow.current)
+            + history.filter { !currentIDs.contains(.request($0.key)) }.map(InboxRetractionRow.history)
+        switch order {
+        case .posted:
+            return combined.sorted { postedBefore($0.postedAt, $1.postedAt) }
+        case .priority:
+            guard !history.isEmpty, let serverItems else { return combined }
+            let positions = Dictionary(serverItems.enumerated().compactMap { position, item in
+                item.kind == .message ? (InboxSelection.request(item.key), position) : nil
+            }, uniquingKeysWith: { first, _ in first })
+            return combined.sorted { (positions[$0.id] ?? Int.max) < (positions[$1.id] ?? Int.max) }
+        }
+    }
+
+    private static func postedBefore(_ left: Date?, _ right: Date?) -> Bool {
+        if let left, let right { return left > right }
+        return left != nil && right == nil
+    }
+
     private static func postedEntries(_ entries: [InboxNormalListDisplayEntry],
                                       replyReceiptDate: (InboxViewListItem) -> Date?) -> [InboxNormalListDisplayEntry] {
         // Section headings and thread groups express the Server's order. Give
@@ -424,10 +504,7 @@ enum InboxNormalListProjection {
                 return []
             }
         }
-        return dated.sorted { left, right in
-            if let leftDate = left.date, let rightDate = right.date { return leftDate > rightDate }
-            return left.date != nil && right.date == nil
-        }.map(\.entry)
+        return dated.sorted { postedBefore($0.date, $1.date) }.map(\.entry)
     }
 
     private static func matchesReplySearch(_ item: InboxViewListItem,
