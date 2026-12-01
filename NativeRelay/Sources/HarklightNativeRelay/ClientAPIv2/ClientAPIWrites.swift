@@ -26,6 +26,14 @@ public enum ClientAPIWrites {
         return write(itemID, "mark_seen", .post, "seen", body: .object(fields))
     }
 
+    /// Dismiss the exact Progress revision displayed when the person acted.
+    public static func dismiss(itemID: ExactText, requestRevision: UInt64) throws -> ClientAPIWrite {
+        guard requestRevision > 0 else { throw BuildError.missingRequestRevision }
+        return write(itemID, "dismiss_progress", .post, "dismiss", body: .object([
+            JSONMember("request_revision", .number(JSONNumber(lexeme: String(requestRevision))))
+        ]))
+    }
+
     /// `PUT /v2/items/{item_id}/read-position`.
     public static func readPosition(itemID: ExactText, entryID: ExactText) -> ClientAPIWrite {
         write(itemID, "read_position", .put, "read-position",

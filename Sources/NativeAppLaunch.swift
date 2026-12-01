@@ -2937,6 +2937,20 @@ final class LivePresentationStore {
         }
     }
 
+    func dismissProgressFromUser(_ key: RequestKey, revision: UInt64) {
+        guard canSendToCurrentServer, let row = inboxRow(for: key), row.canDismissProgress,
+              row.requestRevision == revision else { return }
+        let expected = profileContext
+        Task {
+            do {
+                try await NativeRelayLifecycle.shared.dismissProgress(key, revision: revision, expected: expected)
+            } catch {
+                guard profileContext == expected else { return }
+                connectionWarning = "Progress could not be dismissed. Try again."
+            }
+        }
+    }
+
     var inboxRows: [InboxRequestRow] {
         let skippedMessageRequestTags = completedSkippedMessageRequestTags
         return presentation.requests
@@ -3146,6 +3160,10 @@ final class LivePresentationStore {
             row.fyiUsesInboxSearchForProgress = !isReadOnly && row.hasProgressMarker &&
                 row.fyiHasEnded && !row.belongsToReplied
         }
+        row.progressDismissed = request.fyiInboxEntry?.progressDismissed == true
+        row.canDismissProgress = row.isProgressFYI && !row.progressDismissed && !retracted &&
+            canSendToCurrentServer && NativeRelayLifecycle.shared.canDismissProgress(expected: profileContext) &&
+            (thread?.shared == nil || thread?.shared?.chatWritable == true)
         let inboxEntry = request.fyiInboxEntry
         row.serverPostedAt = inboxEntry?.itemCreatedAtMilliseconds.map {
             Date(timeIntervalSince1970: Double($0) / 1_000)

@@ -708,6 +708,8 @@ struct InboxRequestRow: Identifiable {
     var progress: MessageProgress? = nil
     // Server classification survives the optional Progress presentation.
     var hasProgressMarker = false
+    var progressDismissed = false
+    var canDismissProgress = false
     var canMarkSeen = false
     var canNoComment = false
     var noCommentUnavailable = false
@@ -1014,7 +1016,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     private var activeFYIsOnly: Bool { conversationStore?.isReadOnly != true }
     private func fyis(for tab: InboxWorkspaceTab) -> [InboxRequestRow] {
         guard activeFYIsOnly else { return tab == .inbox ? requests.filter(\.isFYI) : [] }
-        return requests.filter(tab == .inbox ? \.isActiveFYI : \.isRepliedFYI)
+        return requests.filter { tab != .inbox || !$0.progressDismissed }.filter(tab == .inbox ? \.isActiveFYI : \.isRepliedFYI)
     }
 
     private var visibleWarnings: [String] {
@@ -1636,7 +1638,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             && horizontalSizeClass == .regular
             && (geometry.size.height > geometry.size.width || Self.duoPortraitLayoutTestOverride)
         let splitView = NavigationSplitView(preferredCompactColumn: $preferredCompactColumn) {
-            InboxList(tab: tab, rows: rows, warnings: visibleWarnings,
+            InboxList(tab: tab, rows: rows.filter { item in
+                      guard tab == .inbox, case let .request(row) = item else { return true }
+                      return !row.progressDismissed
+                  }, warnings: visibleWarnings,
                   fyiInboxRow: search.isEmpty ? fyiInboxRow(for: tab) : nil,
                   activeFYIsOnly: activeFYIsOnly,
                   inboxOrder: tab == .inbox ? $inboxOrder : nil,
@@ -1768,10 +1773,15 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         } else {
             chatRouteSerial = nil
         }
+        let dismissProgress: (() -> Void)?
+        if case let .request(key) = id, let row = conversationStore?.inboxRow(for: key), row.canDismissProgress {
+            dismissProgress = { conversationStore?.dismissProgressFromUser(key, revision: row.requestRevision) }
+        } else { dismissProgress = nil }
         return InboxCardContext(position: index.map { $0 + 1 },
             total: index == nil ? nil : ids.count,
             hasPrevious: hasPrevious,
             hasNext: hasNext,
+            dismissProgress: dismissProgress,
             inlineChat: inlineChat,
             reopenInlineChat: reopenInlineChat,
             chatTargetFallsBackToMessage: chatTargetFallsBack,
@@ -2484,7 +2494,12 @@ struct InboxList: View {
         // while retaining the unavailable controls as visible, disabled buttons.
         // A row that can never act here (Replied: an accepted answer is final)
         // has no swipe action at all.
-        if !canAct {
+        if case let .request(request) = row, request.canDismissProgress {
+            Button {
+                conversationStore?.dismissProgressFromUser(request.key, revision: request.requestRevision)
+            } label: { Label("Dismiss", systemImage: "xmark") }
+            .accessibilityIdentifier("progress-dismiss")
+        } else if !canAct {
             EmptyView()
         } else if row.isRetracted {
             clearButton
@@ -2507,13 +2522,14 @@ struct InboxList: View {
 
     @ViewBuilder
     private func listRow(for row: InboxItem, in tab: InboxWorkspaceTab) -> some View {
+        let allowsFullSwipe: Bool = if case let .request(request) = row { !request.canDismissProgress } else { true }
         rowContent(for: row)
             .accessibilityAddTraits(selected == row.id ? .isSelected : [])
             .tag(row.id)
-            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            .swipeActions(edge: .trailing, allowsFullSwipe: allowsFullSwipe) {
                 messageSwipeActions(for: row, in: tab)
             }
-            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            .swipeActions(edge: .leading, allowsFullSwipe: allowsFullSwipe) {
                 messageSwipeActions(for: row, in: tab)
             }
             .id(InboxListRowScrollTarget(tab: tab, selection: row.id))
@@ -2690,6 +2706,15 @@ struct InboxList: View {
                         .tag(InboxSelection.request(row.key))
                         .id(InboxListRowScrollTarget(tab: tab, selection: .request(row.key)))
                         .accessibilityIdentifier("progress-row-\(row.key.messageID.rawValue)")
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            if row.canDismissProgress {
+                                Button {
+                                    conversationStore?.dismissProgressFromUser(row.key, revision: row.requestRevision)
+                                } label: { Label("Dismiss", systemImage: "xmark") }
+                                .accessibilityIdentifier("progress-dismiss")
+                            }
+                        }
+
                     }
                     if progressRows.count > 5 && !isProgressExpanded {
                         Button("More…") { isProgressExpanded = true }

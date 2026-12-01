@@ -990,6 +990,16 @@ final class NativeRelayLifecycle {
         await connection.queuedReplyWasEdited(operation)
     }
 
+    func canDismissProgress(expected: ProfileContext) -> Bool {
+        guard context == expected, let connection = v2Connection else { return false }
+        return connection.presentation.progressDismissalEnabled && connection.access.state == .available
+    }
+
+    func dismissProgress(_ key: RequestKey, revision: UInt64, expected: ProfileContext) async throws {
+        guard context == expected, let connection = v2Connection else { return }
+        try await connection.dismissProgress(itemID: key.messageID, requestRevision: revision)
+    }
+
     /// The server's per-file upload limit from `GET /v2/me`, or nil while it is unknown.
     func v2UploadCap(expected: ProfileContext) -> APIUploadCap? {
         guard let connection = v2Connection, context == expected else { return nil }
