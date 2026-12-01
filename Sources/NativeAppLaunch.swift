@@ -183,7 +183,8 @@ final class NativeAppLaunch {
                 includeBulk: arguments.contains("--harklight-test-fyi-bulk"),
                 repliedFixture: arguments.contains("--harklight-test-fyi-tab-switch"),
                 includeBulkReplied: arguments.contains("--harklight-test-fyi-bulk-replied"),
-                includeInboxSortRows: arguments.contains("--harklight-test-inbox-sort")) {
+                includeInboxSortRows: arguments.contains("--harklight-test-inbox-sort"),
+                typingLoad: arguments.contains("--harklight-test-typing-load")) {
                 state = .live(seeded)
                 isIsolatedRelayTestSeed = true
             } else {
@@ -4972,7 +4973,11 @@ extension NativeAppLaunch {
                                  gardenSeen: Bool = false, museumSeen: Bool = false,
                                  includeBulk: Bool = false, repliedFixture: Bool = false,
                                  includeBulkReplied: Bool = false,
-                                 includeInboxSortRows: Bool = false) throws -> LivePresentationStore {
+                                 includeInboxSortRows: Bool = false,
+                                 typingLoad: Bool = false) throws -> LivePresentationStore {
+        // Typing load: the bulk Inbox, one open Chat with a long history, and
+        // the saved-actions file on disk, so typing exercises real saves.
+        let includeBulk = includeBulk || typingLoad
         // Measure the large list opening from Inbox, free of the other fixture's restored selection.
         let fixtureID = includeInboxSortRows ? "inbox-order-fixture" : (repliedFixture ? "fyi-tab-fixture" : "fyi-fixture")
         let personID = includeBulk || includeBulkReplied || !progressTerminal.isEmpty || messageKindFixture != nil
@@ -5045,8 +5050,32 @@ extension NativeAppLaunch {
         } else if includeBulk {
             try model.apply(fyiBulkTestChanges(indices: 0..<840, firstRevision: 6, openCount: 135), cursor: 845)
         }
+        if typingLoad {
+            try model.apply([ServerModelV2Store.Change(rev: 900, kind: "item", data: Data(#"""
+                {"item_id":"typing-chat","rev":900,"sender":"fixture:studio","request_revision":1,
+                 "created_at_ms":1700000009000,"seen":true,
+                 "message":{"title":"Long chat","body":"A conversation with a long history."},
+                 "files":[],"chat":{"available":true,"started":true},
+                 "rank":{"key":"0","score":1,"section":"current"}}
+                """#.utf8))], cursor: 900)
+            let entries = (1...300).map { index in
+                #"""
+                {"entry_id":"e-\#(index)","item_id":"typing-chat","rev":\#(900 + index),"position":\#(index),
+                 "kind":"reply","author":"\#(index.isMultiple(of: 2) ? "origin" : "person")",
+                 "at_ms":\#(1700000009000 + index * 1000),"request_revision":1,
+                 "text":"Message \#(index) in a long conversation, long enough to wrap onto a second line.","files":[]}
+                """#
+            }.joined(separator: ",")
+            try model.apply(APIEntriesPage(json: JSONValue.parse(Data(
+                ("{\"rev\":1200,\"entries\":[" + entries + "],\"older\":false}").utf8))),
+                of: ExactText("typing-chat"))
+        }
         let cached = ServerModelV2Projection.cachedState(model.snapshot, identity: identity)
-        let repo = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let persistence: any PendingActionPersistence = typingLoad
+            ? FilePendingActionPersistence(directoryURL: FileManager.default.temporaryDirectory
+                .appendingPathComponent("harklight-typing-load-\(UUID().uuidString)", isDirectory: true))
+            : MemoryPendingActionPersistence()
+        let repo = try ClientRepository(context: context, persistence: persistence)
         try repo.restoreCachedServerState(cached, context: context)
         return try LivePresentationStore(store: repo, context: context)
     }
