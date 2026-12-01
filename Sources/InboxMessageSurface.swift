@@ -284,7 +284,7 @@ struct MessageChoiceLabel: View {
             VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.choiceTextStackSpacing)) {
                 HStack(alignment: .firstTextBaseline, spacing: HarklightDesignSystem.shape(.choiceSuggestedGap)) {
                     Text(title)
-                        .harklightType(.choiceTitle)
+                        .harklightType(.choiceTitle, scalesWithMessageText: true)
                         .foregroundStyle(textStyle)
                     if suggested {
                         Text("Suggested")
@@ -295,7 +295,7 @@ struct MessageChoiceLabel: View {
                 }
                 if !detail.isEmpty {
                     Text(detail)
-                        .harklightType(.choiceDetail)
+                        .harklightType(.choiceDetail, scalesWithMessageText: true)
                         .foregroundStyle(secondaryStyle)
                 }
             }

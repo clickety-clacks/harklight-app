@@ -10,8 +10,8 @@ public enum UnsupportedInterfaceReason: Equatable, Sendable {
 /// built-in limits and shows an unshowable screen as unsupported. The client
 /// API v2 client (product rulings APP-09/10) renders up to the Server's
 /// published limits and degrades a screen it still cannot show to the plain
-/// reply, saying the custom screen is not shown. One setting for the client,
-/// since the limits are the Server's published set, not per item.
+/// reply, saying the custom screen is not shown. The published limits belong
+/// to the account whose authenticated connection read them.
 public struct AnswerScreenRules: Equatable, Sendable {
     public var limits: SenderDocumentLimits
     public var degradesUnshowableScreens: Bool
@@ -35,14 +35,6 @@ public struct AnswerScreenRules: Equatable, Sendable {
                           choiceNotes: me.features["choice_notes"] == true)
     }
 
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var currentValue = today
-
-    /// The rules in effect. The v2 lifecycle sets them from GET /v2/me.
-    public static var current: AnswerScreenRules {
-        get { lock.withLock { currentValue } }
-        set { lock.withLock { currentValue = newValue } }
-    }
 }
 
 public enum RequestInterface: Equatable, Sendable {
@@ -60,7 +52,7 @@ public enum RequestInterface: Equatable, Sendable {
     /// screen is not shown.
     public static func customScreenNotShown(_ description: JSONValue?,
                                             deliveredFileNames: Set<ExactText> = [],
-                                            rules: AnswerScreenRules = .current) -> Bool {
+                                            rules: AnswerScreenRules = .today) -> Bool {
         guard rules.degradesUnshowableScreens, description != nil else { return false }
         if case .unsupported = recognizeAsSent(description, deliveredFileNames: deliveredFileNames,
                                                limits: rules.limits) { return true }
@@ -69,7 +61,7 @@ public enum RequestInterface: Equatable, Sendable {
 
     public static func recognize(_ description: JSONValue?,
                                  deliveredFileNames: Set<ExactText> = [],
-                                 rules: AnswerScreenRules = .current) -> RequestInterface {
+                                 rules: AnswerScreenRules = .today) -> RequestInterface {
         let recognized = recognizeAsSent(description, deliveredFileNames: deliveredFileNames, limits: rules.limits)
         if rules.choiceNotes, case let .compatibility(form) = recognized {
             return .compatibility(form.withOther())

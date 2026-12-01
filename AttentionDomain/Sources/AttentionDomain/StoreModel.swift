@@ -706,7 +706,7 @@ public struct StoredRequest: Equatable, Codable, Sendable {
     }
 
     public func interface(deliveredFileNames: Set<ExactText>,
-                          rules: AnswerScreenRules = .current) -> RequestInterface {
+                          rules: AnswerScreenRules = .today) -> RequestInterface {
         guard let members = originalPayload.objectMembers?.filter({ $0.key == ExactText("answer_ui") }),
               members.count <= 1 else {
             return rules.degradesUnshowableScreens ? .plainReply : .unsupported(.unfamiliar)
@@ -718,7 +718,7 @@ public struct StoredRequest: Equatable, Codable, Sendable {
     /// True when this request's answer screen is not shown and the plain reply
     /// is offered in its place (client API v2 rules, APP-09/10).
     public func customAnswerScreenNotShown(deliveredFileNames: Set<ExactText>,
-                                           rules: AnswerScreenRules = .current) -> Bool {
+                                           rules: AnswerScreenRules = .today) -> Bool {
         guard rules.degradesUnshowableScreens,
               let members = originalPayload.objectMembers?.filter({ $0.key == ExactText("answer_ui") }),
               !members.isEmpty else { return false }
@@ -855,6 +855,7 @@ public struct AttentionStoreSnapshot: Sendable {
     public let pendingMessageOpens: [PendingMessageOpen]
     public let failedMessageOpens: [PendingMessageOpen]
     public let priorityLevels: PriorityLevelsStoreState
+    public let answerScreenRules: AnswerScreenRules
 
     public init(requests: [RequestKey: StoredRequest],
                 drafts: [RequestKey: RequestDraft],
@@ -873,7 +874,8 @@ public struct AttentionStoreSnapshot: Sendable {
                 inboxReferences: [RequestKey: RemoteRequestState] = [:],
                 pendingMessageOpens: [PendingMessageOpen] = [],
                 failedMessageOpens: [PendingMessageOpen] = [],
-                priorityLevels: PriorityLevelsStoreState = .empty) {
+                priorityLevels: PriorityLevelsStoreState = .empty,
+                answerScreenRules: AnswerScreenRules = .today) {
         self.conversationThreads = conversationThreads
         self.requests = requests
         self.drafts = drafts
@@ -892,6 +894,7 @@ public struct AttentionStoreSnapshot: Sendable {
         self.pendingMessageOpens = pendingMessageOpens
         self.failedMessageOpens = failedMessageOpens
         self.priorityLevels = priorityLevels
+        self.answerScreenRules = answerScreenRules
     }
 }
 
@@ -911,6 +914,7 @@ public struct CachedAttentionServerState: Sendable {
     public let inboxReferences: [RequestKey: RemoteRequestState]
     /// The last confirmed Server table; local drafts remain in the pending-action queue.
     public let priorityLevels: [PriorityLevel]?
+    public let answerScreenRules: AnswerScreenRules
 
     public init(identity: ProfileIdentity, requests: [RequestKey: StoredRequest],
                 remoteStates: [RequestKey: RemoteRequestState],
@@ -923,7 +927,8 @@ public struct CachedAttentionServerState: Sendable {
                 pendingRelayOverlays: [UInt64: RelayEvent] = [:],
                 inboxReferences: [RequestKey: RemoteRequestState] = [:],
                 conversationEvents: [UInt64: ConversationEvent] = [:],
-                priorityLevels: [PriorityLevel]? = nil) {
+                priorityLevels: [PriorityLevel]? = nil,
+                answerScreenRules: AnswerScreenRules = .today) {
         self.identity = identity
         self.requests = requests
         self.remoteStates = remoteStates
@@ -937,6 +942,7 @@ public struct CachedAttentionServerState: Sendable {
         self.pendingRelayOverlays = pendingRelayOverlays
         self.inboxReferences = inboxReferences
         self.priorityLevels = priorityLevels
+        self.answerScreenRules = answerScreenRules
     }
 }
 

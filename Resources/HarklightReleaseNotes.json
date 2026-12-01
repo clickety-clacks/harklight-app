@@ -559,6 +559,18 @@
           "detail": "Tap + and choose Photos to attach one or more pictures, Camera to take a picture when available, or Files to browse for a file. Paste an image into the message box to add it as an attachment. Large images are shrunk to fit your server’s file limit."
         },
         {
+          "id": "message-text-size-setting",
+          "symbol": "textformat.size",
+          "title": "Choose your message text size",
+          "detail": "Choose Standard, Large or Larger in Settings for messages, answer choices, and chats. Text still follows your device’s accessibility settings."
+        },
+        {
+          "id": "shared-sign-in-multiple-accounts",
+          "symbol": "person.2",
+          "title": "Keep several Harklight accounts signed in",
+          "detail": "Add and switch accounts in Settings. Each account keeps its own messages and drafts, and signing out of one leaves the others signed in."
+        },
+        {
           "id": "answer-status-marks",
           "symbol": "checkmark.circle",
           "title": "See when your answer goes through",

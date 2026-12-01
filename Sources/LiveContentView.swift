@@ -228,7 +228,7 @@ private struct AnswerConfirmationCard: View {
 
     private func answerText(_ answer: String) -> some View {
         Text(answer)
-            .harklightType(.messageBody)
+            .harklightType(.messageBody, scalesWithMessageText: true)
             .fontWeight(.semibold)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
@@ -525,7 +525,7 @@ private struct ReplyChoiceCard: View {
                                ownAnswer: ownAnswer, drawsSurface: false, showsFailure: false)
             if showsEditor {
                 TextEditor(text: $text)
-                    .harklightType(.messageBody)
+                    .harklightType(.messageBody, scalesWithMessageText: true)
                     .foregroundStyle(messageColors.text)
                     .tint(messageColors.text)
                     .scrollContentBackground(.hidden)
@@ -541,7 +541,7 @@ private struct ReplyChoiceCard: View {
                     .disabled(isReadOnly || !selected)
             } else if showsPane {
                 Text(text)
-                    .harklightType(.messageBody)
+                    .harklightType(.messageBody, scalesWithMessageText: true)
                     .foregroundStyle(savedReplyForeground(appearance))
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, minHeight: HarklightDesignSystem.shape(.replyPaneMinHeight),
@@ -946,7 +946,7 @@ struct MessageHeading: View {
                 .foregroundStyle(palette.typeColor(messageType))
                 .accessibilityHidden(true)
             titleText
-                .harklightType(inFYIList ? .inboxMessageTitle : .messageTitle)
+                .harklightType(inFYIList ? .inboxMessageTitle : .messageTitle, scalesWithMessageText: true)
                 .foregroundStyle(palette.text)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel(metadata.accessibilityTitle(titleText))
@@ -1002,6 +1002,9 @@ struct LiveInboxSettings: View {
     @State private var alertsSaveFailed = false
     @State private var showsFeatures = false
     @State private var confirmingDisconnect = false
+    @State private var showingDevices = false
+    @State private var switchingAccount = false
+    @State private var accountSwitchFailed = false
 
     private var record: NativeEnrollmentRecord? {
         if store.isReadOnly { return archiveDeparture?.record ?? launch?.disconnectedAccount?.record }
@@ -1043,6 +1046,7 @@ struct LiveInboxSettings: View {
                     }
                     .accessibilityIdentifier("settings-features")
                 }
+                MessageTextSizeSettingsSection()
                 if let connectionStatus {
                     HarklightFormSection("Connection status") {
                         Text(connectionStatus).foregroundStyle(.hkSecondary)
@@ -1065,6 +1069,39 @@ struct LiveInboxSettings: View {
                     }
                 }
                 if let launch {
+                    if launch.activeEnrollmentRecord != nil {
+                        let accounts = launch.signedInAccounts
+                        HarklightFormSection("Accounts") {
+                            ForEach(accounts, id: \.accountIdentity) { account in
+                                let isCurrent = account.accountIdentity == launch.activeEnrollmentRecord?.accountIdentity
+                                Button {
+                                    switchingAccount = true
+                                    accountSwitchFailed = false
+                                    Task {
+                                        defer { switchingAccount = false }
+                                        do {
+                                            try await launch.switchAccount(to: account)
+                                            dismiss()
+                                        } catch {
+                                            accountSwitchFailed = true
+                                        }
+                                    }
+                                } label: {
+                                    Label(accountTitle(account, among: accounts),
+                                          systemImage: isCurrent ? "checkmark" : "person")
+                                }
+                                .disabled(switchingAccount || isCurrent)
+                            }
+                            NavigationLink("Add account") {
+                                NativeSharedSignInView(launch: launch, addingAccount: true)
+                            }
+                            .disabled(switchingAccount)
+                            if accountSwitchFailed {
+                                Text("This account could not be opened.")
+                                    .foregroundStyle(.hkSecondary)
+                            }
+                        }
+                    }
                     let otherArchives = launch.availableDisconnectedAccounts
                         .filter { $0.archiveID != archiveDeparture?.archiveID }
                     if !otherArchives.isEmpty {
@@ -1167,13 +1204,19 @@ struct LiveInboxSettings: View {
                                     .font(.footnote)
                             }
                         }
-                        Button("Disconnect this phone…", role: .destructive) {
+                        if let launch, launch.hasDeviceSession {
+                            Button("Devices") { showingDevices = true }
+                                .sheet(isPresented: $showingDevices) {
+                                    NativeSignedInDevicesView(launch: launch)
+                                }
+                        }
+                        Button(launch?.hasDeviceSession == true ? "Sign out…" : "Disconnect this phone…", role: .destructive) {
                             confirmingDisconnect = true
                         }
                         .foregroundStyle(.hkCoral)
-                        .confirmationDialog("Disconnect this phone?", isPresented: $confirmingDisconnect,
+                        .confirmationDialog(launch?.hasDeviceSession == true ? "Sign out?" : "Disconnect this phone?", isPresented: $confirmingDisconnect,
                                             titleVisibility: .visible) {
-                            Button("Disconnect this phone", role: .destructive) {
+                            Button(launch?.hasDeviceSession == true ? "Sign out" : "Disconnect this phone", role: .destructive) {
                                 Task { await launch?.disconnectCurrentAccount() }
                             }
                             Button("Cancel", role: .cancel) {}
@@ -1232,6 +1275,19 @@ struct LiveInboxSettings: View {
             guard !store.isReadOnly && !store.isLocalExample else { return }
             await observeAlerts(expected: store.notificationContext)
         }
+    }
+
+    private func accountTitle(_ account: NativeEnrollmentRecord, among accounts: [NativeEnrollmentRecord]) -> String {
+        func label(_ record: NativeEnrollmentRecord) -> String {
+            record.savedAccountName ?? record.serverDisplayName ?? record.host
+        }
+        let name = label(account)
+        let matching = accounts.filter { label($0) == name }
+        guard matching.count > 1,
+              let index = matching.firstIndex(where: { $0.accountIdentity == account.accountIdentity }) else {
+            return name
+        }
+        return "\(name) · Account \(index + 1)"
     }
 
     private func observeAlerts(expected: ProfileContext) async {
@@ -1623,7 +1679,7 @@ private struct RequestDetailMetadata: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(secondaryTextColor)
                     Text(MessageMarkdown.attributed(stake))
-                        .font(.body)
+                        .harklightType(.messageBody, scalesWithMessageText: true, standardFont: .body)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                         .accessibilityIdentifier("request-stake")
@@ -3375,9 +3431,10 @@ struct HistoricalAnswerDraftView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(MessageMarkdown.attributed(request.title?.rawValue ?? "Earlier question"))
-                .font(.headline)
+                .harklightMessageFont(.headline, relativeTo: .headline, weight: .semibold)
             if let body = request.body {
-                Text(MessageMarkdown.attributed(body.rawValue)).font(.body)
+                Text(MessageMarkdown.attributed(body.rawValue))
+                    .harklightType(.messageBody, scalesWithMessageText: true, standardFont: .body)
             }
             Text(retracted ? "Saved answer · request retracted. Its original wording and choices are retained." : "Not delivered · this selection belongs to the earlier question")
                 .font(.caption).foregroundStyle(.hkSecondary)
@@ -3551,12 +3608,12 @@ private struct HistoricalMessageOverview: View {
                 .foregroundStyle(.hkSecondary)
                 .accessibilityIdentifier("historical-version-number")
             Text(title)
-                .font(.title2.weight(.semibold))
+                .harklightMessageFont(.title2.weight(.semibold), relativeTo: .title2, weight: .semibold)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("historical-version-title")
             if let messageBody {
                 Text(MessageMarkdown.attributed(messageBody))
-                    .font(.body)
+                    .harklightType(.messageBody, scalesWithMessageText: true, standardFont: .body)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                     .accessibilityIdentifier("historical-version-body")
@@ -3565,7 +3622,8 @@ private struct HistoricalMessageOverview: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("What’s at stake").font(.caption.weight(.semibold))
                     Text(MessageMarkdown.attributed(stake))
-                        .font(.body).fixedSize(horizontal: false, vertical: true)
+                        .harklightType(.messageBody, scalesWithMessageText: true, standardFont: .body)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -3931,7 +3989,7 @@ private struct LiveProjectedInputView: View {
         )
             .lineLimit(4...8)
             .textFieldStyle(.plain)
-            .harklightType(.messageBody)
+            .harklightType(.messageBody, scalesWithMessageText: true)
             .foregroundStyle(detailColors.text)
             .tint(detailColors.text)
             .padding(12)
@@ -4415,7 +4473,7 @@ private struct LiveCompatibilityActions: View {
     /// `features.choice_notes`: the request has choices, so its one text
     /// action is Other (the last choice) and a chosen choice takes a note.
     private var choiceNotesMode: Bool {
-        AnswerScreenRules.current.choiceNotes && actions.contains(where: Self.isChoice)
+        request.choiceNotes && actions.contains(where: Self.isChoice)
     }
 
     private static func isChoice(_ action: ProjectedAction) -> Bool {
@@ -4700,5 +4758,59 @@ struct LiveLifecycleTitle {
         case .expired: label = "Expired"
         case .superseded: label = "Superseded"
         }
+    }
+}
+
+@MainActor
+private struct NativeSignedInDevicesView: View {
+    let launch: NativeAppLaunch
+    @Environment(\.dismiss) private var dismiss
+    @State private var devices: [NativeSignInAPI.Device] = []
+    @State private var failed = false
+    @State private var pendingRemoval: NativeSignInAPI.Device?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(devices) { device in
+                    HStack {
+                        Text(device.label)
+                        Spacer()
+                        if device.current {
+                            Text("This device").foregroundStyle(.secondary)
+                        } else {
+                            Button("Remove", role: .destructive) { pendingRemoval = device }
+                                .buttonStyle(.borderless)
+                        }
+                    }
+                }
+                if failed { Button("Couldn’t load devices. Retry") { Task { await reload() } } }
+            }
+            .navigationTitle("Devices")
+            .toolbar { Button("Done") { dismiss() } }
+            .task { await reload() }
+            .alert("Remove device?", isPresented: Binding(
+                get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
+                presenting: pendingRemoval) { device in
+                    Button("Remove", role: .destructive) {
+                        Task { await remove(device) }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: { device in Text(device.label) }
+        }
+    }
+
+    private func remove(_ device: NativeSignInAPI.Device) async {
+        do {
+            try await launch.removeSignedInDevice(device.id)
+            await reload()
+        } catch { failed = true }
+    }
+
+    private func reload() async {
+        do {
+            devices = try await launch.signedInDevices()
+            failed = false
+        } catch { failed = true }
     }
 }

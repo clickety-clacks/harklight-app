@@ -51,8 +51,11 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
 
     /// `directory` holds the model, outbox and last `/v2/me` for this
     /// account; nil keeps everything in memory (tests and previews).
+    private let usesDeviceSessions: Bool
+
     public init(transport: any ClientAPITransport, repository: ClientRepository, context: ProfileContext,
                 directory: URL?, errors: any ErrorLogging, foregroundOnlyWrites: Bool = false,
+                legacyReceiptCutoff: Date? = nil, usesDeviceSessions: Bool = false,
                 waitBeforeRetry: @escaping @Sendable (Int) async throws -> Void = ChangeFeedSync.backoff,
                 outboxWaitBeforeRetry: @escaping @Sendable (Int, TimeInterval?) async throws -> Void = ActionOutbox.backoff,
                 meWaitBeforeRetry: @escaping @Sendable (Int) async throws -> Void = ChangeFeedSync.backoff,
@@ -71,8 +74,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         }
         let model = ServerModelV2Store(fileURL: directory?.appendingPathComponent("server-model-v2.json"))
         meURL = directory?.appendingPathComponent("me-v2.json")
-        let savedMe = meURL.flatMap { try? Data(contentsOf: $0) }
-            .flatMap { try? JSONValue.parse($0) }.flatMap { try? APIMe(json: $0) }
+        let savedMe = directory.flatMap(Self.savedMe(in:))
         Self.saveHandoffCaptionFeature(savedMe?.handoffCaptionsEnabled == true, model: model, errors: errors)
         let access = (transport as? ClientAPIAccess) ?? ClientAPIAccess(transport: transport)
         self.access = access
@@ -84,6 +86,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         self.files = files
         self.replyUploads = try retainedUploadURL.map { try QueuedReplyUploads(directory: directory, files: files, source: $0) }
         self.foregroundOnlyWrites = foregroundOnlyWrites
+        self.usesDeviceSessions = usesDeviceSessions
         self.repository = repository
         self.context = context
         self.errors = errors
@@ -138,6 +141,9 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                     relay.connection?.canSendInCurrentScope == true &&
                     (entry.operation != "priority_levels" || relay.connection?.priorityLevelsEditingEnabled == true)
             }, excludingSavedKeys: try repository.heldPreviousProtocolOperations(context: context),
+            legacyReceiptCutoff: legacyReceiptCutoff, onReconcile: { entry in
+                await relay.connection?.reconcileHeldWrite(entry) ?? false
+            },
             onEntriesChanged: { old, new in
                 if old.filter({ $0.operation == "alerts" }) != new.filter({ $0.operation == "alerts" }) {
                     onPriorityLevelsChanged()
@@ -175,6 +181,12 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     /// Reads `GET /v2/me` (answerable even while the account is paused),
     /// saves it with the model and puts its rules in force.
     @discardableResult
+    public static func savedMe(in directory: URL) -> APIMe? {
+        guard let data = try? Data(contentsOf: directory.appendingPathComponent("me-v2.json")),
+              let json = try? JSONValue.parse(data) else { return nil }
+        return try? APIMe(json: json)
+    }
+
     public func refreshMe(userInitiated: Bool = false) async throws -> APIMe {
         let id = UUID()
         try lock.withLock {
@@ -351,6 +363,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         queuedContinuation.yield(())
         await outbox.resumeSending()
         await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.outbox.resumeReconciliation() }
             group.addTask { await self.reconcileAcceptedRepliesWhileForeground(signals) }
             group.addTask {
                 for await _ in settings { await self.refreshSettings() }
@@ -404,6 +417,13 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     }
 
     public func matchPush(_ payload: JSONValue) -> ClientAPIPushMatch? {
+        Self.matchPush(payload, snapshot: model.snapshot, identity: context.identity) {
+            reportPushIdentityMismatch()
+        }
+    }
+
+    public static func matchPush(_ payload: JSONValue, snapshot: ServerModelV2, identity: ProfileIdentity,
+                                 identityMismatch: () -> Void = {}) -> ClientAPIPushMatch? {
         guard let attention = payload.uniqueValue(named: "attention"),
               attention.uniqueValue(named: "v")?.integerValue == 2,
               attention.uniqueValue(named: "type")?.stringValue?.rawValue == "sync" else { return nil }
@@ -412,20 +432,19 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             return nil
         }
 
-        let held = model.snapshot
-        guard let principal = held.pushPrincipal,
+        guard let principal = snapshot.pushPrincipal,
               let device = principal.deviceID,
-              principal.personID == context.identity.personID, device == context.identity.deviceID,
+              principal.personID == identity.personID, device == identity.deviceID,
               attention.uniqueValue(named: "server")?.stringValue == principal.serverID else {
-            reportPushIdentityMismatch()
+            identityMismatch()
             return nil
         }
         guard let locator else { return .syncOnly(serverID: principal.serverID) }
-        guard let binding = held.routablePushBindingID, !binding.rawValue.isEmpty,
+        guard let binding = snapshot.routablePushBindingID, !binding.rawValue.isEmpty,
               locator.uniqueValue(named: "person_id")?.stringValue == principal.personID,
               locator.uniqueValue(named: "device_id")?.stringValue == device,
               locator.uniqueValue(named: "binding_id")?.stringValue == binding else {
-            reportPushIdentityMismatch()
+            identityMismatch()
             return nil
         }
         guard let item = locator.uniqueValue(named: "item_id")?.stringValue, !item.rawValue.isEmpty,
@@ -446,6 +465,23 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     public func catchUp(forPush payload: JSONValue) async throws -> Bool {
         guard let hint = matchPush(payload) else { return false }
         return try await catchUp(forPushRevision: hint.revision)
+    }
+
+    private func reconcileHeldWrite(_ entry: OutboxEntry) async -> Bool {
+        do {
+            try await sync.catchUp(userInitiated: false)
+            if entry.operation == "reply", let itemID = entry.resourceID {
+                try await modelWriter.loadEntries(of: ExactText(itemID))
+                publishModel()
+            }
+            return true
+        } catch {
+            errors.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
+                operation: entry.operation, phase: "reconcile", reason: .api(error),
+                initiator: .forFailure(error), retryable: true,
+                correlation: .request(nil, operationID: entry.id)))
+            return false
+        }
     }
 
     private func missingAcceptedReplyItems() -> Set<ExactText> {
@@ -709,6 +745,22 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             let pending = await outbox.pending
             let failed = await outbox.failedWrites
             if let saved = (pending + failed).first(where: { $0.id == operation }) {
+                if retryRefused, usesDeviceSessions, let replyUploads,
+                   saved.failure?.status == 400,
+                   saved.failure?.token == APIErrorToken.invalidField.rawValue,
+                   saved.failure?.field == "file_ids", let frozen = ActionOutbox.replyBody(saved.write) {
+                    let stillQueued: @Sendable () throws -> Bool = { [repository, context] in
+                        try repository.queuedChatMessages(context: context).contains { $0.operationID == operation }
+                    }
+                    try await replyUploads.replaceRejectedHandles(operation, handles: frozen.files)
+                    let refreshed = try await replyUploads.prepare(message, operation: operation,
+                        cap: presentation.uploadCap, stillQueued: stillQueued)
+                    guard try await replyUploads.handOff(operation, stillQueued: stillQueued) else { return }
+                    let replacement = ClientAPIWrites.reply(itemID: message.binding.request.messageID,
+                                                          text: ExactText(frozen.text), fileIDs: refreshed)
+                    try await outbox.replaceRejectedReplyFiles(operation, with: replacement.write)
+                    return
+                }
                 try await outbox.submit(target: saved.target, operation: saved.operation, write: saved.write,
                                         idempotencyKey: operation, retryRefused: retryRefused)
                 return

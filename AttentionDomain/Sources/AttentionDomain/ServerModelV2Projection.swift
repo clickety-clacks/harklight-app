@@ -21,7 +21,9 @@ public enum ServerModelV2Projection {
         RequestKey(accountScope: identity.personID, senderID: sender, messageID: itemID)
     }
 
-    public static func cachedState(_ model: ServerModelV2, identity: ProfileIdentity, handoffCaptions: Bool = false) -> CachedAttentionServerState {
+    public static func cachedState(_ model: ServerModelV2, identity: ProfileIdentity,
+                                   handoffCaptions: Bool = false,
+                                   answerScreenRules: AnswerScreenRules = .today) -> CachedAttentionServerState {
         let ordered = model.orderedItems
         let keys = Dictionary(uniqueKeysWithValues: ordered.map {
             ($0.itemID, key(for: $0.itemID, sender: $0.sender, identity: identity))
@@ -70,7 +72,8 @@ public enum ServerModelV2Projection {
             cursor: 0, conversationCursor: 0, conversations: conversations,
             inboxView: inboxView(ordered, keys: keys, model: model),
             currentRequestKeys: Set(keys.values),
-            chatReadPositions: readPositions, priorityLevels: model.settings?.priorityLevels)
+            chatReadPositions: readPositions, priorityLevels: model.settings?.priorityLevels,
+            answerScreenRules: answerScreenRules)
     }
 
     /// Server arrival numbers sit above every local one.
@@ -292,18 +295,16 @@ public final class ServerModelV2Presentation: @unchecked Sendable {
 
     /// Puts a freshly read `GET /v2/me` in force.
     public func apply(_ me: APIMe) {
-        lock.withLock {
-            self.me = me
-            AnswerScreenRules.current = .v2(me)
-        }
+        lock.withLock { self.me = me }
     }
 
+    public var answerScreenRules: AnswerScreenRules? { lock.withLock { me.map(AnswerScreenRules.v2) } }
     public var hasRules: Bool { lock.withLock { me != nil } }
     public var uploadCap: APIUploadCap? { lock.withLock { me?.uploadCap } }
 
     public func cachedState(_ model: ServerModelV2, identity: ProfileIdentity) throws -> CachedAttentionServerState {
-        guard hasRules else { throw PresentationError.rulesNotRead }
-        let captions = lock.withLock { me?.handoffCaptionsEnabled == true }
-        return ServerModelV2Projection.cachedState(model, identity: identity, handoffCaptions: captions)
+        guard let me = lock.withLock({ self.me }) else { throw PresentationError.rulesNotRead }
+        return ServerModelV2Projection.cachedState(model, identity: identity,
+            handoffCaptions: me.handoffCaptionsEnabled, answerScreenRules: .v2(me))
     }
 }

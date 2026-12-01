@@ -33,6 +33,7 @@ struct NativeJoinAttempt: Codable, Equatable {
     var lastCheckedAt: Date?
     var cancellationRequested: Bool?
     var requestGeneration: Int64?
+    var addingAccount: Bool? = nil
 
     // A lost first reply may have left no approval code. Only the bound server
     // response can establish whether the original request still exists.
@@ -193,11 +194,12 @@ final class NativeGuidedJoinStore {
         return attempt
     }
 
-    func prepare(_ invitation: NativeJoinInvitation, deviceLabel: String) throws -> NativeJoinAttempt {
+    func prepare(_ invitation: NativeJoinInvitation, deviceLabel: String,
+                 addingAccount: Bool = false) throws -> NativeJoinAttempt {
         try invitation.validate()
         var unconfirmedDeparture: NativeAccountDeparture?
         var confirmedDeparture: NativeAccountDeparture?
-        if let departure = try departure() {
+        if !addingAccount, let departure = try departure() {
             if departure.removed {
                 try finishConfirmedDeparture(departure)
                 confirmedDeparture = departure
@@ -219,7 +221,7 @@ final class NativeGuidedJoinStore {
         } else {
             keepsDisconnectedEnrollment = false
         }
-        guard currentEnrollment?.isApproved != true || keepsDisconnectedEnrollment else {
+        guard addingAccount || currentEnrollment?.isApproved != true || keepsDisconnectedEnrollment else {
             throw NativeJoinError.existingAccount
         }
         let prior = try loadAttempt()
@@ -227,7 +229,8 @@ final class NativeGuidedJoinStore {
             if prior.invitation == invitation { return prior }
             let isApprovedAttemptForDisconnectedAccount =
                 unconfirmedDeparture?.record.deviceID == prior.deviceID && prior.phase == .approved
-            guard prior.isTerminal || isApprovedAttemptForDisconnectedAccount else {
+            guard prior.isTerminal || isApprovedAttemptForDisconnectedAccount ||
+                  (addingAccount && prior.phase == .approved) else {
                 throw NativeJoinError.savedRequest
             }
         }
@@ -236,7 +239,9 @@ final class NativeGuidedJoinStore {
         // Fresh installations get a fresh key. An interrupted/expired request
         // for the same account retains its original identity; a removed key
         // must never silently become the next installation's identity.
-        let retained = prior.flatMap { $0.invitation.sameAccount(as: invitation) ? $0.identityLabel : nil }
+        let retained = prior.flatMap {
+            (!addingAccount || $0.phase != .approved) && $0.invitation.sameAccount(as: invitation) ? $0.identityLabel : nil
+        }
         let keyNamespace = retained.map { String($0.dropLast(".certificate".count)) } ??
             namespace + ".key." + UUID().uuidString
         let identity = try NativeInstallationIdentityStore(namespace: keyNamespace).loadOrCreate()
@@ -248,7 +253,7 @@ final class NativeGuidedJoinStore {
                                         deviceID: identity.deviceID, certificateDER: identity.certificateDER,
                                         deviceLabel: deviceLabel,
                                         statusSecret: secret.map { String(format: "%02x", $0) }.joined(),
-                                        phase: .prepared)
+                                        phase: .prepared, addingAccount: addingAccount)
         try save(attempt)
         // Keep the confirmed receipt until its successor request is durable.
         if let confirmedDeparture, confirmedDeparture.replacement != nil,
@@ -375,19 +380,20 @@ final class NativeGuidedJoinStore {
 
     @discardableResult
     func archiveRevokedInstallation(_ record: NativeEnrollmentRecord, stagedText: [ExactText],
-                                    clearActive: Bool = false) throws -> NativeAccountDeparture {
+                                    clearActive: Bool = false, v2SignOut: Bool? = nil) throws -> NativeAccountDeparture {
         guard let current = try enrollment.load(), current.v2Revoked == true,
               current.sameNotificationProfile(as: record) else { throw NativeJoinError.superseded }
         var archive = NativeAccountDeparture(record: current.removalArchiveRecord(), replacement: nil, removed: true)
         let previous = try archivedDepartures().first { $0.archiveID == archive.archiveID }?.stagedRevokedText ?? []
         let retained = Set(previous + stagedText).sorted { $0.rawValue < $1.rawValue }
         archive.stagedRevokedText = retained.isEmpty ? nil : retained
+        archive.v2SignOut = v2SignOut
         try savePriorDeparture(archive)
         guard clearActive else { return archive }
         if let attempt = try loadAttempt(), attempt.deviceID == record.deviceID {
             try deleteData(account: "guided-request")
         }
-        try enrollment.clearAfterConfirmedRemoval(of: record)
+        try enrollment.clearAfterConfirmedRemoval(of: record, selectRemaining: v2SignOut == true)
         return archive
     }
 
@@ -638,12 +644,6 @@ final class NativeGuidedJoinStore {
             guard let operation = try savedDeparture(for: record), !operation.removed else {
                 throw NativeJoinError.superseded
             }
-            if let latest = try enrollment.load(), !sameInstallation(latest, record) {
-                // A confirmed old removal must not overwrite or clear a newer
-                // approved account that was connected while it was pending.
-                guard latest.isApproved else { throw NativeJoinError.superseded }
-                _ = try enrollment.material(from: latest)
-            }
             try acceptStatus(reply.statusCode, data: reply.data)
             let receipt = try JSONDecoder().decode(RemovalReply.self, from: reply.data)
             guard receipt.state == "removed", NativeAuthorityBinding.samePerson(receipt.personID, record.personID),
@@ -682,7 +682,7 @@ final class NativeGuidedJoinStore {
         if saved.cleanupPending == true {
             if saved.v2SignOut == true {
                 try NativeRelayLifecycle.clearV2Storage(for: record)
-                if try enrollment.load().map({ sameInstallation($0, record) }) ?? true {
+                if try enrollment.accounts().allSatisfy({ sameInstallation($0, record) }) {
                     try enrollment.clearV2APNsToken()
                 }
             }
@@ -691,7 +691,7 @@ final class NativeGuidedJoinStore {
         if let attempt = try loadAttempt(), attempt.deviceID == record.deviceID {
             try deleteData(account: "guided-request")
         }
-        if let current = try enrollment.load(), sameInstallation(current, record) {
+        if try enrollment.accounts().contains(where: { sameInstallation($0, record) }) {
             try enrollment.clearAfterConfirmedRemoval(of: record)
         }
         let finished = NativeAccountDeparture(record: record.removalArchiveRecord(),
@@ -791,13 +791,17 @@ final class NativeGuidedJoinStore {
             record.accountDisplayName = attempt.invitation.personName
             record.foregroundRelayConfirmed = false
             record.notificationExplanationSeen = false
+            if attempt.addingAccount == true {
+                record.localProfileAuthority = attempt.invitation.deviceURL.absoluteString
+            }
             let departure = try self.departure()
             let replaceableUnconfirmedAccount = departure.flatMap { value in
                 !value.removed ? value.record : nil
             }
             try enrollment.retainApprovedGuided(record, expectedPersonID: attempt.invitation.personID,
                                                  expectedDeviceID: attempt.deviceID,
-                                                 replacingUnconfirmedAccount: replaceableUnconfirmedAccount)
+                                                 replacingUnconfirmedAccount: replaceableUnconfirmedAccount,
+                                                 addingAccount: attempt.addingAccount == true)
             next.phase = .approved
         default: throw NativeJoinError.invalidResponse
         }
