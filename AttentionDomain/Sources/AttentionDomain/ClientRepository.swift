@@ -264,16 +264,20 @@ public final class ClientRepository: @unchecked Sendable {
             state.intentByRequest = salvagedActiveIndex(queue.activeOperations,
                 operations: queue.operations, cancelled: queue.cancelledOperations)
             state.drafts = queue.answerDrafts
-            state.pendingMessageOpens = queue.messageOpens
-            state.failedMessageOpens = queue.failedMessageOpens
+            state.pendingMessageOpens = queue.messageOpens?.filter { $0.explicitlyMarkedSeen == true }
+            state.failedMessageOpens = queue.failedMessageOpens?.filter { $0.explicitlyMarkedSeen == true }
             state.priorityLevels = queue.priorityLevelsDraft?.restoredState
             state.pendingConversations = queue.conversations
             state.pendingReadPositions = queue.readPositions
             state.previousProtocolInput = queue.previousProtocolInput
-            if state.intentByRequest != queue.activeOperations {
+            let repairedIndex = state.intentByRequest != queue.activeOperations
+            if repairedIndex {
                 recoveries.append(PendingActionsRecovery(kind: .partlyRecovered,
                     keptOperations: state.intentByRequest.count,
                     droppedEntries: state.intents.count - state.intentByRequest.count))
+            }
+            if repairedIndex || state.pendingMessageOpens != queue.messageOpens ||
+                state.failedMessageOpens != queue.failedMessageOpens {
                 try persistence.commit(Self.queueBytes(for: state), identity: context.identity)
             }
         } else if let salvaged = try? PropertyListDecoder().decode(SalvagedPendingActions.self, from: bytes),
@@ -285,8 +289,8 @@ public final class ClientRepository: @unchecked Sendable {
             state.intentByRequest = salvagedActiveIndex(salvaged.activeOperations.values,
                 operations: state.intents, cancelled: state.fencedIntents)
             state.drafts = salvaged.answerDrafts.values
-            state.pendingMessageOpens = salvaged.messageOpens?.values
-            state.failedMessageOpens = salvaged.failedMessageOpens?.values
+            state.pendingMessageOpens = salvaged.messageOpens?.values?.filter { $0.explicitlyMarkedSeen == true }
+            state.failedMessageOpens = salvaged.failedMessageOpens?.values?.filter { $0.explicitlyMarkedSeen == true }
             state.priorityLevels = salvaged.priorityLevelsDraft?.restoredState
             state.pendingConversations = salvaged.conversations.values.mapValues(\.actions)
             state.pendingReadPositions = salvaged.readPositions.values
@@ -847,9 +851,8 @@ public final class ClientRepository: @unchecked Sendable {
         return state.intents[intentID]
     }
 
-    /// Persist a message-open observation before any relay send. Reopening the
-    /// same content revision while its first report is pending reuses the
-    /// original operation ID and exact identity.
+    /// Persist an explicit Seen action before sending it. Retrying the same
+    /// revision reuses the original operation ID and exact identity.
     @discardableResult
     public func enqueueMessageOpen(_ requestKey: RequestKey,
                                    requestRevision: UInt64,

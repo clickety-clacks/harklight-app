@@ -87,6 +87,63 @@ final class V2RevocationRecoveryTests: XCTestCase {
     }
 
     @MainActor
+    func testAccountSwitchKeepsSeenAndDraftsInTheirOriginalProfile() throws {
+        let namespace = "account-seen-test-" + UUID().uuidString
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        defer { _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                                  kSecAttrService as String: namespace] as CFDictionary) }
+        func account(_ name: String) -> NativeEnrollmentRecord {
+            NativeEnrollmentRecord(host: "relay.example", enrollmentPort: 18444, relayPort: 18443,
+                trustedRootDER: Data([1]), identityLabel: name, deviceID: UUID().uuidString,
+                approvalCode: "TEST", statusSecret: "test", expiresAt: nil, statusExpiresAt: nil, personID: name)
+        }
+        let first = account("first")
+        let second = account("second")
+        try enrollment.retainAccount(first)
+        try enrollment.retainAccount(second)
+        let persistence = MemoryPendingActionPersistence()
+
+        func selectedStore(_ account: NativeEnrollmentRecord, seen: Bool = false) throws
+            -> (LivePresentationStore, RequestKey, RequestKey) {
+            try enrollment.selectAccount(XCTUnwrap(account.accountIdentity))
+            let selected = try XCTUnwrap(enrollment.load())
+            let identity = try XCTUnwrap(selected.accountIdentity)
+            XCTAssertEqual(identity, account.accountIdentity)
+            let context = ProfileContext(identity: identity, transportMode: .relay)
+            let repository = try ClientRepository(context: context, persistence: persistence)
+            let model = ServerModelV2Store(fileURL: nil)
+            let fyi = #"{"item_id":"bulletin","rev":1,"sender":"sender","request_revision":1,"message":{"message_type":"fyi","title":"Bulletin"},"files":[],"seen":\#(seen),"rank":{"key":"a","section":"current"},"chat":{"started":false}}"#
+            let question = #"{"item_id":"question","rev":2,"sender":"sender","request_revision":1,"message":{"title":"Question","answer_ui":{"schema":"attention-client.actions/1","actions":[{"id":"reply","label":"Reply","kind":"text"}]}},"files":[],"seen":false,"rank":{"key":"b","section":"current"},"chat":{"started":false}}"#
+            try model.apply([.init(rev: 1, kind: "item", data: Data(fyi.utf8)),
+                             .init(rev: 2, kind: "item", data: Data(question.utf8))], cursor: 2)
+            try repository.restoreCachedServerState(
+                ServerModelV2Projection.cachedState(model.snapshot, identity: identity), context: context)
+            let fyiKey = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"),
+                                    messageID: ExactText("bulletin"))
+            let draftKey = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"),
+                                      messageID: ExactText("question"))
+            return (try LivePresentationStore(store: repository, context: context), fyiKey, draftKey)
+        }
+
+        let (firstStore, firstFYI, firstDraft) = try selectedStore(first)
+        firstStore.updateCompatibilityText("First account draft", action: ExactText("reply"), for: firstDraft)
+        XCTAssertTrue(firstStore.flushPendingDrafts())
+        XCTAssertTrue(firstStore.markFYISeen(firstFYI, requestRevision: 1))
+        let explicit = try XCTUnwrap(firstStore.fyiTestSnapshot().pendingMessageOpens.first)
+
+        let (secondStore, secondFYI, secondDraft) = try selectedStore(second)
+        secondStore.navigateMessage(from: nil, to: secondFYI)
+        XCTAssertTrue(try XCTUnwrap(secondStore.inboxRow(for: secondFYI)).isUnseenFYI)
+        XCTAssertTrue(try secondStore.fyiTestSnapshot().pendingMessageOpens.isEmpty)
+        XCTAssertEqual(secondStore.draft(for: secondDraft)?.textContents, [])
+
+        let (reopened, reopenedFYI, reopenedDraft) = try selectedStore(first, seen: true)
+        XCTAssertEqual(try reopened.fyiTestSnapshot().pendingMessageOpens, [explicit])
+        XCTAssertTrue(try XCTUnwrap(reopened.inboxRow(for: reopenedFYI)).isRepliedFYI)
+        XCTAssertEqual(reopened.draft(for: reopenedDraft)?.textContents, [ExactText("First account draft")])
+    }
+
+    @MainActor
     func testRevocationKeepsQueuedTextAndFlushedDraftBeforeAndAfterReenrolment() async throws {
         let namespace = "v2-revocation-test-" + UUID().uuidString
         let enrollment = NativeEnrollmentStore(service: namespace)

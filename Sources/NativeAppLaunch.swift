@@ -3156,7 +3156,7 @@ final class LivePresentationStore {
             row.canAnswerProgressFYISeen = canAnswerSeen
         }
         if row.isFYI, !isReadOnly {
-            row.fyiSeenFlagPending = row.usesFYISeenFlag && request.itemOpenPending
+            row.fyiSeenFlagPending = request.itemOpenPending
             row.fyiSeenFlagFailed = row.usesFYISeenFlag && request.itemOpenFailed && row.isActiveFYI
             let answerIsRetryable: Bool = switch submissionPhases[request.key]?.phase {
             case .sending, .confirmed: request.intentReceipt != nil
@@ -3366,6 +3366,8 @@ final class LivePresentationStore {
                                 receiptState: .unknown)
             return false
         }
+        do { try refreshFromDurableStore() }
+        catch { diagnose(.localStore, .projectionRefresh, .failed, error: error, request: request.key) }
         Task { await NativeRelayLifecycle.shared.sendPendingMessageOpens(expected: profileContext) }
         return true
     }
@@ -5113,6 +5115,11 @@ extension NativeAppLaunch {
 extension LivePresentationStore {
     func fyiTestSnapshot() throws -> AttentionStoreSnapshot {
         try attentionStore.snapshot(context: profileContext)
+    }
+
+    func settleFYITestFlag(_ operationID: UUID, rejected: Bool = false) throws {
+        _ = try attentionStore.retireMessageOpen(operationID, rejected: rejected, context: profileContext)
+        try refreshFromDurableStore()
     }
 
     func rejectFYITestAnswer(_ answer: Submission) throws {
