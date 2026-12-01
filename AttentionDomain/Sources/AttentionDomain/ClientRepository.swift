@@ -360,6 +360,11 @@ public final class ClientRepository: @unchecked Sendable {
         next.appliedEvents = [:]
         next.cachedInboxCurrentKeys = cached.currentRequestKeys
         next.inboxView = cached.inboxView
+        next.pendingMessageOpens = next.pendingMessageOpens?.compactMap { saved in
+            guard let thread = cached.conversations[saved.requestKey], thread.shared == nil else { return saved }
+            var open = saved
+            return open.carriesForward(to: thread) ? open : nil
+        }
         if let failedOpens = next.failedMessageOpens, !failedOpens.isEmpty {
             let seenKeys = Set((cached.inboxView?.entries ?? []).filter { $0.itemSeen == true }.map(\.key))
             let remaining = failedOpens.filter { open in
@@ -878,13 +883,24 @@ public final class ClientRepository: @unchecked Sendable {
             state.failedMessageOpens?.contains(where: { $0.operationID == operationID }) == true {
             operationID = UUID()
         }
-        let operation = PendingMessageOpen(requestKey: requestKey,
+        var operation = PendingMessageOpen(requestKey: requestKey,
                                            requestRevision: requestRevision,
                                            operationID: operationID)
+        if let thread = state.server.conversation.threads[requestKey], thread.currentRevision == requestRevision {
+            operation.checkedMessage = thread.currentQuestionPayload
+            operation.checkedFiles = thread.currentItemFiles
+        }
         var next = state
         next.pendingMessageOpens = pending + [operation]
         try commit(next)
         return operation
+    }
+
+    public func hasPendingMessageOpen(_ operationID: UUID, context suppliedContext: ProfileContext) throws -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        try validate(suppliedContext)
+        return state.pendingMessageOpens?.contains { $0.id == operationID } == true
     }
 
     /// Settle the exact pending operation. A permanent refusal stays visible

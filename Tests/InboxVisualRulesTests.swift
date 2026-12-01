@@ -485,11 +485,12 @@ final class InboxVisualRulesTests: XCTestCase {
             XCTAssertFalse(store.markProgressFYISeen(finished.key, requestRevision: finished.requestRevision))
             XCTAssertTrue(store.retryFYISeen(finished.key, requestRevision: finished.requestRevision))
             let snapshot = try store.fyiTestSnapshot()
-            XCTAssertEqual(snapshot.pendingMessageOpens, [flag])
+            XCTAssertEqual(snapshot.pendingMessageOpens.map(\.id), [flag.id])
             XCTAssertTrue(snapshot.intents.isEmpty)
 
             if !rejected {
-                try store.applyFYIProgressTestSnapshot(percent: 100, seen: true, revision: 7)
+                try store.applyFYIProgressTestSnapshot(percent: 100, seen: true, revision: 7, requestRevision: 6)
+                XCTAssertEqual(try store.fyiTestSnapshot().pendingMessageOpens.map(\.id), [flag.id])
             }
             try store.settleFYITestFlag(flag.id, rejected: rejected)
             let settled = try XCTUnwrap(store.inboxRow(for: running.key))
@@ -497,6 +498,20 @@ final class InboxVisualRulesTests: XCTestCase {
             XCTAssertEqual(settled.isRepliedFYI, !rejected)
             XCTAssertEqual(settled.fyiSeenAction, rejected ? .answer : nil)
         }
+    }
+
+    @MainActor
+    func testSubstantiveProgressEditDiscardsAnOlderSeenFlag() throws {
+        let store = try NativeAppLaunch.makeFYITestStore(includeProgress: true, progressPercent: 40)
+        let row = try XCTUnwrap(store.inboxRows.first { $0.isProgressFYI })
+        XCTAssertTrue(store.markProgressFYISeen(row.key, requestRevision: row.requestRevision))
+
+        try store.applyFYIProgressTestSnapshot(percent: 100, seen: false, revision: 6, title: "A revised task")
+        let edited = try XCTUnwrap(store.inboxRow(for: row.key))
+        XCTAssertTrue(edited.isUnseenFYI)
+        XCTAssertFalse(edited.isFYISeenPending)
+        XCTAssertEqual(edited.fyiSeenAction, .answer)
+        XCTAssertTrue(try store.fyiTestSnapshot().pendingMessageOpens.isEmpty)
     }
 
     @MainActor

@@ -234,6 +234,31 @@ public struct PendingMessageOpen: Equatable, Codable, Identifiable, Sendable {
     // Older clients used this same record for navigation and deliberate Seen.
     // An absent value therefore cannot authorize a write after upgrade.
     let explicitlyMarkedSeen: Bool?
+    var checkedRevision: UInt64?
+    var checkedMessage: JSONValue?
+    var checkedFiles: [APIFileRef]?
+
+    mutating func carriesForward(to thread: ConversationThread) -> Bool {
+        guard thread.currentRevision > (checkedRevision ?? requestRevision) else { return true }
+        guard let old = checkedMessage, let oldFiles = checkedFiles,
+              let currentFiles = thread.currentItemFiles, oldFiles == currentFiles else { return false }
+        let current = thread.currentQuestionPayload
+        guard let oldProgress = old.uniqueValue(named: "progress"),
+              let currentProgress = current.uniqueValue(named: "progress"),
+              oldProgress != currentProgress,
+              let oldContent = Self.withoutProgress(old), oldContent == Self.withoutProgress(current) else { return false }
+        checkedRevision = thread.currentRevision
+        checkedMessage = current
+        return true
+    }
+
+    private static func withoutProgress(_ message: JSONValue) -> [ExactText: JSONValue]? {
+        guard let members = message.objectMembers, message.hasUniqueObjectKeys else { return nil }
+        return Dictionary(uniqueKeysWithValues: members.compactMap { member in
+            guard member.key != ExactText("progress"), member.key != ExactText("created_at") else { return nil }
+            return (member.key, member.value)
+        })
+    }
 
     public var id: UUID { operationID }
 

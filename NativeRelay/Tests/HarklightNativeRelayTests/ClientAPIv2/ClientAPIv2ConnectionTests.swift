@@ -138,9 +138,11 @@ final class ClientAPIv2ConnectionTests: XCTestCase {
         let transport = WithMe(server, me: nil)
         let v2 = try connection(transport, repository)
         _ = try v2.model.configureSharedMessages(serverID: ExactText("server"))
-        let key = UUID()
-        _ = try await v2.outbox.submit(target: "a", operation: "mark_seen",
-            write: ClientAPIWrites.seen(itemID: ExactText("a")).write, idempotencyKey: key)
+        let item = RequestKey(accountScope: identity.personID, senderID: ExactText("agent-app"),
+                              messageID: ExactText("a"))
+        let key = try repository.enqueueMessageOpen(item, requestRevision: 1, context: context).id
+        _ = try await v2.outbox.submit(target: "item:a", operation: "mark_seen",
+            write: ClientAPIWrites.seen(itemID: item.messageID).write, idempotencyKey: key)
         let run = Task { await v2.runForeground() }
         defer { run.cancel() }
         await soon("startup retries discovery") { transport.meReads >= 2 }
@@ -260,6 +262,40 @@ final class ClientAPIv2ConnectionTests: XCTestCase {
 
         XCTAssertEqual(try Data(contentsOf: cache), Data(me.utf8))
         XCTAssertTrue(errors.resolutions.contains("snapshot.me_save"))
+    }
+
+    func testFrozenSeenDoesNotSendAfterAnObservedSubstantiveEdit() async throws {
+        let persistence = MemoryPendingActionPersistence()
+        let repository = try ClientRepository(context: context, persistence: persistence)
+        let server = FakeClientAPIServer()
+        let v2 = try connection(server, repository)
+        let key = RequestKey(accountScope: identity.personID, senderID: ExactText("agent-app"),
+                             messageID: ExactText("a"))
+        let original = V2Fixture.item("a", rev: 1, rankKey: "a",
+                                      message: #"{"message_type":"fyi","title":"Original"}"#)
+        let edited = V2Fixture.item("a", rev: 2, rankKey: "a",
+                                    message: #"{"message_type":"fyi","title":"Edited"}"#)
+            .replacingOccurrences(of: #""request_revision":1"#, with: #""request_revision":2"#)
+        func observe(_ value: String, at revision: UInt64) throws {
+            let item = try APIItem(json: V2Fixture.json(value))
+            try v2.model.rebaseline(items: [item], counts: APICounts(unresolved: 1), position: revision)
+            try repository.restoreCachedServerState(
+                ServerModelV2Projection.cachedState(v2.model.snapshot, identity: identity), context: context)
+        }
+
+        try observe(original, at: 1)
+        await v2.outbox.pauseSending()
+        let queued = try repository.enqueueMessageOpen(key, requestRevision: 1, context: context)
+        await v2.sendSavedContentOpens()
+        let frozen = await v2.outbox.pending
+        XCTAssertEqual(frozen.map(\.id), [queued.id])
+
+        try observe(edited, at: 2)
+        XCTAssertTrue(try repository.snapshot(context: context).pendingMessageOpens.isEmpty)
+        await v2.outbox.resumeSending()
+        await v2.outbox.flush()
+        await soon("the obsolete frozen write is removed") { await v2.outbox.pending.isEmpty }
+        XCTAssertFalse(server.received.contains { $0.method == .post && $0.path.hasSuffix("/seen") })
     }
 
     func testUpgradeDoesNotReplayLegacyOpensFromEitherQueue() async throws {

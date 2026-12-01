@@ -5092,7 +5092,9 @@ extension NativeAppLaunch {
 
     fileprivate static func fyiProgressTestPage(progressPercent: Int?, progressSeen: Bool,
                                                  progressTerminal: String = "", kind: MessageKindValue? = nil,
-                                                 revision: Int) -> String {
+                                                 revision: Int,
+                                                 requestRevision: Int? = nil,
+                                                 title: String = "Progress with a Seen response") -> String {
         let progress = progressPercent.map {
             #"{"percent":\#($0),"updated_at":"2026-11-24T00:00:00Z","stage":"","segments":[{"stage":"","width":\#($0)}]}"#
         } ?? #"{"percent":100}"#
@@ -5101,8 +5103,8 @@ extension NativeAppLaunch {
         return #"""
         {"rev":\#(revision),"counts":{"unresolved":3},"items":[
             {"item_id":"progress-fyi","rev":\#(revision),"sender":"fixture:community",
-             "request_revision":\#(revision),"created_at_ms":1700000002000,"seen":\#(progressSeen),
-             "message":{"message_type":"fyi",\#(kindField)"title":"Progress with a Seen response",
+             "request_revision":\#(requestRevision ?? revision),"created_at_ms":1700000002000,"seen":\#(progressSeen),
+             "message":{"message_type":"fyi",\#(kindField)"title":"\#(title)",
                         "progress":\#(progress),
                         "answer_ui":{"schema":"attention-client.actions/1","actions":[
                             {"id":"seen","label":"Seen","kind":"value","value":{"acknowledgment":"seen"}}]}},
@@ -5128,9 +5130,12 @@ extension LivePresentationStore {
         try refreshFromDurableStore()
     }
 
-    func applyFYIProgressTestSnapshot(percent: Int?, seen: Bool, revision: Int) throws {
+    func applyFYIProgressTestSnapshot(percent: Int?, seen: Bool, revision: Int,
+                                      requestRevision: Int? = nil,
+                                      title: String = "Progress with a Seen response") throws {
         let model = ServerModelV2Store(fileURL: nil)
-        let page = NativeAppLaunch.fyiProgressTestPage(progressPercent: percent, progressSeen: seen, revision: revision)
+        let page = NativeAppLaunch.fyiProgressTestPage(progressPercent: percent, progressSeen: seen,
+                                                        revision: revision, requestRevision: requestRevision, title: title)
         try model.apply(APIInboxPage(json: JSONValue.parse(Data(page.utf8))))
         try attentionStore.restoreCachedServerState(
             ServerModelV2Projection.cachedState(model.snapshot, identity: profileContext.identity),

@@ -140,6 +140,9 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 access.state == .available &&
                     relay.connection?.canSendInCurrentScope == true &&
                     (entry.operation != "priority_levels" || relay.connection?.priorityLevelsEditingEnabled == true)
+            }, isCurrent: { entry in
+                entry.operation != "mark_seen" ||
+                    (try? repository.hasPendingMessageOpen(entry.id, context: context)) == true
             }, excludingSavedKeys: try repository.heldPreviousProtocolOperations(context: context),
             savedSeenKeys: Set(try repository.snapshot(context: context).pendingMessageOpens.map(\.id)),
             legacyReceiptCutoff: legacyReceiptCutoff, onReconcile: { entry in
@@ -1144,7 +1147,7 @@ extension ClientAPIv2Connection {
                 await handOffItemAction(write.operation, operationID: pending.id) {
                     try await outbox.submit(target: write.target, operation: write.operation, write: write.write,
                                             idempotencyKey: pending.id, retryRefused: false) { [repository, context] in
-                        try repository.snapshot(context: context).pendingMessageOpens.contains { $0.id == pending.id }
+                        try repository.hasPendingMessageOpen(pending.id, context: context)
                     }
                 }
             }
