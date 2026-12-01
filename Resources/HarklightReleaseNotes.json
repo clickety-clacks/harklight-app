@@ -562,7 +562,7 @@
           "id": "answer-status-marks",
           "symbol": "checkmark.circle",
           "title": "See when your answer goes through",
-          "detail": "The answer you picked or wrote shows a sending indicator, a check when confirmed, or a warning if it could not be sent. When delivery is unknown, tap the question mark for details."
+          "detail": "The answer you picked or wrote shows a sending indicator, a check when confirmed, or a warning if it could not be sent. Tap the question mark to see what happened and whether your draft was kept."
         }
       ]
     }

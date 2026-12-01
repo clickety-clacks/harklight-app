@@ -219,6 +219,14 @@ struct SubmissionStatusMark: View {
 
     private var reduceMotion: Bool { reduceMotionOverride ?? systemReduceMotion }
 
+    private var symbolName: String {
+        switch state {
+        case .sending: "clock"
+        case .sent: sentSymbol
+        case .failed: "exclamationmark.circle"
+        }
+    }
+
     var body: some View {
         Group {
             if state == .sending && !reduceMotion {
@@ -226,11 +234,7 @@ struct SubmissionStatusMark: View {
                     .controlSize(.small)
                     .tint(tint)
             } else {
-                Image(systemName: switch state {
-                case .sending: "clock"
-                case .sent: sentSymbol
-                case .failed: "exclamationmark.circle"
-                })
+                Image(systemName: symbolName)
                 .foregroundStyle(state == .failed
                     ? HarklightDesignSystem.palette(for: colorScheme).coral : tint)
                 .scaleEffect(reduceMotion || settled ? 1 : 0.75)
