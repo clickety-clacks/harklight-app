@@ -162,12 +162,21 @@ final class HarklightUITests: XCTestCase {
                       "Reviewing the changed message returns to its answer control.\n\(app.debugDescription)")
     }
 
+    func testProfileFailureNamesTheFailingPartAndAccount() {
+        let app = launchFreshApp(additionalArguments: ["--harklight-test-settings-diagnostics",
+                                                       "--harklight-test-profile-failure"])
+        XCTAssertTrue(app.staticTexts["Couldn't refresh account details"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Current account"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["Try again"].firstMatch.isHittable)
+        XCTAssertFalse(app.staticTexts["Couldn't refresh"].exists)
+    }
+
     func testRecoveredRefreshHidesBannerAndKeepsHistoryInSettings() {
         let app = launchFreshApp(additionalArguments: ["--harklight-test-settings-diagnostics",
                                                        "--harklight-test-recovered-refresh"])
         let settings = app.buttons["inbox-settings"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["Couldn't refresh"].exists)
+        XCTAssertFalse(app.staticTexts["Couldn't refresh account details"].exists)
         settings.tap()
         let log = app.descendants(matching: .any)["error-log-open"].firstMatch
         for _ in 0..<6 where !log.isHittable { app.swipeUp() }

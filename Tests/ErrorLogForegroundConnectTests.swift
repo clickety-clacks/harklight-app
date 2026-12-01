@@ -24,6 +24,25 @@ final class ErrorLogForegroundConnectTests: XCTestCase {
         return store
     }
 
+    func testSnapshotBannerNamesTheFailingPartAndKeepsAccountContext() throws {
+        let log = makeLog()
+        let model = ErrorLogModel(store: log, accountLabel: "Work account · Example server")
+        XCTAssertEqual(model.accountLabel, "Work account · Example server")
+        for (operation, title) in [
+            ("me", "Couldn't refresh account details"),
+            ("me_save", "Couldn't save account details"),
+            ("push_registration", "Couldn't check notification settings"),
+            ("publish", "Couldn't update saved messages"),
+            ("priority_levels", "Couldn't refresh priority levels")
+        ] {
+            log.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
+                operation: operation, phase: "read", reason: .serverReason("internal_error"), retryable: false))
+            let record = try XCTUnwrap(log.records.first { $0.operation == operation })
+            XCTAssertEqual(ErrorLogBannerText.title(for: record), title)
+            XCTAssertFalse(record.isResolved, "A different part's success must not hide the failure.")
+        }
+    }
+
     private func cancelledConnection(attempt: UUID, transport: UUID) -> NativeForegroundConnectProgress {
         var progress = NativeForegroundConnectProgress(lastConfirmedStage: nil,
             issue: nil, outcome: .incomplete,

@@ -852,6 +852,10 @@ struct LiveContentView: View {
                     operation: "me", phase: "read", reason: .from(error: URLError(.notConnectedToInternet)),
                     retryable: true))
                 launch.errorLog.resolve(concern: .snapshot, operation: "me")
+            } else if arguments.contains("--harklight-test-profile-failure") {
+                launch.errorLog.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
+                    operation: "me", phase: "read", reason: .serverReason(APIErrorToken.internalError.rawValue),
+                    retryable: false, httpStatus: 500))
             } else {
                 launch.errorLog.report(ErrorLogReport(concern: .sync, connectionRole: .stream,
                     operation: "catch_up", phase: "batch",
