@@ -1579,6 +1579,48 @@ extension ConversationPresentationTests {
 }
 
 extension ConversationPresentationTests {
+    func testV2ProcessNoticeKeepsSavedEntriesWithoutOfferingNewChatWrites() throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+            personID: ExactText("person"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let scenarios: [(id: String, senderKind: String, availability: String, isProcess: Bool, writable: Bool)] = [
+            ("process", #","sender_kind":"process","display_name":"Maintenance monitor""#, #","available":false"#, true, false),
+            ("agent", #","sender_kind":"agent""#, #","available":true"#, false, true),
+            ("legacy", "", #","available":true"#, false, true),
+            ("sessionless", "", #","available":false"#, false, false),
+            ("incomplete", "", "", false, false),
+        ]
+        var model = ServerModelV2()
+        for scenario in scenarios {
+            let itemJSON = #"{"item_id":"\#(scenario.id)","rev":1,"sender":"same-opaque-sender","request_revision":1,"message":{"title":"Notice"\#(scenario.senderKind)},"files":[],"seen":false,"chat":{"started":true\#(scenario.availability)},"rank":{"key":"\#(scenario.id)","section":"current"}}"#
+            let item = try APIItem(json: JSONValue.parse(Data(itemJSON.utf8)))
+            _ = model.putForTesting(item)
+        }
+        let entryJSON = #"{"entry_id":"saved","item_id":"process","rev":2,"position":2,"kind":"reply","author":"origin","request_revision":1,"text":"Retained reply"}"#
+        _ = model.putForTesting(try APIEntry(json: JSONValue.parse(Data(entryJSON.utf8))))
+        try domain.restoreCachedServerState(ServerModelV2Projection.cachedState(model, identity: identity),
+                                            context: context)
+        let presentation = try LivePresentationStore(store: domain, context: context)
+        for scenario in scenarios {
+            let key = RequestKey(accountScope: identity.personID, senderID: ExactText("same-opaque-sender"),
+                                 messageID: ExactText(scenario.id))
+            let request = try XCTUnwrap(presentation.request(for: key))
+            XCTAssertEqual(request.isProcessNotice, scenario.isProcess, scenario.id)
+            XCTAssertEqual(presentation.canEditDiscussionDraft(for: key), scenario.writable, scenario.id)
+            if scenario.isProcess {
+                XCTAssertEqual(request.senderDisplayName, ExactText("Maintenance monitor"))
+                let thread = try XCTUnwrap(presentation.conversation(for: key))
+                XCTAssertTrue(thread.hasSavedDiscussion)
+                XCTAssertEqual(thread.turns.map(\.text), [ExactText("Retained reply")])
+                let binding = ConversationBinding(request: key, revision: 1)
+                try domain.saveConversationDraft(ConversationDraft(binding: binding, text: ExactText("draft")),
+                                                 context: context)
+                XCTAssertThrowsError(try domain.queueChatMessage(binding, context: context))
+            }
+        }
+    }
+
     /// APP-06/APP-05 through the presentation store: a v2 item that has
     /// expired, whose agent is not listening, still offers its chat draft.
     func testV2ChatOffersTheComposerWhenExpiredAndTheAgentIsNotListening() throws {
@@ -1608,7 +1650,7 @@ extension ConversationPresentationTests {
             personID: ExactText("person"), deviceID: ExactText("device"))
         let context = ProfileContext(identity: identity, transportMode: .relay)
         let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
-        let item = #"{"item_id":"v2","rev":1,"sender":"agent-app","request_revision":1,"message":{"title":"Q"},"files":[],"seen":false,"chat":{"started":true},"rank":{"key":"a","section":"current"}}"#
+        let item = #"{"item_id":"v2","rev":1,"sender":"agent-app","request_revision":1,"message":{"title":"Q"},"files":[],"seen":false,"chat":{"available":true,"started":true},"rank":{"key":"a","section":"current"}}"#
         var model = ServerModelV2()
         _ = model.putForTesting(try APIItem(json: JSONValue.parse(Data(item.utf8))))
         try domain.restoreCachedServerState(ServerModelV2Projection.cachedState(model, identity: identity),
@@ -1635,7 +1677,7 @@ extension ConversationPresentationTests {
             personID: ExactText("person"), deviceID: ExactText("device"))
         let context = ProfileContext(identity: identity, transportMode: .relay)
         let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
-        let item = #"{"item_id":"v2","rev":1,"sender":"agent-app","request_revision":1,"message":{"title":"Q"},"files":[],"seen":false,"chat":{"started":true},"rank":{"key":"a","section":"current"}}"#
+        let item = #"{"item_id":"v2","rev":1,"sender":"agent-app","request_revision":1,"message":{"title":"Q"},"files":[],"seen":false,"chat":{"available":true,"started":true},"rank":{"key":"a","section":"current"}}"#
         var model = ServerModelV2()
         _ = model.putForTesting(try APIItem(json: JSONValue.parse(Data(item.utf8))))
         try domain.restoreCachedServerState(ServerModelV2Projection.cachedState(model, identity: identity),

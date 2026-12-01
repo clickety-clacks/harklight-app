@@ -497,6 +497,18 @@ public struct ConversationThread: Equatable, Codable, Sendable {
     /// has no conversation and chat is not offered at all. Optional so
     /// existing saved state stays readable.
     public var hasNoConversation: Bool?
+    /// An incomplete v2 item needs its current detail before offering writes.
+    public var v2ChatAvailabilityUnconfirmed: Bool?
+
+    public var isProcessNotice: Bool {
+        revisions.values.contains {
+            $0.uniqueValue(named: "sender_kind")?.stringValue == ExactText("process")
+        }
+    }
+
+    public var hasSavedDiscussion: Bool {
+        turns.contains { $0.kind == nil || $0.kind == .discussion || $0.kind == .reply }
+    }
 
     mutating func recordAvailabilityUpdate(_ state: ConversationAvailability) {
         availability = state
@@ -547,7 +559,7 @@ public struct ConversationThread: Equatable, Codable, Sendable {
 
     /// Answering the request ends its answer flow, not its separate Chat.
     public var allowsDiscussion: Bool {
-        if hasNoConversation == true { return false }
+        if hasNoConversation == true || v2ChatAvailabilityUnconfirmed == true || isProcessNotice { return false }
         if let shared { return shared.chatWritable && !isRetracted }
         if chatNeverCloses == true { return true }
         guard !isRetracted else { return false }
@@ -558,7 +570,7 @@ public struct ConversationThread: Equatable, Codable, Sendable {
     /// Whether the composer is offered: today, only while the request is open
     /// and discussion is allowed; under the v2 chat rules, always.
     public var isComposerOpen: Bool {
-        guard hasNoConversation != true else { return false }
+        guard hasNoConversation != true, v2ChatAvailabilityUnconfirmed != true, !isProcessNotice else { return false }
         if shared != nil { return allowsDiscussion }
         return chatNeverCloses == true || (terminal == nil && allowsDiscussion)
     }

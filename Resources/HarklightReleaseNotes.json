@@ -641,6 +641,12 @@
           "symbol": "arrow.up.arrow.down",
           "title": "Inbox and FYI rows return if an action fails",
           "detail": "Rows shrink as Harklight sends your action. Priority changes animate after rows enter or leave. The lists respect Reduce Motion."
+        },
+        {
+          "id": "one-way-notices",
+          "symbol": "bell",
+          "title": "Automated notices identify their sender",
+          "detail": "One-way notices show the process name and keep any saved conversation readable. You can still use the notice’s answer controls."
         }
       ]
     }

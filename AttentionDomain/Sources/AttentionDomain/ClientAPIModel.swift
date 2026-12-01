@@ -165,6 +165,9 @@ public struct APIItem: Equatable, Codable, Sendable {
     public let requestRevision: UInt64
     /// The sender's current message content, unchanged.
     public let message: JSONValue
+    public var isProcessNotice: Bool {
+        message.uniqueValue(named: "sender_kind")?.stringValue == ExactText("process")
+    }
     public let files: [APIFileRef]
     public let seen: Bool
     /// Optional for caches saved before Progress dismissal was introduced.

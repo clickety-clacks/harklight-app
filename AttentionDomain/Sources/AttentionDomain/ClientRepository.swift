@@ -2999,7 +2999,8 @@ public final class ClientRepository: @unchecked Sendable {
         var next = state
         guard var conversation = next.conversation, var thread = conversation.threads[binding.request],
               let draft = thread.drafts[binding.revision] else { throw ConversationError.missingRequest }
-        guard thread.chatNeverCloses == true, thread.shared?.chatWritable != false else { throw ConversationError.closed }
+        guard thread.chatNeverCloses == true, thread.isComposerOpen,
+              state.requests[binding.request]?.isProcessNotice != true else { throw ConversationError.closed }
         guard !draft.text.rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.files.isEmpty else {
             throw ConversationError.emptyDraft
         }

@@ -764,6 +764,11 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     public func submitQueuedReply(_ message: ConversationDraft, retryRefused: Bool = true) async throws {
         guard let operation = message.operationID,
               message.binding.request.accountScope == context.identity.personID else { return }
+        let itemID = message.binding.request.messageID
+        if let item = model.snapshot.items[itemID],
+           item.isProcessNotice || item.chat.available == false || item.shared?.chatWritable == false {
+            throw ConversationError.closed
+        }
         let handles: [UploadHandle]
         if message.files.isEmpty {
             handles = []
@@ -1125,8 +1130,9 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     }
 
     public func loadEntriesIfNeeded(itemID: ExactText) async throws {
-        guard model.snapshot.items[itemID] != nil,
-              !model.snapshot.loadedEntryItems.contains(itemID) else { return }
+        guard let item = model.snapshot.items[itemID] else { return }
+        if item.chat.available == nil { _ = try? await fetchCurrentItem(itemID) }
+        guard !model.snapshot.loadedEntryItems.contains(itemID) else { return }
         do {
             try await modelWriter.loadEntries(of: itemID)
             errors.resolve(concern: .snapshot, operation: "load_entries")

@@ -2788,6 +2788,12 @@ struct LiveRequestDetail: View {
                                                           hasSeenDescriptor: request.informationalSeenStatus != nil),
                     detail: .init(itemID: localExample == nil && !store.isLocalExample ? request.key.messageID : nil,
                                   onOpenDetails: { requestDetailsPresented = true }))
+                if request.isProcessNotice {
+                    Text("Automated notice")
+                        .font(.subheadline)
+                        .foregroundStyle(detailColors.secondary)
+                        .accessibilityIdentifier("automated-notice-sender-kind")
+                }
                 RequestDetailMetadata(isAlarm: request.isAlarm, inboxPriority: request.inboxPriority,
                     inboxScore: request.inboxScore,
                     deadline: byWhenDate, stake: request.stakeText?.rawValue,
@@ -2928,6 +2934,17 @@ struct LiveRequestDetail: View {
                     // While one answer is sending, the other controls step back.
                     .disabled(submissionDisplay.isSendingAny)
                 }
+                if request.isProcessNotice {
+                    if store.conversation(for: request.key)?.hasSavedDiscussion == true {
+                        DisclosureGroup("Saved conversation") {
+                            ConversationPanel(store: store, key: request.key,
+                                sender: detailSenderLabel, title: request.title?.rawValue ?? "",
+                                showsSavedHistoryOnly: true)
+                            .frame(height: 320)
+                        }
+                        .accessibilityIdentifier("process-notice-saved-history")
+                    }
+                }
                 RequestDetailLifecycleContent(
                     isCurrent: request.inboxStateIsCurrent,
                     lifecycleText: lifecycleStatusText,
@@ -2997,8 +3014,10 @@ struct LiveRequestDetail: View {
                 }
             }
             ToolbarSpacer(.flexible, placement: .bottomBar)
-            ToolbarItem(placement: .bottomBar) {
-                chatButton
+            if !request.isProcessNotice {
+                ToolbarItem(placement: .bottomBar) {
+                    chatButton
+                }
             }
             // The action check stays in place once it cannot apply (completed,
             // answered or superseded), shown greyed out rather than removed.
@@ -3048,6 +3067,12 @@ struct LiveRequestDetail: View {
             testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
             requestDetailsSheet: { requestDetailsSheet },
             conversationPanel: { conversationPanel }))
+        .task(id: request.isProcessNotice) {
+            if request.isProcessNotice { _ = await store.loadDiscussionOnOpen(request.key) }
+        }
+        .onChange(of: request.isProcessNotice) { _, isProcess in
+            if isProcess { chatPresented = false }
+        }
         .modifier(DetailChangeEffects(
             inlineChat: context.inlineChat,
             chatTargetFallsBackToMessage: context.chatTargetFallsBackToMessage,
@@ -3250,6 +3275,10 @@ struct LiveRequestDetail: View {
     }
 
     private func openNotificationChat() {
+        guard !request.isProcessNotice else {
+            context.notificationChatRouteDidOpen?()
+            return
+        }
         // Capture the scroll target before didOpen, which may clear the route.
         pendingChatScrollTarget = context.chatScrollTargetTurnID
         if !context.inlineChat {

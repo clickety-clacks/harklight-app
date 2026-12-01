@@ -619,6 +619,10 @@ public struct StoredRequest: Equatable, Codable, Sendable {
         self.acceptanceOrder = nil
     }
 
+    public var isProcessNotice: Bool {
+        originalPayload.uniqueValue(named: "sender_kind")?.stringValue == ExactText("process")
+    }
+
     /// Optional sender-chosen display text. It never supplies request identity.
     public var senderDisplayName: ExactText? {
         originalPayload.uniqueValue(named: "display_name")?.stringValue

@@ -107,6 +107,7 @@ struct ConversationPanel: View {
     var testConversationSheetDidAppear: (() -> Void)? = nil
     var onDismissChat: (() -> Void)? = nil
     var discussionUnavailableReason: LocalizedStringResource? = nil
+    var showsSavedHistoryOnly = false
     @State private var inspectedFile: ConversationFile?
     @State private var inspectedFileRevision: UInt64?
     @State private var previewURL: URL?
@@ -143,6 +144,7 @@ struct ConversationPanel: View {
     }
 
     private func dismissChat() {
+        guard !showsSavedHistoryOnly else { return }
         if let onDismissChat {
             onDismissChat()
         } else {
@@ -191,21 +193,23 @@ struct ConversationPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Close has its own row so it never covers a banner or its action.
-            HStack {
-                Spacer()
-                Button(role: .close) { dismissChat() }
-                    .accessibilityIdentifier("conversation-close")
+            if !showsSavedHistoryOnly {
+                HStack {
+                    Spacer()
+                    Button(role: .close) { dismissChat() }
+                        .accessibilityIdentifier("conversation-close")
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
             ErrorLogContextBanner(surface: .thread)
             if let thread {
                 let request = store.request(for: key)
                 let hasNotAcceptedCard = hasNotAcceptedCardForRetainedAnswer(thread: thread,
                                                                               request: request)
                 ConversationHistoryContent(store: store, key: key, revision: revision,
-                    thread: thread, pendingSubmissions: ConversationPendingSubmission.rows(in: thread),
+                    thread: thread, pendingSubmissions: showsSavedHistoryOnly
+                        ? [] : ConversationPendingSubmission.rows(in: thread),
                     request: request, sender: sender,
                     local: store.isLocalExample,
                     terminalLabel: thread.terminal.map {
@@ -225,7 +229,7 @@ struct ConversationPanel: View {
                 if let error = store.conversationError(for: key, revision: revision) {
                     Text(error).font(.caption).foregroundStyle(.hkSecondary).padding(.horizontal)
                 }
-                if !thread.isComposerOpen {
+                if !showsSavedHistoryOnly && !thread.isComposerOpen {
                     ConversationRetainedTextRecovery(store: store, key: key)
                     // A closed chat offers no composer, so its never-sent discussion
                     // stays readable here instead (chat messaging spec R4).
@@ -241,7 +245,7 @@ struct ConversationPanel: View {
                             .padding(verticalSizeClass == .compact ? 4 : 12)
                     }
                 }
-                if thread.isComposerOpen {
+                if !showsSavedHistoryOnly && thread.isComposerOpen {
                     if let message = store.conversationUnavailableMessage {
                         Text(message)
                             .font(.callout)
