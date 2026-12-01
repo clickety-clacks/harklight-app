@@ -143,6 +143,135 @@ final class ClientAPIAlertsSettingsTests: XCTestCase {
 }
 
 final class ClientAPIPriorityLevelsTests: XCTestCase {
+    private func loggedConnection(_ transport: PrioritySettingsTransport, person: String = "person") throws
+        -> (ClientAPIv2Connection, ErrorLogStore) {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+            personID: ExactText(person), deviceID: ExactText("device-" + person))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let log = ErrorLogStore(fileURL: nil, build: .unavailable)
+        return (try ClientAPIv2Connection(transport: transport, repository: repository,
+            context: context, directory: nil, errors: log), log)
+    }
+
+    private func settingsFailure(_ token: APIErrorToken = .internalError, status: Int = 500) -> APIError {
+        APIError(status: status, token: token, retryable: false, requestID: "settings-error")
+    }
+
+    func testAbsentAndFalsePriorityCapabilityDoNotFetchOrReportPriorityFailure() async throws {
+        // Server v0.2.37 Reads.read({:me, ...}) emits false by default.
+        // Older/optional capabilities may omit the member entirely.
+        for omit in [false, true] {
+            let transport = PrioritySettingsTransport(featureEnabled: false)
+            await transport.disablePriorityEditing(omit: omit)
+            let (connection, log) = try loggedConnection(transport)
+            try await connection.refreshMe()
+            await connection.refreshPriorityLevels(userInitiated: true)
+            let reads = await transport.settingsReads
+            XCTAssertEqual(reads, 0)
+            XCTAssertFalse(connection.priorityLevelsCanSave)
+            XCTAssertTrue(log.records.isEmpty)
+        }
+    }
+
+    func testAbsentPriorityCapabilityAndMissingOptionalSettingsShowNoBanner() async throws {
+        let transport = PrioritySettingsTransport(featureEnabled: false)
+        let (connection, log) = try loggedConnection(transport)
+        try await connection.refreshMe()
+        await transport.setSettingsFailure(settingsFailure(.notFound, status: 404))
+        // Opening Settings still checks alerts independently of priority editing.
+        await connection.refreshSettings(userInitiated: true)
+        XCTAssertTrue(log.records.isEmpty)
+        XCTAssertFalse(connection.priorityLevelsCanSave)
+        let alerts = await connection.alertsState()
+        XCTAssertNil(alerts)
+    }
+
+    func testDisabledPriorityCapabilityRetiresLegacyReadWarningButKeepsHistory() async throws {
+        let transport = PrioritySettingsTransport()
+        let (connection, log) = try loggedConnection(transport)
+        try await connection.refreshMe()
+        await transport.setSettingsFailure(settingsFailure())
+        await connection.refreshPriorityLevels(userInitiated: true)
+        XCTAssertTrue(log.records.contains { !$0.isResolved })
+        await transport.disablePriorityEditing()
+        try await connection.refreshMe()
+        XCTAssertFalse(connection.priorityLevelsCanSave)
+        XCTAssertEqual(log.records.count, 1)
+        XCTAssertTrue(log.records.allSatisfy(\.isResolved))
+    }
+
+    func testUnavailableSettingsResourceDoesNotLogFailureAndKeepsSavedControlsReadOnly() async throws {
+        for failure in [settingsFailure(.notFound, status: 404), settingsFailure(.unsupported, status: 400)] {
+            let transport = PrioritySettingsTransport()
+            await transport.enableAlerts()
+            let (connection, log) = try loggedConnection(transport)
+            try await connection.refreshMe()
+            await connection.refreshPriorityLevels()
+            XCTAssertTrue(connection.priorityLevelsCanSave)
+            await transport.setSettingsFailure(failure)
+            await connection.refreshSettings(userInitiated: true)
+            XCTAssertFalse(connection.priorityLevelsCanSave)
+            let alerts = await connection.alertsState()
+            XCTAssertFalse(alerts?.canSave ?? true)
+            XCTAssertTrue(log.records.isEmpty, "An optional unavailable resource is not a failure.")
+        }
+    }
+
+    func testUnsupportedSettingsReadRetiresEarlierFailureWithoutAddingAnError() async throws {
+        let transport = PrioritySettingsTransport()
+        let (connection, log) = try loggedConnection(transport)
+        try await connection.refreshMe()
+        await transport.setSettingsFailure(settingsFailure())
+        await connection.refreshPriorityLevels(userInitiated: true)
+        await transport.setSettingsFailure(settingsFailure(.notFound, status: 404))
+        await connection.refreshPriorityLevels(userInitiated: true)
+        XCTAssertEqual(log.records.count, 1)
+        XCTAssertTrue(log.records.allSatisfy(\.isResolved))
+    }
+
+    func testSupportedPriorityFailureRecoversOnNextSuccessfulReadWithAccountIsolation() async throws {
+        let transportA = PrioritySettingsTransport()
+        let transportB = PrioritySettingsTransport()
+        let (accountA, logA) = try loggedConnection(transportA, person: "A")
+        let (accountB, logB) = try loggedConnection(transportB, person: "B")
+        for (connection, transport) in [(accountA, transportA), (accountB, transportB)] {
+            try await connection.refreshMe()
+            await transport.setSettingsFailure(settingsFailure())
+            await connection.refreshPriorityLevels(userInitiated: true)
+        }
+        for log in [logA, logB] {
+            guard case let .failing(record)? = ErrorLogDisplay.inContext(records: log.records, surface: .inbox, now: Date()) else {
+                return XCTFail("An offered feature's real failure must be visible.")
+            }
+            XCTAssertEqual(record.operation, "priority_levels")
+        }
+        await transportB.setSettingsFailure(nil)
+        await accountB.refreshPriorityLevels(userInitiated: true)
+        XCTAssertTrue(logB.records.allSatisfy(\.isResolved))
+        XCTAssertTrue(logA.records.contains { !$0.isResolved })
+        await transportB.setSettingsFailure(settingsFailure())
+        await accountB.refreshPriorityLevels(userInitiated: true)
+        await transportA.setSettingsFailure(nil)
+        await accountA.refreshPriorityLevels(userInitiated: true)
+        XCTAssertTrue(logA.records.allSatisfy(\.isResolved))
+        XCTAssertTrue(logB.records.contains { !$0.isResolved })
+    }
+
+    func testSharedSettingsFailureIsNotLabeledAsUnavailablePriorityLevels() async throws {
+        let transport = PrioritySettingsTransport(featureEnabled: false)
+        let (connection, log) = try loggedConnection(transport)
+        try await connection.refreshMe()
+        await transport.setSettingsFailure(settingsFailure())
+        await connection.refreshSettings(userInitiated: true)
+        let record = try XCTUnwrap(log.records.first)
+        XCTAssertEqual(record.operation, "settings")
+        await transport.setSettingsFailure(nil)
+        try await connection.retryInternalError(record)
+        XCTAssertTrue(log.records.allSatisfy(\.isResolved))
+        XCTAssertFalse(connection.priorityLevelsCanSave)
+    }
+
     func testStaleSaveRefreshesTheSettingsETagAndConfirmedTableWithoutReplacingDraft() async throws {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
                                        personID: ExactText("person"), deviceID: ExactText("device"))
@@ -289,6 +418,8 @@ private actor PrioritySettingsTransport: ClientAPITransport {
     private var revision = 1
     private var name = "Old"
     private var featureEnabled: Bool
+    private var omitPriorityFeature = false
+    private var settingsFailure: APIError?
     private var settingsGate: AsyncGate?
     private var meGate: AsyncGate?
     private var alerts: APIAlerts?
@@ -311,6 +442,8 @@ private actor PrioritySettingsTransport: ClientAPITransport {
     func holdSettings(_ gate: AsyncGate) { settingsGate = gate }
 
     func enablePriorityEditing() { featureEnabled = true }
+    func disablePriorityEditing(omit: Bool = false) { featureEnabled = false; omitPriorityFeature = omit }
+    func setSettingsFailure(_ error: APIError?) { settingsFailure = error }
 
     func enableAlerts(holdingWrite gate: AsyncGate? = nil) {
         alerts = .important
@@ -326,10 +459,12 @@ private actor PrioritySettingsTransport: ClientAPITransport {
             meReads += 1
             let enabled = featureEnabled
             if let meGate { await meGate.wait() }
-            let body = #"{"account":{"state":"active"},"features":{"priority_level_editing":\#(enabled)},"limits":{}}"#
+            let features = omitPriorityFeature ? "{}" : #"{"priority_level_editing":\#(enabled)}"#
+            let body = #"{"account":{"state":"active"},"features":\#(features),"limits":{}}"#
             return APIResponse(status: 200, requestID: "me", body: Data(body.utf8))
         case (.get, "/v2/settings"):
             settingsReads += 1
+            if let settingsFailure { throw settingsFailure }
             if let settingsGate { await settingsGate.wait() }
             return settings(etag: "\"settings-\(revision)\"")
         case (.put, "/v2/settings/priority-levels"):

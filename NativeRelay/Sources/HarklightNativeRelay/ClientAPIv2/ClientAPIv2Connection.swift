@@ -257,6 +257,12 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             return (editingEnabled, wasPaused && available, scopeChanged)
         }
         guard let update else { return me }
+        if me.features["priority_level_editing"] != true {
+            // Capability absence is availability, not a failed priority read.
+            errors.resolve(concern: .snapshot, operation: "priority_levels", resolvedBy: nil) {
+                $0.phase == "read"
+            }
+        }
         if update.scopeChanged {
             await sync.projectionScopeChanged()
             publishModel(allowUnbaselined: true)
@@ -855,7 +861,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 return true
             }
             if current {
-                errors.resolve(concern: .snapshot, operation: "priority_levels")
+                resolveSettingsReadFailures()
                 onPriorityLevelsChanged()
             }
         } catch is CancellationError {
@@ -864,16 +870,38 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             return
         } catch {
             let api = error as? APIError
+            if let api, (api.status == 404 && api.token == .notFound) ||
+                (api.status == 400 && api.token == .unsupported) {
+                let current = lock.withLock {
+                    guard settingsReadID == readID else { return false }
+                    settingsETag = nil
+                    pausedPriorityLevelsRead = false
+                    return true
+                }
+                if current {
+                    // Older Servers may omit this optional resource. Keep any
+                    // saved choices read-only and retire obsolete read warnings.
+                    resolveSettingsReadFailures()
+                    onPriorityLevelsChanged()
+                }
+                return
+            }
             if api?.token == .internalError {
                 lock.withLock {
                     if settingsReadID == readID { pausedPriorityLevelsRead = true }
                 }
             }
             errors.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
-                operation: "priority_levels", phase: "read", reason: .api(error),
+                operation: priorityLevelsEditingEnabled ? "priority_levels" : "settings", phase: "read", reason: .api(error),
                 initiator: .forFailure(error), retryable: api?.token != .internalError,
                 correlation: .request(api?.requestID ?? response?.requestID),
                 httpStatus: api?.status ?? response?.status))
+        }
+    }
+
+    private func resolveSettingsReadFailures() {
+        for operation in ["priority_levels", "settings"] {
+            errors.resolve(concern: .snapshot, operation: operation, resolvedBy: nil) { $0.phase == "read" }
         }
     }
 
@@ -1117,6 +1145,8 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             }
         case (.snapshot, "priority_levels"):
             await refreshPriorityLevels(userInitiated: true)
+        case (.snapshot, "settings"):
+            await refreshSettings(userInitiated: true)
         case (.actions, "stage_reply_upload"):
             lock.withLock { pausedReplyUploads.removeAll() }
             signalQueuedReplies()

@@ -587,6 +587,12 @@
           "symbol": "arrow.clockwise",
           "title": "Refresh warnings recover with your account",
           "detail": "A successful refresh clears earlier connection warnings. If part of refresh still fails, the warning names what failed and which account it belongs to. Error history remains in Settings."
+        },
+        {
+          "id": "optional-priority-settings",
+          "symbol": "slider.horizontal.3",
+          "title": "Settings match your server",
+          "detail": "Servers without optional settings no longer show a priority-level refresh warning. Available settings still report real failures and recover after a successful retry."
         }
       ]
     }
