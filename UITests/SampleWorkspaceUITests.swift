@@ -199,16 +199,31 @@ final class SampleWorkspaceUITests: XCTestCase {
         assertInboxSettingsOpensSettings(landscape: true, afterScrollMinimize: true)
     }
 
+    // The owner's report: on an unfolded Duo the list's top bar folded Sort and
+    // Settings into one "…" menu whose Settings entry only held Priority and
+    // Posted, so Settings never opened. A regular-width phone in landscape with
+    // the Duo layout switch stands in for the unfolded Duo.
+    func testInboxSettingsOpensSettingsNotSortInUnfoldedDuoLayout() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else {
+            throw XCTSkip("The unfolded-Duo layout is a phone layout.")
+        }
+        assertInboxSettingsOpensSettings(landscape: true, afterScrollMinimize: false, duoLayout: true)
+        assertInboxSettingsOpensSettings(landscape: true, afterScrollMinimize: true, duoLayout: true)
+    }
+
     private func assertInboxSettingsOpensSettings(landscape: Bool, afterScrollMinimize: Bool,
+                                                  duoLayout: Bool = false,
                                                   file: StaticString = #filePath, line: UInt = #line) {
         XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
         // A list long enough to scroll, with the Inbox Sort menu showing.
         app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-inbox-sort-thread"]
+            + (duoLayout ? ["--harklight-test-duo-portrait-layout"] : [])
         app.launch()
         defer { app.terminate() }
-        let state = "\(landscape ? "landscape" : "portrait")\(afterScrollMinimize ? " after scroll" : "")"
+        let state = "\(duoLayout ? "unfolded Duo " : "")\(landscape ? "landscape" : "portrait")"
+            + (afterScrollMinimize ? " after scroll" : "")
 
         let sort = app.buttons["inbox-sort"]
         let settings = app.buttons["inbox-settings"].firstMatch
@@ -238,8 +253,10 @@ final class SampleWorkspaceUITests: XCTestCase {
         let textSize = app.buttons["message-text-size"].firstMatch
         XCTAssertTrue(textSize.waitForExistence(timeout: 5),
                       "Settings opens from the Inbox (\(state)). \(app.debugDescription)", file: file, line: line)
-        XCTAssertFalse(app.buttons["Posted"].exists,
+        XCTAssertFalse(app.buttons["Posted"].exists || app.buttons["Priority"].exists,
                        "Tapping Settings must not open the Sort menu (\(state)).", file: file, line: line)
+        XCTAssertFalse(app.buttons["OverflowBarButtonItem"].exists && !settings.exists,
+                       "Settings must not be folded into a More menu (\(state)).", file: file, line: line)
         capture("Settings opened from Inbox \(state)", app)
         app.buttons["Done"].firstMatch.tap()
 
