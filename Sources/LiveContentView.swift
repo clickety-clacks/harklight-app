@@ -1848,38 +1848,55 @@ private struct DetailSettleProbe: UIViewControllerRepresentable {
 
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+        /// Between viewDidAppear and viewWillDisappear: the push (or the
+        /// uncover) has finished and the toolbar is on screen.
+        private var appeared = false
         private var reported = false
+        /// Bumped on every disappearance so stale continuations do nothing.
+        private var generation = 0
 
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
-            reportWhenSettled()
-        }
-
-        override func viewDidLayoutSubviews() {
-            super.viewDidLayoutSubviews()
-            // Covers hosts that don't forward appearance callbacks.
-            reportWhenSettled()
+            appeared = true
+            scheduleSettleCheck()
         }
 
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
+            appeared = false
             reported = false
+            generation &+= 1
             unsettled()
         }
 
+        /// Checks again on the next main-queue turn, after the current
+        /// transition callback or layout pass has returned.
+        private func scheduleSettleCheck() {
+            let expected = generation
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.generation == expected else { return }
+                self.reportWhenSettled()
+            }
+        }
+
         private func reportWhenSettled() {
-            guard !reported, viewIfLoaded?.window != nil else { return }
+            guard appeared, !reported, viewIfLoaded?.window != nil else { return }
             if let coordinator = transitionCoordinator ?? parent?.transitionCoordinator {
-                coordinator.animate(alongsideTransition: nil) { [weak self] _ in
-                    self?.reportWhenSettled()
+                let queued = coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                    self?.scheduleSettleCheck()
                 }
+                // UIKit declines when the transition is already ending; try
+                // again once it has.
+                if !queued { scheduleSettleCheck() }
                 return
             }
             reported = true
-            // Let the toolbar finish hosting its items before anything
-            // anchors to them.
+            // One more turn so the toolbar finishes hosting its items before
+            // anything anchors to them.
+            let expected = generation
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.reported, self.viewIfLoaded?.window != nil else { return }
+                guard let self, self.generation == expected, self.appeared,
+                      self.viewIfLoaded?.window != nil else { return }
                 self.settled()
             }
         }
@@ -3044,7 +3061,7 @@ struct LiveRequestDetail: View {
             skippedMessageWarning: skippedMessageWarning,
             chatPresented: $detailState.chatPresented, warningDialog: $detailState.warningDialog,
             openNotificationChat: openNotificationChat,
-            cancelChatOpenAwaitingSettle: { detailState.chatOpenAwaitingSettle = false },
+            cancelChatOpenAwaitingSettle: cancelChatOpenAwaitingSettle,
             refreshRequestPresentation: refreshRequestPresentation,
             activateReplyFocus: activateReplyFocus,
             resetReplyForRequest: resetReplyForRequest))
@@ -3243,11 +3260,13 @@ struct LiveRequestDetail: View {
             // while the detail is still being pushed makes UIKit present from
             // a toolbar that is mid-transition, which aborts on iPhone. Wait
             // until the push has finished.
-            if detailState.detailSettled {
-                chatPresented = true
-            } else {
+            if !detailState.detailSettled {
+                // Keep the route pending until Chat really opens, so a detail
+                // that never finishes appearing doesn't swallow it.
                 detailState.chatOpenAwaitingSettle = true
+                return
             }
+            chatPresented = true
         }
         context.notificationChatRouteDidOpen?()
     }
@@ -3256,8 +3275,16 @@ struct LiveRequestDetail: View {
         detailState.detailSettled = true
         guard detailState.chatOpenAwaitingSettle else { return }
         detailState.chatOpenAwaitingSettle = false
-        guard !context.inlineChat, !context.chatTargetFallsBackToMessage else { return }
-        chatPresented = true
+        if !context.inlineChat, !context.chatTargetFallsBackToMessage {
+            chatPresented = true
+        }
+        context.notificationChatRouteDidOpen?()
+    }
+
+    private func cancelChatOpenAwaitingSettle() {
+        guard detailState.chatOpenAwaitingSettle else { return }
+        detailState.chatOpenAwaitingSettle = false
+        context.notificationChatRouteDidOpen?()
     }
 
     private func refreshRequestPresentation() {
