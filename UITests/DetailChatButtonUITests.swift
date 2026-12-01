@@ -268,6 +268,62 @@ final class DetailChatButtonUITests: XCTestCase {
         XCTAssertTrue(chatButton.isHittable, app.debugDescription)
     }
 
+    func testKeyboardUpOutsideTapClosesChatOnceAndKeepsTheDraft() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
+        app.launch()
+        defer { app.terminate() }
+
+        openConversationSample(in: app)
+        let chatButton = app.buttons["Chat"]
+        XCTAssertTrue(chatButton.waitForExistence(timeout: 5), app.debugDescription)
+        chatButton.tap()
+        let popover = app.popovers.firstMatch
+        XCTAssertTrue(popover.waitForExistence(timeout: 5), app.debugDescription)
+        let composer = popover.textViews["sample-chat-composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+        composer.tap()
+        let draft = "Kept after an outside tap."
+        composer.typeText(draft)
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), app.debugDescription)
+
+        // A tap inside Chat, on its history, keeps it open.
+        let history = popover.scrollViews["conversation-history-scroll"]
+        XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
+        history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        XCTAssertTrue(popover.exists, "A tap inside Chat keeps it open. \(app.debugDescription)")
+        XCTAssertTrue(composer.exists, app.debugDescription)
+
+        // Scrolling the history keeps it open.
+        history.swipeDown()
+        XCTAssertTrue(popover.exists, "Scrolling inside Chat keeps it open. \(app.debugDescription)")
+
+        // Moving the selection in the composer keeps it open.
+        if !keyboard.exists { composer.tap() }
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), app.debugDescription)
+        composer.doubleTap()
+        let handleStart = composer.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        handleStart.press(forDuration: 0.6,
+                          thenDragTo: handleStart.withOffset(CGVector(dx: 120, dy: 0)),
+                          withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertTrue(popover.exists, "A selection drag keeps Chat open. \(app.debugDescription)")
+        XCTAssertTrue(keyboard.exists, app.debugDescription)
+        attachScreenshot("chat-keyboard-up-before-outside-tap")
+
+        // One deliberate outside tap, with the keyboard still up, closes both.
+        tapOutside(popover, in: app)
+        XCTAssertTrue(popover.waitForNonExistence(timeout: 5),
+                      "One outside tap closes Chat while the keyboard is up. \(app.debugDescription)")
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5),
+                      "The same tap lowers the keyboard. \(app.debugDescription)")
+
+        chatButton.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(composer.value as? String, draft, "Reopening Chat keeps the draft.")
+        attachScreenshot("chat-reopened-with-draft")
+    }
+
     func testDetailVersionIndicatorOpensReadOnlyHistoricalMessageAndChatHasNoVersionPicker() {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
@@ -407,6 +463,8 @@ final class DetailChatButtonUITests: XCTestCase {
         tapOutside(popover, in: app)
         XCTAssertTrue(popover.waitForNonExistence(timeout: 5),
                       "An outside tap dismisses Chat. \(app.debugDescription)")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5),
+                      "The same outside tap lowers the keyboard. \(app.debugDescription)")
         XCTAssertTrue(composer.waitForNonExistence(timeout: 5),
                       "An outside tap dismisses Chat. \(app.debugDescription)")
     }

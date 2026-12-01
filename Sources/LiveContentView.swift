@@ -1947,6 +1947,8 @@ struct DetailSettleProbe: UIViewControllerRepresentable {
 
 /// Keep the native popover, with a tap-only backdrop and no interactive
 /// zoom dismissal. UIKit's default dismissal also responds to edge drags.
+/// One deliberate tap outside Chat closes it, and the keyboard with it, even
+/// while the keyboard is up. Drags, scrolls and taps inside never do.
 private struct ChatPopoverTransition: UIViewControllerRepresentable {
     let dismiss: () -> Void
 
@@ -1960,9 +1962,20 @@ private struct ChatPopoverTransition: UIViewControllerRepresentable {
         controller.removeBackdrop()
     }
 
-    final class Controller: UIViewController {
+    final class Controller: UIViewController, UIGestureRecognizerDelegate {
         var dismiss: () -> Void
         private let backdrop = UIView()
+        /// Watches the presenting window, so a tap in the narrow space left
+        /// outside Chat while the keyboard is up still counts as outside.
+        private lazy var windowTap: UITapGestureRecognizer = {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(didTapOutside))
+            tap.cancelsTouchesInView = false
+            tap.delaysTouchesBegan = false
+            tap.delaysTouchesEnded = false
+            tap.delegate = self
+            return tap
+        }()
+        private weak var popoverView: UIView?
 
         init(dismiss: @escaping () -> Void) {
             self.dismiss = dismiss
@@ -1970,7 +1983,7 @@ private struct ChatPopoverTransition: UIViewControllerRepresentable {
             backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             backdrop.accessibilityElementsHidden = true
             backdrop.addGestureRecognizer(UITapGestureRecognizer(
-                target: self, action: #selector(didTapBackdrop)))
+                target: self, action: #selector(didTapOutside)))
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -2014,14 +2027,45 @@ private struct ChatPopoverTransition: UIViewControllerRepresentable {
                   presentedView.isDescendant(of: container) else { return }
             var popover = presentedView
             while let parent = popover.superview, parent !== container { popover = parent }
-            guard popover.superview === container, backdrop.superview !== container else { return }
+            guard popover.superview === container else { return }
+            popoverView = popover
+            if let window = container.window, windowTap.view !== window {
+                windowTap.view?.removeGestureRecognizer(windowTap)
+                window.addGestureRecognizer(windowTap)
+            }
+            guard backdrop.superview !== container else { return }
             backdrop.frame = container.bounds
             container.insertSubview(backdrop, belowSubview: popover)
         }
 
-        func removeBackdrop() { backdrop.removeFromSuperview() }
+        func removeBackdrop() {
+            backdrop.removeFromSuperview()
+            windowTap.view?.removeGestureRecognizer(windowTap)
+        }
 
-        @objc private func didTapBackdrop() { dismiss() }
+        @objc private func didTapOutside(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended, isOutsidePopover(recognizer) else { return }
+            // Keep the draft: the composer saves as it edits, so ending editing
+            // only lowers the keyboard.
+            recognizer.view?.window?.endEditing(true)
+            dismiss()
+        }
+
+        private func isOutsidePopover(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let popover = popoverView, popover.window != nil else { return false }
+            return !popover.bounds.contains(recognizer.location(in: popover))
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldReceive touch: UITouch) -> Bool {
+            guard let popover = popoverView, popover.window != nil else { return false }
+            return !popover.bounds.contains(touch.location(in: popover))
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            true
+        }
     }
 }
 
