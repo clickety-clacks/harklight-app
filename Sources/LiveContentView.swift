@@ -849,10 +849,21 @@ struct LiveContentView: View {
         didApplyPresentationTestFixture = true
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("--harklight-test-settings-diagnostics"), let launch {
-            launch.errorLog.report(ErrorLogReport(concern: .sync, connectionRole: .stream,
-                operation: "catch_up", phase: "batch",
-                reason: .serverReason(APIErrorToken.internalError.rawValue),
-                initiator: .unknown, retryable: false, httpStatus: 500))
+            if arguments.contains("--harklight-test-recovered-refresh") {
+                launch.errorLog.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
+                    operation: "me", phase: "read", reason: .from(error: URLError(.notConnectedToInternet)),
+                    retryable: true))
+                launch.errorLog.resolve(concern: .snapshot, operation: "me")
+            } else if arguments.contains("--harklight-test-profile-failure") {
+                launch.errorLog.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
+                    operation: "me", phase: "read", reason: .serverReason(APIErrorToken.internalError.rawValue),
+                    retryable: false, httpStatus: 500))
+            } else {
+                launch.errorLog.report(ErrorLogReport(concern: .sync, connectionRole: .stream,
+                    operation: "catch_up", phase: "batch",
+                    reason: .serverReason(APIErrorToken.internalError.rawValue),
+                    initiator: .unknown, retryable: false, httpStatus: 500))
+            }
             launch.errorLogModel.refresh()
         }
         if arguments.contains("--harklight-test-refreshing") {
@@ -1084,7 +1095,7 @@ struct LiveInboxSettings: View {
                                         }
                                     }
                                 } label: {
-                                    Label(accountTitle(account, among: accounts),
+                                    Label(account.accountTitle(among: accounts),
                                           systemImage: isCurrent ? "checkmark" : "person")
                                 }
                                 .disabled(switchingAccount || isCurrent)
@@ -1272,19 +1283,6 @@ struct LiveInboxSettings: View {
             guard !store.isReadOnly && !store.isLocalExample else { return }
             await observeAlerts(expected: store.notificationContext)
         }
-    }
-
-    private func accountTitle(_ account: NativeEnrollmentRecord, among accounts: [NativeEnrollmentRecord]) -> String {
-        func label(_ record: NativeEnrollmentRecord) -> String {
-            record.savedAccountName ?? record.serverDisplayName ?? record.host
-        }
-        let name = label(account)
-        let matching = accounts.filter { label($0) == name }
-        guard matching.count > 1,
-              let index = matching.firstIndex(where: { $0.accountIdentity == account.accountIdentity }) else {
-            return name
-        }
-        return "\(name) · Account \(index + 1)"
     }
 
     private func observeAlerts(expected: ProfileContext) async {

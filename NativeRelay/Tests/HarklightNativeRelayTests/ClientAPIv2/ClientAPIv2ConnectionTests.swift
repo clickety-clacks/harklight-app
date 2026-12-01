@@ -20,15 +20,19 @@ private final class WithMe: ClientAPITransport, @unchecked Sendable {
     /// Fails this many `/v2/me` reads first.
     var failMe = 0
     var refuseShared = false
+    var offline = false
+    var meFailure: APIError?
     private(set) var meReads = 0
     init(_ server: FakeClientAPIServer, me: String?) {
         self.server = server
         self.me = me
     }
     func send(_ request: APIRequest) async throws -> APIResponse {
+        if offline { throw URLError(.notConnectedToInternet) }
         if refuseShared && request.sharedMessages { throw Self.sharedUnavailable }
         guard request.path == "/v2/me" else { return try await server.send(request) }
         meReads += 1
+        if let meFailure { throw meFailure }
         if failMe > 0 { failMe -= 1; throw URLError(.networkConnectionLost) }
         guard let me else { throw URLError(.notConnectedToInternet) }
         return APIResponse(status: 200, requestID: "req-me", body: Data(me.utf8))
@@ -423,6 +427,116 @@ final class ClientAPIv2ConnectionTests: XCTestCase {
         _ = try await v2.outbox.submit(target: "item:a", operation: "answer", write: plain)
         await soon("refused") { await v2.outbox.failedWrites.count == 1 }
         XCTAssertEqual(transport.meReads, 0)
+    }
+
+    private func failedProfileRead(
+        context: ProfileContext? = nil
+    ) async throws -> (ClientAPIv2Connection, WithMe, ErrorLogStore) {
+        let context = context ?? self.context
+        let transport = WithMe(FakeClientAPIServer(), me: me)
+        transport.failMe = 1
+        let log = ErrorLogStore(fileURL: nil, build: .unavailable)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let connection = try ClientAPIv2Connection(transport: transport, repository: repository,
+            context: context, directory: nil, errors: log,
+            meWaitBeforeRetry: { _ in throw CancellationError() })
+        let read = await connection.readMeUntilRead()
+        XCTAssertFalse(read)
+        guard case .failing? = ErrorLogDisplay.inContext(records: log.records, surface: .inbox, now: Date()) else {
+            XCTFail("The failed profile read must show Couldn't refresh.")
+            return (connection, transport, log)
+        }
+        return (connection, transport, log)
+    }
+
+    private func assertProfileReadRecovered(_ log: ErrorLogStore,
+                                            file: StaticString = #filePath, line: UInt = #line) throws {
+        let record = try XCTUnwrap(log.records.first, file: file, line: line)
+        XCTAssertEqual(log.records.count, 1, "History stays in Settings.", file: file, line: line)
+        XCTAssertTrue(record.isResolved, file: file, line: line)
+        if case .failing? = ErrorLogDisplay.inContext(records: log.records, surface: .inbox, now: Date()) {
+            XCTFail("The refresh banner must disappear.", file: file, line: line)
+        }
+    }
+
+    func testPullRefreshClearsEarlierProfileReadFailureAndKeepsHistory() async throws {
+        let (connection, _, log) = try await failedProfileRead()
+        try await connection.catchUp(userInitiated: true)
+        try assertProfileReadRecovered(log)
+    }
+
+    func testPushRefreshClearsEarlierProfileReadFailureAndKeepsHistory() async throws {
+        let (connection, _, log) = try await failedProfileRead()
+        _ = try await connection.catchUp(forPushRevision: nil)
+        try assertProfileReadRecovered(log)
+    }
+
+    func testForegroundActivationClearsEarlierProfileReadFailureAndKeepsHistory() async throws {
+        let (connection, _, log) = try await failedProfileRead()
+        let foreground = Task { await connection.runForeground() }
+        await soon("foreground connected") { connection.sync.hasOpenFeed }
+        foreground.cancel()
+        await foreground.value
+        try assertProfileReadRecovered(log)
+    }
+
+    func testPausedAccountPollClearsEarlierProfileReadFailureAndKeepsHistory() async throws {
+        let (connection, transport, log) = try await failedProfileRead()
+        connection.access.pause()
+        transport.me = me.replacingOccurrences(of: "active", with: "paused")
+        try await connection.refreshMe()
+        XCTAssertEqual(connection.access.state, .paused)
+        try assertProfileReadRecovered(log)
+    }
+
+    func testRefreshRecoveryStaysWithItsAccountAcrossProfileContexts() async throws {
+        let other = ProfileContext(identity: ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+            personID: ExactText("person-B"), deviceID: ExactText("installation-B")), transportMode: .relay)
+        let (accountA, _, logA) = try await failedProfileRead()
+        let (accountB, _, logB) = try await failedProfileRead(context: other)
+        try await accountB.catchUp(userInitiated: true)
+        try assertProfileReadRecovered(logB)
+        XCTAssertFalse(try XCTUnwrap(logA.records.first).isResolved)
+
+        // A new B failure must also survive A's subsequent recovery.
+        logB.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
+            operation: "me", phase: "read", reason: .from(error: URLError(.notConnectedToInternet)), retryable: true))
+        try await accountA.catchUp(userInitiated: true)
+        try assertProfileReadRecovered(logA)
+        XCTAssertTrue(logB.records.contains { !$0.isResolved })
+    }
+
+    func testSuccessfulCatchUpKeepsProfileInternalErrorUntilProfileReadSucceeds() async throws {
+        let transport = WithMe(FakeClientAPIServer(), me: me)
+        transport.meFailure = APIError(status: 500, token: .internalError, retryable: false, requestID: "me-error")
+        let log = ErrorLogStore(fileURL: nil, build: .unavailable)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let connection = try self.connection(transport, repository, errors: log)
+        let read = await connection.readMeUntilRead()
+        XCTAssertFalse(read)
+        XCTAssertFalse(connection.canPollMe)
+        try await connection.catchUp(userInitiated: true)
+        _ = try await connection.catchUp(forPushRevision: nil)
+        guard case let .failing(record)? = ErrorLogDisplay.inContext(records: log.records, surface: .inbox, now: Date()) else {
+            return XCTFail("An endpoint-specific failure must retain its Try again action.")
+        }
+        XCTAssertEqual(record.code, APIErrorToken.internalError.rawValue)
+        XCTAssertFalse(connection.canPollMe)
+
+        transport.meFailure = nil
+        try await connection.refreshMe(userInitiated: true)
+        XCTAssertTrue(connection.canPollMe)
+        try assertProfileReadRecovered(log)
+    }
+
+    func testFailedCatchUpDoesNotClearEarlierProfileReadFailure() async throws {
+        let (connection, transport, log) = try await failedProfileRead()
+        transport.offline = true
+        do {
+            try await connection.catchUp(userInitiated: true)
+            XCTFail("Expected the refresh to fail")
+        } catch {}
+        XCTAssertFalse(try XCTUnwrap(log.records.first { $0.operation == "me" }).isResolved)
     }
 
     func testSuccessfulPublishClearsOnlyTheRecoveredInboxWarning() async throws {
