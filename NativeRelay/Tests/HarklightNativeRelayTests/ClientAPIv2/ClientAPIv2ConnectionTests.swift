@@ -406,7 +406,7 @@ final class ClientAPIv2ConnectionTests: XCTestCase {
     }
 
     func testRefreshRecoveryStaysWithItsAccountAcrossProfileContexts() async throws {
-        let other = ProfileContext(identity: ProfileIdentity(trustedRelayAuthority: ExactText("other.example"),
+        let other = ProfileContext(identity: ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
             personID: ExactText("person-B"), deviceID: ExactText("installation-B")), transportMode: .relay)
         let (accountA, _, logA) = try await failedProfileRead()
         let (accountB, _, logB) = try await failedProfileRead(context: other)

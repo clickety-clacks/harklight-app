@@ -178,7 +178,8 @@ final class HarklightUITests: XCTestCase {
         record.tap()
         let details = app.staticTexts["error-log-details-text"]
         XCTAssertTrue(details.waitForExistence(timeout: 5))
-        XCTAssertTrue(details.label.contains("resolved"))
+        XCTAssertTrue(details.label.contains("resolved_at:"))
+        XCTAssertFalse(details.label.contains("resolved: no"))
         XCTAssertTrue(details.label.contains("operation: me"))
     }
 
