@@ -2131,6 +2131,23 @@ public final class ClientRepository: @unchecked Sendable {
         try commit(next)
     }
 
+    /// Supersedes carries original message IDs, while a v2 request key carries the item ID.
+    public func cachedSupersedesTarget(originalMessageID: ExactText, relativeTo replacement: RequestKey,
+                                       context suppliedContext: ProfileContext) throws -> RequestKey? {
+        lock.lock()
+        defer { lock.unlock() }
+        try validate(suppliedContext)
+        try validate(replacement, in: suppliedContext.identity)
+        let requests = state.replayPublishedRequests ?? state.requests
+        return requests.values.first { candidate in
+            candidate.key != replacement &&
+                candidate.key.accountScope == replacement.accountScope &&
+                candidate.key.senderID == replacement.senderID &&
+                (candidate.originalPayload.uniqueValue(named: "message_id")?.stringValue
+                    ?? (suppliedContext.transportMode == .fixture ? candidate.key.messageID : nil)) == originalMessageID
+        }?.key
+    }
+
     public func snapshot(context suppliedContext: ProfileContext) throws -> AttentionStoreSnapshot {
         try snapshot(context: suppliedContext, published: true)
     }
