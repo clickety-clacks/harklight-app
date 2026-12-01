@@ -491,6 +491,37 @@ final class InboxVisualRulesTests: XCTestCase {
     }
 
     @MainActor
+    func testFinishingProgressWaitsForTheSavedSeenFlagBeforeOfferingAnAnswer() throws {
+        for rejected in [false, true] {
+            let store = try NativeAppLaunch.makeFYITestStore(includeProgress: true, progressPercent: 40)
+            let running = try XCTUnwrap(store.inboxRows.first { $0.isProgressFYI })
+            XCTAssertTrue(store.markProgressFYISeen(running.key, requestRevision: running.requestRevision))
+            let flag = try XCTUnwrap(store.fyiTestSnapshot().pendingMessageOpens.first)
+
+            try store.applyFYIProgressTestSnapshot(percent: 100, seen: false, revision: 6)
+            let finished = try XCTUnwrap(store.inboxRow(for: running.key))
+            XCTAssertNotEqual(finished.requestRevision, flag.requestRevision)
+            XCTAssertTrue(finished.isFYISeenPending)
+            XCTAssertTrue(finished.isActiveFYI)
+            XCTAssertNil(finished.fyiSeenAction)
+            XCTAssertFalse(store.markProgressFYISeen(finished.key, requestRevision: finished.requestRevision))
+            XCTAssertTrue(store.retryFYISeen(finished.key, requestRevision: finished.requestRevision))
+            let snapshot = try store.fyiTestSnapshot()
+            XCTAssertEqual(snapshot.pendingMessageOpens, [flag])
+            XCTAssertTrue(snapshot.intents.isEmpty)
+
+            if !rejected {
+                try store.applyFYIProgressTestSnapshot(percent: 100, seen: true, revision: 7)
+            }
+            try store.settleFYITestFlag(flag.id, rejected: rejected)
+            let settled = try XCTUnwrap(store.inboxRow(for: running.key))
+            XCTAssertFalse(settled.isFYISeenPending)
+            XCTAssertEqual(settled.isRepliedFYI, !rejected)
+            XCTAssertEqual(settled.fyiSeenAction, rejected ? .answer : nil)
+        }
+    }
+
+    @MainActor
     func testProgressUpdatesUseServerSeenAndLatestCompletionState() throws {
         let store = try NativeAppLaunch.makeFYITestStore(includeProgress: true,
             progressPercent: 40, gardenSeen: true, museumSeen: true)
@@ -501,7 +532,9 @@ final class InboxVisualRulesTests: XCTestCase {
         XCTAssertTrue(pending.isActiveFYI)
         XCTAssertFalse(pending.hidesDuringInboxSubmission)
 
+        let flag = try XCTUnwrap(store.fyiTestSnapshot().pendingMessageOpens.first)
         try store.applyFYIProgressTestSnapshot(percent: 40, seen: true, revision: 5)
+        try store.settleFYITestFlag(flag.id)
         let seen = try XCTUnwrap(store.inboxRow(for: original.key))
         XCTAssertFalse(seen.isUnseenFYI)
         XCTAssertTrue(seen.isActiveFYI)

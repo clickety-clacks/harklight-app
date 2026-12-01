@@ -138,7 +138,8 @@ public actor ActionOutbox {
     public init(persistence: any OutboxPersisting, transport: any ClientAPITransport,
                 outcomes: any OutboxOutcomeHandling, errors: any ErrorLogging,
                 startsPaused: Bool = false, canSend: @escaping @Sendable (OutboxEntry) -> Bool = { _ in true },
-                excludingSavedKeys: Set<UUID> = [], legacyReceiptCutoff: Date? = nil,
+                excludingSavedKeys: Set<UUID> = [], savedSeenKeys: Set<UUID>? = nil,
+                legacyReceiptCutoff: Date? = nil,
                 onReconcile: @escaping @Sendable (OutboxEntry) async -> Bool = { _ in false },
                 onEntriesChanged: @escaping @Sendable ([OutboxEntry], [OutboxEntry]) -> Void = { _, _ in },
                 waitBeforeRetry: @escaping @Sendable (_ attempt: Int, _ retryAfter: TimeInterval?) async throws -> Void
@@ -153,7 +154,10 @@ public actor ActionOutbox {
         self.onEntriesChanged = onEntriesChanged
         sendingPaused = startsPaused
         let saved = try persistence.load()
-        var admitted = saved.filter { !excludingSavedKeys.contains($0.id) }
+        var admitted = saved.filter { entry in
+            !excludingSavedKeys.contains(entry.id) &&
+                (entry.operation != "mark_seen" || savedSeenKeys?.contains(entry.id) != false)
+        }
         if let legacyReceiptCutoff {
             for index in admitted.indices where admitted[index].failure == nil &&
                 (admitted[index].outcomeUnknown || admitted[index].attempts > 0) && admitted[index].createdAt <= legacyReceiptCutoff {

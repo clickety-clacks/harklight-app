@@ -3173,7 +3173,7 @@ final class LivePresentationStore {
                 explicit.requestRevision == request.requestRevision &&
                     presentation.revision < explicit.storeRevision
             } ?? false)
-            row.fyiSeenFlagPending = row.usesFYISeenFlag && awaitingExplicitSeen
+            row.fyiSeenFlagPending = awaitingExplicitSeen
             // Running Progress remains useful after Seen and stays in its
             // current list throughout the write.
             let runningProgress = row.isProgressFYI && !row.fyiHasEnded && !row.fyiProgressIsFinished
@@ -3404,6 +3404,8 @@ final class LivePresentationStore {
                                 receiptState: .unknown)
             return false
         }
+        do { try refreshFromDurableStore() }
+        catch { diagnose(.localStore, .projectionRefresh, .failed, error: error, request: request.key) }
         Task { await NativeRelayLifecycle.shared.sendPendingMessageOpens(expected: profileContext) }
         return true
     }
@@ -5162,6 +5164,11 @@ extension NativeAppLaunch {
 extension LivePresentationStore {
     func fyiTestSnapshot() throws -> AttentionStoreSnapshot {
         try attentionStore.snapshot(context: profileContext)
+    }
+
+    func settleFYITestFlag(_ operationID: UUID, rejected: Bool = false) throws {
+        _ = try attentionStore.retireMessageOpen(operationID, rejected: rejected, context: profileContext)
+        try refreshFromDurableStore()
     }
 
     func rejectFYITestAnswer(_ answer: Submission) throws {

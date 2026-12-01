@@ -231,6 +231,9 @@ public struct PendingMessageOpen: Equatable, Codable, Identifiable, Sendable {
     public let requestKey: RequestKey
     public let requestRevision: UInt64
     public let operationID: UUID
+    // Older clients used this same record for navigation and deliberate Seen.
+    // An absent value therefore cannot authorize a write after upgrade.
+    let explicitlyMarkedSeen: Bool?
 
     public var id: UUID { operationID }
 
@@ -238,6 +241,7 @@ public struct PendingMessageOpen: Equatable, Codable, Identifiable, Sendable {
         self.requestKey = requestKey
         self.requestRevision = requestRevision
         self.operationID = operationID
+        self.explicitlyMarkedSeen = true
     }
 }
 

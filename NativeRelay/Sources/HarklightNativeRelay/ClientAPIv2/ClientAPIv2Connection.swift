@@ -141,6 +141,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                     relay.connection?.canSendInCurrentScope == true &&
                     (entry.operation != "priority_levels" || relay.connection?.priorityLevelsEditingEnabled == true)
             }, excludingSavedKeys: try repository.heldPreviousProtocolOperations(context: context),
+            savedSeenKeys: Set(try repository.snapshot(context: context).pendingMessageOpens.map(\.id)),
             legacyReceiptCutoff: legacyReceiptCutoff, onReconcile: { entry in
                 await relay.connection?.reconcileHeldWrite(entry) ?? false
             },
@@ -473,6 +474,10 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             if entry.operation == "reply", let itemID = entry.resourceID {
                 try await modelWriter.loadEntries(of: ExactText(itemID))
                 publishModel()
+            } else if entry.operation == "mark_seen", let itemID = entry.resourceID {
+                guard let item = model.snapshot.items[ExactText(itemID)] else { return false }
+                publishModel()
+                _ = try repository.retireMessageOpen(entry.id, rejected: !item.seen, context: context)
             }
             return true
         } catch {
@@ -1227,6 +1232,8 @@ extension ClientAPIv2Connection {
         do {
             switch entry.operation {
             case "mark_seen":
+                // Publish the receipt's item before clearing the pending barrier.
+                if result != nil { publishModel() }
                 _ = try repository.retireMessageOpen(entry.id, rejected: rejection != nil, context: context)
             case "read_position":
                 try repository.settleV2ReadPosition(entry.id, accepted: rejection == nil, context: context)

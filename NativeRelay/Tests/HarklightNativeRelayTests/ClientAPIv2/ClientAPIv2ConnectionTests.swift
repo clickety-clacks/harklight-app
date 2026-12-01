@@ -262,16 +262,62 @@ final class ClientAPIv2ConnectionTests: XCTestCase {
         XCTAssertTrue(errors.resolutions.contains("snapshot.me_save"))
     }
 
+    func testUpgradeDoesNotReplayLegacyOpensFromEitherQueue() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let persistence = MemoryPendingActionPersistence()
+        let oldStore = try ClientRepository(context: context, persistence: persistence)
+        let message = #"{"message_type":"fyi","title":"Bulletin"}"#
+        let key = RequestKey(accountScope: identity.personID, senderID: ExactText("agent-app"),
+                             messageID: ExactText("legacy"))
+        let navigation = try oldStore.enqueueMessageOpen(key, requestRevision: 1, context: context)
+        let alreadyFrozen = UUID()
+        let bytes = try XCTUnwrap(persistence.load(identity: identity))
+        var plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: bytes, options: [], format: nil)
+            as? [String: Any])
+        var opens = try XCTUnwrap(plist["messageOpens"] as? [[String: Any]])
+        opens[0].removeValue(forKey: "explicitlyMarkedSeen")
+        plist["messageOpens"] = opens
+        try persistence.commit(PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0),
+                               identity: identity)
+        let frozen = ClientAPIWrites.seen(itemID: key.messageID)
+        let outbox = FileOutboxPersistence(url: directory.appendingPathComponent("outbox-v2.json"))
+        try outbox.save([navigation.id, alreadyFrozen].map {
+            OutboxEntry(idempotencyKey: $0, target: frozen.target, operation: frozen.operation,
+                        write: frozen.write, createdAt: Date(), outcomeUnknown: false, attempts: 0)
+        })
+
+        let reopened = try ClientRepository(context: context, persistence: persistence)
+        let server = FakeClientAPIServer()
+        server.inboxItems = [V2Fixture.item("legacy", rev: 1, rankKey: "a", message: message),
+            V2Fixture.item("historical", rev: 2, rankKey: "b", message: message)
+                .replacingOccurrences(of: #""seen":false"#, with: #""seen":true"#)]
+        let v2 = try connection(WithMe(server, me: me), reopened, directory: directory)
+        let run = Task { await v2.runForeground() }
+        defer { run.cancel() }
+        await soon("the upgrade baseline is published") { (try? self.itemIDs(reopened)) == ["legacy", "historical"] }
+        await v2.sendSavedContentOpens()
+        let snapshot = try reopened.snapshot(context: context)
+        XCTAssertTrue(snapshot.pendingMessageOpens.isEmpty)
+        XCTAssertTrue(try outbox.load().isEmpty)
+        XCTAssertFalse(server.received.contains { $0.method == .post && $0.path.hasSuffix("/seen") })
+        XCTAssertEqual(snapshot.inboxView?.entries.first { $0.key == key }?.itemSeen, false)
+        XCTAssertEqual(snapshot.inboxView?.entries.first { $0.key.messageID == ExactText("historical") }?.itemSeen, true)
+    }
+
     /// #393 review M2 (L-29): writes saved before a relaunch are sent once,
     /// under their saved keys, when the connection starts; refused ones stay
     /// failed until the person retries.
     func testSavedWritesAreSentOnceAfterARelaunchAndRefusedOnesStayFailed() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let offline = try connection(Offline(), try ClientRepository(context: context,
-            persistence: MemoryPendingActionPersistence()), directory: directory)
-        let seen = FrozenWrite(method: .post, path: "/v2/items/a/seen", body: Data("{}".utf8))
-        let pending = try await offline.outbox.submit(target: "item:a", operation: "mark_seen", write: seen)
+        let persistence = MemoryPendingActionPersistence()
+        let repository = try ClientRepository(context: context, persistence: persistence)
+        let key = RequestKey(accountScope: identity.personID, senderID: ExactText("agent-app"), messageID: ExactText("a"))
+        let seen = try repository.enqueueMessageOpen(key, requestRevision: 1, context: context)
+        let offline = try connection(Offline(), repository, directory: directory)
+        let pending = try await offline.outbox.submit(target: "item:a", operation: "mark_seen",
+            write: ClientAPIWrites.seen(itemID: key.messageID).write, idempotencyKey: seen.id)
         await soon("its first send ended") { await offline.outbox.pending.first?.attempts == 1 }
 
         let refusing = FakeClientAPIServer()
@@ -286,7 +332,7 @@ final class ClientAPIv2ConnectionTests: XCTestCase {
 
         let server = FakeClientAPIServer()
         let relaunched = try connection(WithMe(server, me: me), try ClientRepository(context: context,
-            persistence: MemoryPendingActionPersistence()), directory: directory)
+            persistence: persistence), directory: directory)
         let run = Task { await relaunched.runForeground() }
         await soon("the saved write is sent") { server.received.contains { $0.path == "/v2/items/a/seen" } }
         await soon("and leaves the outbox") { await relaunched.outbox.pending.isEmpty }
