@@ -505,6 +505,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "inbox-settings-button-restored",
+          "symbol": "gearshape",
+          "title": "Settings is back in the Inbox",
+          "detail": "The Settings button in the Inbox opens Settings again. On iPad, Sort is now beside Inbox and Replied at the bottom of the list."
+        },
+        {
           "id": "explicit-fyi-seen",
           "symbol": "checkmark",
           "title": "Mark FYIs Seen when you’re ready",
