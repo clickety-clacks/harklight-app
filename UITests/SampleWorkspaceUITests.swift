@@ -219,7 +219,8 @@ final class SampleWorkspaceUITests: XCTestCase {
         let app = XCUIApplication()
         // A list long enough to scroll, with the Inbox Sort menu showing.
         app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-inbox-sort-thread"]
-            + (duoLayout ? ["--harklight-test-duo-portrait-layout", "--harklight-ui-diagnostics"] : [])
+            + (duoLayout ? ["--harklight-test-duo-portrait-layout", "--harklight-ui-diagnostics",
+                            "--harklight-test-overlay"] : [])
         app.launch()
         defer { app.terminate() }
         let state = "\(duoLayout ? "unfolded Duo " : "")\(landscape ? "landscape" : "portrait")"
@@ -227,11 +228,13 @@ final class SampleWorkspaceUITests: XCTestCase {
 
         let sort = app.buttons["inbox-sort"]
         let settings = app.buttons["inbox-settings"].firstMatch
+        let probe = app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
+        let showSidebar = app.buttons["Show Sidebar"]
         if duoLayout {
-            // The Duo layout switch only takes effect on a regular-width phone. Prove the
-            // unfolded-Duo side panel is what is on screen: a regular-width split with the
-            // icon-tab picker. Then open a message and reopen the panel, as on the device.
-            let probe = app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
+            // Stand-in for the unfolded Duo: a regular-width phone with the Duo layout switch
+            // (icon tabs) and the framework overlay fixture, so the list is a real overlay
+            // panel. Open a message, then reopen the panel as on the device.
+            if showSidebar.waitForExistence(timeout: 3) && showSidebar.isHittable { showSidebar.tap() }
             XCTAssertTrue(probe.waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
             guard probe.value as? String != "presentation=compact" else {
                 throw XCTSkip("Needs a regular-width phone in landscape to stand in for an unfolded Duo.")
@@ -244,10 +247,8 @@ final class SampleWorkspaceUITests: XCTestCase {
             row.tap()
             XCTAssertTrue(app.scrollViews["message-card-scroll"].waitForExistence(timeout: 5),
                           app.debugDescription, file: file, line: line)
-            let showSidebar = app.buttons["Show Sidebar"]
-            if !settings.isHittable, showSidebar.waitForExistence(timeout: 3), showSidebar.isHittable {
-                showSidebar.tap()
-            }
+            XCTAssertTrue(showSidebar.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+            if showSidebar.isHittable { showSidebar.tap() }
         }
         XCTAssertTrue(sort.waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
         XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
@@ -272,6 +273,14 @@ final class SampleWorkspaceUITests: XCTestCase {
 
         // Settings is its own visible button, not folded into a More menu. Checked before
         // Settings opens, while the toolbar is still in front.
+        if duoLayout {
+            // Required, not just "not compact": the list must be the reopened overlay panel.
+            let overlay = NSPredicate(format: "value == %@", "presentation=overlay")
+            _ = XCTWaiter.wait(for: [expectation(for: overlay, evaluatedWith: probe)], timeout: 5)
+            XCTAssertEqual(probe.value as? String, "presentation=overlay",
+                           "Settings is tapped from the reopened overlay panel. \(app.debugDescription)",
+                           file: file, line: line)
+        }
         XCTAssertTrue(settings.isHittable, app.debugDescription, file: file, line: line)
         XCTAssertFalse(app.buttons["OverflowBarButtonItem"].exists,
                        "Settings and Sort must not be folded into a More menu (\(state)). \(app.debugDescription)",
