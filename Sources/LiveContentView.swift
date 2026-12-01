@@ -847,10 +847,17 @@ struct LiveContentView: View {
         didApplyPresentationTestFixture = true
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("--harklight-test-settings-diagnostics"), let launch {
-            launch.errorLog.report(ErrorLogReport(concern: .sync, connectionRole: .stream,
-                operation: "catch_up", phase: "batch",
-                reason: .serverReason(APIErrorToken.internalError.rawValue),
-                initiator: .unknown, retryable: false, httpStatus: 500))
+            if arguments.contains("--harklight-test-recovered-refresh") {
+                launch.errorLog.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
+                    operation: "me", phase: "read", reason: .from(error: URLError(.notConnectedToInternet)),
+                    retryable: true))
+                launch.errorLog.resolve(concern: .snapshot, operation: "me")
+            } else {
+                launch.errorLog.report(ErrorLogReport(concern: .sync, connectionRole: .stream,
+                    operation: "catch_up", phase: "batch",
+                    reason: .serverReason(APIErrorToken.internalError.rawValue),
+                    initiator: .unknown, retryable: false, httpStatus: 500))
+            }
             launch.errorLogModel.refresh()
         }
         if arguments.contains("--harklight-test-refreshing") {

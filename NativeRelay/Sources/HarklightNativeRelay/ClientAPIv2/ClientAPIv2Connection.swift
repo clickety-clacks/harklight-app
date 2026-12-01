@@ -396,6 +396,10 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             guard try await renegotiateSharedScope(userInitiated: userInitiated) else { throw error }
             try await sync.catchUp(userInitiated: userInitiated)
         }
+        // Pull-to-refresh and push catch-up need not read /me again. Their
+        // authenticated refresh still recovers an earlier profile-read outage
+        // for this account. Keep unrelated save, thread and delivery failures.
+        errors.resolve(concern: .snapshot, operation: "me")
         if !foregroundOnlyWrites { sendSavedWrites() }
     }
 
