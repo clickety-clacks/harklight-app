@@ -1039,7 +1039,8 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     public func dismissProgress(itemID: ExactText, requestRevision: UInt64) async throws {
         guard presentation.progressDismissalEnabled, access.state == .available else { return }
         let write = try ClientAPIWrites.dismiss(itemID: itemID, requestRevision: requestRevision)
-        _ = try await outbox.submit(target: write.target, operation: write.operation, write: write.write)
+        _ = try await outbox.submit(target: write.target, operation: write.operation, write: write.write,
+                                    coalescingUnresolvedWrite: true)
     }
 
     public func loadEntriesIfNeeded(itemID: ExactText) async throws {

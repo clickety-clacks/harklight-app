@@ -19,7 +19,8 @@ final class ProgressDismissalTests: XCTestCase {
         let context = ProfileContext(identity: identity, transportMode: .relay)
         let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
         return try ClientAPIv2Connection(transport: server, repository: repository, context: context,
-            directory: directory, errors: RecordingErrorLogV2(), foregroundOnlyWrites: true)
+            directory: directory, errors: RecordingErrorLogV2(), foregroundOnlyWrites: true,
+            outboxWaitBeforeRetry: { _, _ in try await Task.sleep(for: .seconds(3600)) })
     }
 
     func testCapabilityAbsentAndFalseQueueNoWrite() async throws {
@@ -156,6 +157,51 @@ final class ProgressDismissalTests: XCTestCase {
         let reopened = try connection(server, directory: root.appendingPathComponent("second"), person: "second")
         let reopenedEntries = await reopened.outbox.pending
         XCTAssertTrue(reopenedEntries.isEmpty)
+    }
+
+    func testSecondTapAfterLostResponseKeepsOneDurableOperationAndKey() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeClientAPIServer()
+        server.meBody = #"{"account":{"state":"active"},"features":{"progress_dismissal":true},"limits":{}}"#
+        server.nextWriteFailures = [CommittedThenLost(error: URLError(.networkConnectionLost))]
+        let connection = try connection(server, directory: directory)
+        _ = try await connection.refreshMe()
+        try await connection.dismissProgress(itemID: ExactText("p"), requestRevision: 1)
+        await connection.outbox.resumeSending()
+        await connection.outbox.flush()
+        await waitUntil { await connection.outbox.pending.first?.outcomeUnknown == true }
+        await connection.outbox.pauseSending()
+        let original = await connection.outbox.pending.first
+        try await connection.dismissProgress(itemID: ExactText("p"), requestRevision: 1)
+        let pending = await connection.outbox.pending
+        XCTAssertEqual(pending.count, 1)
+        XCTAssertEqual(pending.first?.idempotencyKey, original?.idempotencyKey)
+        XCTAssertEqual(pending.first?.write, original?.write)
+        XCTAssertEqual(pending.first?.outcomeUnknown, true)
+        let saved = try FileOutboxPersistence(url: directory.appendingPathComponent("outbox-v2.json")).load()
+        XCTAssertEqual(saved.count, 1)
+        XCTAssertEqual(saved.first?.idempotencyKey, original?.idempotencyKey)
+        await connection.outbox.close()
+    }
+
+    func testPendingDismissalsCoalesceOnlyForTheSameItemAndRevision() async throws {
+        let server = FakeClientAPIServer()
+        server.meBody = #"{"account":{"state":"active"},"features":{"progress_dismissal":true},"limits":{}}"#
+        let connection = try connection(server)
+        _ = try await connection.refreshMe()
+        try await connection.dismissProgress(itemID: ExactText("p"), requestRevision: 1)
+        try await connection.dismissProgress(itemID: ExactText("p"), requestRevision: 1)
+        try await connection.dismissProgress(itemID: ExactText("p"), requestRevision: 2)
+        try await connection.dismissProgress(itemID: ExactText("q"), requestRevision: 1)
+        let pending = await connection.outbox.pending
+        XCTAssertEqual(pending.count, 3)
+        XCTAssertEqual(Set(pending.map(\.idempotencyKey)).count, 3)
+        XCTAssertEqual(pending.map(\.write.body), [
+            Data(#"{"request_revision":1}"#.utf8),
+            Data(#"{"request_revision":2}"#.utf8),
+            Data(#"{"request_revision":1}"#.utf8)
+        ])
     }
 
     func testDismissRequiresPositiveRevision() throws {

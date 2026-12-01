@@ -234,8 +234,17 @@ public actor ActionOutbox {
                        idempotencyKey: UUID = UUID(), now: Date = Date(),
                        retryRefused: Bool = true, answerIntentID: UUID? = nil,
                        replacingPausedWrite: UUID? = nil,
+                       coalescingUnresolvedWrite: Bool = false,
                        stillPending: @Sendable () throws -> Bool = { true }) async throws -> OutboxEntry {
         guard !closed else { throw CancellationError() }
+        if coalescingUnresolvedWrite, let existing = entries.first(where: {
+            $0.target == target && $0.operation == operation && $0.write == write &&
+                ($0.failure == nil || $0.requiresReconciliation)
+        }) {
+            // A repeated tap on the same frozen intent keeps the unresolved
+            // operation and key, including after a response was lost.
+            return existing
+        }
         if let existing = entries.first(where: { $0.idempotencyKey == idempotencyKey }) {
             // Handing a pending write over again queues it once. Handing over
             // a refused one is the person's Retry: the server stores only
