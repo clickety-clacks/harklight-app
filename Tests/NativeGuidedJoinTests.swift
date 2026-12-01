@@ -196,7 +196,9 @@ final class NativeGuidedJoinTests: XCTestCase {
         catch is URLError {}
         let reopened = NativeGuidedJoinStore(namespace: fixture.namespace, transport: transport)
         let resumed = try reopened.prepare(fixture.invitation, deviceLabel: "Changed after interruption")
-        XCTAssertEqual(resumed, first)
+        var expected = first
+        expected.enrollmentIntent = .legacy
+        XCTAssertTrue(resumed == expected, "Only the persisted enrollment intent should change.")
         let pending = try await reopened.submit()
         XCTAssertEqual(pending.phase, .pending)
         XCTAssertEqual(pending.approvalCode, "ABCDEF2345")
