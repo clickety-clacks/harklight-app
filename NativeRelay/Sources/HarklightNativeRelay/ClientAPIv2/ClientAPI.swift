@@ -65,18 +65,20 @@ public struct APIResponse: Equatable, Sendable {
     public let body: Data
     public let etag: String?
     public let contentType: String?
+    public let isAccountSearch: Bool
     /// The server returned the stored response of an earlier identical
     /// request. It counts as the original outcome.
     public let replayed: Bool
 
     public init(status: Int, requestID: String?, body: Data, etag: String? = nil, replayed: Bool = false,
-                contentType: String? = nil) {
+                contentType: String? = nil, isAccountSearch: Bool = false) {
         self.status = status
         self.requestID = requestID
         self.body = body
         self.etag = etag
         self.replayed = replayed
         self.contentType = contentType
+        self.isAccountSearch = isAccountSearch
     }
 
     /// The `rev` member of a JSON response body.
@@ -125,20 +127,23 @@ public struct APIError: Error, Equatable, Sendable {
     public let requestID: String?
     public let retryAfter: TimeInterval?
     public let field: String?
+    public let isAccountSearch: Bool
 
     public init(status: Int, token: APIErrorToken, retryable: Bool, requestID: String?,
-                retryAfter: TimeInterval? = nil, field: String? = nil) {
+                retryAfter: TimeInterval? = nil, field: String? = nil, isAccountSearch: Bool = false) {
         self.status = status
         self.token = token
         self.retryable = token == .internalError ? false : retryable
         self.requestID = requestID
         self.field = field
         self.retryAfter = token == .internalError ? nil : retryAfter
+        self.isAccountSearch = isAccountSearch
     }
 
     /// Reads `{error, retryable, request_id}`. A body that is missing or
     /// unreadable still yields the status, with `retryable` taken from it.
-    public init(status: Int, body: Data, requestID: String?, retryAfter: TimeInterval?) {
+    public init(status: Int, body: Data, requestID: String?, retryAfter: TimeInterval?,
+                isAccountSearch: Bool = false) {
         let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
         let token = (object?["error"] as? String).flatMap(APIErrorToken.init(rawValue:)) ?? .other
         // Without a contract body (for example a proxy's 502), the outcome is
@@ -146,7 +151,8 @@ public struct APIError: Error, Equatable, Sendable {
         let retryable = (object?["retryable"] as? Bool) ?? (status >= 500 || status == 429 || status == 408)
         let bodyRequestID = object?["request_id"] as? String
         self.init(status: status, token: token, retryable: retryable,
-                  requestID: requestID ?? bodyRequestID, retryAfter: retryAfter, field: object?["field"] as? String)
+                  requestID: requestID ?? bodyRequestID, retryAfter: retryAfter,
+                  field: object?["field"] as? String, isAccountSearch: isAccountSearch)
     }
 
     var isSharedCapabilityRefusal: Bool { status == 400 && token == .unsupported }

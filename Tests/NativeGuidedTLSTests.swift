@@ -190,6 +190,67 @@ final class NativeGuidedTLSTests: XCTestCase {
         XCTAssertEqual(server.requestLine, "GET /v2/me HTTP/1.1")
     }
 
+    func testIsolatedSupersedesSearchOnEnrolledNativeDevice() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let portText = env["HARKLIGHT_SUPERSEDES_DEVICE_PORT"],
+              let port = Int(portText),
+              let replacementID = env["HARKLIGHT_SUPERSEDES_REPLACEMENT"],
+              replacementID.range(of: #"^i[0-9]+$"#, options: .regularExpression) != nil else {
+            throw XCTSkip("Requires a disposable enrolled device and isolated loopback Server.")
+        }
+        let enrollment = NativeEnrollmentStore()
+        let record = try XCTUnwrap(enrollment.load())
+        let material = try enrollment.material(from: record)
+        XCTAssertEqual(material.deviceURL, URL(string: "https://localhost:\(port)"))
+        guard material.deviceURL == URL(string: "https://localhost:\(port)") else {
+            throw URLError(.badURL)
+        }
+        let transport = try HTTPSClientAPITransport(baseURL: material.deviceURL,
+            clientIdentity: TrustedKeychainIdentity(material.keychainIdentity), trustedRootDER: material.trustedRootDER)
+        defer { transport.close() }
+
+        let sourceResponse = try await transport.send(.get("/v2/items/" + replacementID))
+        let source = try XCTUnwrap(APIWriteResult(json: JSONValue.parse(sourceResponse.body)).item)
+        XCTAssertEqual(source.itemID.rawValue, replacementID)
+        let originalID = try XCTUnwrap(source.message.uniqueValue(named: "supersedes")?.arrayValues?.first?.stringValue)
+        let repository = try ClientRepository(context: material.context, persistence: MemoryPendingActionPersistence())
+        let connection = try ClientAPIv2Connection(transport: transport, repository: repository,
+            context: material.context, directory: nil, errors: NoopErrorLog())
+        try connection.model.rebaseline(items: [source], counts: APICounts(unresolved: 1), position: source.rev)
+        let sourceKey = ServerModelV2Projection.key(for: source.itemID, sender: source.sender,
+            identity: material.context.identity)
+        XCTAssertEqual(connection.model.snapshot.items.count, 1)
+        let resolved = try await connection.resolveSupersedesTarget(originalID, relativeTo: sourceKey)
+        let target = try XCTUnwrap(resolved)
+        let predecessor = try XCTUnwrap(connection.model.snapshot.items[target.messageID])
+        XCTAssertNotEqual(target.messageID, originalID)
+        XCTAssertEqual(predecessor.sender, source.sender)
+        XCTAssertEqual(predecessor.message.uniqueValue(named: "message_id")?.stringValue, originalID)
+        XCTAssertEqual(predecessor.terminal?.state, "superseded")
+
+        try await connection.loadEntriesIfNeeded(itemID: target.messageID)
+        let previousHistory = connection.model.snapshot.orderedEntries(of: target.messageID)
+        XCTAssertTrue(previousHistory.contains { $0.text == ExactText("Predecessor fixture question") })
+        XCTAssertTrue(previousHistory.contains { $0.text == ExactText("Predecessor fixture reply") })
+        XCTAssertFalse(previousHistory.contains { $0.text == ExactText("Replacement fixture question") })
+        print("Supersedes native cold-cache positive: 200; harklight-account-search: 1; exact IDs; superseded entries read.")
+
+        let absent = "missing-" + UUID().uuidString
+        do {
+            _ = try await transport.send(.get("/v2/search", query: [
+                "sender": source.sender.rawValue, "message_id": absent, "limit": "1"
+            ]))
+            XCTFail("A deliberately missing exact pair must return 404.")
+        } catch let error as APIError {
+            XCTAssertEqual(error.status, 404)
+            XCTAssertEqual(error.token, .notFound)
+            XCTAssertTrue(error.isAccountSearch)
+            if error.status == 404 && error.token == .notFound && error.isAccountSearch {
+                print("Supersedes native exact miss: 404 not_found; harklight-account-search: 1.")
+            }
+        }
+    }
+
     func testJoinSecretIsNotSentToAServerWithDifferentPinnedTrust() async throws {
         let namespace = "Harklight.wrong-join-trust-test." + UUID().uuidString
         let other = try NativeInstallationIdentityStore(namespace: namespace).loadOrCreate()

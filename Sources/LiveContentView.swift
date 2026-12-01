@@ -1657,8 +1657,8 @@ private struct RequestDetailMetadata: View {
     let inboxScore: Double?
     let deadline: Date?
     let stake: String?
-    let key: RequestKey
     let supersedesMessageIDs: [ExactText]
+    let supersedesTarget: (ExactText) -> RelatedMessageTarget?
     let secondaryTextColor: Color
 
     var body: some View {
@@ -1698,14 +1698,18 @@ private struct RequestDetailMetadata: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(secondaryTextColor)
                     ForEach(supersedesMessageIDs, id: \.self) { messageID in
-                        let targetKey = RequestKey(accountScope: key.accountScope,
-                            senderID: key.senderID, messageID: messageID)
-                        NavigationLink(value: RelatedMessageTarget.supersedes(targetKey)) {
+                        if let target = supersedesTarget(messageID) {
+                            NavigationLink(value: target) {
+                                Text(messageID.rawValue)
+                                    .font(.subheadline)
+                                    .textSelection(.enabled)
+                            }
+                            .accessibilityIdentifier("request-supersedes-" + messageID.rawValue)
+                        } else {
                             Text(messageID.rawValue)
                                 .font(.subheadline)
                                 .textSelection(.enabled)
                         }
-                        .accessibilityIdentifier("request-supersedes-" + messageID.rawValue)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -2715,7 +2719,8 @@ struct LiveRequestDetail: View {
                 RequestDetailMetadata(isAlarm: request.isAlarm, inboxPriority: request.inboxPriority,
                     inboxScore: request.inboxScore,
                     deadline: byWhenDate, stake: request.stakeText?.rawValue,
-                    key: request.key, supersedesMessageIDs: request.supersedesMessageIDs,
+                    supersedesMessageIDs: request.supersedesMessageIDs,
+                    supersedesTarget: { store.supersedesDestination($0, relativeTo: request.key) },
                     secondaryTextColor: detailColors.secondary)
                 if let shared = storePresentationSnapshot.shared, !shared.members.isEmpty {
                     DisclosureGroup("People and Seen") {

@@ -74,6 +74,58 @@ final class SupersedesPresentationTests: XCTestCase {
                        "Replacement message", "Title lookup must use the complete message identity.")
     }
 
+    func testV2SupersedesResolvesTheHeldPredecessorAndKeepsBothHistoriesSeparate() throws {
+        let context = profile()
+        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        func key(_ id: String, sender: String = "agent", account: ExactText? = nil) -> RequestKey {
+            RequestKey(accountScope: account ?? context.identity.personID,
+                       senderID: ExactText(sender), messageID: ExactText(id))
+        }
+        func item(_ id: String, sender: String, message: String, terminal: String = "") throws -> APIItem {
+            let json = #"{"item_id":"\#(id)","rev":1,"sender":"\#(sender)","request_revision":1,"message":\#(message),"files":[],"seen":false,"chat":{"started":true,"reply_group":"earlier_chat_replies","reply_rank_key":"b"},"rank":{"key":"a","section":"current"}\#(terminal)}"#
+            return try APIItem(json: JSONValue.parse(Data(json.utf8)))
+        }
+        var v2 = ServerModelV2()
+        let replacement = key("i7")
+        let predecessor = key("i1")
+        v2.putForTesting(try item("i7", sender: "agent",
+            message: #"{"title":"Replacement","message_id":"new-original","supersedes":["old-original","unavailable"]}"#))
+        v2.putForTesting(try item("i8", sender: "other",
+            message: #"{"title":"Other sender","message_id":"old-original"}"#))
+        v2.putForTesting(try item("unavailable", sender: "agent",
+            message: #"{"title":"Unrelated item","message_id":"different-original"}"#))
+
+        try domain.restoreCachedServerState(ServerModelV2Projection.cachedState(v2, identity: context.identity),
+                                            context: context)
+        let presentation = try LivePresentationStore(store: domain, context: context)
+        XCTAssertNil(presentation.cachedSupersedesTarget(ExactText("old-original"), relativeTo: replacement),
+                     "An uncached predecessor must not open another sender’s item.")
+        XCTAssertNil(presentation.cachedSupersedesTarget(ExactText("unavailable"), relativeTo: replacement),
+                     "A raw message ID must not open an unrelated item with the same v2 ID.")
+
+        v2.putForTesting(try item("i1", sender: "agent",
+            message: #"{"title":"Predecessor","message_id":"old-original"}"#,
+            terminal: #","terminal":{"state":"superseded","at_ms":4}"#))
+        for (itemID, entryID, text) in [("i1", "e1", "Old history"), ("i7", "e7", "Replacement history")] {
+            let json = #"{"entry_id":"\#(entryID)","item_id":"\#(itemID)","rev":2,"position":1,"kind":"reply","author":"origin","request_revision":1,"text":"\#(text)"}"#
+            v2.putForTesting(try APIEntry(json: JSONValue.parse(Data(json.utf8))))
+        }
+        try domain.restoreCachedServerState(ServerModelV2Projection.cachedState(v2, identity: context.identity),
+                                            context: context)
+        try presentation.refreshFromDurableStore()
+
+        let target = try XCTUnwrap(presentation.cachedSupersedesTarget(
+            ExactText("old-original"), relativeTo: replacement))
+        XCTAssertEqual(target, predecessor)
+        XCTAssertEqual(presentation.request(for: target)?.lifecycleStatus, .superseded)
+        XCTAssertEqual(presentation.conversation(for: target)?.turns.map(\.id.rawValue), ["e1"])
+        XCTAssertEqual(presentation.conversation(for: replacement)?.turns.map(\.id.rawValue), ["e7"])
+        let foreignReplacement = key("i7", account: ExactText("other-account"))
+        XCTAssertThrowsError(try domain.cachedSupersedesTarget(originalMessageID: ExactText("old-original"),
+            relativeTo: foreignReplacement, context: context))
+        XCTAssertNil(presentation.cachedSupersedesTarget(ExactText("old-original"), relativeTo: foreignReplacement))
+    }
+
     func testRelatedMessageWithNoTitleUsesPlainFallback() throws {
         let context = profile()
         let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())

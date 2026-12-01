@@ -1002,6 +1002,15 @@ final class NativeRelayLifecycle {
         try await connection.cancelQueuedAttachmentReply(operation, request: key)
     }
 
+    func resolveSupersedesTarget(_ originalID: ExactText, relativeTo replacement: RequestKey,
+                                 expected: ProfileContext) async throws -> RequestKey? {
+        guard let connection = v2Connection, context == expected else { throw ClientConnectionError.inactive }
+        let target = try await connection.resolveSupersedesTarget(originalID, relativeTo: replacement)
+        try Task.checkCancellation()
+        guard v2Connection === connection, context == expected else { throw ClientConnectionError.inactive }
+        return target
+    }
+
     @discardableResult
     func loadV2EntriesOnOpen(_ key: RequestKey, expected: ProfileContext) async -> Bool {
         guard let connection = v2Connection, context == expected,
