@@ -185,6 +185,29 @@ final class ProgressDismissalTests: XCTestCase {
         await connection.outbox.close()
     }
 
+    func testSecondTapAfterInternalErrorRetriesOriginalKeyAndBytes() async throws {
+        let server = FakeClientAPIServer()
+        server.meBody = #"{"account":{"state":"active"},"features":{"progress_dismissal":true},"limits":{}}"#
+        server.nextWriteFailures = [APIError(status: 500, token: .internalError,
+                                            retryable: false, requestID: "dismiss-error")]
+        let connection = try connection(server)
+        _ = try await connection.refreshMe()
+        try await connection.dismissProgress(itemID: ExactText("p"), requestRevision: 4)
+        await connection.outbox.resumeSending()
+        await connection.outbox.flush()
+        await waitUntil { await connection.outbox.pending.first?.waitsForInternalErrorRetry == true }
+        let pending = await connection.outbox.pending
+        let original = try XCTUnwrap(pending.first)
+        XCTAssertTrue(original.outcomeUnknown)
+        try await connection.dismissProgress(itemID: ExactText("p"), requestRevision: 4)
+        await waitUntil { await connection.outbox.pending.isEmpty }
+        let writes = server.received.filter { $0.path == "/v2/items/p/dismiss" }
+        XCTAssertEqual(writes.count, 2)
+        XCTAssertEqual(writes.map(\.idempotencyKey), [original.id, original.id])
+        XCTAssertEqual(writes.map(\.body), [original.write.body, original.write.body])
+        XCTAssertEqual(server.head, 1)
+    }
+
     func testPendingDismissalsCoalesceOnlyForTheSameItemAndRevision() async throws {
         let server = FakeClientAPIServer()
         server.meBody = #"{"account":{"state":"active"},"features":{"progress_dismissal":true},"limits":{}}"#

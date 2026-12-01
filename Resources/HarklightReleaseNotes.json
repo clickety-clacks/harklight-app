@@ -508,7 +508,7 @@
           "id": "dismiss-progress",
           "symbol": "xmark.circle",
           "title": "Dismiss progress until it changes",
-          "detail": "Swipe a progress message or open its detail to dismiss it from your lists. A new progress update brings the same message back. Finished and Seen progress can be dismissed too. If the connection drops, tapping Dismiss again continues the saved action. Dismissal leaves Seen and Chat unchanged. Requires server support."
+          "detail": "Swipe a progress message or open its detail to dismiss it from your lists. A new progress update brings the same message back. Finished and Seen progress can be dismissed too. If a dismissal needs retrying, tapping Dismiss again continues the saved action. Dismissal leaves Seen and Chat unchanged. Requires server support."
         },
         {
           "id": "no-extra-titles",

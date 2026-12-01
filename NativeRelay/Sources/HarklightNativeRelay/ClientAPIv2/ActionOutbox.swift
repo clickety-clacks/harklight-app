@@ -237,15 +237,14 @@ public actor ActionOutbox {
                        coalescingUnresolvedWrite: Bool = false,
                        stillPending: @Sendable () throws -> Bool = { true }) async throws -> OutboxEntry {
         guard !closed else { throw CancellationError() }
-        if coalescingUnresolvedWrite, let existing = entries.first(where: {
+        let matchingWrite = coalescingUnresolvedWrite ? entries.first(where: {
             $0.target == target && $0.operation == operation && $0.write == write &&
                 ($0.failure == nil || $0.requiresReconciliation)
-        }) {
-            // A repeated tap on the same frozen intent keeps the unresolved
-            // operation and key, including after a response was lost.
-            return existing
-        }
-        if let existing = entries.first(where: { $0.idempotencyKey == idempotencyKey }) {
+        }) : nil
+        // Resolve a repeated tap to its saved key, then use the ordinary
+        // explicit-retry transition if that operation is paused.
+        let resolvedKey = matchingWrite?.idempotencyKey ?? idempotencyKey
+        if let existing = entries.first(where: { $0.idempotencyKey == resolvedKey }) {
             // Handing a pending write over again queues it once. Handing over
             // a refused one is the person's Retry: the server stores only
             // successes, so the same key is evaluated again.
@@ -262,7 +261,7 @@ public actor ActionOutbox {
             return next[index]
         }
         guard try stillPending() else { throw CancellationError() }
-        let entry = OutboxEntry(idempotencyKey: idempotencyKey, target: target, operation: operation, write: write,
+        let entry = OutboxEntry(idempotencyKey: resolvedKey, target: target, operation: operation, write: write,
                                 createdAt: now, outcomeUnknown: false, attempts: 0, answerIntentID: answerIntentID)
         var next = entries
         if let replacingPausedWrite {
