@@ -2850,20 +2850,12 @@ struct InboxList: View {
                 InboxSortMenu(order: $0, title: "Sort Inbox", identifier: "inbox-sort",
                               usesStackedLabel: isRegularSidebar)
             }
-            if showsInboxSort, let sortMenu, isRegularSidebar {
-                // A regular-width sidebar can overflow separate trailing items
-                // as a group. Place the two controls in one item's shared space.
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 4) {
-                        sortMenu
-                        settingsButton
-                    }
-                }
-            } else {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if showsInboxSort { sortMenu }
-                    settingsButton
-                }
+            // Sort and Settings are separate toolbar items at every width. A
+            // Menu sharing one item with another control takes that item's
+            // taps, so Settings opened the Sort menu instead.
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if showsInboxSort, let sortMenu { sortMenu }
+                settingsButton
             }
         }
         .toolbarMinimizationBehavior(.onScrollDown, for: .navigationBar)
