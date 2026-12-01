@@ -605,6 +605,12 @@
           "symbol": "slider.horizontal.3",
           "title": "Settings match your server",
           "detail": "Servers without optional settings no longer show a priority-level refresh warning. Existing warnings are checked against your server, so real settings failures stay visible until a successful retry."
+        },
+        {
+          "id": "chat-scroll-to-bottom",
+          "symbol": "arrow.down",
+          "title": "Jump to the latest chat message",
+          "detail": "When you’re reading earlier messages in Chat, tap the down arrow to return to the newest message."
         }
       ]
     }
