@@ -97,6 +97,8 @@ public final class HTTPSClientAPITransport: ClientAPITransport, @unchecked Senda
         if !request.query.isEmpty {
             components.queryItems = request.query.sorted { $0.key < $1.key }
                 .map { URLQueryItem(name: $0.key, value: $0.value) }
+            // Form-style query decoders otherwise read a literal plus as a space.
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         }
         var urlRequest = URLRequest(url: components.url!)
         urlRequest.httpMethod = request.method.rawValue
@@ -130,14 +132,16 @@ public final class HTTPSClientAPITransport: ClientAPITransport, @unchecked Senda
     static func response(_ response: URLResponse, body: Data) throws -> APIResponse {
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         let requestID = http.value(forHTTPHeaderField: "Request-Id")
+        let isAccountSearch = http.value(forHTTPHeaderField: "harklight-account-search") == "1"
         guard (200..<300).contains(http.statusCode) else {
             throw APIError(status: http.statusCode, body: body, requestID: requestID,
-                           retryAfter: http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init))
+                           retryAfter: http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init),
+                           isAccountSearch: isAccountSearch)
         }
         return APIResponse(status: http.statusCode, requestID: requestID, body: body,
                            etag: http.value(forHTTPHeaderField: "ETag"),
                            replayed: http.value(forHTTPHeaderField: "Idempotent-Replayed")?.lowercased() == "true",
-                           contentType: http.value(forHTTPHeaderField: "Content-Type"))
+                           contentType: http.value(forHTTPHeaderField: "Content-Type"), isAccountSearch: isAccountSearch)
     }
 
     // MARK: Change feed

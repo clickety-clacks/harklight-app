@@ -1019,6 +1019,36 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             initiator: .unknown, retryable: true))
     }
 
+    public func resolveSupersedesTarget(_ originalID: ExactText, relativeTo replacement: RequestKey) async throws -> RequestKey? {
+        let generation = model.syncPosition.generation
+        guard replacement.accountScope == context.identity.personID,
+              let source = model.snapshot.items[replacement.messageID], source.shared == nil,
+              source.sender == replacement.senderID,
+              source.message.uniqueValue(named: "supersedes")?.arrayValues?.contains(.string(originalID)) == true
+        else { throw ClientConnectionError.inactive }
+        let response: APIResponse
+        do {
+            response = try await transport.send(.get("/v2/search", query: [
+                "sender": source.sender.rawValue, "message_id": originalID.rawValue, "limit": "1"
+            ]))
+        } catch let error as APIError where error.status == 404 && error.token == .notFound && error.isAccountSearch {
+            return nil
+        }
+        let body = try JSONValue.parse(response.body)
+        guard response.status == 200, response.isAccountSearch,
+              let items = body.uniqueValue(named: "items")?.arrayValues, items.count == 1,
+              let revision = body.uniqueValue(named: "rev") else { throw FeedDecodingError.invalidBatch }
+        let result = try APIWriteResult(json: .object([JSONMember("rev", revision), JSONMember("item", items[0])]))
+        guard let item = result.item, item.shared == nil, item.sender == source.sender,
+              item.itemID != source.itemID,
+              item.message.uniqueValue(named: "message_id")?.stringValue == originalID
+        else { throw FeedDecodingError.invalidBatch }
+        try Task.checkCancellation()
+        try model.apply(result, generation: generation)
+        publishModel()
+        return ServerModelV2Projection.key(for: item.itemID, sender: item.sender, identity: context.identity)
+    }
+
     public func resolveShowItem(itemID: ExactText) async throws -> APIItem? {
         // A held Show can outlive its item. Check the active account even
         // when a cached copy exists.

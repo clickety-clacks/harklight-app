@@ -289,8 +289,8 @@ public final class ClientRepository: @unchecked Sendable {
             state.intentByRequest = salvagedActiveIndex(salvaged.activeOperations.values,
                 operations: state.intents, cancelled: state.fencedIntents)
             state.drafts = salvaged.answerDrafts.values
-            state.pendingMessageOpens = salvaged.messageOpens?.values?.filter { $0.explicitlyMarkedSeen == true }
-            state.failedMessageOpens = salvaged.failedMessageOpens?.values?.filter { $0.explicitlyMarkedSeen == true }
+            state.pendingMessageOpens = salvaged.messageOpens?.values.filter { $0.explicitlyMarkedSeen == true }
+            state.failedMessageOpens = salvaged.failedMessageOpens?.values.filter { $0.explicitlyMarkedSeen == true }
             state.priorityLevels = salvaged.priorityLevelsDraft?.restoredState
             state.pendingConversations = salvaged.conversations.values.mapValues(\.actions)
             state.pendingReadPositions = salvaged.readPositions.values
@@ -886,7 +886,7 @@ public final class ClientRepository: @unchecked Sendable {
         var operation = PendingMessageOpen(requestKey: requestKey,
                                            requestRevision: requestRevision,
                                            operationID: operationID)
-        if let thread = state.server.conversation.threads[requestKey], thread.currentRevision == requestRevision {
+        if let thread = state.server.conversation?.threads[requestKey], thread.currentRevision == requestRevision {
             operation.checkedMessage = thread.currentQuestionPayload
             operation.checkedFiles = thread.currentItemFiles
         }
@@ -2148,6 +2148,23 @@ public final class ClientRepository: @unchecked Sendable {
         var next = state
         next.inboxView = view
         try commit(next)
+    }
+
+    /// Supersedes carries original message IDs, while a v2 request key carries the item ID.
+    public func cachedSupersedesTarget(originalMessageID: ExactText, relativeTo replacement: RequestKey,
+                                       context suppliedContext: ProfileContext) throws -> RequestKey? {
+        lock.lock()
+        defer { lock.unlock() }
+        try validate(suppliedContext)
+        try validate(replacement, in: suppliedContext.identity)
+        let requests = state.replayPublishedRequests ?? state.requests
+        return requests.values.first { candidate in
+            candidate.key != replacement &&
+                candidate.key.accountScope == replacement.accountScope &&
+                candidate.key.senderID == replacement.senderID &&
+                (candidate.originalPayload.uniqueValue(named: "message_id")?.stringValue
+                    ?? (suppliedContext.transportMode == .fixture ? candidate.key.messageID : nil)) == originalMessageID
+        }?.key
     }
 
     public func snapshot(context suppliedContext: ProfileContext) throws -> AttentionStoreSnapshot {

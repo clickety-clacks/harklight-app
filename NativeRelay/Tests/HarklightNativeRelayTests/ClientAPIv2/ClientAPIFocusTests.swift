@@ -16,7 +16,7 @@ private func waitFor(_ message: String, file: StaticString = #filePath, line: UI
 /// Records focus writes and answers each with a queued body.
 private final class FocusTransport: ClientAPITransport, @unchecked Sendable {
     private let lock = NSLock()
-    private var bodies: [String] = []
+    private var bodies: [(body: String, isAccountSearch: Bool)] = []
     private(set) var sent: [APIRequest] = []
     private var _failNext: APIError?
     var failNext: APIError? {
@@ -31,7 +31,9 @@ private final class FocusTransport: ClientAPITransport, @unchecked Sendable {
     }
     private var accepted: [APIRequest] = []
     var acceptedBodies: [String] { lock.withLock { accepted.map { String(decoding: $0.body ?? Data(), as: UTF8.self) } } }
-    func respond(_ body: String) { lock.withLock { bodies.append(body) } }
+    func respond(_ body: String, isAccountSearch: Bool = false) {
+        lock.withLock { bodies.append((body, isAccountSearch)) }
+    }
     var sentBodies: [String] { lock.withLock { sent.map { String(decoding: $0.body ?? Data(), as: UTF8.self) } } }
     func send(_ request: APIRequest) async throws -> APIResponse {
         try Task.checkCancellation()
@@ -43,14 +45,15 @@ private final class FocusTransport: ClientAPITransport, @unchecked Sendable {
             lock.withLock { accepted.append(request) }
             return APIResponse(status: 200, requestID: "r", body: Data(#"{"rev":1}"#.utf8))
         }
-        let (failure, body) = lock.withLock { () -> (APIError?, String) in
+        let (failure, response) = lock.withLock { () -> (APIError?, (body: String, isAccountSearch: Bool)) in
             sent.append(request)
             defer { _failNext = nil }
-            return (_failNext, bodies.isEmpty ? #"{"rev":1}"# : bodies.removeFirst())
+            return (_failNext, bodies.isEmpty ? (#"{"rev":1}"#, false) : bodies.removeFirst())
         }
         if let failure { throw failure }
         lock.withLock { accepted.append(request) }
-        return APIResponse(status: 200, requestID: "r", body: Data(body.utf8))
+        return APIResponse(status: 200, requestID: "r", body: Data(response.body.utf8),
+                           isAccountSearch: response.isAccountSearch)
     }
     func changeFeed(after: Rev) -> AsyncThrowingStream<FeedEvent, any Error> { AsyncThrowingStream { $0.finish() } }
     func changeBatch(after: Rev) async throws -> FeedBatch { FeedBatch(changes: [], rev: after, more: false) }
@@ -407,6 +410,51 @@ final class ClientAPIFocusTests: XCTestCase {
         XCTAssertEqual(transport.sent.first?.method, .get)
         XCTAssertEqual(connection.model.heldCursor, 1)
         XCTAssertEqual(connection.model.snapshot.items[ExactText("not-yet-held")]?.seen, false)
+    }
+
+    func testSupersedesExactSearchHydratesOnlyTheMatchingPredecessor() async throws {
+        let transport = FocusTransport()
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+                                       personID: ExactText("person"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let connection = try ClientAPIv2Connection(transport: transport, repository: repository, context: context,
+                                                    directory: nil, errors: RecordingErrorLogV2())
+        let replacement = V2Fixture.item("i7", rev: 1, rankKey: "a",
+            message: #"{"title":"Replacement","message_id":"new","supersedes":["old+id","missing"]}"#)
+        try connection.model.rebaseline(items: [APIItem(json: V2Fixture.json(replacement))],
+                                         counts: APICounts(unresolved: 1), position: 1)
+        let source = ServerModelV2Projection.key(for: ExactText("i7"), sender: ExactText("agent-app"),
+                                                identity: identity)
+        let target = V2Fixture.item("i1", rev: 3, rankKey: "b", section: "resolved",
+            message: #"{"title":"Earlier","message_id":"old+id"}"#,
+            terminal: #"{"state":"superseded","at_ms":4}"#)
+        transport.respond(#"{"rev":3,"items":[\#(target)]}"#, isAccountSearch: true)
+        let resolved = try await connection.resolveSupersedesTarget(ExactText("old+id"), relativeTo: source)
+        XCTAssertEqual(resolved?.messageID, ExactText("i1"))
+        XCTAssertEqual(transport.sent.last,
+                       .get("/v2/search", query: ["sender": "agent-app", "message_id": "old+id", "limit": "1"]))
+        XCTAssertEqual(connection.model.heldCursor, 1)
+        XCTAssertEqual(connection.model.snapshot.items[ExactText("i1")]?.terminal?.state, "superseded")
+
+        transport.failNext = APIError(status: 404, token: .notFound, retryable: false,
+                                      requestID: nil, isAccountSearch: true)
+        let absent = try await connection.resolveSupersedesTarget(ExactText("missing"), relativeTo: source)
+        XCTAssertNil(absent)
+
+        transport.failNext = APIError(status: 404, token: .notFound, retryable: false, requestID: nil)
+        do {
+            _ = try await connection.resolveSupersedesTarget(ExactText("missing"), relativeTo: source)
+            XCTFail("A route-level 404 does not prove the predecessor is unavailable.")
+        } catch let error as APIError {
+            XCTAssertFalse(error.isAccountSearch)
+        }
+
+        transport.respond(#"{"rev":3,"items":[\#(target)]}"#, isAccountSearch: true)
+        do {
+            _ = try await connection.resolveSupersedesTarget(ExactText("missing"), relativeTo: source)
+            XCTFail("A different original message must not open.")
+        } catch is FeedDecodingError {}
     }
 
     /// Focus addendum: one focus write in flight; the latest report replaces
