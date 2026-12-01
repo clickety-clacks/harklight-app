@@ -778,11 +778,11 @@ struct InboxRequestRow: Identifiable {
 
     // Membership of unseen terminal items is decided here for all Inbox FYI surfaces.
     var isActiveFYI: Bool {
-        isFYI && !fyiHasEnded && !isRepliedFYI && (isFYISeenPending || isUnseenFYI)
+        isFYI && !progressDismissed && !fyiHasEnded && !isRepliedFYI && (isFYISeenPending || isUnseenFYI)
     }
 
     var isRepliedFYI: Bool {
-        guard fyiGroupingEnabled, isFYI, !isRetracted, !fyiIsSuperseded, !fyiAnsweredOtherwise else { return false }
+        guard !progressDismissed, fyiGroupingEnabled, isFYI, !isRetracted, !fyiIsSuperseded, !fyiAnsweredOtherwise else { return false }
         if informationalSeenStatus == .confirmed { return true }
         return !isFYISeenPending && fyiServerSeen == true &&
             (hasProgressMarker || informationalSeenStatus == nil)
@@ -1016,7 +1016,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     private var activeFYIsOnly: Bool { conversationStore?.isReadOnly != true }
     private func fyis(for tab: InboxWorkspaceTab) -> [InboxRequestRow] {
         guard activeFYIsOnly else { return tab == .inbox ? requests.filter(\.isFYI) : [] }
-        return requests.filter { tab != .inbox || !$0.progressDismissed }.filter(tab == .inbox ? \.isActiveFYI : \.isRepliedFYI)
+        return requests.filter { !$0.progressDismissed }.filter(tab == .inbox ? \.isActiveFYI : \.isRepliedFYI)
     }
 
     private var visibleWarnings: [String] {
@@ -1638,10 +1638,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             && horizontalSizeClass == .regular
             && (geometry.size.height > geometry.size.width || Self.duoPortraitLayoutTestOverride)
         let splitView = NavigationSplitView(preferredCompactColumn: $preferredCompactColumn) {
-            InboxList(tab: tab, rows: rows.filter { item in
-                      guard tab == .inbox, case let .request(row) = item else { return true }
-                      return !row.progressDismissed
-                  }, warnings: visibleWarnings,
+            InboxList(tab: tab, rows: rows, warnings: visibleWarnings,
                   fyiInboxRow: search.isEmpty ? fyiInboxRow(for: tab) : nil,
                   activeFYIsOnly: activeFYIsOnly,
                   inboxOrder: tab == .inbox ? $inboxOrder : nil,

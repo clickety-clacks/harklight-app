@@ -13,9 +13,9 @@ final class ProgressDismissalTests: XCTestCase {
         XCTFail("Dismissal did not reach the expected state")
     }
 
-    private func connection(_ server: FakeClientAPIServer, directory: URL? = nil) throws -> ClientAPIv2Connection {
+    private func connection(_ server: any ClientAPITransport, directory: URL? = nil, person: String = "person") throws -> ClientAPIv2Connection {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
-                                       personID: ExactText("person"), deviceID: ExactText("device"))
+                                       personID: ExactText(person), deviceID: ExactText("device"))
         let context = ProfileContext(identity: identity, transportMode: .relay)
         let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
         return try ClientAPIv2Connection(transport: server, repository: repository, context: context,
@@ -120,7 +120,60 @@ final class ProgressDismissalTests: XCTestCase {
         XCTAssertEqual(server.received.filter { $0.path.hasSuffix("/dismiss") }.count, 2)
     }
 
+    func testReplaySuccessUsesCurrentVisibleItemRatherThanAssumingDismissed() async throws {
+        let current = V2Fixture.item("p", rev: 3, rankKey: "a", extra: #""progress_dismissed":false"#)
+        let server = DismissResultServer(current: current)
+        let connection = try connection(server)
+        _ = try await connection.refreshMe()
+        try connection.model.apply(kind: "item", rev: 2,
+            data: V2Fixture.json(V2Fixture.item("p", rev: 2, rankKey: "a", extra: #""progress_dismissed":true"#)))
+        try await connection.dismissProgress(itemID: ExactText("p"), requestRevision: 1)
+        await connection.outbox.resumeSending()
+        await connection.outbox.flush()
+        await waitUntil { await connection.outbox.pending.isEmpty }
+        let item = try XCTUnwrap(connection.model.snapshot.items[ExactText("p")])
+        XCTAssertEqual(item.rev, 3)
+        XCTAssertEqual(item.progressDismissed, false)
+        XCTAssertEqual(item.seen, false)
+        XCTAssertEqual(connection.model.snapshot.items.count, 1)
+    }
+
+    func testSameItemIDPendingDismissIsScopedToItsAccount() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let server = FakeClientAPIServer()
+        server.meBody = #"{"account":{"state":"active"},"features":{"progress_dismissal":true},"limits":{}}"#
+        let first = try connection(server, directory: root.appendingPathComponent("first"), person: "first")
+        let second = try connection(server, directory: root.appendingPathComponent("second"), person: "second")
+        _ = try await first.refreshMe()
+        _ = try await second.refreshMe()
+        try await first.dismissProgress(itemID: ExactText("same-id"), requestRevision: 4)
+        let firstEntries = await first.outbox.pending
+        let secondEntries = await second.outbox.pending
+        XCTAssertEqual(firstEntries.count, 1)
+        XCTAssertTrue(secondEntries.isEmpty)
+        await first.outbox.close()
+        let reopened = try connection(server, directory: root.appendingPathComponent("second"), person: "second")
+        let reopenedEntries = await reopened.outbox.pending
+        XCTAssertTrue(reopenedEntries.isEmpty)
+    }
+
     func testDismissRequiresPositiveRevision() throws {
         XCTAssertThrowsError(try ClientAPIWrites.dismiss(itemID: ExactText("progress"), requestRevision: 0))
+    }
+}
+
+/// A successful replay contains the current recipient projection, even after new Progress.
+private struct DismissResultServer: ClientAPITransport {
+    let current: String
+    func send(_ request: APIRequest) async throws -> APIResponse {
+        let body = request.path == "/v2/me"
+            ? #"{"account":{"state":"active"},"features":{"progress_dismissal":true},"limits":{}}"#
+            : #"{"rev":3,"item":\#(current)}"#
+        return APIResponse(status: 200, requestID: "dismiss-replay", body: Data(body.utf8), replayed: request.method == .post)
+    }
+    func changeBatch(after: Rev) async throws -> FeedBatch { throw URLError(.unsupportedURL) }
+    func changeFeed(after: Rev) -> AsyncThrowingStream<FeedEvent, any Error> {
+        AsyncThrowingStream { $0.finish() }
     }
 }

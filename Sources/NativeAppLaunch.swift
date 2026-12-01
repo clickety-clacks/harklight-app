@@ -3160,7 +3160,7 @@ final class LivePresentationStore {
             row.fyiUsesInboxSearchForProgress = !isReadOnly && row.hasProgressMarker &&
                 row.fyiHasEnded && !row.belongsToReplied
         }
-        row.progressDismissed = request.fyiInboxEntry?.progressDismissed == true
+        row.progressDismissed = row.isProgressFYI && request.fyiInboxEntry?.progressDismissed == true
         row.canDismissProgress = row.isProgressFYI && !row.progressDismissed && !retracted &&
             canSendToCurrentServer && NativeRelayLifecycle.shared.canDismissProgress(expected: profileContext) &&
             (thread?.shared == nil || thread?.shared?.chatWritable == true)
