@@ -241,7 +241,8 @@ public enum ServerModelV2Projection {
                                   score: item.rank.score.flatMap { Double($0.lexeme) },
                                   thread: item.thread,
                                   dueAtMilliseconds: item.rank.dueAtMs.map { Int($0) },
-                                  itemCreatedAtMilliseconds: item.createdAtMs, itemSeen: item.seen)
+                                  itemCreatedAtMilliseconds: item.createdAtMs, itemSeen: item.seen,
+                                  progressDismissed: item.progressDismissed)
         }
         // Item rows and unread-reply rows share Rank.key's space.
         var rows: [(sortKey: [UInt8], item: InboxViewListItem)] = []
@@ -299,6 +300,7 @@ public final class ServerModelV2Presentation: @unchecked Sendable {
     }
 
     public var answerScreenRules: AnswerScreenRules? { lock.withLock { me.map(AnswerScreenRules.v2) } }
+    public var progressDismissalEnabled: Bool { lock.withLock { me?.features["progress_dismissal"] == true } }
     public var hasRules: Bool { lock.withLock { me != nil } }
     public var uploadCap: APIUploadCap? { lock.withLock { me?.uploadCap } }
 

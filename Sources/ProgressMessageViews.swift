@@ -131,6 +131,7 @@ struct ProgressMessageDetail: View {
     var itemID: ExactText?
     var seenPending = false
     var onSeen: (() -> Void)? = nil
+    var onDismiss: (() -> Void)? = nil
 
     var body: some View {
         ScrollView {
@@ -168,6 +169,13 @@ struct ProgressMessageDetail: View {
         .background(.hkBackground)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if let onDismiss {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Dismiss", systemImage: "xmark", action: onDismiss)
+                        .accessibilityLabel("Dismiss Progress")
+                        .accessibilityIdentifier("progress-detail-dismiss")
+                }
+            }
             if let onSeen {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Seen", systemImage: "eye", action: onSeen)

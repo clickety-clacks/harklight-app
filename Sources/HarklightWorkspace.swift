@@ -752,6 +752,8 @@ struct InboxRequestRow: Identifiable {
     var progress: MessageProgress? = nil
     // Server classification survives the optional Progress presentation.
     var hasProgressMarker = false
+    var progressDismissed = false
+    var canDismissProgress = false
     var canMarkSeen = false
     var canNoComment = false
     var noCommentUnavailable = false
@@ -820,11 +822,11 @@ struct InboxRequestRow: Identifiable {
 
     // Membership of unseen terminal items is decided here for all Inbox FYI surfaces.
     var isActiveFYI: Bool {
-        isFYI && !fyiHasEnded && !isRepliedFYI && (isFYISeenPending || isUnseenFYI)
+        isFYI && !progressDismissed && !fyiHasEnded && !isRepliedFYI && (isFYISeenPending || isUnseenFYI)
     }
 
     var isRepliedFYI: Bool {
-        guard fyiGroupingEnabled, isFYI, !isRetracted, !fyiIsSuperseded, !fyiAnsweredOtherwise else { return false }
+        guard !progressDismissed, fyiGroupingEnabled, isFYI, !isRetracted, !fyiIsSuperseded, !fyiAnsweredOtherwise else { return false }
         if informationalSeenStatus == .confirmed { return true }
         return !isFYISeenPending && fyiServerSeen == true &&
             (hasProgressMarker || informationalSeenStatus == nil)
@@ -1057,8 +1059,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
 
     private var activeFYIsOnly: Bool { conversationStore?.isReadOnly != true }
     private func fyis(for tab: InboxWorkspaceTab) -> [InboxRequestRow] {
-        guard activeFYIsOnly else { return tab == .inbox ? requests.filter(\.isFYI) : [] }
-        return requests.filter(tab == .inbox ? \.isActiveFYI : \.isRepliedFYI)
+        guard activeFYIsOnly else { return tab == .inbox ? requests.filter { $0.isFYI && !$0.progressDismissed } : [] }
+        return requests.filter { !$0.progressDismissed }.filter(tab == .inbox ? \.isActiveFYI : \.isRepliedFYI)
     }
 
     private var visibleWarnings: [String] {
@@ -1518,7 +1520,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     FYIList(items: fyis(for: tab), activeFYIsOnly: activeFYIsOnly,
                             isReplied: tab == .replied, actionError: tab == .inbox ? fyiSeenActionError : nil,
                             clearActionError: { fyiSeenActionError = nil },
-                            markSeen: markFYISeen, retrySeen: retryFYISeen) { key in
+                            markSeen: markFYISeen, retrySeen: retryFYISeen,
+                            dismissProgress: { row in
+                                conversationStore?.dismissProgressFromUser(row.key, revision: row.requestRevision)
+                            }) { key in
                         guard fyis(for: tab).contains(where: { $0.key == key && !$0.isRetracted }) else { return }
                         relatedMessageNavigationPath.append(.fyi(key))
                     }
@@ -1835,10 +1840,15 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         } else {
             chatRouteSerial = nil
         }
+        let dismissProgress: (() -> Void)?
+        if case let .request(key) = id, let row = conversationStore?.inboxRow(for: key), row.canDismissProgress {
+            dismissProgress = { conversationStore?.dismissProgressFromUser(key, revision: row.requestRevision) }
+        } else { dismissProgress = nil }
         return InboxCardContext(position: index.map { $0 + 1 },
             total: index == nil ? nil : ids.count,
             hasPrevious: hasPrevious,
             hasNext: hasNext,
+            dismissProgress: dismissProgress,
             inlineChat: inlineChat,
             reopenInlineChat: reopenInlineChat,
             chatTargetFallsBackToMessage: chatTargetFallsBack,
@@ -2551,7 +2561,12 @@ struct InboxList: View {
         // while retaining the unavailable controls as visible, disabled buttons.
         // A row that can never act here (Replied: an accepted answer is final)
         // has no swipe action at all.
-        if !canAct {
+        if case let .request(request) = row, request.canDismissProgress {
+            Button {
+                conversationStore?.dismissProgressFromUser(request.key, revision: request.requestRevision)
+            } label: { Label("Dismiss", systemImage: "xmark") }
+            .accessibilityIdentifier("progress-dismiss")
+        } else if !canAct {
             EmptyView()
         } else if row.isRetracted {
             clearButton
@@ -2574,13 +2589,14 @@ struct InboxList: View {
 
     @ViewBuilder
     private func listRow(for row: InboxItem, in tab: InboxWorkspaceTab) -> some View {
+        let allowsFullSwipe: Bool = if case let .request(request) = row { !request.canDismissProgress } else { true }
         rowContent(for: row)
             .accessibilityAddTraits(selected == row.id ? .isSelected : [])
             .tag(row.id)
-            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            .swipeActions(edge: .trailing, allowsFullSwipe: allowsFullSwipe) {
                 messageSwipeActions(for: row, in: tab)
             }
-            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            .swipeActions(edge: .leading, allowsFullSwipe: allowsFullSwipe) {
                 messageSwipeActions(for: row, in: tab)
             }
             .id(InboxListRowScrollTarget(tab: tab, selection: row.id))
@@ -2757,6 +2773,15 @@ struct InboxList: View {
                         .tag(InboxSelection.request(row.key))
                         .id(InboxListRowScrollTarget(tab: tab, selection: .request(row.key)))
                         .accessibilityIdentifier("progress-row-\(row.key.messageID.rawValue)")
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            if row.canDismissProgress {
+                                Button {
+                                    conversationStore?.dismissProgressFromUser(row.key, revision: row.requestRevision)
+                                } label: { Label("Dismiss", systemImage: "xmark") }
+                                .accessibilityIdentifier("progress-dismiss")
+                            }
+                        }
+
                     }
                     if progressRows.count > 5 && !isProgressExpanded {
                         Button("More…") { isProgressExpanded = true }
@@ -4001,6 +4026,7 @@ private struct FYIList: View {
     let clearActionError: () -> Void
     let markSeen: (InboxRequestRow) -> Void
     let retrySeen: (InboxRequestRow) -> Void
+    let dismissProgress: (InboxRequestRow) -> Void
     let open: (RequestKey) -> Void
     @State private var order = InboxOrder.priority
     @Environment(\.colorScheme) private var colorScheme
@@ -4096,7 +4122,13 @@ private struct FYIList: View {
         .accessibilityAction { open(item.key) }
         .accessibilityIdentifier("fyi-row-\(item.key.messageID.rawValue)")
         .swipeActions(edge: .leading, allowsFullSwipe: false) { seenAction(for: item) }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) { seenAction(for: item) }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if item.canDismissProgress {
+                Button { dismissProgress(item) } label: { Label("Dismiss", systemImage: "xmark") }
+                    .accessibilityIdentifier("progress-dismiss")
+            }
+            seenAction(for: item)
+        }
     }
 
     @ViewBuilder

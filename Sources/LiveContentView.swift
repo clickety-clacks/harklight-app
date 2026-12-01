@@ -734,7 +734,9 @@ struct LiveContentView: View {
                                     seenPending: row?.isFYISeenPending == true,
                                     onSeen: row?.canMarkFYISeen == true
                                         ? { store.markProgressFYISeen(key, requestRevision: request.requestRevision) }
-                                        : nil)
+                                        : nil,
+                                    onDismiss: row?.canDismissProgress == true
+                                        ? { store.dismissProgressFromUser(key, revision: request.requestRevision) } : nil)
                             }
                         } else {
                         LiveRequestDetail(request: request, store: store, context: context,

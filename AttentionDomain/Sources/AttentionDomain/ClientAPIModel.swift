@@ -168,6 +168,8 @@ public struct APIItem: Equatable, Codable, Sendable {
     public let message: JSONValue
     public let files: [APIFileRef]
     public let seen: Bool
+    /// Optional for caches saved before Progress dismissal was introduced.
+    public let progressDismissed: Bool?
     /// `message` or `knock` when this client is a recipient, not the origin.
     public let recipientAs: String?
     public let chat: APIChat
@@ -461,6 +463,7 @@ extension APIItem {
         self.message = message
         files = try APIFileRef.list(reader.array("files"), "item.files")
         seen = try reader.bool("seen")
+        progressDismissed = try reader.optionalBool("progress_dismissed")
         recipientAs = try reader.optionalString("as")?.rawValue
         let chat = try reader.object("chat")
         self.chat = APIChat(available: try chat.optionalBool("available"), started: try chat.bool("started"),

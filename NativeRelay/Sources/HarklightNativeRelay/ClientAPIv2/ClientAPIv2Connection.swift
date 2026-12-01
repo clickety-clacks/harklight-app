@@ -120,6 +120,10 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 // note is no longer offered; the person's draft stays editable.
                 _ = try? await relay.connection?.refreshMe()
             }
+            if entry.operation == "dismiss_progress", error.token == .staleRequest,
+               let itemID = entry.resourceID {
+                _ = try? await relay.connection?.fetchCurrentItem(ExactText(itemID))
+            }
             await relay.connection?.settleItemAction(entry, rejection: error)
             await onRejected(entry, error)
         }, onAcceptedResult: { entry, result in
@@ -139,7 +143,8 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             errors: errors, startsPaused: foregroundOnlyWrites, canSend: { entry in
                 access.state == .available &&
                     relay.connection?.canSendInCurrentScope == true &&
-                    (entry.operation != "priority_levels" || relay.connection?.priorityLevelsEditingEnabled == true)
+                    (entry.operation != "priority_levels" || relay.connection?.priorityLevelsEditingEnabled == true) &&
+                    (entry.operation != "dismiss_progress" || relay.connection?.presentation.progressDismissalEnabled == true)
             }, excludingSavedKeys: try repository.heldPreviousProtocolOperations(context: context),
             legacyReceiptCutoff: legacyReceiptCutoff, onReconcile: { entry in
                 await relay.connection?.reconcileHeldWrite(entry) ?? false
@@ -1058,6 +1063,14 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         try model.apply(result, generation: generation)
         publishModel()
         return model.snapshot.items[itemID]
+    }
+
+    /// Queue before sending; unknown outcomes retain this frozen revision and key.
+    public func dismissProgress(itemID: ExactText, requestRevision: UInt64) async throws {
+        guard presentation.progressDismissalEnabled, access.state == .available else { return }
+        let write = try ClientAPIWrites.dismiss(itemID: itemID, requestRevision: requestRevision)
+        _ = try await outbox.submit(target: write.target, operation: write.operation, write: write.write,
+                                    coalescingUnresolvedWrite: true)
     }
 
     public func loadEntriesIfNeeded(itemID: ExactText) async throws {
