@@ -556,7 +556,7 @@
           "id": "choices-end-with-other",
           "symbol": "text.bubble",
           "title": "Choices end with Other, and any choice takes a note",
-          "detail": "When a request offers choices, the last one is always Other, where you write your own answer. Pick any other choice and you can add a note to it. Your note shows under your answer, and under each person\u2019s answer on a shared message. If your Server doesn\u2019t support notes yet, the app stops offering them."
+          "detail": "When a request offers choices, the last one is always Other, where you write your own answer. Pick any other choice and you can add a note to it. Your note shows under your answer, and under each person’s answer on a shared message. If your Server doesn’t support notes yet, the app stops offering them."
         },
         {
           "id": "chat-photos-camera-paste",
@@ -581,6 +581,12 @@
           "symbol": "bubble.left.and.bubble.right",
           "title": "Open chat history on replaced messages",
           "detail": "The Supersedes link opens the earlier message and its read-only chat history."
+        },
+        {
+          "id": "refresh-warning-recovery",
+          "symbol": "arrow.clockwise",
+          "title": "Refresh warnings recover with your account",
+          "detail": "A successful refresh clears earlier connection warnings. If part of refresh still fails, the warning names what failed and which account it belongs to. Error history remains in Settings."
         }
       ]
     }

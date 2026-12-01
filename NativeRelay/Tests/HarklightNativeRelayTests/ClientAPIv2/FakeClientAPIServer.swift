@@ -386,4 +386,9 @@ final class RecordingErrorLogV2: ErrorLogging, @unchecked Sendable {
     func resolve(concern: ErrorLogConcern, operation: String, resolvedBy: String?) {
         lock.withLock { _resolutions.append("\(concern.rawValue).\(operation)") }
     }
+    func resolve(concern: ErrorLogConcern, operation: String, resolvedBy: String?,
+                 matching: (ErrorLogRecord) -> Bool) {
+        // This spy records calls; recovery behavior is tested with ErrorLogStore.
+        lock.withLock { _resolutions.append("\(concern.rawValue).\(operation)") }
+    }
 }
