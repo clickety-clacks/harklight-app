@@ -2253,6 +2253,14 @@ public final class ClientRepository: @unchecked Sendable {
         return state.cursor
     }
 
+    /// The revision of the last committed write, without projecting a snapshot.
+    public func committedRevision(context suppliedContext: ProfileContext) throws -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        try validate(suppliedContext)
+        return state.revision
+    }
+
     /// Checks that a caller still owns the active profile without materializing
     /// the retained request, draft, fixture, conversation, or outbox projections.
     public func validateContext(context suppliedContext: ProfileContext) throws {

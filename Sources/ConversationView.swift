@@ -928,6 +928,19 @@ final class ConversationComposerTextSession {
         savedText = stagedText
         return true
     }
+
+    /// The save after a pause in typing. The write runs off the main actor;
+    /// an immediate `persist` during it wins and keeps its own result.
+    func persistAfterTypingPause(in store: LivePresentationStore) async {
+        guard let binding = stagedBinding else { return }
+        let text = stagedText
+        let previouslySaved = savedText
+        guard text != previouslySaved else { return }
+        guard await store.saveConversationTextInBackground(for: binding.request,
+                                                           revision: binding.revision, text: text),
+              stagedBinding == binding, savedText == previouslySaved else { return }
+        savedText = text
+    }
 }
 
 @MainActor
@@ -1278,7 +1291,7 @@ private struct ConversationComposer: View {
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled, textSession.stagedBinding == binding,
                   textSession.stagedText == expected else { return }
-            _ = persistStagedText()
+            await textSession.persistAfterTypingPause(in: store)
         }
     }
 
