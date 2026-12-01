@@ -532,7 +532,7 @@
           "id": "chat-close-button",
           "symbol": "bubble.left",
           "title": "Chat opens as a popover again",
-          "detail": "Moving the cursor or selection handles in the composer no longer closes Chat. Close it with the Close button or by tapping outside."
+          "detail": "Moving the cursor or selection handles in the composer no longer closes Chat. Close it with the Close button or by tapping outside. Opening Chat from a reply or a notification on iPhone no longer closes the app."
         },
         {
           "id": "chat-clear-bottom",
