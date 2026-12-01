@@ -1,3 +1,6 @@
+import AuthenticationServices
+import HarklightNativeRelay
+import UIKit
 import SwiftUI
 
 @MainActor
@@ -267,8 +270,8 @@ struct NativeEnrollmentView: View {
                 labeled("Joined as", flow.currentAccount?.savedAccountName ?? "Your account")
             }
             destination(serverLabel: "Invited server")
-            primary("Keep current account") { Task { await flow.keepCurrentAccount() } }
-            Button("Replace with this invitation…") { flow.considerReplacement() }.buttonStyle(.bordered)
+            primary("Add account") { flow.considerAddingAccount() }
+            Button("Keep current account") { Task { await flow.keepCurrentAccount() } }.buttonStyle(.bordered)
         case .replacementConfirmation:
             heading("Replace this account?", symbol: "arrow.triangle.2.circlepath")
             Text("The current server must confirm removing this device before Harklight replaces its account. You would need another invitation to return.")
@@ -356,5 +359,233 @@ struct UnconfirmedAccountRemovalNotice: View {
                 Text(message).foregroundStyle(.hkSecondary)
             }
         }
+    }
+}
+
+@MainActor
+struct NativeSharedSignInView: View {
+    let launch: NativeAppLaunch
+    var addingAccount = false
+    @State private var server = "https://app.harklight.net"
+    @State private var origin: URL?
+    @State private var methods: [NativeSignInMethod] = []
+    @State private var code = ""
+    @State private var pastedInvitation = ""
+    @State private var rememberMethod = false
+    @State private var rememberedMethod: NativeSignInMethod?
+    @State private var showingUnsentQueue = false
+    @State private var showingAccounts = false
+    @State private var showingInvitation = false
+    @State private var busy = false
+    @State private var message: String?
+    @State private var sheet = NativeSignInSheet()
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                Text("Harklight").font(.largeTitle.bold())
+                Text(addingAccount ? "Add account" : "Sign in").font(.title2)
+                TextField("Server", text: $server)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder)
+                Button("Continue") { run(loadMethods) }
+                    .buttonStyle(.bordered)
+                if let origin {
+                    ForEach(methods, id: \.self) { method in
+                        if method == .ownerCode {
+                            SecureField("One-time code", text: $code)
+                                .textContentType(.oneTimeCode)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        Button {
+                            run { try await signIn(method, origin: origin) }
+                        } label: {
+                            HStack {
+                                Text(title(for: method))
+                                if rememberedMethod == method {
+                                    Text("Last used").font(.caption)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(method == .ownerCode && code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    Toggle("Remember my sign-in preference on this device", isOn: $rememberMethod)
+                        .font(.footnote)
+                    Button("Use my remembered preference") {
+                        let saved = UserDefaults.standard.string(forKey: NativeAppLaunch.methodPreferenceKey(origin))
+                            .flatMap(NativeSignInMethod.init(rawValue:))
+                        rememberedMethod = saved.flatMap { methods.contains($0) ? $0 : nil }
+                    }
+                    .font(.footnote)
+                }
+                if !addingAccount {
+                    Button("View unsent messages") { showingUnsentQueue = true }
+                        .font(.footnote)
+                    Button("Switch account") { showingAccounts = true }
+                        .font(.footnote)
+                }
+                DisclosureGroup("Use an invitation", isExpanded: $showingInvitation) {
+                    Text("Open the invitation link your server owner sent you. On the invitation page, tap Open in Harklight.")
+                    SecureField("Full invitation", text: $pastedInvitation)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Check invitation") {
+                        let value = pastedInvitation.trimmingCharacters(in: .whitespacesAndNewlines)
+                        pastedInvitation = ""
+                        guard let url = URL(string: value), url.scheme == "harklight", url.host == "join" else {
+                            message = "Paste the full invitation the owner sent you."
+                            return
+                        }
+                        run { await launch.receiveInvitation(url) }
+                    }
+                }
+                .font(.footnote)
+                if let message {
+                    Text(message).font(.footnote)
+                    ShareLink(item: launch.diagnostics.shareText) {
+                        Label("Share diagnostic history", systemImage: "square.and.arrow.up")
+                    }
+                    .accessibilityIdentifier("enrollment-client-diagnostics-share")
+                }
+            }
+            .frame(maxWidth: 430)
+            .padding(24)
+            .frame(maxWidth: .infinity)
+        }
+        .sheet(isPresented: $showingUnsentQueue) {
+            NavigationStack {
+                let profiles = (try? launch.signedOutRecoveryProfiles()) ?? []
+                List {
+                    if profiles.isEmpty {
+                        Text("There is no unsent text on this device.")
+                    }
+                    ForEach(profiles.indices, id: \.self) { index in
+                        NavigationLink("Saved account \(index + 1)") {
+                            PreviousDeviceUnsentTextView(title: "Unsent messages",
+                                explanation: "These messages are saved on this device.") {
+                                try launch.signedOutQueueText(for: profiles[index])
+                            }
+                        }
+                    }
+                }
+                .navigationTitle("Unsent messages")
+                .toolbar { Button("Done") { showingUnsentQueue = false } }
+            }
+        }
+        .sheet(isPresented: $showingAccounts) {
+            NavigationStack {
+                List(launch.signedInAccounts, id: \.accountIdentity) { account in
+                    Button(account.savedAccountName ?? account.serverDisplayName ?? account.host) {
+                        showingAccounts = false
+                        run { try await launch.switchAccount(to: account) }
+                    }
+                }
+                .navigationTitle("Switch account")
+                .toolbar { Button("Done") { showingAccounts = false } }
+            }
+        }
+        .disabled(busy)
+        .onChange(of: server) {
+            origin = nil
+            methods = []
+            rememberedMethod = nil
+            code = ""
+        }
+    }
+
+    private func loadMethods() async throws {
+        let value = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var components = URLComponents(string: value) else { throw URLError(.badURL) }
+        components.host = components.host?.lowercased()
+        if components.port == 443 { components.port = nil }
+        if components.path == "/" { components.path = "" }
+        guard let selected = components.url else { throw URLError(.badURL) }
+        origin = nil
+        methods = []
+        rememberedMethod = nil
+        let transport = try HTTPSClientAPITransport(origin: selected)
+        defer { transport.close() }
+        if try await launch.retrySharedSignIn(origin: selected, addingAccount: addingAccount) { return }
+        methods = try await NativeSignInAPI(transport: transport).methods()
+        guard !methods.isEmpty else {
+            showingInvitation = true
+            message = "Sign-in is unavailable on this server. Use an invitation to connect."
+            return
+        }
+        origin = selected
+    }
+
+    private func signIn(_ method: NativeSignInMethod, origin: URL) async throws {
+        let pending = try await launch.beginSharedSignIn(origin: origin, rememberMethod: rememberMethod,
+                                                        allowsLegacyRecovery: !addingAccount && methods.contains(.ownerCode),
+                                                        addingAccount: addingAccount)
+        if method == .ownerCode {
+            try await launch.finishSharedSignIn(pending, code: code.trimmingCharacters(in: .whitespacesAndNewlines))
+            return
+        }
+        guard let url = pending.transaction.sheetURL(origin: origin, method: method) else {
+            throw URLError(.badURL)
+        }
+        let callback = try await sheet.authenticate(url)
+        guard pending.transaction.matchesCallback(callback) else { throw URLError(.badServerResponse) }
+        try await launch.finishSharedSignIn(pending)
+    }
+
+    private func run(_ operation: @escaping @MainActor () async throws -> Void) {
+        guard !busy else { return }
+        busy = true
+        message = nil
+        Task { @MainActor in
+            defer { busy = false }
+            do { try await operation() }
+            catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {}
+            catch {
+                launch.diagnostics.record(area: .connection, phase: .approvedConnection,
+                                          transition: .failed, error: error)
+                message = "Sign-in couldn’t be completed. Try again."
+            }
+        }
+    }
+
+    private func title(for method: NativeSignInMethod) -> String {
+        switch method {
+        case .google: "Sign in with Google"
+        case .apple: "Sign in with Apple"
+        case .emailCode: "Use an emailed code"
+        case .ownerCode: "Sign in with code"
+        case .passkey: "Use a passkey"
+        }
+    }
+}
+
+@MainActor
+private final class NativeSignInSheet: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private var session: ASWebAuthenticationSession?
+    private var anchor: ASPresentationAnchor?
+
+    func authenticate(_ url: URL) async throws -> URL {
+        guard let anchor = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive })?.keyWindow else {
+            throw URLError(.cannotConnectToHost)
+        }
+        self.anchor = anchor
+        defer { self.anchor = nil; session = nil }
+        return try await withCheckedThrowingContinuation { continuation in
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "harklight") { url, error in
+                if let url { continuation.resume(returning: url) }
+                else { continuation.resume(throwing: error ?? URLError(.badServerResponse)) }
+            }
+            session.presentationContextProvider = self
+            session.prefersEphemeralWebBrowserSession = true
+            self.session = session
+            if !session.start() { continuation.resume(throwing: URLError(.cannotConnectToHost)) }
+        }
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        anchor ?? ASPresentationAnchor()
     }
 }

@@ -72,6 +72,8 @@ public enum ClientAPIWrites {
     /// - No comment sends only `request_revision`.
     /// - A value action, including an FYI's Seen (contract round 10), sends
     ///   `choice` with the action id.
+    /// - A listed choice with a note (`features.choice_notes`) sends `choice`
+    ///   and `comment`; an empty note sends only `choice`.
     /// - A text action, and the plain reply an unshowable answer screen
     ///   degrades to, sends `comment`.
     /// - An answer made on an `attention-client.ui/1` screen sends its built
@@ -84,19 +86,27 @@ public enum ClientAPIWrites {
         }
         var members = [JSONMember("request_revision", .number(JSONNumber(lexeme: String(revision))))]
         if !submission.isNoComment {
-            members.append(try answerMember(submission, answerUI: answerUI))
+            members.append(contentsOf: try answerMembers(submission, answerUI: answerUI))
         }
         return write(submission.requestKey.messageID, "answer", .post, "answer", body: .object(members))
     }
 
-    private static func answerMember(_ submission: Submission, answerUI: JSONValue?) throws -> JSONMember {
+    private static func answerMembers(_ submission: Submission, answerUI: JSONValue?) throws -> [JSONMember] {
         let inputs = submission.typedInputs
         if inputs.count == 1, let only = inputs.first {
             switch only {
             case let .compatibilityValue(action):
-                return JSONMember("choice", .string(action))
+                return [JSONMember("choice", .string(action))]
             case let .compatibilityText(_, text):
-                return JSONMember("comment", .string(text))
+                return [JSONMember("comment", .string(text))]
+            case let .compatibilityChoiceNote(action, note):
+                // A choice with its note (`features.choice_notes`). The note is
+                // sent trimmed; the draft keeps the typed text. A note that is
+                // only whitespace is no note: the choice alone.
+                var members = [JSONMember("choice", .string(action))]
+                let trimmed = note.rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { members.append(JSONMember("comment", .string(ExactText(trimmed)))) }
+                return members
             default:
                 break
             }
@@ -106,12 +116,20 @@ public enum ClientAPIWrites {
         let senderInputs = inputs.allSatisfy {
             switch $0 {
             case .responseValue, .responseText, .text, .point: return true
-            case .compatibilityValue, .compatibilityText: return false
+            case .compatibilityValue, .compatibilityText, .compatibilityChoiceNote: return false
             }
         }
         guard senderScreen, senderInputs else { throw BuildError.unsupportedAnswer }
         // Present, so `null` is a structured answer whose value is null.
-        return JSONMember("result", submission.answer)
+        return [JSONMember("result", submission.answer)]
+    }
+
+    /// True for an answer that carries a choice with a note: the one an older
+    /// Server refuses with `400 invalid_field` and no `field` member.
+    public static func isChoiceWithNote(_ write: FrozenWrite) -> Bool {
+        guard let body = write.body,
+              let members = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return false }
+        return members["choice"] != nil && members["comment"] != nil
     }
 
     private static func write(_ itemID: ExactText, _ operation: String, _ method: APIRequest.Method,

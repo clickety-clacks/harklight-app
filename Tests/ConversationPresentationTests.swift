@@ -10,6 +10,25 @@ import HarklightNativeRelay
 
 @MainActor
 final class ConversationPresentationTests: XCTestCase {
+    func testSendButtonCarriesConnectionStateInsteadOfAStatusLine() {
+        let listening = ConversationAvailabilityObservation(state: .listening)
+        let notListening = ConversationAvailabilityObservation(state: .notListening(lastDetachedAt: nil))
+        let unsupported = ConversationAvailabilityObservation(state: .unsupported(reason: ExactText("No listener")))
+        let gone = ConversationAvailabilityObservation(state: .gone)
+        typealias S = ConversationSendButtonState
+        XCTAssertEqual(S.state(connectionWarning: nil, availability: nil), .ready)
+        XCTAssertEqual(S.state(connectionWarning: nil, availability: listening), .ready)
+        XCTAssertEqual(S.state(connectionWarning: "Waiting", availability: nil), .connecting)
+        XCTAssertEqual(S.state(connectionWarning: "Waiting", availability: listening), .connecting)
+        XCTAssertEqual(S.state(connectionWarning: nil, availability: notListening), .waitingForListener)
+        XCTAssertEqual(S.state(connectionWarning: nil, availability: unsupported), .unavailable)
+        XCTAssertEqual(S.state(connectionWarning: nil, availability: gone), .unavailable)
+        XCTAssertEqual(S.state(connectionWarning: "Waiting", availability: gone), .connecting,
+                       "A retained negative report may be stale while reconnecting.")
+        XCTAssertTrue(S.unavailableReason(for: gone).contains("ended"))
+        XCTAssertTrue(S.unavailableReason(for: unsupported).contains("Retry"))
+    }
+
     func testSharedChatIdentifiesPeopleByIDAndCountsOnlyIncomingTurns() throws {
         var model = ServerModelV2()
         try model.putForTesting(sharedItem())
@@ -77,6 +96,28 @@ final class ConversationPresentationTests: XCTestCase {
         XCTAssertEqual(request.lifecycleStatus, .open)
         XCTAssertTrue(shared.canAnswer)
         XCTAssertFalse(try XCTUnwrap(store.inboxRow(for: key)).belongsToReplied)
+    }
+
+    /// `features.choice_notes`: another recipient's note shows under their
+    /// chosen label, as a written reply would; an answer without one is as before.
+    func testSharedRowsShowAPersonsNoteUnderTheirChoice() throws {
+        let answers = #"[{"person_id":"other","terminal":{"state":"answered","at_ms":300,"answer":{"kind":"choice","id":"yes","label":"Yes","note":"After lunch"},"by_this_person":false,"answer_id":"a1","speaker":{"kind":"person","id":"other","display_name":"Dana"}}},{"person_id":"third","terminal":{"state":"answered","at_ms":310,"answer":{"kind":"choice","id":"no","label":"No"},"by_this_person":false,"answer_id":"a2","speaker":{"kind":"person","id":"third","display_name":"Eli"}}}]"#
+        let item = try sharedItem(policy: #"{"kind":"everyone"}"#, canAnswer: true,
+                                  settled: false, answers: answers)
+        let (store, _, key) = try sharedStore(item)
+        let shared = try XCTUnwrap(store.conversation(for: key)?.shared)
+        let rows = SharedAnswerPresentation.rows(in: shared)
+        XCTAssertEqual(rows.map(\.answer), ["Yes", "No"])
+        XCTAssertEqual(rows.map(\.note), ["After lunch", nil])
+    }
+
+    func testAnAnsweredCardTakesTheNoteOfAChoiceOutcomeOnly() {
+        let noted = AccountAnswerOutcome.choice(id: ExactText("yes"), label: ExactText("Yes"), note: ExactText("Friday"))
+        XCTAssertEqual(AnswerConfirmationText.note(accountAnswerOutcome: noted), "Friday")
+        XCTAssertNil(AnswerConfirmationText.note(
+            accountAnswerOutcome: .choice(id: ExactText("yes"), label: ExactText("Yes"))))
+        XCTAssertNil(AnswerConfirmationText.note(accountAnswerOutcome: .reply(ExactText("Friday"))))
+        XCTAssertNil(AnswerConfirmationText.note(accountAnswerOutcome: nil))
     }
 
     func testNamedNonDeciderHasNoQuickActionAndCannotQueueAnAnswer() throws {
@@ -864,21 +905,6 @@ final class ConversationPresentationTests: XCTestCase {
             "Answers and No comment keep the existing presentation regardless of ack facts.")
     }
 
-    func testComposerNoticeUsesOnlyActuallyReportedLatestAvailability() {
-        XCTAssertEqual(ConversationAvailabilityNoticePresentation.notice(for: nil), .unconfirmed,
-                       "Missing legacy availability stays unknown.")
-        XCTAssertEqual(ConversationAvailabilityNoticePresentation.notice(for:
-            ConversationAvailabilityObservation(state: .listening)), .connected)
-        XCTAssertEqual(ConversationAvailabilityNoticePresentation.notice(for:
-            ConversationAvailabilityObservation(state: .notListening(lastDetachedAt: nil))),
-            .nothingListening)
-        XCTAssertEqual(ConversationAvailabilityNoticePresentation.notice(for:
-            ConversationAvailabilityObservation(state: .unsupported(reason: ExactText("Unsupported")))),
-            .noOneWillGetThis)
-        XCTAssertEqual(ConversationAvailabilityNoticePresentation.notice(for:
-            ConversationAvailabilityObservation(state: .gone)), .noOneWillGetThis)
-    }
-
     func testConversationAvailabilityMustBeConfirmedBeforeShowingNoChatState() {
         let context = ProfileContext(identity: ProfileIdentity(
             trustedRelayAuthority: ExactText("relay.example"),
@@ -1138,6 +1164,106 @@ final class ConversationPresentationTests: XCTestCase {
 
         let store = try LivePresentationStore(localFixtureStore: domain, context: context)
         XCTAssertNil(store.historicalRequest(for: key, revision: 2))
+    }
+
+    func testImageBatchKeepsFailuresVisibleAfterSavingAValidAttachment() async throws {
+        let library = SampleLibrary()
+        library.populate()
+        let response = try XCTUnwrap(library.responses["sample-information-0"])
+        let store = response.viewModel
+        let revision = try XCTUnwrap(store.conversation(for: response.key)).currentRevision
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        let inputs = [
+            ConversationImageInput(data: Data(), baseName: "Unreadable photo"),
+            ConversationImageInput(data: try XCTUnwrap(image.pngData()), baseName: "Valid photo")
+        ]
+
+        await store.importConversationImages(inputs, for: response.key, revision: revision, unreadableCount: 1)
+
+        XCTAssertEqual(response.attachments, ["Valid photo.png"])
+        let notice = try XCTUnwrap(store.conversationError(for: response.key, revision: revision))
+        XCTAssertTrue(notice.contains("One selected image could not be opened."))
+        XCTAssertTrue(notice.contains("Unreadable photo"))
+    }
+
+    func testImportNoticesStayInTheirChatAndClearWhenItsComposerExits() async throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("fixture"),
+                                       personID: ExactText("person"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .fixture)
+        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let first = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"), messageID: ExactText("first"))
+        let second = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"), messageID: ExactText("second"))
+        let payload = try JSONValue.parse(Data(#"{"title":"Open chat"}"#.utf8))
+        let revision: UInt64 = 1
+        try domain.registerFixtureRequests([first, second].map {
+            StoredRequest(key: $0, originalPayload: payload)
+        }, context: context)
+        for (index, key) in [first, second].enumerated() {
+            let binding = ConversationBinding(request: key, revision: revision)
+            try domain.applyConversation(ConversationEvent(sequence: UInt64(index + 1), binding: binding,
+                fact: .request(sessionHandle: key.messageID, payload: payload)), context: context)
+        }
+        let store = try LivePresentationStore(localFixtureStore: domain, context: context)
+        let generation = store.conversationImportGeneration(for: first, revision: revision)
+
+        XCTAssertTrue(store.updateConversation(for: second, revision: revision, text: "Draft in the second chat"))
+
+        let unreadable = ConversationImageInput(data: Data(), baseName: "First chat photo")
+        await store.importConversationImages([unreadable], for: first, revision: revision,
+                                             generation: generation)
+
+        let notice = try XCTUnwrap(store.conversationError(for: first, revision: revision))
+        XCTAssertTrue(notice.contains("First chat photo"))
+        XCTAssertNil(store.conversationError(for: second, revision: revision))
+
+        XCTAssertTrue(store.updateConversation(for: second, revision: revision, text: "Saved again"))
+        XCTAssertEqual(store.conversationError(for: first, revision: revision), notice)
+        XCTAssertNil(store.conversationError(for: second, revision: revision))
+
+        store.endConversationImports(for: first, revision: revision)
+        await store.importConversationImages([], for: first, revision: revision,
+                                             unreadableCount: 1, generation: generation)
+
+        XCTAssertNil(store.conversationError(for: first, revision: revision))
+    }
+
+    func testOverlappingAttachmentImportsKeepNewFilesAndHonorRemoval() async throws {
+        let library = SampleLibrary()
+        library.populate()
+        let response = try XCTUnwrap(library.responses["sample-information-0"])
+        let store = response.viewModel
+        let key = response.key
+        let revision = try XCTUnwrap(store.conversation(for: key)).currentRevision
+        let generation = store.conversationImportGeneration(for: key, revision: revision)
+        response.attachments = ["Removed.txt"]
+
+        func retainedFile(_ name: String) -> ConversationFile {
+            let bytes = Data(name.utf8)
+            let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+            return ConversationFile(id: ExactText(name), name: ExactText(name), byteCount: UInt64(bytes.count),
+                                    sha256: ExactText(digest), content: .inline(bytes))
+        }
+
+        let firstSaved = await store.appendImportedConversationFile(for: key, revision: revision, generation: generation) {
+            XCTAssertTrue(store.updateConversation(for: key, revision: revision, files: []))
+            let secondSaved = await store.appendImportedConversationFile(for: key, revision: revision, generation: generation) {
+                retainedFile("Second.txt")
+            }
+            XCTAssertTrue(secondSaved)
+            return retainedFile("First.txt")
+        }
+        XCTAssertTrue(firstSaved)
+        XCTAssertEqual(response.attachments, ["Second.txt", "First.txt"])
+
+        let staleSaved = await store.appendImportedConversationFile(for: key, revision: revision, generation: generation) {
+            response.sendLocalChat()
+            return retainedFile("Stale.txt")
+        }
+        XCTAssertFalse(staleSaved)
+        XCTAssertTrue(response.attachments.isEmpty)
     }
 
     func testShakeConversationUsesTheDomainAndOrdinaryViewModelAndCannotPrepareDelivery() throws {

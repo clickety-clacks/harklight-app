@@ -68,6 +68,9 @@ public enum TypedInputRecord: Equatable, Codable, Sendable {
     case point(input: ExactText, point: PointValue)
     case compatibilityValue(action: ExactText)
     case compatibilityText(action: ExactText, text: ExactText)
+    /// A listed choice with the person's non-empty note (`features.choice_notes`),
+    /// answered as `choice` plus `comment`.
+    case compatibilityChoiceNote(action: ExactText, note: ExactText)
 }
 
 public struct SubmitIntent: Equatable, Sendable {
@@ -370,6 +373,7 @@ public struct PresentedRequest: Equatable, Sendable {
     /// The sender's answer screen cannot be shown and the plain reply is
     /// offered instead; the person is told so (client API v2, APP-09/10).
     public let customAnswerScreenNotShown: Bool
+    public let choiceNotes: Bool
 
     public var isResolved: Bool {
         lifecycleStatus != .open && lifecycleStatus != .pending
@@ -420,7 +424,7 @@ public struct PresentedRequest: Equatable, Sendable {
                 inboxStateIsCurrent: Bool = true,
                 supersedesMessageIDs: [ExactText] = [],
                 supersededByMessageKeys: [RequestKey] = [],
-                customAnswerScreenNotShown: Bool = false) {
+                customAnswerScreenNotShown: Bool = false, choiceNotes: Bool = false) {
         self.key = key
         self.senderDisplayName = senderDisplayName
         self.requestRevision = requestRevision
@@ -467,6 +471,7 @@ public struct PresentedRequest: Equatable, Sendable {
         self.supersedesMessageIDs = supersedesMessageIDs
         self.supersededByMessageKeys = supersededByMessageKeys
         self.customAnswerScreenNotShown = customAnswerScreenNotShown
+        self.choiceNotes = choiceNotes
     }
 
     public var defaultAnswerActionID: ExactText? { defaultAnswerAction?.actionID }
@@ -590,7 +595,8 @@ public final class AttentionDomainPort: @unchecked Sendable {
             .filter { $0.author == .origin && $0.kind == .revision && $0.binding.revision == 1 }
             .flatMap(\.files)
         return try present(StoredRequest(key: key, originalPayload: payload), acceptanceOrder: stored.acceptanceOrder ?? 0,
-            draft: draft, deliveredFiles: deliveredFiles, session: nil, remote: nil, submission: nil, selector: nil,
+            draft: draft, deliveredFiles: deliveredFiles, rules: snapshot.answerScreenRules,
+            session: nil, remote: nil, submission: nil, selector: nil,
             requestRevision: revision, supersedesMessageIDs: stored.supersedesMessageIDs,
             supersededByMessageKeys: snapshot.remoteStates[key]?.supersededByMessageKeys ?? [],
             currentRevisionByWhenMilliseconds: currentRequest.byWhenMilliseconds,
@@ -721,7 +727,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
     private func interface(for request: StoredRequest,
                            in snapshot: AttentionStoreSnapshot) -> RequestInterface {
         let files = deliveredFiles(for: request, in: snapshot)
-        return request.interface(deliveredFileNames: Set(files.map(\.name)))
+        return request.interface(deliveredFileNames: Set(files.map(\.name)), rules: snapshot.answerScreenRules)
     }
 
     public func saveDraft(context suppliedContext: PortContext,
@@ -916,7 +922,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                     draft.inputs[input]?.point = point
                     draft.inputs[input]?.horizontalText = ExactText(String(point.x))
                     draft.inputs[input]?.verticalText = ExactText(String(point.y))
-                case .compatibilityValue, .compatibilityText:
+                case .compatibilityValue, .compatibilityText, .compatibilityChoiceNote:
                     throw AttentionStoreError.invalidSubmission
                 }
             }
@@ -933,6 +939,10 @@ public final class AttentionDomainPort: @unchecked Sendable {
                 draft.compatibility.selectedActionID = action
                 draft.compatibility.textByActionID[action] = text
                 return (.compatibility(actionID: action, text: text), draft)
+            case let .compatibilityChoiceNote(action, note):
+                draft.compatibility.selectedActionID = action
+                draft.compatibility.textByActionID[action] = note
+                return (.compatibility(actionID: action, text: note), draft)
             default:
                 throw AttentionStoreError.invalidSubmission
             }
@@ -1012,10 +1022,12 @@ public final class AttentionDomainPort: @unchecked Sendable {
             if presentedRevision == conversationRevision {
                 currentDraft = snapshot.drafts[item.request.key] ??
                     thread?.answerDrafts?[presentedRevision] ??
-                    RequestDraft(interface: projectedRequest.interface(deliveredFileNames: deliveredFileNames))
+                    RequestDraft(interface: projectedRequest.interface(deliveredFileNames: deliveredFileNames,
+                                                                       rules: snapshot.answerScreenRules))
             } else {
                 currentDraft = thread?.answerDrafts?[presentedRevision] ??
-                    RequestDraft(interface: projectedRequest.interface(deliveredFileNames: deliveredFileNames))
+                    RequestDraft(interface: projectedRequest.interface(deliveredFileNames: deliveredFileNames,
+                                                                       rules: snapshot.answerScreenRules))
             }
             let hasUnsupportedNoComment = currentIntents.contains { candidate in
                 guard candidate.isNoComment else { return false }
@@ -1062,6 +1074,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                         acceptanceOrder: item.order,
                         draft: currentDraft,
                         deliveredFiles: deliveredFiles,
+                        rules: snapshot.answerScreenRules,
                         session: session,
                         remote: snapshot.remoteStates[item.request.key],
                         submission: submission,
@@ -1079,7 +1092,8 @@ public final class AttentionDomainPort: @unchecked Sendable {
                         currentRevisionByWhenMilliseconds: currentRevisionRequest.byWhenMilliseconds,
                         defaultAnswerAction: presentedRevision == conversationRevision
                             ? Self.defaultAnswerAction(for: snapshot.remoteStates[item.request.key]?.accountAnswerOutcome,
-                                                        interface: currentRevisionRequest.interface(deliveredFileNames: deliveredFileNames))
+                                interface: currentRevisionRequest.interface(deliveredFileNames: deliveredFileNames,
+                                                                            rules: snapshot.answerScreenRules))
                             : nil,
                         inboxViewEntry: inboxViewEntry,
                         usesSharedSeenFlag: thread?.shared.map { $0.answerPolicy == nil } == true,
@@ -1220,6 +1234,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                          acceptanceOrder: UInt64,
                          draft: RequestDraft,
                          deliveredFiles: [ConversationFile],
+                         rules: AnswerScreenRules,
                          session: RequestSession?,
                          remote authoritativeRemote: RemoteRequestState?,
                          submission: Submission?,
@@ -1307,7 +1322,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
         if let submission, case .refusedByRetraction = submission.disposition {
             ownAnswerWasRefusedByRetraction = true
         }
-        let interface = request.interface(deliveredFileNames: Set(deliveredFiles.map(\.name)))
+        let interface = request.interface(deliveredFileNames: Set(deliveredFiles.map(\.name)), rules: rules)
         switch interface {
         case let .sender(document):
             let scene: SceneNode
@@ -1351,7 +1366,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                 }
                 return try present(StoredRequest(key: request.key, originalPayload: .object(readable))
                                        .assigningAcceptanceOrder(acceptanceOrder),
-                                   acceptanceOrder: acceptanceOrder, draft: draft, deliveredFiles: [],
+                                   acceptanceOrder: acceptanceOrder, draft: draft, deliveredFiles: [], rules: rules,
                                    session: session, remote: remote, submission: submission, selector: selector,
                                    requestRevision: requestRevision, inboxStateIsCurrent: inboxStateIsCurrent,
                                    inboxViewEntry: inboxViewEntry, inboxReplyPriorities: inboxReplyPriorities,
@@ -1423,7 +1438,8 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                 messageType: request.messageType,
                                 messageKind: request.messageKind,
                                 messageProgress: MessageProgress.read(from: request.originalPayload),
-                                accountAnswerOutcome: remote?.accountAnswerOutcome,
+                                accountAnswerOutcome: remote?.accountAnswerOutcome
+                                    ?? session?.lifecycle.terminalValue?.accountAnswerOutcome,
                                 defaultAnswerAction: defaultAnswerAction,
                                 attentionTier: .middle,
                                 fyiInboxEntry: inboxViewEntry,
@@ -1453,7 +1469,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                 supersedesMessageIDs: supersedesMessageIDs,
                                 supersededByMessageKeys: supersededByMessageKeys,
                                 customAnswerScreenNotShown: request.customAnswerScreenNotShown(
-                                    deliveredFileNames: Set(deliveredFiles.map(\.name))))
+                                    deliveredFileNames: Set(deliveredFiles.map(\.name)), rules: rules), choiceNotes: rules.choiceNotes)
     }
 
     private func submittedAnswer(for submission: Submission?,
@@ -1482,6 +1498,9 @@ public final class AttentionDomainPort: @unchecked Sendable {
             case let .compatibilityText(actionID, text):
                 answer.compatibility.selectedActionID = actionID
                 answer.compatibility.textByActionID[actionID] = text
+            case let .compatibilityChoiceNote(actionID, note):
+                answer.compatibility.selectedActionID = actionID
+                answer.compatibility.textByActionID[actionID] = note
             }
         }
         return answer

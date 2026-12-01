@@ -8,26 +8,21 @@ final class HarklightUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    func testUnjoinedDeviceCanPasteAnInvitationWithoutAssemblingCredentials() throws {
+    func testSignedOutFormStartsNeutral() throws {
         let app = XCUIApplication()
         app.launch()
-        let invitation = app.secureTextFields["Full invitation"]
-        XCTAssertTrue(invitation.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Welcome to Harklight"].exists)
-        XCTAssertFalse(app.buttons["Join"].exists, "Join requires a verified destination and a deliberate confirmation")
-        invitation.tap()
-        invitation.typeText("harklight://join#invalid")
-        app.buttons["Check invitation"].tap()
-        XCTAssertTrue(app.staticTexts["Joining could not be confirmed"].waitForExistence(timeout: 5))
-        let diagnosticHistory = app.buttons["enrollment-client-diagnostics-share"]
-        XCTAssertTrue(diagnosticHistory.waitForExistence(timeout: 5),
-                      "An invitation verification failure must expose the retained safe journal before the inbox exists")
-        XCTAssertTrue(diagnosticHistory.isHittable,
-                      "The journal action must be reachable on the pre-inbox failure screen")
-        XCTAssertFalse(app.buttons["Join"].exists, "An invalid invitation cannot add a device")
-        app.buttons["Use another invitation"].tap()
-        XCTAssertTrue(app.secureTextFields["Full invitation"].waitForExistence(timeout: 5),
-                      "A refused paste must let the person enter the fresh invitation without restarting")
+        XCTAssertTrue(app.staticTexts["Sign in"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["Server"].exists)
+        XCTAssertTrue(app.buttons["Continue"].exists)
+        XCTAssertFalse(app.staticTexts["Last used"].exists)
+        XCTAssertFalse(app.buttons["View saved messages"].exists)
+        let queue = app.buttons["View unsent messages"]
+        XCTAssertTrue(queue.exists)
+        queue.tap()
+        XCTAssertTrue(app.navigationBars["Unsent messages"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["There is no unsent text on this device."].exists)
+        XCTAssertFalse(app.secureTextFields["Full invitation"].exists)
+        XCTAssertFalse(app.secureTextFields["Password"].exists)
     }
 
     func testSharedPointDraftAndExactReceiptRemainAvailable() throws {
@@ -244,9 +239,21 @@ final class HarklightUITests: XCTestCase {
         attachScreenshot("chat-panel-from-visible-toolbar-tap", from: app)
     }
 
-    func testHorizontalSwipeDismissesUnavailableChatStatus() throws {
+    func testHorizontalSwipeKeepsUnavailableChatStatusAndCloseReturns() throws {
+        let landscape = ProcessInfo.processInfo.environment["HARKLIGHT_CHAT_TEST_LANDSCAPE"] == "1"
+        if landscape { XCUIDevice.shared.orientation = .landscapeLeft }
         let app = launchFreshApp(additionalArguments: ["--harklight-test-connection-warning"])
-        selectFacilitiesRequest(in: app)
+        if landscape {
+            let search = workspaceSearchField(in: app)
+            XCTAssertTrue(search.waitForExistence(timeout: 5), app.debugDescription)
+            search.tap()
+            search.typeText("Facilities\n")
+            let row = app.descendants(matching: .any)["request-row-facilities-01"]
+            XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+            row.tap()
+        } else {
+            selectFacilitiesRequest(in: app)
+        }
         let requestHeading = app.buttons["request-heading"]
         XCTAssertTrue(requestHeading.waitForExistence(timeout: 5), app.debugDescription)
         let selectedRequestLabel = requestHeading.label
@@ -269,6 +276,8 @@ final class HarklightUITests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: end,
                     withVelocity: .slow, thenHoldForDuration: 0.1)
 
+        XCTAssertTrue(unavailable.exists, "A sideways swipe never closes Chat. \(app.debugDescription)")
+        app.buttons["conversation-close"].tap()
         XCTAssertTrue(unavailable.waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(requestHeading.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(requestHeading.label, selectedRequestLabel,
@@ -472,6 +481,36 @@ final class HarklightUITests: XCTestCase {
         XCTAssertEqual(summary.label, "Your response was not delivered.")
         XCTAssertEqual(detail.label, "A generated response was rejected for this test.")
         XCTAssertTrue(copyButton.exists, "The warning dialog exposes Copy beside Retry.")
+    }
+
+    func testLongFailedResponseDetailScrollsBelowPinnedActions() {
+        let app = launchFreshApp(additionalArguments: ["--harklight-test-long-failure-detail"])
+        selectFacilitiesRequest(in: app)
+
+        let warning = app.buttons["request-delivery-warning"]
+        XCTAssertTrue(warning.waitForExistence(timeout: 5), app.debugDescription)
+        warning.tap()
+
+        let title = app.staticTexts["failed-response-title"]
+        let copy = app.buttons["failed-response-copy"]
+        let retry = app.buttons["failed-response-retry"]
+        let scroll = app.scrollViews["failed-response-detail-scroll"]
+        let detail = app.staticTexts["failed-response-detail"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(detail.exists)
+        let initialOffset = detail.frame.minY - scroll.frame.minY
+
+        for _ in 0..<3 {
+            if detail.frame.minY - scroll.frame.minY < initialOffset - 20 { break }
+            scroll.swipeUp()
+        }
+
+        XCTAssertLessThan(detail.frame.minY - scroll.frame.minY, initialOffset - 20)
+        XCTAssertTrue(title.isHittable)
+        XCTAssertTrue(copy.isHittable)
+        XCTAssertTrue(retry.exists)
+        XCTAssertLessThanOrEqual(title.frame.maxY, scroll.frame.minY)
+        XCTAssertLessThanOrEqual(retry.frame.maxY, scroll.frame.minY)
     }
 
     func testNativeBackKeepsInboxListPositionForUntouchedRequest() throws {

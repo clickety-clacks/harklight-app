@@ -21,7 +21,9 @@ public enum ServerModelV2Projection {
         RequestKey(accountScope: identity.personID, senderID: sender, messageID: itemID)
     }
 
-    public static func cachedState(_ model: ServerModelV2, identity: ProfileIdentity, handoffCaptions: Bool = false) -> CachedAttentionServerState {
+    public static func cachedState(_ model: ServerModelV2, identity: ProfileIdentity,
+                                   handoffCaptions: Bool = false,
+                                   answerScreenRules: AnswerScreenRules = .today) -> CachedAttentionServerState {
         let ordered = model.orderedItems
         let keys = Dictionary(uniqueKeysWithValues: ordered.map {
             ($0.itemID, key(for: $0.itemID, sender: $0.sender, identity: identity))
@@ -70,7 +72,8 @@ public enum ServerModelV2Projection {
             cursor: 0, conversationCursor: 0, conversations: conversations,
             inboxView: inboxView(ordered, keys: keys, model: model),
             currentRequestKeys: Set(keys.values),
-            chatReadPositions: readPositions, priorityLevels: model.settings?.priorityLevels)
+            chatReadPositions: readPositions, priorityLevels: model.settings?.priorityLevels,
+            answerScreenRules: answerScreenRules)
     }
 
     /// Server arrival numbers sit above every local one.
@@ -104,7 +107,7 @@ public enum ServerModelV2Projection {
         case "default": return .defaultAnswer(value: answer.value, text: answer.text)
         case "choice":
             guard let id = answer.id, let label = answer.label else { return nil }
-            return .choice(id: id, label: label)
+            return .choice(id: id, label: label, note: answer.note)
         case "result":
             // Chosen by the screen, never by the value's shape; null is a value.
             guard let value = answer.value else { return nil }
@@ -149,7 +152,7 @@ public enum ServerModelV2Projection {
             thread.turns.append(turn)
             if let delivery = entry.delivery, author != .person || turn.isOwnTurn {
                 var facts = ConversationTurnFacts(acceptedAtMilliseconds: entry.atMs)
-                facts.delivered = delivery.delivered ?? false
+                facts.delivered = delivery.delivered ?? (delivery.acted == true)
                 facts.personDelivery = delivery
                 // The wire has no handoff timestamp; this is display-only metadata.
                 let at = entry.atMs ?? 0
@@ -191,7 +194,7 @@ public enum ServerModelV2Projection {
         case "listening": .listening
         case "not_listening": .notListening(lastDetachedAt: availability.lastDetachedAtMs.map { ExactText(String($0)) })
         case "gone": .gone
-        default: .unsupported(reason: ExactText(""))
+        default: .unsupported(reason: ExactText(availability.state))
         }
     }
 
@@ -227,7 +230,8 @@ public enum ServerModelV2Projection {
                                   score: item.chat.replyPriority?.score.flatMap { Double($0.lexeme) },
                                   scoreKind: unread > 0 ? .current : .historical,
                                   freeSection: InboxFreeSection(state: state, group: replyGroup),
-                                  postedAtMilliseconds: quote.atMs))
+                                  postedAtMilliseconds: quote.atMs,
+                                  priority: unread > 0 ? Self.priority(item.chat.replyPriority?.level) : nil))
     }
 
     static func inboxView(_ ordered: [APIItem], keys: [ExactText: RequestKey], model: ServerModelV2) -> InboxView {
@@ -235,6 +239,7 @@ public enum ServerModelV2Projection {
             guard let key = keys[item.itemID] else { return nil }
             return InboxViewEntry(key: key, priority: Self.priority(item.rank.level),
                                   score: item.rank.score.flatMap { Double($0.lexeme) },
+                                  thread: item.thread,
                                   dueAtMilliseconds: item.rank.dueAtMs.map { Int($0) },
                                   itemCreatedAtMilliseconds: item.createdAtMs, itemSeen: item.seen)
         }
@@ -290,18 +295,16 @@ public final class ServerModelV2Presentation: @unchecked Sendable {
 
     /// Puts a freshly read `GET /v2/me` in force.
     public func apply(_ me: APIMe) {
-        lock.withLock {
-            self.me = me
-            AnswerScreenRules.current = .v2(me)
-        }
+        lock.withLock { self.me = me }
     }
 
+    public var answerScreenRules: AnswerScreenRules? { lock.withLock { me.map(AnswerScreenRules.v2) } }
     public var hasRules: Bool { lock.withLock { me != nil } }
     public var uploadCap: APIUploadCap? { lock.withLock { me?.uploadCap } }
 
     public func cachedState(_ model: ServerModelV2, identity: ProfileIdentity) throws -> CachedAttentionServerState {
-        guard hasRules else { throw PresentationError.rulesNotRead }
-        let captions = lock.withLock { me?.handoffCaptionsEnabled == true }
-        return ServerModelV2Projection.cachedState(model, identity: identity, handoffCaptions: captions)
+        guard let me = lock.withLock({ self.me }) else { throw PresentationError.rulesNotRead }
+        return ServerModelV2Projection.cachedState(model, identity: identity,
+            handoffCaptions: me.handoffCaptionsEnabled, answerScreenRules: .v2(me))
     }
 }

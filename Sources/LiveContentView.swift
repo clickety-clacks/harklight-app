@@ -48,6 +48,8 @@ enum SharedAnswerPresentation {
         let id: ExactText
         let name: String
         let answer: String
+        /// The person's note on a chosen answer (`features.choice_notes`).
+        var note: String? = nil
     }
 
     static func rows(in shared: APISharedItem) -> [Row] {
@@ -66,12 +68,20 @@ enum SharedAnswerPresentation {
             case "result": answer.value?.jsonString ?? String(localized: "Answered")
             default: String(localized: "Answered")
             }
-            return Row(id: entry.personID, name: name.rawValue, answer: summary)
+            return Row(id: entry.personID, name: name.rawValue, answer: summary,
+                       note: answer.kind == "choice" ? answer.note?.rawValue : nil)
         }
     }
 }
 
 enum AnswerConfirmationText {
+    /// The note under a chosen answer, when the person added one.
+    static func note(accountAnswerOutcome: AccountAnswerOutcome?) -> String? {
+        guard case let .some(.choice(_, _, note)) = accountAnswerOutcome,
+              let note, !note.rawValue.isEmpty else { return nil }
+        return note.rawValue
+    }
+
     static func formatted(accountAnswerOutcome: AccountAnswerOutcome?,
                          submittedAnswer: RequestDraft?,
                          projection: AdmittedRequestProjection,
@@ -86,7 +96,7 @@ enum AnswerConfirmationText {
                 return action.label.rawValue
             }
             return nil
-        case let .some(.choice(_, label)):
+        case let .some(.choice(_, label, _)):
             return label.rawValue
         case .some(.result):
             // Shown as today's answered-with-result: the answer given here, if any.
@@ -202,6 +212,8 @@ private struct AnswerConfirmationCard: View {
     let accessibilityValue: LocalizedStringResource
     let symbolName: String?
     var answerIdentifier: String? = nil
+    /// The person's note under the chosen answer.
+    var note: String? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.harklightMessageType) private var messageType
@@ -215,7 +227,7 @@ private struct AnswerConfirmationCard: View {
 
     private func answerText(_ answer: String) -> some View {
         Text(answer)
-            .harklightType(.messageBody)
+            .harklightType(.messageBody, scalesWithMessageText: true)
             .fontWeight(.semibold)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
@@ -246,6 +258,16 @@ private struct AnswerConfirmationCard: View {
             if title != nil, let answer, !answer.isEmpty {
                 answerText(answer)
                     .padding(.leading, symbolName == nil ? 0 : symbolWidth + symbolSpacing)
+            }
+            if let note, !note.isEmpty {
+                Text(note)
+                    .harklightType(.messageBody)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .foregroundStyle(messageColors.secondary)
+                    .padding(.leading, symbolName == nil ? 0 : symbolWidth + symbolSpacing)
+                    .accessibilityIdentifier("\(answerIdentifier ?? "\(identifier)-answer")-note")
             }
         }
         .padding(HarklightDesignSystem.shape(.answeredCardPadding))
@@ -496,7 +518,7 @@ private struct ReplyChoiceCard: View {
                                ownAnswer: ownAnswer, drawsSurface: false, showsFailure: false)
             if showsEditor {
                 TextEditor(text: $text)
-                    .harklightType(.messageBody)
+                    .harklightType(.messageBody, scalesWithMessageText: true)
                     .foregroundStyle(messageColors.text)
                     .tint(messageColors.text)
                     .scrollContentBackground(.hidden)
@@ -512,7 +534,7 @@ private struct ReplyChoiceCard: View {
                     .disabled(isReadOnly || !selected)
             } else if showsPane {
                 Text(text)
-                    .harklightType(.messageBody)
+                    .harklightType(.messageBody, scalesWithMessageText: true)
                     .foregroundStyle(savedReplyForeground(appearance))
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, minHeight: HarklightDesignSystem.shape(.replyPaneMinHeight),
@@ -919,7 +941,7 @@ struct MessageHeading: View {
                 .foregroundStyle(palette.typeColor(messageType))
                 .accessibilityHidden(true)
             titleText
-                .harklightType(inFYIList ? .inboxMessageTitle : .messageTitle)
+                .harklightType(inFYIList ? .inboxMessageTitle : .messageTitle, scalesWithMessageText: true)
                 .foregroundStyle(palette.text)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel(metadata.accessibilityTitle(titleText))
@@ -975,6 +997,9 @@ struct LiveInboxSettings: View {
     @State private var alertsSaveFailed = false
     @State private var showsFeatures = false
     @State private var confirmingDisconnect = false
+    @State private var showingDevices = false
+    @State private var switchingAccount = false
+    @State private var accountSwitchFailed = false
 
     private var record: NativeEnrollmentRecord? {
         if store.isReadOnly { return archiveDeparture?.record ?? launch?.disconnectedAccount?.record }
@@ -1016,6 +1041,7 @@ struct LiveInboxSettings: View {
                     }
                     .accessibilityIdentifier("settings-features")
                 }
+                MessageTextSizeSettingsSection()
                 if let connectionStatus {
                     HarklightFormSection("Connection status") {
                         Text(connectionStatus).foregroundStyle(.hkSecondary)
@@ -1038,6 +1064,39 @@ struct LiveInboxSettings: View {
                     }
                 }
                 if let launch {
+                    if launch.activeEnrollmentRecord != nil {
+                        let accounts = launch.signedInAccounts
+                        HarklightFormSection("Accounts") {
+                            ForEach(accounts, id: \.accountIdentity) { account in
+                                let isCurrent = account.accountIdentity == launch.activeEnrollmentRecord?.accountIdentity
+                                Button {
+                                    switchingAccount = true
+                                    accountSwitchFailed = false
+                                    Task {
+                                        defer { switchingAccount = false }
+                                        do {
+                                            try await launch.switchAccount(to: account)
+                                            dismiss()
+                                        } catch {
+                                            accountSwitchFailed = true
+                                        }
+                                    }
+                                } label: {
+                                    Label(accountTitle(account, among: accounts),
+                                          systemImage: isCurrent ? "checkmark" : "person")
+                                }
+                                .disabled(switchingAccount || isCurrent)
+                            }
+                            NavigationLink("Add account") {
+                                NativeSharedSignInView(launch: launch, addingAccount: true)
+                            }
+                            .disabled(switchingAccount)
+                            if accountSwitchFailed {
+                                Text("This account could not be opened.")
+                                    .foregroundStyle(.hkSecondary)
+                            }
+                        }
+                    }
                     let otherArchives = launch.availableDisconnectedAccounts
                         .filter { $0.archiveID != archiveDeparture?.archiveID }
                     if !otherArchives.isEmpty {
@@ -1140,13 +1199,19 @@ struct LiveInboxSettings: View {
                                     .font(.footnote)
                             }
                         }
-                        Button("Disconnect this phone…", role: .destructive) {
+                        if let launch, launch.hasDeviceSession {
+                            Button("Devices") { showingDevices = true }
+                                .sheet(isPresented: $showingDevices) {
+                                    NativeSignedInDevicesView(launch: launch)
+                                }
+                        }
+                        Button(launch?.hasDeviceSession == true ? "Sign out…" : "Disconnect this phone…", role: .destructive) {
                             confirmingDisconnect = true
                         }
                         .foregroundStyle(.hkCoral)
-                        .confirmationDialog("Disconnect this phone?", isPresented: $confirmingDisconnect,
+                        .confirmationDialog(launch?.hasDeviceSession == true ? "Sign out?" : "Disconnect this phone?", isPresented: $confirmingDisconnect,
                                             titleVisibility: .visible) {
-                            Button("Disconnect this phone", role: .destructive) {
+                            Button(launch?.hasDeviceSession == true ? "Sign out" : "Disconnect this phone", role: .destructive) {
                                 Task { await launch?.disconnectCurrentAccount() }
                             }
                             Button("Cancel", role: .cancel) {}
@@ -1205,6 +1270,19 @@ struct LiveInboxSettings: View {
             guard !store.isReadOnly && !store.isLocalExample else { return }
             await observeAlerts(expected: store.notificationContext)
         }
+    }
+
+    private func accountTitle(_ account: NativeEnrollmentRecord, among accounts: [NativeEnrollmentRecord]) -> String {
+        func label(_ record: NativeEnrollmentRecord) -> String {
+            record.savedAccountName ?? record.serverDisplayName ?? record.host
+        }
+        let name = label(account)
+        let matching = accounts.filter { label($0) == name }
+        guard matching.count > 1,
+              let index = matching.firstIndex(where: { $0.accountIdentity == account.accountIdentity }) else {
+            return name
+        }
+        return "\(name) · Account \(index + 1)"
     }
 
     private func observeAlerts(expected: ProfileContext) async {
@@ -1596,7 +1674,7 @@ private struct RequestDetailMetadata: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(secondaryTextColor)
                     Text(MessageMarkdown.attributed(stake))
-                        .font(.body)
+                        .harklightType(.messageBody, scalesWithMessageText: true, standardFont: .body)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                         .accessibilityIdentifier("request-stake")
@@ -1687,6 +1765,135 @@ private struct RequestDetailLifecycleContent: View {
                 }
             }
         }
+    }
+}
+
+/// Keep the presenting navigation stack from starting an interactive pop
+/// while Chat owns the interaction. Restore its recognizers on dismissal.
+private struct ChatPopoverNavigationGestures: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) {
+        controller.restoreGestures()
+    }
+
+    final class Controller: UIViewController {
+        private var suspendedGestures: [UIGestureRecognizer] = []
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            if parent == nil {
+                restoreGestures()
+            } else {
+                suspendGestures()
+            }
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            suspendGestures()
+        }
+
+        private func suspendGestures() {
+            guard let navigationController else { return }
+            let gestures = [
+                navigationController.interactivePopGestureRecognizer,
+                navigationController.interactiveContentPopGestureRecognizer
+            ].compactMap { $0 }
+            for gesture in gestures where gesture.isEnabled {
+                suspendedGestures.append(gesture)
+                gesture.isEnabled = false
+            }
+        }
+
+        func restoreGestures() {
+            for gesture in suspendedGestures {
+                gesture.isEnabled = true
+            }
+            suspendedGestures.removeAll()
+        }
+    }
+}
+
+/// Keep the native popover, with a tap-only backdrop and no interactive
+/// zoom dismissal. UIKit's default dismissal also responds to edge drags.
+private struct ChatPopoverTransition: UIViewControllerRepresentable {
+    let dismiss: () -> Void
+
+    func makeUIViewController(context: Context) -> Controller { Controller(dismiss: dismiss) }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.dismiss = dismiss
+    }
+
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) {
+        controller.removeBackdrop()
+    }
+
+    final class Controller: UIViewController {
+        var dismiss: () -> Void
+        private let backdrop = UIView()
+
+        init(dismiss: @escaping () -> Void) {
+            self.dismiss = dismiss
+            super.init(nibName: nil, bundle: nil)
+            backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            backdrop.accessibilityElementsHidden = true
+            backdrop.addGestureRecognizer(UITapGestureRecognizer(
+                target: self, action: #selector(didTapBackdrop)))
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            popoverHost?.preferredTransition = .crossDissolve
+            if parent == nil { removeBackdrop() }
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            popoverHost?.preferredTransition = .crossDissolve
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            installBackdrop()
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            installBackdrop()
+        }
+
+        private var popoverHost: UIViewController? {
+            var ancestor = parent
+            while let controller = ancestor {
+                if controller.modalPresentationStyle == .popover || controller.popoverPresentationController != nil {
+                    return controller
+                }
+                ancestor = controller.parent
+            }
+            return nil
+        }
+
+        private func installBackdrop() {
+            guard let presentation = popoverHost?.popoverPresentationController,
+                  let container = presentation.containerView,
+                  let presentedView = presentation.presentedView,
+                  presentedView.isDescendant(of: container) else { return }
+            var popover = presentedView
+            while let parent = popover.superview, parent !== container { popover = parent }
+            guard popover.superview === container, backdrop.superview !== container else { return }
+            backdrop.frame = container.bounds
+            container.insertSubview(backdrop, belowSubview: popover)
+        }
+
+        func removeBackdrop() { backdrop.removeFromSuperview() }
+
+        @objc private func didTapBackdrop() { dismiss() }
     }
 }
 
@@ -1821,15 +2028,22 @@ struct LiveRequestDetail: View {
 
     private var failedResponseWarning: LivePresentationStore.FailedResponseWarning? {
 #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--harklight-test-copy-dialog"),
-           request.key.messageID.rawValue == "facilities-01" {
+        let arguments = ProcessInfo.processInfo.arguments
+        let longDetail = arguments.contains("--harklight-test-long-failure-detail")
+        if request.key.messageID.rawValue == "facilities-01",
+           longDetail || arguments.contains("--harklight-test-copy-dialog") {
+            let detail: LocalizedStringResource = if longDetail {
+                "\(Array(repeating: "The server reported that a field in the response was invalid.", count: 32).joined(separator: "\n\n"))"
+            } else {
+                "A generated response was rejected for this test."
+            }
             return LivePresentationStore.FailedResponseWarning(
                 requestRevision: request.requestRevision,
                 failedOperationID: nil,
                 answerKind: .answer,
                 submittedInputs: [],
                 answerDraft: nil,
-                detail: "A generated response was rejected for this test.",
+                detail: detail,
                 retryOperationID: nil)
         }
 #endif
@@ -2435,7 +2649,8 @@ struct LiveRequestDetail: View {
                 accessibilityValue: "Completed",
                 symbolName: MessageIconRole.answered.token.sfSymbol,
                 answerIdentifier: request.isDefaultAnswered
-                    ? "request-default-answer" : "request-account-answer")
+                    ? "request-default-answer" : "request-account-answer",
+                note: AnswerConfirmationText.note(accountAnswerOutcome: request.accountAnswerOutcome))
         } else if showsNoCommentConfirmation {
             return AnswerConfirmationCard(title: "No comment", answer: nil,
                 identifier: "request-no-comment-status",
@@ -2515,7 +2730,15 @@ struct LiveRequestDetail: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 ForEach(answers) { answer in
                                     LabeledContent {
-                                        Text(verbatim: answer.answer).textSelection(.enabled)
+                                        VStack(alignment: .trailing, spacing: 2) {
+                                            Text(verbatim: answer.answer).textSelection(.enabled)
+                                            if let note = answer.note {
+                                                Text(verbatim: note)
+                                                    .foregroundStyle(detailColors.secondary)
+                                                    .textSelection(.enabled)
+                                                    .accessibilityIdentifier("request-shared-answer-note")
+                                            }
+                                        }
                                     } label: {
                                         Text(verbatim: answer.name)
                                     }
@@ -2750,6 +2973,13 @@ struct LiveRequestDetail: View {
             refreshRequestPresentation: refreshRequestPresentation,
             activateReplyFocus: activateReplyFocus,
             resetReplyForRequest: resetReplyForRequest))
+        .background {
+            if chatPresented {
+                ChatPopoverNavigationGestures()
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+            }
+        }
         .preference(key: ReplyEditorFocusKey.self, value: focusedReplyActionID != nil)
     }
 
@@ -2857,12 +3087,6 @@ struct LiveRequestDetail: View {
                 }
                 .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
                                                  testOpen: testOpenForegroundChatIndicator)
-            }
-            .sheet(isPresented: $chatPresented, onDismiss: { pendingChatScrollTarget = nil }) {
-                conversationPanel()
-                    .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
-                                                     testOpen: testOpenForegroundChatIndicator)
-                    .harklightSheetSurface()
             }
         }
     }
@@ -3089,6 +3313,24 @@ struct LiveRequestDetail: View {
         .badge(conversationIndicator == true ? 1 : 0)
         .accessibilityLabel("Chat")
         .accessibilityHint(conversationIndicator == true ? "Unread conversation" : "")
+        // Chat opens as a system popover anchored to its button, on iPhone too.
+        // Tapping outside or Close dismisses it; drags inside never do.
+        .popover(isPresented: $detailState.chatPresented, arrowEdge: .bottom) {
+            conversationPanel
+                .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
+                                                 testOpen: testOpenForegroundChatIndicator)
+                .harklightSheetSurface()
+                .frame(idealWidth: 420, idealHeight: 640)
+                .presentationCompactAdaptation(.popover)
+                .navigationTransition(.automatic)
+                .interactiveDismissDisabled()
+                .background {
+                    ChatPopoverTransition { chatPresented = false }
+                        .frame(width: 0, height: 0)
+                        .allowsHitTesting(false)
+                }
+                .onDisappear { pendingChatScrollTarget = nil }
+        }
     }
 
     private func activatePassivePushContent() {
@@ -3166,9 +3408,10 @@ struct HistoricalAnswerDraftView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(MessageMarkdown.attributed(request.title?.rawValue ?? "Earlier question"))
-                .font(.headline)
+                .harklightMessageFont(.headline, relativeTo: .headline, weight: .semibold)
             if let body = request.body {
-                Text(MessageMarkdown.attributed(body.rawValue)).font(.body)
+                Text(MessageMarkdown.attributed(body.rawValue))
+                    .harklightType(.messageBody, scalesWithMessageText: true, standardFont: .body)
             }
             Text(retracted ? "Saved answer · request retracted. Its original wording and choices are retained." : "Not delivered · this selection belongs to the earlier question")
                 .font(.caption).foregroundStyle(.hkSecondary)
@@ -3342,12 +3585,12 @@ private struct HistoricalMessageOverview: View {
                 .foregroundStyle(.hkSecondary)
                 .accessibilityIdentifier("historical-version-number")
             Text(title)
-                .font(.title2.weight(.semibold))
+                .harklightMessageFont(.title2.weight(.semibold), relativeTo: .title2, weight: .semibold)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("historical-version-title")
             if let messageBody {
                 Text(MessageMarkdown.attributed(messageBody))
-                    .font(.body)
+                    .harklightType(.messageBody, scalesWithMessageText: true, standardFont: .body)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                     .accessibilityIdentifier("historical-version-body")
@@ -3356,7 +3599,8 @@ private struct HistoricalMessageOverview: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("What’s at stake").font(.caption.weight(.semibold))
                     Text(MessageMarkdown.attributed(stake))
-                        .font(.body).fixedSize(horizontal: false, vertical: true)
+                        .harklightType(.messageBody, scalesWithMessageText: true, standardFont: .body)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -3722,7 +3966,7 @@ private struct LiveProjectedInputView: View {
         )
             .lineLimit(4...8)
             .textFieldStyle(.plain)
-            .harklightType(.messageBody)
+            .harklightType(.messageBody, scalesWithMessageText: true)
             .foregroundStyle(detailColors.text)
             .tint(detailColors.text)
             .padding(12)
@@ -4072,6 +4316,51 @@ private struct InformationalSeenControl: View {
     }
 }
 
+/// The optional note on the chosen choice (`features.choice_notes`): an
+/// "Add a note" field under it, or the saved note once it is read-only.
+private struct ChoiceNoteField: View {
+    @Binding var text: String
+    @FocusState.Binding var focusedID: String?
+    let fieldID: String
+    let actionID: String
+    let isReadOnly: Bool
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.harklightMessageType) private var messageType
+    @Environment(\.harklightSubmissionDisplay) private var submission
+
+    private var messageColors: HarklightMessageColors {
+        HarklightDesignSystem.palette(for: colorScheme).message(messageType)
+    }
+
+    var body: some View {
+        let locked = isReadOnly || submission.isFailed(.answer)
+        Group {
+            if locked {
+                Text(text)
+                    .harklightType(.messageBody)
+                    .foregroundStyle(messageColors.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("request-choice-note-saved")
+            } else {
+                TextField("Add a note", text: $text, axis: .vertical)
+                    .lineLimit(1...6)
+                    .harklightType(.messageBody)
+                    .foregroundStyle(messageColors.text)
+                    .tint(messageColors.text)
+                    .focused($focusedID, equals: fieldID)
+                    .accessibilityLabel("Add a note")
+                    .accessibilityIdentifier("request-choice-note-\(actionID)")
+            }
+        }
+        .padding(.horizontal, HarklightDesignSystem.shape(.replyEditorHorizontalPadding))
+        .padding(.vertical, HarklightDesignSystem.shape(.replyEditorVerticalPadding))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(messageColors.replyPane,
+                    in: RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.card)))
+    }
+}
+
 private struct LiveCompatibilityActions: View {
     let request: PresentedRequest
     let actions: [ProjectedAction]
@@ -4140,6 +4429,25 @@ private struct LiveCompatibilityActions: View {
         }
     }
 
+    /// `features.choice_notes`: the request has choices, so its one text
+    /// action is Other (the last choice) and a chosen choice takes a note.
+    private var choiceNotesMode: Bool {
+        request.choiceNotes && actions.contains(where: Self.isChoice)
+    }
+
+    private static func isChoice(_ action: ProjectedAction) -> Bool {
+        action.kind == .value && action.id != ExactText("seen")
+    }
+
+    /// Other is never styled, even when the sender styles the other choices.
+    private func style(for action: ProjectedAction) -> MessageChoiceStyle? {
+        choiceNotesMode && action.kind == .text ? nil : action.style
+    }
+
+    private func title(for action: ProjectedAction) -> String {
+        choiceNotesMode && action.kind == .text ? String(localized: "Other") : action.label.rawValue
+    }
+
     @ViewBuilder
     private func compatibilityChoice(_ action: ProjectedAction,
                                      selected: Bool,
@@ -4149,12 +4457,12 @@ private struct LiveCompatibilityActions: View {
         let suggested = localExample?.message.options.first { $0.id == action.id.rawValue }.map {
             if case .suggested = $0.role { true } else { false }
         } ?? false
-        ReplyChoiceCard(title: action.label.rawValue, detail: detail,
+        ReplyChoiceCard(title: title(for: action), detail: detail,
                         selected: selected, text: replyTextBinding(target),
                         focusedActionID: $focusedReplyActionID,
                         isEditing: activeReplyEditor == target,
                         multiple: false, suggested: suggested, ownAnswer: false,
-                        style: action.style,
+                        style: style(for: action),
                         target: target, isReadOnly: readOnly,
                         onOpen: { activate(action) })
     }
@@ -4203,15 +4511,24 @@ private struct LiveCompatibilityActions: View {
                         compatibilityChoice(action, selected: isSelected, detail: option?.detail ?? "",
                                             text: replyText)
                     } else {
-                        liveChoiceButton(style: action.style, selected: isSelected, readOnly: readOnly,
+                        liveChoiceButton(style: style(for: action), selected: isSelected, readOnly: readOnly,
                                          perform: { activate(action) }) {
-                            MessageChoiceLabel(title: action.label.rawValue,
+                            MessageChoiceLabel(title: title(for: action),
                                     detail: option?.detail ?? "",
                                     selected: isSelected, multiple: false,
                                     suggested: option.map { if case .suggested = $0.role { true } else { false } } ?? false)
                         }
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
                         .accessibilityValue(isSelected ? "Selected" : "Not selected")
+                        if choiceNotesMode, Self.isChoice(action), isSelected,
+                           !(readOnly && replyText.isEmpty) {
+                            ChoiceNoteField(
+                                text: replyTextBinding(ReplyEditorTarget(inputID: nil, actionID: action.id.rawValue)),
+                                focusedID: $focusedReplyActionID,
+                                fieldID: "note:" + action.id.rawValue,
+                                actionID: action.id.rawValue,
+                                isReadOnly: readOnly)
+                        }
                     }
                 }
                 if canOfferNoComment {
@@ -4393,5 +4710,59 @@ struct LiveLifecycleTitle {
         case .expired: label = "Expired"
         case .superseded: label = "Superseded"
         }
+    }
+}
+
+@MainActor
+private struct NativeSignedInDevicesView: View {
+    let launch: NativeAppLaunch
+    @Environment(\.dismiss) private var dismiss
+    @State private var devices: [NativeSignInAPI.Device] = []
+    @State private var failed = false
+    @State private var pendingRemoval: NativeSignInAPI.Device?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(devices) { device in
+                    HStack {
+                        Text(device.label)
+                        Spacer()
+                        if device.current {
+                            Text("This device").foregroundStyle(.secondary)
+                        } else {
+                            Button("Remove", role: .destructive) { pendingRemoval = device }
+                                .buttonStyle(.borderless)
+                        }
+                    }
+                }
+                if failed { Button("Couldn’t load devices. Retry") { Task { await reload() } } }
+            }
+            .navigationTitle("Devices")
+            .toolbar { Button("Done") { dismiss() } }
+            .task { await reload() }
+            .alert("Remove device?", isPresented: Binding(
+                get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
+                presenting: pendingRemoval) { device in
+                    Button("Remove", role: .destructive) {
+                        Task { await remove(device) }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: { device in Text(device.label) }
+        }
+    }
+
+    private func remove(_ device: NativeSignInAPI.Device) async {
+        do {
+            try await launch.removeSignedInDevice(device.id)
+            await reload()
+        } catch { failed = true }
+    }
+
+    private func reload() async {
+        do {
+            devices = try await launch.signedInDevices()
+            failed = false
+        } catch { failed = true }
     }
 }

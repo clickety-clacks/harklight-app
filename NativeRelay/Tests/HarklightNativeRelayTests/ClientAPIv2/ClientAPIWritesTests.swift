@@ -17,14 +17,15 @@ final class ClientAPIWritesTests: XCTestCase {
 
     /// Projects one v2 item into the repository and submits through the port,
     /// the same path a tap takes.
-    private func submit(message: String, inputs: [TypedInputRecord]) throws -> Submission {
+    private func submit(message: String, inputs: [TypedInputRecord],
+                        rules: AnswerScreenRules = .today) throws -> Submission {
         let model = ServerModelV2Store(fileURL: nil)
         try model.apply(kind: "item", rev: 1, data: V2Fixture.json(V2Fixture.item("item-1", rev: 1, rankKey: "a",
                                                                                    message: message)))
         let context = ProfileContext(identity: identity, transportMode: .relay)
         let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
-        try repository.restoreCachedServerState(ServerModelV2Projection.cachedState(model.snapshot, identity: identity),
-                                                context: context)
+        try repository.restoreCachedServerState(ServerModelV2Projection.cachedState(
+            model.snapshot, identity: identity, answerScreenRules: rules), context: context)
         let port = AttentionDomainPort(store: repository)
         let key = RequestKey(accountScope: identity.personID, senderID: ExactText("agent-app"),
                              messageID: ExactText("item-1"))
@@ -54,12 +55,10 @@ final class ClientAPIWritesTests: XCTestCase {
 
     func testThePlainReplyOfAnUnshowableScreenIsAComment() throws {
         // The v2 client degrades a screen it cannot show to the plain reply.
-        let saved = AnswerScreenRules.current
-        AnswerScreenRules.current = AnswerScreenRules(limits: .builtIn, degradesUnshowableScreens: true)
-        defer { AnswerScreenRules.current = saved }
         let unknown = #"{"schema":"attention-client.future/9","anything":true}"#
         let submission = try submit(message: #"{"title":"Question","answer_ui":\#(unknown)}"#,
-                                    inputs: [.compatibilityText(action: ExactText("reply"), text: ExactText("Later"))])
+            inputs: [.compatibilityText(action: ExactText("reply"), text: ExactText("Later"))],
+            rules: AnswerScreenRules(limits: .builtIn, degradesUnshowableScreens: true))
         XCTAssertEqual(body(try ClientAPIWrites.answer(submission, answerUI: try json(unknown))),
                        #"{"request_revision":1,"comment":"Later"}"#)
     }

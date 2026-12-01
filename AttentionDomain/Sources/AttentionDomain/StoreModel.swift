@@ -253,15 +253,19 @@ public struct FixtureTerminal: Equatable, Codable, Sendable {
     public let evidenceLabel: String
     public let authorizedAnswer: JSONValue?
     public let ownOutcome: OwnOutcome
+    /// The person-facing outcome a fixture simulates, where it has one.
+    public let accountAnswerOutcome: AccountAnswerOutcome?
 
     public init(state: TerminalState,
                 evidenceLabel: String,
                 authorizedAnswer: JSONValue?,
-                ownOutcome: OwnOutcome) {
+                ownOutcome: OwnOutcome,
+                accountAnswerOutcome: AccountAnswerOutcome? = nil) {
         self.state = state
         self.evidenceLabel = evidenceLabel
         self.authorizedAnswer = authorizedAnswer
         self.ownOutcome = ownOutcome
+        self.accountAnswerOutcome = accountAnswerOutcome
     }
 }
 
@@ -447,6 +451,8 @@ public struct InboxViewListItem: Equatable, Codable, Sendable {
     public let freeSection: InboxFreeSection?
     /// The quoted agent reply's original server time, when known.
     public let postedAtMilliseconds: UInt64?
+    /// The server reply row’s level, used when there is no usable score.
+    public let priority: InboxMessagePriority?
 
     public init(kind: InboxViewListItemKind,
                 key: RequestKey,
@@ -456,7 +462,8 @@ public struct InboxViewListItem: Equatable, Codable, Sendable {
                 score: Double? = nil,
                 scoreKind: InboxViewScoreKind? = nil,
                 freeSection: InboxFreeSection? = nil,
-                postedAtMilliseconds: UInt64? = nil) {
+                postedAtMilliseconds: UInt64? = nil,
+                priority: InboxMessagePriority? = nil) {
         self.kind = kind
         self.key = key
         self.conversationSequence = conversationSequence
@@ -466,6 +473,7 @@ public struct InboxViewListItem: Equatable, Codable, Sendable {
         self.scoreKind = scoreKind
         self.freeSection = freeSection
         self.postedAtMilliseconds = postedAtMilliseconds
+        self.priority = priority
     }
 }
 
@@ -514,7 +522,9 @@ public enum AccountAnswerOutcome: Equatable, Codable, Sendable {
     case noComment
     case defaultAnswer(value: JSONValue?, text: ExactText?)
     /// A value action chosen, shown by its label (client API v2 round 15).
-    case choice(id: ExactText, label: ExactText)
+    /// With the person's optional note (`features.choice_notes`); stored state
+    /// from before the note decodes with none.
+    case choice(id: ExactText, label: ExactText, note: ExactText? = nil)
     /// A UI/1 screen's structured result, any JSON, `null` included
     /// (client API v2 round 16).
     case result(JSONValue)
@@ -696,7 +706,7 @@ public struct StoredRequest: Equatable, Codable, Sendable {
     }
 
     public func interface(deliveredFileNames: Set<ExactText>,
-                          rules: AnswerScreenRules = .current) -> RequestInterface {
+                          rules: AnswerScreenRules = .today) -> RequestInterface {
         guard let members = originalPayload.objectMembers?.filter({ $0.key == ExactText("answer_ui") }),
               members.count <= 1 else {
             return rules.degradesUnshowableScreens ? .plainReply : .unsupported(.unfamiliar)
@@ -708,7 +718,7 @@ public struct StoredRequest: Equatable, Codable, Sendable {
     /// True when this request's answer screen is not shown and the plain reply
     /// is offered in its place (client API v2 rules, APP-09/10).
     public func customAnswerScreenNotShown(deliveredFileNames: Set<ExactText>,
-                                           rules: AnswerScreenRules = .current) -> Bool {
+                                           rules: AnswerScreenRules = .today) -> Bool {
         guard rules.degradesUnshowableScreens,
               let members = originalPayload.objectMembers?.filter({ $0.key == ExactText("answer_ui") }),
               !members.isEmpty else { return false }
@@ -845,6 +855,7 @@ public struct AttentionStoreSnapshot: Sendable {
     public let pendingMessageOpens: [PendingMessageOpen]
     public let failedMessageOpens: [PendingMessageOpen]
     public let priorityLevels: PriorityLevelsStoreState
+    public let answerScreenRules: AnswerScreenRules
 
     public init(requests: [RequestKey: StoredRequest],
                 drafts: [RequestKey: RequestDraft],
@@ -863,7 +874,8 @@ public struct AttentionStoreSnapshot: Sendable {
                 inboxReferences: [RequestKey: RemoteRequestState] = [:],
                 pendingMessageOpens: [PendingMessageOpen] = [],
                 failedMessageOpens: [PendingMessageOpen] = [],
-                priorityLevels: PriorityLevelsStoreState = .empty) {
+                priorityLevels: PriorityLevelsStoreState = .empty,
+                answerScreenRules: AnswerScreenRules = .today) {
         self.conversationThreads = conversationThreads
         self.requests = requests
         self.drafts = drafts
@@ -882,6 +894,7 @@ public struct AttentionStoreSnapshot: Sendable {
         self.pendingMessageOpens = pendingMessageOpens
         self.failedMessageOpens = failedMessageOpens
         self.priorityLevels = priorityLevels
+        self.answerScreenRules = answerScreenRules
     }
 }
 
@@ -901,6 +914,7 @@ public struct CachedAttentionServerState: Sendable {
     public let inboxReferences: [RequestKey: RemoteRequestState]
     /// The last confirmed Server table; local drafts remain in the pending-action queue.
     public let priorityLevels: [PriorityLevel]?
+    public let answerScreenRules: AnswerScreenRules
 
     public init(identity: ProfileIdentity, requests: [RequestKey: StoredRequest],
                 remoteStates: [RequestKey: RemoteRequestState],
@@ -913,7 +927,8 @@ public struct CachedAttentionServerState: Sendable {
                 pendingRelayOverlays: [UInt64: RelayEvent] = [:],
                 inboxReferences: [RequestKey: RemoteRequestState] = [:],
                 conversationEvents: [UInt64: ConversationEvent] = [:],
-                priorityLevels: [PriorityLevel]? = nil) {
+                priorityLevels: [PriorityLevel]? = nil,
+                answerScreenRules: AnswerScreenRules = .today) {
         self.identity = identity
         self.requests = requests
         self.remoteStates = remoteStates
@@ -927,6 +942,7 @@ public struct CachedAttentionServerState: Sendable {
         self.pendingRelayOverlays = pendingRelayOverlays
         self.inboxReferences = inboxReferences
         self.priorityLevels = priorityLevels
+        self.answerScreenRules = answerScreenRules
     }
 }
 

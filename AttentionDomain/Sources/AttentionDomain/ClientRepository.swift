@@ -241,11 +241,13 @@ public final class ClientRepository: @unchecked Sendable {
 
     public init(context: ProfileContext,
                 persistence: any PendingActionPersistence,
-                conversationFileReferences: (any ConversationFileReferenceStore)? = nil) throws {
+                conversationFileReferences: (any ConversationFileReferenceStore)? = nil,
+                fixtureAnswerRules: AnswerScreenRules = .today) throws {
         self.context = context
         self.persistence = persistence
         self.conversationFileReferences = conversationFileReferences
         state = ClientSessionState(profileIdentity: context.identity)
+        if context.transportMode == .fixture { state.answerScreenRules = fixtureAnswerRules }
         // A read failure (storage unavailable, file protection while locked)
         // is not evidence the queue is bad, so it still throws.
         let bytes = try persistence.load(identity: context.identity)
@@ -343,6 +345,7 @@ public final class ClientRepository: @unchecked Sendable {
         }
         var next = state
         next.requests = cached.requests
+        next.answerScreenRules = cached.answerScreenRules
         next.remoteStates = cached.remoteStates
         next.cursor = cached.cursor
         next.replayBarrier = nil
@@ -516,7 +519,7 @@ public final class ClientRepository: @unchecked Sendable {
             // Fixture definitions are reloaded on startup. Preserve compatible
             // user input restored from the pending-action file.
             refreshEditableDraft(for: request.key, in: &next)
-            let draft = next.drafts[request.key] ?? RequestDraft(interface: request.interface)
+            let draft = next.drafts[request.key] ?? RequestDraft(interface: request.interface(deliveredFileNames: [], rules: next.answerScreenRules))
             next.fixtureSessions[request.key] = RequestSession(draft: draft)
             next.remoteStates[request.key] = RemoteRequestState()
             changed = true
@@ -532,10 +535,11 @@ public final class ClientRepository: @unchecked Sendable {
         try validate(suppliedContext)
         guard context.transportMode == .fixture else { throw AttentionStoreError.fixtureOnlyOperation }
         var next = ClientSessionState(profileIdentity: context.identity)
+        next.answerScreenRules = state.answerScreenRules
         for (index, request) in requests.enumerated() {
             try validate(request.key, in: context.identity)
             next.requests[request.key] = request.assigningAcceptanceOrder(UInt64(index) + 1)
-            let draft = RequestDraft(interface: request.interface)
+            let draft = RequestDraft(interface: request.interface(deliveredFileNames: [], rules: next.answerScreenRules))
             next.drafts[request.key] = draft
             next.fixtureSessions[request.key] = RequestSession(draft: draft)
             next.remoteStates[request.key] = RemoteRequestState()
@@ -2189,7 +2193,8 @@ public final class ClientRepository: @unchecked Sendable {
                                       inboxReferences: state.inboxReferences ?? [:],
                                       pendingMessageOpens: state.pendingMessageOpens ?? [],
                                       failedMessageOpens: state.failedMessageOpens ?? [],
-                                      priorityLevels: state.priorityLevels ?? .empty)
+                                      priorityLevels: state.priorityLevels ?? .empty,
+                                      answerScreenRules: state.answerScreenRules)
     }
 
     /// Returns only the contiguous relay cursor after validating the profile.
@@ -3497,7 +3502,8 @@ public final class ClientRepository: @unchecked Sendable {
 
     private func requestInterface(for request: StoredRequest,
                                   in conversation: ConversationState?) -> RequestInterface {
-        request.interface(deliveredFileNames: Self.deliveredFileNames(for: request.key, in: conversation))
+        request.interface(deliveredFileNames: Self.deliveredFileNames(for: request.key, in: conversation),
+                          rules: state.answerScreenRules)
     }
 
     private static func deliveredFileNames(for request: RequestKey,
@@ -3713,7 +3719,7 @@ public final class ClientRepository: @unchecked Sendable {
         let payload = next.conversation?.threads[key]?.currentQuestionPayload ?? original.originalPayload
         let request = StoredRequest(key: key, originalPayload: payload)
         let files = Self.deliveredFileNames(for: key, in: next.conversation).union(additionalFiles)
-        let interface = request.interface(deliveredFileNames: files)
+        let interface = request.interface(deliveredFileNames: files, rules: next.answerScreenRules)
         if let draft = next.drafts[key], validateDraft(draft, for: interface) { return }
         next.drafts[key] = RequestDraft(interface: interface)
     }
@@ -3750,7 +3756,11 @@ public final class ClientRepository: @unchecked Sendable {
             return true
         case let .compatibility(form):
             guard draft.inputs.isEmpty,
-                  draft.compatibility.textByActionID.keys.allSatisfy({ id in form.action(withID: id)?.kind == .text }),
+                  draft.compatibility.textByActionID.keys.allSatisfy({ id in
+                      guard let action = form.action(withID: id) else { return false }
+                      // A listed choice may hold a note (`features.choice_notes`).
+                      return action.kind == .text || AnswerForm.isChoice(action)
+                  }),
                   draft.compatibility.selectedActionID.map({ form.action(withID: $0) != nil }) ?? true else { return false }
             return true
         case .unsupported:
@@ -3817,7 +3827,10 @@ public final class ClientRepository: @unchecked Sendable {
             }
             switch action.kind {
             case .value:
-                guard text == nil else { throw AttentionStoreError.invalidSubmission }
+                // Only a listed choice carries a note, never Seen.
+                guard text == nil || (AnswerForm.isChoice(action) && text?.rawValue.isEmpty == false) else {
+                    throw AttentionStoreError.invalidSubmission
+                }
             case .text:
                 guard text != nil else { throw AttentionStoreError.invalidSubmission }
             }
@@ -3947,6 +3960,7 @@ private struct SelectorBinding {
 private struct ClientSessionState {
     let profileIdentity: ProfileIdentity
     var server = ServerProjectionCache()
+    var answerScreenRules = AnswerScreenRules.today
     var revision: UInt64 = 0
     var drafts: [RequestKey: RequestDraft] = [:]
     var fixtureSessions: [RequestKey: RequestSession] = [:]
@@ -4460,7 +4474,8 @@ private struct PreviousProtocolInput: Codable {
             if case .accepted = answer.disposition { return [] }
             return answer.typedInputs.compactMap {
                 switch $0 {
-                case let .responseText(_, _, text), let .text(_, text), let .compatibilityText(_, text): text
+                case let .responseText(_, _, text), let .text(_, text), let .compatibilityText(_, text),
+                     let .compatibilityChoiceNote(_, text): text
                 default: nil
                 }
             }

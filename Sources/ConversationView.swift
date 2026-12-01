@@ -1,6 +1,7 @@
 import HarklightNativeRelay
 import AttentionDomain
 import Observation
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 import QuickLook
@@ -117,6 +118,7 @@ struct ConversationPanel: View {
     @State private var visibleContentTop: CGFloat = 0
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.messageTextSize) private var messageTextSize
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.isFYIDetail) private var isFYIDetail
@@ -155,15 +157,13 @@ struct ConversationPanel: View {
         onDismissChat == nil ? 96 : max(96, visibleContentTop + 46)
     }
 
+    /// The inline side panel closes with a downward drag from its top. Sideways
+    /// drags never close Chat: they move the composer's cursor and selection.
     private var chatDismissGesture: some Gesture {
         DragGesture(minimumDistance: 80, coordinateSpace: .global)
             .onEnded { value in
                 let horizontal = value.translation.width
                 let vertical = value.translation.height
-                if abs(horizontal) >= 80, abs(horizontal) > abs(vertical) * 1.35 {
-                    dismissChat()
-                    return
-                }
                 guard vertical >= 80, vertical > abs(horizontal) * 1.35,
                       value.startLocation.y <= topDragLimit else { return }
                 dismissChat()
@@ -191,6 +191,14 @@ struct ConversationPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Close has its own row so it never covers a banner or its action.
+            HStack {
+                Spacer()
+                Button(role: .close) { dismissChat() }
+                    .accessibilityIdentifier("conversation-close")
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
             ErrorLogContextBanner(surface: .thread)
             if let thread {
                 let request = store.request(for: key)
@@ -203,6 +211,7 @@ struct ConversationPanel: View {
                     hasNotAcceptedCardForRetainedAnswer: hasNotAcceptedCard,
                     initialScrollTurnID: initialScrollTurnID,
                     dynamicTypeSize: dynamicTypeSize,
+                    messageTextSize: messageTextSize,
                     inspect: { file, fileRevision in
                         fileError = nil
                         inspectedFile = file
@@ -256,9 +265,6 @@ struct ConversationPanel: View {
                                 .padding(verticalSizeClass == .compact ? 4 : 12)
                         }
                     } else {
-                        ConversationAvailabilityNotice(
-                            observation: store.discussionAvailability(for: key))
-                            .padding(.horizontal)
                         ConversationComposer(store: store, key: key, revision: revision,
                             inspect: { file, fileRevision in
                                 fileError = nil
@@ -303,7 +309,9 @@ struct ConversationPanel: View {
                 .contentShape(Rectangle())
             }
         }
-        .simultaneousGesture(chatDismissGesture)
+        // Only the inline side panel keeps the pull-down from its top edge;
+        // the popover closes by Close or a tap outside, never by a drag inside.
+        .simultaneousGesture(chatDismissGesture, isEnabled: onDismissChat != nil)
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.frame(in: .global).minY + proxy.safeAreaInsets.top
         } action: { visibleContentTop = $0 }
@@ -403,6 +411,7 @@ private struct ConversationHistoryContent: View, Equatable {
     let hasNotAcceptedCardForRetainedAnswer: Bool
     let initialScrollTurnID: ExactText?
     let dynamicTypeSize: DynamicTypeSize
+    let messageTextSize: MessageTextSize
     let inspect: (ConversationFile, UInt64) -> Void
     @State private var visibleAgentReplyTurnIDs = Set<ExactText>()
     @State private var focusTurnTracker = NativeFocusVisibleTurnTracker()
@@ -434,7 +443,8 @@ private struct ConversationHistoryContent: View, Equatable {
         lhs.local == rhs.local &&
         lhs.hasNotAcceptedCardForRetainedAnswer == rhs.hasNotAcceptedCardForRetainedAnswer &&
         lhs.initialScrollTurnID == rhs.initialScrollTurnID &&
-        lhs.dynamicTypeSize == rhs.dynamicTypeSize
+        lhs.dynamicTypeSize == rhs.dynamicTypeSize &&
+        lhs.messageTextSize == rhs.messageTextSize
         // `inspect` writes through the same ConversationPanel @State slots;
         // closure identity changes on body re-evaluation but its target does not.
     }
@@ -513,6 +523,9 @@ private struct ConversationHistoryContent: View, Equatable {
             // Room under the sheet's grabber, inside the history so a drag from
             // its top still reaches the chat's dismissal gesture.
             .contentMargins(.top, 20, for: .scrollContent)
+            // Breathing room so the last message always rests clear of the
+            // composer, with the keyboard up or down.
+            .contentMargins(.bottom, 16, for: .scrollContent)
             .accessibilityIdentifier("conversation-history-scroll")
             .uiDiagnostics("conversation-history-diagnostics",
                 "renderedTurns=\(thread.turns.count) pending=\(pendingSubmissions.count) latestTurn=\(thread.turns.last?.id.rawValue ?? "nil")")
@@ -845,6 +858,7 @@ private struct ConversationComposerTextInput: View {
     let onTextChange: () -> Void
     let onFocusChange: (Bool) -> Void
     let onReturn: () -> Void
+    var onPasteImages: ([NSItemProvider]) -> Void = { _ in }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -853,7 +867,8 @@ private struct ConversationComposerTextInput: View {
                 session.textEditRevision &+= 1
                 session.stagedText = text
                 onTextChange()
-            }), isEnabled: isEnabled, onReturn: onReturn, onFocusChange: onFocusChange)
+            }), isEnabled: isEnabled, onReturn: onReturn, onFocusChange: onFocusChange,
+                onPasteImages: onPasteImages)
                 .padding(.vertical, 11)
             if session.stagedText.isEmpty {
                 Text("Write a message…")
@@ -868,6 +883,39 @@ private struct ConversationComposerTextInput: View {
 }
 
 @MainActor
+/// Connection state shown on the send button itself, so Chat needs no
+/// separate status line.
+enum ConversationSendButtonState: Equatable {
+    case ready
+    /// The app is reconnecting; messages still queue and send when it's back.
+    case connecting
+    /// Nothing is listening right now; a message waits for a listener.
+    case waitingForListener
+    /// Nobody can receive messages in this chat.
+    case unavailable
+
+    static func state(connectionWarning: String?,
+                      availability: ConversationAvailabilityObservation?) -> Self {
+        // While reconnecting, a retained negative report may be stale, so
+        // reconnecting wins over it.
+        if connectionWarning != nil { return .connecting }
+        switch availability?.state {
+        case .unsupported?, .gone?: return .unavailable
+        default: break
+        }
+        if case .notListening? = availability?.state { return .waitingForListener }
+        return .ready
+    }
+
+    /// Plain-language explanation shown when the red send button is tapped.
+    static func unavailableReason(for availability: ConversationAvailabilityObservation?) -> String {
+        if case .gone? = availability?.state {
+            return "This chat has ended, so nobody can receive new messages in it. Your draft is kept."
+        }
+        return "The agent can't receive chat messages right now. Your draft is kept. Retry checks again and sends it if someone can receive it."
+    }
+}
+
 private struct ConversationComposerSendButton: View {
     let session: ConversationComposerTextSession
     let isLocalExample: Bool
@@ -875,22 +923,63 @@ private struct ConversationComposerSendButton: View {
     let isSendingDiscussion: Bool
     let allowsDiscussion: Bool
     let hasFiles: Bool
+    var state: ConversationSendButtonState = .ready
+    var unavailableReason: String = ConversationSendButtonState.unavailableReason(for: nil)
+    var retry: () -> Void = {}
     let action: () -> Void
+    @State private var explainingUnavailable = false
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: frozen ? "arrow.clockwise" : "arrow.up")
-                .font(.headline)
-                .foregroundStyle(.hkOnAccent)
-                .frame(width: 30, height: 30)
-                .contentShape(Circle())
+        Button {
+            if state == .unavailable { explainingUnavailable = true } else { action() }
+        } label: {
+            ZStack {
+                Image(systemName: symbol)
+                    .font(.headline)
+                    .foregroundStyle(.hkOnAccent)
+                    .opacity(state == .connecting ? 0.45 : 1)
+                if state == .connecting {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(HarklightColor(token: .onAccent))
+                }
+            }
+            .frame(width: 30, height: 30)
+            .contentShape(Circle())
         }
         .buttonStyle(.glassProminent).buttonBorderShape(.circle).controlSize(.regular)
-        .tint(HarklightColor(token: .accentFill))
-        .accessibilityLabel(isLocalExample ? "Send locally" : frozen ? "Retry" : "Send message")
+        .tint(state == .unavailable ? HarklightColor(token: .coral) : HarklightColor(token: .accentFill))
+        .accessibilityLabel(accessibilityLabel)
         .accessibilityIdentifier("sample-chat-send")
-        .disabled(isSendingDiscussion || !allowsDiscussion ||
-                  (!frozen && session.stagedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasFiles))
+        .accessibilityValue(Text(verbatim: accessibilityState))
+        .disabled(state != .unavailable && (isSendingDiscussion || !allowsDiscussion ||
+                  (!frozen && session.stagedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasFiles)))
+        .alert("Nobody can receive this chat", isPresented: $explainingUnavailable) {
+            Button("Retry") { retry() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(unavailableReason)
+        }
+    }
+
+    private var symbol: String {
+        if state == .unavailable { return "exclamationmark" }
+        return frozen ? "arrow.clockwise" : "arrow.up"
+    }
+
+    private var accessibilityLabel: String {
+        if isLocalExample { return "Send locally" }
+        if state == .unavailable { return "Can't send: nobody can receive this chat" }
+        return frozen ? "Retry" : "Send message"
+    }
+
+    private var accessibilityState: String {
+        switch state {
+        case .ready: return ""
+        case .connecting: return "Reconnecting. Your message will send when the connection is back."
+        case .waitingForListener: return "Nothing is listening right now. Your message will wait."
+        case .unavailable: return "Nobody can receive this chat."
+        }
     }
 }
 
@@ -902,8 +991,12 @@ private struct ConversationComposer: View {
     let inspect: (ConversationFile, UInt64) -> Void
     let onContentTouch: () -> Void
     @State private var pickingFiles = false
-    @State private var attachmentChoices = false
+    @State private var pickingPhotos = false
+    @State private var takingPhoto = false
+    @State private var pickerImportGeneration: UInt64?
+    @State private var photoSelection: [PhotosPickerItem] = []
     @State private var textSession = ConversationComposerTextSession()
+    @State private var retryTask: Task<Void, Never>?
     @Environment(\.scenePhase) private var scenePhase
     private var thread: ConversationThread? { store.conversation(for: key) }
     private var draft: ConversationDraft { store.conversationDraft(for: key, revision: revision) }
@@ -952,25 +1045,44 @@ private struct ConversationComposer: View {
         }
         // Each regular glass button adds 7 points around its label, for a 44-point target.
         HStack(alignment: .bottom, spacing: 10) {
-            Button {
-                guard persistStagedText() else { return }
-                if store.isLocalExample { attachmentChoices = true } else { pickingFiles = true }
+            Menu {
+                Button("Photos", systemImage: "photo.on.rectangle") {
+                    guard persistStagedText() else { return }
+                    if store.isLocalExample { addExample("Photo") } else {
+                        pickerImportGeneration = store.conversationImportGeneration(for: key, revision: revision)
+                        pickingPhotos = true
+                    }
+                }
+                .accessibilityIdentifier("sample-chat-add-photos")
+                if ConversationCameraPicker.isAvailable {
+                    Button("Camera", systemImage: "camera") {
+                        guard persistStagedText() else { return }
+                        if store.isLocalExample { addExample("Camera") } else {
+                            pickerImportGeneration = store.conversationImportGeneration(for: key, revision: revision)
+                            takingPhoto = true
+                        }
+                    }
+                    .accessibilityIdentifier("sample-chat-add-camera")
+                }
+                Button("Files", systemImage: "folder") {
+                    guard persistStagedText() else { return }
+                    if store.isLocalExample { addExample("Document") } else {
+                        pickerImportGeneration = store.conversationImportGeneration(for: key, revision: revision)
+                        pickingFiles = true
+                    }
+                }
+                .accessibilityIdentifier("sample-chat-add-files")
             } label: {
                 Image(systemName: "plus")
                     .foregroundStyle(.hkText)
                     .frame(width: 30, height: 30)
                     .contentShape(Circle())
             }
+                .menuIndicator(.hidden)
                 .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.regular)
                 .accessibilityLabel(store.isLocalExample ? "Add sample attachment" : "Add attachment")
                 .accessibilityIdentifier("sample-chat-add-attachment")
                 .disabled(frozen || !allowsDraftEditing)
-                .confirmationDialog("Add a local example", isPresented: $attachmentChoices, titleVisibility: .visible) {
-                    Button("Sample photo") { addExample("Photo") }
-                    Button("Sample file") { addExample("Document") }
-                    Button("Sample camera image") { addExample("Camera") }
-                    Button("Cancel", role: .cancel) {}
-                }
             VStack(alignment: .leading, spacing: 8) {
                 ConversationComposerTextInput(session: textSession,
                     isEnabled: !frozen && allowsDraftEditing,
@@ -982,7 +1094,8 @@ private struct ConversationComposer: View {
                         if $0 { onContentTouch() }
                         NativePushedViewCoordinator.shared.conversationComposerFocusChanged($0)
                     },
-                    onReturn: sendStagedText)
+                    onReturn: sendStagedText,
+                    onPasteImages: importPastedImages)
             }
             .padding(.horizontal, 12)
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20))
@@ -992,11 +1105,20 @@ private struct ConversationComposer: View {
                 isSendingDiscussion: store.isSendingDiscussion(for: key, revision: revision),
                 allowsDiscussion: allowsDiscussion,
                 hasFiles: !draft.files.isEmpty,
+                state: store.isLocalExample ? .ready : .state(
+                    connectionWarning: store.connectionWarning,
+                    availability: store.discussionAvailability(for: key)),
+                unavailableReason: ConversationSendButtonState.unavailableReason(
+                    for: store.discussionAvailability(for: key)),
+                retry: retryUnavailableSend,
                 action: sendStagedText)
         }
         }
         .onChange(of: ConversationBinding(request: key, revision: revision), initial: true) { _, binding in
-            if let stagedBinding = textSession.stagedBinding, stagedBinding != binding { _ = persistStagedText() }
+            if let stagedBinding = textSession.stagedBinding, stagedBinding != binding {
+                store.endConversationImports(for: stagedBinding.request, revision: stagedBinding.revision)
+                _ = persistStagedText()
+            }
             textSession.textSaveTask?.cancel()
             textSession.stagedBinding = binding
             let current = store.conversationDraft(for: binding.request, revision: binding.revision)
@@ -1026,6 +1148,9 @@ private struct ConversationComposer: View {
             textSession.savedText = textSession.stagedText
         }
         .onDisappear {
+            if !takingPhoto { store.endConversationImports(for: key, revision: revision) }
+            retryTask?.cancel()
+            retryTask = nil
             textSession.textSaveTask?.cancel()
             _ = persistStagedText()
         }
@@ -1035,12 +1160,33 @@ private struct ConversationComposer: View {
                 _ = persistStagedText()
             }
         }
+        .photosPicker(isPresented: $pickingPhotos, selection: $photoSelection, matching: .images)
+        .onChange(of: photoSelection) { _, items in
+            guard !items.isEmpty, let generation = pickerImportGeneration else { return }
+            photoSelection = []
+            importPickedPhotos(items, generation: generation)
+        }
+        .fullScreenCover(isPresented: $takingPhoto) {
+            ConversationCameraPicker { image in
+                takingPhoto = false
+                guard let generation = pickerImportGeneration else { return }
+                if let data = image.jpegData(compressionQuality: 0.9) {
+                    importImages([data], generation: generation)
+                } else {
+                    importImages([], unreadableCount: 1, generation: generation)
+                }
+            } onCancel: { takingPhoto = false }
+            .ignoresSafeArea()
+        }
         .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard let generation = pickerImportGeneration else { return }
             if case let .success(urls) = result {
                 let addressedRevision = revision
-                Task { await store.importConversationFiles(urls, for: key, revision: addressedRevision) }
+                Task {
+                    await store.importConversationFiles(urls, for: key, revision: addressedRevision, generation: generation)
+                }
             } else if case let .failure(error) = result {
-                store.reportConversationImportError(error, for: key, revision: revision)
+                store.reportConversationImportError(error, for: key, revision: revision, generation: generation)
             }
         }
     }
@@ -1060,6 +1206,33 @@ private struct ConversationComposer: View {
     @discardableResult
     private func persistStagedText() -> Bool {
         textSession.persist(in: store)
+    }
+
+    /// Re-checks the connection, then sends the draft once if someone can now
+    /// receive it. sendStagedText's in-flight guard keeps a repeat tap from
+    /// sending the message twice.
+    ///
+    /// Only one Retry runs at a time. It sends only the draft the person was
+    /// looking at when they tapped Retry: an edit, a different chat, closing
+    /// Chat, an attachment change or a newer Retry cancels it, and it sends only once the refresh
+    /// confirms someone can receive (not while still reconnecting).
+    private func retryUnavailableSend() {
+        retryTask?.cancel()
+        let binding = textSession.stagedBinding
+        let edit = textSession.textEditRevision
+        let files = draft.files
+        retryTask = Task { @MainActor in
+            await store.refreshDiscussionHistory()
+            guard !Task.isCancelled,
+                  textSession.stagedBinding == binding,
+                  textSession.textEditRevision == edit,
+                  draft.files == files else { return }
+            let state = ConversationSendButtonState.state(
+                connectionWarning: store.connectionWarning,
+                availability: store.discussionAvailability(for: key))
+            guard state == .ready || state == .waitingForListener else { return }
+            sendStagedText()
+        }
     }
 
     private func sendStagedText() {
@@ -1082,6 +1255,45 @@ private struct ConversationComposer: View {
     }
 
 
+
+    private func importPickedPhotos(_ items: [PhotosPickerItem], generation: UInt64) {
+        Task { @MainActor in
+            var loaded: [Data] = []
+            for item in items {
+                if let data = try? await item.loadTransferable(type: Data.self) { loaded.append(data) }
+            }
+            importImages(loaded, unreadableCount: items.count - loaded.count, generation: generation)
+        }
+    }
+
+    private func importPastedImages(_ providers: [NSItemProvider]) {
+        let generation = store.conversationImportGeneration(for: key, revision: revision)
+        Task { @MainActor in
+            var loaded: [Data] = []
+            for provider in providers {
+                if let data = await ConversationPasteRouting.loadImageData(from: provider) { loaded.append(data) }
+            }
+            importImages(loaded, unreadableCount: providers.count - loaded.count, generation: generation)
+        }
+    }
+
+    private func importImages(_ datas: [Data], unreadableCount: Int = 0, generation: UInt64? = nil) {
+        guard !datas.isEmpty || unreadableCount > 0 else { return }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let stamp = formatter.string(from: Date())
+        let inputs = datas.enumerated().map { index, data in
+            ConversationImageInput(data: data,
+                                   baseName: "Photo \(stamp)" + (datas.count > 1 ? " \(index + 1)" : ""))
+        }
+        let key = key, revision = revision
+        let generation = generation ?? store.conversationImportGeneration(for: key, revision: revision)
+        Task {
+            await store.importConversationImages(inputs, for: key, revision: revision,
+                                                 unreadableCount: unreadableCount, generation: generation)
+        }
+    }
 
     private func addExample(_ kind: String) {
         var number = 1
@@ -1238,49 +1450,6 @@ enum ConversationSentChatStatusPresentation {
     }
 }
 
-enum ConversationAvailabilityNoticePresentation: Equatable {
-    case connected
-    case unconfirmed
-    case nothingListening
-    case noOneWillGetThis
-
-    static func notice(for observation: ConversationAvailabilityObservation?) -> Self {
-        guard let observation else { return .unconfirmed }
-        switch observation.state {
-        case .listening: return .connected
-        case .notListening: return .nothingListening
-        case .unsupported, .gone: return .noOneWillGetThis
-        }
-    }
-}
-
-private struct ConversationAvailabilityNotice: View {
-    let observation: ConversationAvailabilityObservation?
-
-    var body: some View {
-        Group {
-            switch ConversationAvailabilityNoticePresentation.notice(for: observation) {
-            case .connected:
-                Label("Chat · Connected", systemImage: "checkmark.circle")
-                    .foregroundStyle(.hkSecondary)
-            case .unconfirmed:
-                Label("Messaging · Connection unconfirmed", systemImage: "exclamationmark.circle")
-                    .foregroundStyle(.hkAmber)
-            case .nothingListening:
-                Label("Nothing's listening right now", systemImage: "exclamationmark.circle.fill")
-                    .foregroundStyle(.hkAmber)
-            case .noOneWillGetThis:
-                Label("Nobody can receive", systemImage: "xmark.circle.fill")
-                    .foregroundStyle(.hkCoral)
-            }
-        }
-        .font(.caption.weight(.semibold))
-        .fixedSize(horizontal: false, vertical: true)
-        .accessibilityHint("Based on the latest availability reported for this chat.")
-        .accessibilityIdentifier("conversation-availability-notice")
-    }
-}
-
 private struct ConversationSentChatStatus: View {
     let turn: ConversationTurn
     let facts: ConversationTurnFacts
@@ -1395,7 +1564,8 @@ private struct ConversationTurnView: View {
             }.harklightType(.chatSpeaker).foregroundStyle(.hkSecondary)
             if let replyContext {
                 Text(MessageMarkdown.attributed(replyContext, prefixedBy: "Replying to: "))
-                    .lineLimit(2).font(.caption2).foregroundStyle(.hkSecondary)
+                    .harklightMessageFont(.caption2, relativeTo: .caption2, weight: .regular)
+                    .lineLimit(2).foregroundStyle(.hkSecondary)
             }
             if turn.contentRedacted == true {
                 Text("Person-authored content is not included in this device projection.")
@@ -1408,7 +1578,7 @@ private struct ConversationTurnView: View {
                 }
                 if !turn.text.rawValue.isEmpty {
                     Text(MessageMarkdown.attributed(turn.text.rawValue))
-                        .harklightType(.chatTurn)
+                        .harklightType(.chatTurn, scalesWithMessageText: true)
                         .foregroundStyle(.hkText)
                         .textSelection(.enabled)
                 }
