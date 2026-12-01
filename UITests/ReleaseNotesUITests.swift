@@ -104,12 +104,16 @@ final class ReleaseNotesUITests: XCTestCase {
         historyLink.tap()
         XCTAssertTrue(app.navigationBars["Release notes"].waitForExistence(timeout: 5),
                       app.debugDescription)
-        let historicalSection = app.cells.containing(
-            .staticText, identifier: "Changes since Build 79").firstMatch
-        revealHistoryElement(historicalSection, in: app)
-        XCTAssertTrue(historicalSection.staticTexts[
+        let historicalBuildHeader = app.staticTexts[
             "Version 0.1.0 · First confirmed in Build 106"
-        ].exists, "Settings keeps the historical entry's confirmed build label.")
+        ]
+        revealHistoryElement(historicalBuildHeader, in: app)
+        XCTAssertTrue(historicalBuildHeader.exists,
+                      "Settings keeps the historical entry's confirmed build label.")
+        let historicalRange = app.staticTexts["Changes since Build 79"]
+        revealHistoryElement(historicalRange, in: app)
+        XCTAssertTrue(historicalRange.exists,
+                      "Settings keeps the historical entry's original range.")
         let earlierHighlight = app.staticTexts["More context in the Inbox"]
         revealHistoryElement(earlierHighlight, in: app)
         XCTAssertTrue(earlierHighlight.exists,
