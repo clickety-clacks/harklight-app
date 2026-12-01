@@ -88,6 +88,10 @@ final class DevelopmentPushRegistration: NSObject, UIApplicationDelegate, UNUser
         let body = content.body
 
         Task { @MainActor in
+            if await NativeRelayLifecycle.shared.inactivePushRecipient(payload) != nil {
+                completionHandler([.banner, .list])
+                return
+            }
             completionHandler([])
             if let locator = await NativeRelayLifecycle.shared.v2LocatorForPush(payload) {
                 NativeNotificationRouter.shared.receiveForegroundNotification(payload, locator: locator,

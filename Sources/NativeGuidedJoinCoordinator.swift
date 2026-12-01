@@ -27,6 +27,7 @@ final class NativeGuidedJoinCoordinator {
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var verificationPending = false
     @ObservationIgnored private var receivedInvitation = false
+    @ObservationIgnored private var addingAccount = false
     @ObservationIgnored var connectApproved: ((NativeEnrollmentRecord) async throws -> Bool)?
     @ObservationIgnored var canKeepCurrentConnection: ((NativeEnrollmentRecord) -> Bool)?
     @ObservationIgnored var notificationChoice: ((Bool) async -> Void)?
@@ -173,7 +174,8 @@ final class NativeGuidedJoinCoordinator {
 
     func receive(_ url: URL) async {
         guard !busy else { return }
-            var unconfirmedDeparture: NativeAccountDeparture?
+        addingAccount = false
+        var unconfirmedDeparture: NativeAccountDeparture?
         let epoch = UUID()
         generation = epoch
         receivedInvitation = true
@@ -230,7 +232,8 @@ final class NativeGuidedJoinCoordinator {
                             transition: .began, attemptID: epoch)
         defer { if generation == epoch { busy = false } }
         do {
-            let prepared = try store.prepare(invitation, deviceLabel: deviceName.trimmingCharacters(in: .whitespacesAndNewlines))
+            let prepared = try store.prepare(invitation,
+                deviceLabel: deviceName.trimmingCharacters(in: .whitespacesAndNewlines), addingAccount: addingAccount)
             attempt = prepared
             departureRecordsDidChange?()
             let result = try await store.submit()
@@ -479,6 +482,12 @@ final class NativeGuidedJoinCoordinator {
     private func acceptVerifiedInvitation(epoch: UUID) async throws {
         verificationPending = false
         if currentAccount?.isApproved == true {
+            if let saved = try store.loadAttempt(), saved.addingAccount == true, !saved.isTerminal,
+               saved.phase != .approved, saved.invitation == invitation {
+                addingAccount = true
+                try await refreshSavedAttempt(saved, epoch: epoch)
+                return
+            }
             screen = .existingAccount
         } else if let saved = try store.loadAttempt(), !saved.isTerminal {
             let sameAccount = invitation.map { saved.invitation.sameAccount(as: $0) } == true
@@ -531,6 +540,25 @@ final class NativeGuidedJoinCoordinator {
     func considerReplacement() {
         guard screen == .existingAccount else { return }
         screen = .replacementConfirmation
+    }
+
+    func considerAddingAccount() {
+        guard screen == .existingAccount else { return }
+        addingAccount = true
+        screen = .confirmation
+    }
+
+    func restorePendingAddition() async {
+        guard !busy, !receivedInvitation, let saved = try? store.loadAttempt(),
+              saved.addingAccount == true, saved.phase != .approved, !saved.isTerminal else { return }
+        currentAccount = try? store.approvedRecord()
+        addingAccount = true
+        isShowing = true
+        attempt = saved
+        invitation = saved.invitation
+        deviceName = saved.deviceLabel
+        show(saved)
+        await retry()
     }
 
     func confirmReplacement() async {

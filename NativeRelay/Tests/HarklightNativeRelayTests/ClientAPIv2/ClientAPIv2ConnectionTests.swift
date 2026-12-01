@@ -65,15 +65,7 @@ private struct Offline: ClientAPITransport {
 final class ClientAPIv2ConnectionTests: XCTestCase {
     private let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
                                            personID: ExactText("person-A"), deviceID: ExactText("installation-A"))
-    private var savedRules = AnswerScreenRules.today
     private let me = #"{"account":{"state":"active"},"features":{},"limits":{"upload_cap_bytes_per_file":1,"inline_decoded_bytes_per_entry":1,"retention_days":30,"answer_ui_limits":{"document_bytes":262144,"requires":16,"illustrations":128,"primitives_per_illustration":2048,"primitives_total":4096,"inputs":64,"actions":256,"scene_nodes":1024,"scene_depth":32,"result_nodes":1024,"result_depth":32,"result_point_path":32,"array_items":1024,"object_members":512,"identifier_bytes":256}}}"#
-
-    override func setUp() {
-        savedRules = AnswerScreenRules.current
-        AnswerScreenRules.current = .today
-    }
-
-    override func tearDown() { AnswerScreenRules.current = savedRules }
 
     private lazy var context = ProfileContext(identity: identity, transportMode: .relay)
 
@@ -98,8 +90,9 @@ final class ClientAPIv2ConnectionTests: XCTestCase {
         let v2 = try connection(WithMe(server, me: me), repository)
         let run = Task { await v2.runForeground() }
         await soon("the baseline is published") { (try? self.itemIDs(repository)) == ["a"] }
-        XCTAssertEqual(AnswerScreenRules.current.limits.documentBytes, 262_144, "The published limits are in force.")
-        XCTAssertTrue(AnswerScreenRules.current.degradesUnshowableScreens)
+        let rules = try repository.snapshot(context: context).answerScreenRules
+        XCTAssertEqual(rules.limits.documentBytes, 262_144, "The published limits are in force.")
+        XCTAssertTrue(rules.degradesUnshowableScreens)
 
         await soon("the feed is open") { server.openFeedCount == 1 }
         _ = server.commit("item", V2Fixture.item("b", rev: Int(server.head) + 1, rankKey: "b"))
@@ -219,12 +212,12 @@ final class ClientAPIv2ConnectionTests: XCTestCase {
         await soon("saved") { first.model.heldCursor != nil && first.presentation.hasRules }
         run.cancel()
 
-        AnswerScreenRules.current = .today
         let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
         let relaunched = try connection(Offline(), repository, directory: directory)
         let offline = Task { await relaunched.runForeground() }
         await soon("the saved model is shown") { (try? self.itemIDs(repository)) == ["a"] }
-        XCTAssertEqual(AnswerScreenRules.current.limits.documentBytes, 262_144, "Under the saved rules.")
+        XCTAssertEqual(try repository.snapshot(context: context).answerScreenRules.limits.documentBytes, 262_144,
+                       "Under the saved rules.")
         offline.cancel()
     }
 
@@ -322,7 +315,7 @@ final class ClientAPIv2ConnectionTests: XCTestCase {
         let v2 = try connection(transport, try ClientRepository(context: context,
                                                                 persistence: MemoryPendingActionPersistence()))
         try await v2.refreshMe()
-        XCTAssertTrue(AnswerScreenRules.current.choiceNotes, "The Server advertised notes.")
+        XCTAssertEqual(v2.presentation.answerScreenRules?.choiceNotes, true, "The Server advertised notes.")
         // The Server is downgraded: it no longer advertises them, and refuses a note.
         transport.me = me
         server.nextWriteFailures = [APIError(status: 400, token: .invalidField, retryable: false, requestID: "r")]
@@ -331,7 +324,7 @@ final class ClientAPIv2ConnectionTests: XCTestCase {
                                body: Data(#"{"request_revision":1,"choice":"yes","comment":"Friday"}"#.utf8))
         _ = try await v2.outbox.submit(target: "item:a", operation: "answer", write: note)
         await soon("the capability is read again") { transport.meReads > reads }
-        await soon("notes are no longer offered") { !AnswerScreenRules.current.choiceNotes }
+        await soon("notes are no longer offered") { v2.presentation.answerScreenRules?.choiceNotes == false }
         let failed = await v2.outbox.failedWrites
         XCTAssertEqual(failed.map(\.operation), ["answer"], "The refused answer stays failed, so the person can Edit it.")
     }

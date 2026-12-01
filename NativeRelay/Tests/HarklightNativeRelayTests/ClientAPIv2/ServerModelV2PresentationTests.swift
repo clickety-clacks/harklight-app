@@ -9,17 +9,6 @@ final class ServerModelV2PresentationTests: XCTestCase {
     private let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
                                            personID: ExactText("person-A"), deviceID: ExactText("installation-A"))
     private let screen = #"{"schema":"attention-client.ui/1","requires":["scene/1","result/1"],"illustrations":[],"inputs":[],"open":{"kind":"text","text":"Ready?","style":"body"},"resolved":{"kind":"text","text":"Done","style":"body"},"submission":{"label":"Done","result":{"kind":"literal","value":null}}}"#
-    private var saved = AnswerScreenRules.today
-
-    override func setUp() {
-        saved = AnswerScreenRules.current
-        AnswerScreenRules.current = .today
-    }
-
-    override func tearDown() {
-        AnswerScreenRules.current = saved
-    }
-
     private func me(documentBytes: Int) throws -> APIMe {
         let limits = #"{"document_bytes":\#(documentBytes),"requires":16,"illustrations":128,"primitives_per_illustration":2048,"primitives_total":4096,"inputs":64,"actions":256,"scene_nodes":1024,"scene_depth":32,"result_nodes":1024,"result_depth":32,"result_point_path":32,"array_items":1024,"object_members":512,"identifier_bytes":256}"#
         return try APIMe(json: V2Fixture.json(#"{"account":{"state":"active"},"features":{},"limits":{"upload_cap_bytes_per_file":1,"inline_decoded_bytes_per_entry":1,"answer_ui_limits":\#(limits),"retention_days":30}}"#))
@@ -32,13 +21,13 @@ final class ServerModelV2PresentationTests: XCTestCase {
         return store.snapshot
     }
 
-    private func projectedRequest(_ presentation: ServerModelV2Presentation) throws -> StoredRequest {
-        try XCTUnwrap(presentation.cachedState(model(), identity: identity).requests.values.first)
-    }
-
-    private func isSender(_ interface: RequestInterface) -> Bool {
-        if case .sender = interface { return true }
-        return false
+    private func projectedRequest(_ presentation: ServerModelV2Presentation,
+                                  identity: ProfileIdentity) throws -> PresentedRequest {
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        try repository.restoreCachedServerState(presentation.cachedState(model(), identity: identity), context: context)
+        let port = AttentionDomainPort(store: repository)
+        return try XCTUnwrap(port.observe(context: port.context).requests.first)
     }
 
     func testTheModelIsNotProjectedBeforeTheRulesAreRead() throws {
@@ -54,30 +43,48 @@ final class ServerModelV2PresentationTests: XCTestCase {
         let presentation = ServerModelV2Presentation()
 
         presentation.apply(try me(documentBytes: size))
-        XCTAssertEqual(AnswerScreenRules.current, .v2(try me(documentBytes: size)))
-        let atCap = try projectedRequest(presentation)
-        XCTAssertTrue(isSender(atCap.interface), "At the published cap, the screen renders.")
+        let atCap = try projectedRequest(presentation, identity: identity)
+        guard case .sender = atCap.projection else { return XCTFail("At the published cap, the screen renders.") }
 
         presentation.apply(try me(documentBytes: size - 1))
-        let overCap = try projectedRequest(presentation)
-        XCTAssertEqual(overCap.interface, .plainReply, "Over it, the screen degrades to the plain reply.")
-        XCTAssertTrue(overCap.customAnswerScreenNotShown(deliveredFileNames: []))
+        let overCap = try projectedRequest(presentation, identity: identity)
+        guard case let .compatibility(actions) = overCap.projection else {
+            return XCTFail("Over the cap, the screen degrades to the plain reply.")
+        }
+        XCTAssertEqual(actions.map(\.id), [ExactText("reply")])
+        XCTAssertTrue(overCap.customAnswerScreenNotShown)
+    }
+
+    func testAccountsKeepTheirOwnLimitsAcrossInterleavedProjectionAndOfflineReopen() throws {
+        let size = Data(try V2Fixture.json(screen).jsonString.utf8).count
+        let other = ProfileIdentity(trustedRelayAuthority: identity.trustedRelayAuthority,
+                                    personID: ExactText("person-B"), deviceID: ExactText("installation-B"))
+        let loose = try me(documentBytes: size)
+        let strict = try me(documentBytes: size - 1)
+        let first = ServerModelV2Presentation(savedMe: loose)
+        let second = ServerModelV2Presentation(savedMe: strict)
+        XCTAssertFalse(try projectedRequest(first, identity: identity).customAnswerScreenNotShown)
+        XCTAssertTrue(try projectedRequest(second, identity: other).customAnswerScreenNotShown)
+        first.apply(loose)
+        XCTAssertTrue(try projectedRequest(second, identity: other).customAnswerScreenNotShown)
+        XCTAssertFalse(try projectedRequest(ServerModelV2Presentation(savedMe: loose),
+                                            identity: identity).customAnswerScreenNotShown)
     }
 
     func testASavedReadPutsTheRulesInForceAtLaunch() throws {
         let saved = try me(documentBytes: 262_144)
         let presentation = ServerModelV2Presentation(savedMe: saved)
         XCTAssertTrue(presentation.hasRules)
-        XCTAssertEqual(AnswerScreenRules.current.limits.documentBytes, 262_144)
-        XCTAssertTrue(AnswerScreenRules.current.degradesUnshowableScreens)
-        XCTAssertNoThrow(try presentation.cachedState(model(), identity: identity))
+        let cached = try presentation.cachedState(model(), identity: identity)
+        XCTAssertEqual(cached.answerScreenRules.limits.documentBytes, 262_144)
+        XCTAssertTrue(cached.answerScreenRules.degradesUnshowableScreens)
     }
 
     func testAnIncompleteLimitSetStillUsesTheV2RulesWithTheBuiltInLimits() throws {
         let me = try APIMe(json: V2Fixture.json(#"{"account":{"state":"active"},"features":{},"limits":{"answer_ui_limits":{"document_bytes":5}}}"#))
         XCTAssertNil(me.answerUILimits)
-        ServerModelV2Presentation().apply(me)
-        XCTAssertEqual(AnswerScreenRules.current,
+        let presentation = ServerModelV2Presentation(savedMe: me)
+        XCTAssertEqual(try presentation.cachedState(model(), identity: identity).answerScreenRules,
                        AnswerScreenRules(limits: .builtIn, degradesUnshowableScreens: true))
     }
 
