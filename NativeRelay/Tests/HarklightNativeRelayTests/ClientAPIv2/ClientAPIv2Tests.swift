@@ -535,8 +535,9 @@ final class SavedV2ItemActionTests: XCTestCase {
         XCTAssertEqual(try reopened.savedV2ReadPositions(context: context).first?.entryID,
                        ExactText("entry-first"))
         let server = FakeClientAPIServer()
-        server.inboxItems = [V2Fixture.item("i", rev: 3, rankKey: "a")
-            .replacingOccurrences(of: #""request_revision":1"#, with: #""request_revision":2"#)]
+        // This case exercises recovery of a still-current Seen intent. The
+        // feed position advances while the item's request revision stays put.
+        server.inboxItems = [V2Fixture.item("i", rev: 3, rankKey: "a", message: message)]
         server.meBody = #"{"account":{"state":"active"},"features":{},"limits":{}}"#
         let connection = try ClientAPIv2Connection(transport: server, repository: reopened, context: context,
             directory: nil, errors: RecordingErrorLogV2(), foregroundOnlyWrites: true)
