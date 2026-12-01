@@ -277,7 +277,7 @@ final class NativeGuidedJoinStore {
             let supportsIntent = await discoversEnrollmentIntent(attempt.invitation)
             try Task.checkCancellation()
             attempt = try currentAttempt(matching: attempt)
-            guard attempt.phase == .prepared || attempt.phase == .pending else { throw NativeEnrollmentError.expired }
+            guard attempt.phase == .prepared || attempt.phase == .pending else { throw NativeJoinError.expired }
             if attempt.enrollmentIntent == .undiscovered {
                 attempt.enrollmentIntent = supportsIntent ? .device : .legacy
                 // A lost POST response must not change the request on retry.
