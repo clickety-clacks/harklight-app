@@ -1584,16 +1584,22 @@ extension ConversationPresentationTests {
             personID: ExactText("person"), deviceID: ExactText("device"))
         let context = ProfileContext(identity: identity, transportMode: .relay)
         let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
-        let scenarios: [(id: String, senderKind: String, availability: String, isProcess: Bool, writable: Bool)] = [
-            ("process", #","sender_kind":"process","display_name":"Maintenance monitor""#, #","available":false"#, true, false),
-            ("agent", #","sender_kind":"agent""#, #","available":true"#, false, true),
-            ("legacy", "", #","available":true"#, false, true),
-            ("sessionless", "", #","available":false"#, false, false),
-            ("incomplete", "", "", false, false),
+        let process = #","sender_kind":"process","display_name":"Maintenance monitor""#
+        let readOnlyShared = #","shared":{"shared_id":"shared","chat_writable":false,"can_answer":true,"members":[],"answers":[]}"#
+        let scenarios: [(id: String, senderKind: String, availability: String, shared: String,
+                         isProcess: Bool, writable: Bool)] = [
+            ("process", process, #","available":false"#, "", true, false),
+            ("process-empty", process, #","available":false"#, "", true, false),
+            ("process-shared", process, #","available":false"#, readOnlyShared, true, false),
+            ("agent", #","sender_kind":"agent""#, #","available":true"#, "", false, true),
+            ("legacy", "", #","available":true"#, "", false, true),
+            ("legacy-shared", "", #","available":true"#, readOnlyShared, false, false),
+            ("sessionless", "", #","available":false"#, "", false, false),
+            ("incomplete", "", "", "", false, false),
         ]
         var model = ServerModelV2()
         for scenario in scenarios {
-            let itemJSON = #"{"item_id":"\#(scenario.id)","rev":1,"sender":"same-opaque-sender","request_revision":1,"message":{"title":"Notice"\#(scenario.senderKind)},"files":[],"seen":false,"chat":{"started":true\#(scenario.availability)},"rank":{"key":"\#(scenario.id)","section":"current"}}"#
+            let itemJSON = #"{"item_id":"\#(scenario.id)","rev":1,"sender":"same-opaque-sender","request_revision":1,"message":{"title":"Notice"\#(scenario.senderKind)},"files":[],"seen":false,"chat":{"started":true\#(scenario.availability)},"rank":{"key":"\#(scenario.id)","section":"current"}\#(scenario.shared)}"#
             let item = try APIItem(json: JSONValue.parse(Data(itemJSON.utf8)))
             _ = model.putForTesting(item)
         }
@@ -1608,11 +1614,17 @@ extension ConversationPresentationTests {
             let request = try XCTUnwrap(presentation.request(for: key))
             XCTAssertEqual(request.isProcessNotice, scenario.isProcess, scenario.id)
             XCTAssertEqual(presentation.canEditDiscussionDraft(for: key), scenario.writable, scenario.id)
+            let thread = try XCTUnwrap(presentation.conversation(for: key))
+            XCTAssertEqual(thread.hasSavedDiscussion, scenario.id == "process", scenario.id)
             if scenario.isProcess {
                 XCTAssertEqual(request.senderDisplayName, ExactText("Maintenance monitor"))
-                let thread = try XCTUnwrap(presentation.conversation(for: key))
-                XCTAssertTrue(thread.hasSavedDiscussion)
-                XCTAssertEqual(thread.turns.map(\.text), [ExactText("Retained reply")])
+                if scenario.id == "process" {
+                    XCTAssertEqual(thread.turns.map(\.text), [ExactText("Retained reply")])
+                }
+                if scenario.id == "process-shared" {
+                    XCTAssertEqual(thread.shared?.chatWritable, false)
+                    XCTAssertEqual(thread.shared?.canAnswer, true)
+                }
                 let binding = ConversationBinding(request: key, revision: 1)
                 try domain.saveConversationDraft(ConversationDraft(binding: binding, text: ExactText("draft")),
                                                  context: context)
