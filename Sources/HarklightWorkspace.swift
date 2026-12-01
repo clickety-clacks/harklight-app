@@ -1725,6 +1725,17 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     InboxMailboxPicker(selection: mailboxSelection, iconOnly: isPortraitOverlay)
                 }
                 .sharedBackgroundVisibility(.hidden)
+                // Sort sits beside the mailbox picker, not in the top bar. With
+                // Sort beside Settings, a crowded top bar (for example the iPad
+                // sidebar, where Search is a top-bar button) folded both into one
+                // More menu that hid Settings.
+                if tab == .inbox, search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ToolbarSpacer(.fixed, placement: .bottomBar)
+                    ToolbarItem(placement: .bottomBar) {
+                        InboxSortMenu(order: $inboxOrder, title: "Sort Inbox", identifier: "inbox-sort",
+                                      usesStackedLabel: true)
+                    }
+                }
                 if isPortraitOverlay {
                     // Keep Search with the leading controls, which stay
                     // inside the visible overlay panel.
@@ -2846,24 +2857,10 @@ struct InboxList: View {
                 brandAndStatusHeader
             }
             .sharedBackgroundVisibility(.hidden)
-            let sortMenu = inboxOrder.map {
-                InboxSortMenu(order: $0, title: "Sort Inbox", identifier: "inbox-sort",
-                              usesStackedLabel: isRegularSidebar)
-            }
-            if showsInboxSort, let sortMenu, isRegularSidebar {
-                // A regular-width sidebar can overflow separate trailing items
-                // as a group. Place the two controls in one item's shared space.
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 4) {
-                        sortMenu
-                        settingsButton
-                    }
-                }
-            } else {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if showsInboxSort { sortMenu }
-                    settingsButton
-                }
+            // Settings stands alone in the top bar, as before Sort was added;
+            // the owner places Inbox Sort in the bottom bar.
+            ToolbarItem(placement: .topBarTrailing) {
+                settingsButton
             }
         }
         .toolbarMinimizationBehavior(.onScrollDown, for: .navigationBar)
