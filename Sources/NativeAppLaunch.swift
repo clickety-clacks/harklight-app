@@ -185,6 +185,7 @@ final class NativeAppLaunch {
                 repliedFixture: arguments.contains("--harklight-test-fyi-tab-switch"),
                 includeBulkReplied: arguments.contains("--harklight-test-fyi-bulk-replied"),
                 includeInboxSortRows: arguments.contains("--harklight-test-inbox-sort")) {
+                seeded.rejectFYIOpenInUITest = arguments.contains("--harklight-test-fyi-seen-refusal")
                 state = .live(seeded)
                 isIsolatedRelayTestSeed = true
             } else {
@@ -1789,6 +1790,17 @@ final class LivePresentationStore {
         let turnID: ExactText
     }
 
+    /// An explicit Seen tap can precede publication of its durable pending flag.
+    private var explicitFYIOpens: [RequestKey: ExplicitFYIOpen] = [:]
+    #if DEBUG
+    fileprivate var rejectFYIOpenInUITest = false
+    #endif
+
+    private struct ExplicitFYIOpen {
+        let requestRevision: UInt64
+        let storeRevision: UInt64
+    }
+
     private(set) var submissionProgress: [RequestKey: InboxSubmissionProgress] = [:]
     /// Each message's latest answer, No comment or Seen, for the control that
     /// sent it. A pure projection of the store, refreshed with submissionProgress.
@@ -3125,6 +3137,7 @@ final class LivePresentationStore {
             orderingReason: request.inboxReason?.rawValue,
             defaultAnswerStatus: request.defaultAnswerStatusText)
 
+        row.hidesDuringInboxSubmission = request.intentReceipt != nil && receiptStatus == .pendingOrAccepted
         if row.isFYI {
             row.usesSharedSeenFlag = thread?.shared.map { $0.answerPolicy == nil } == true
             row.fyiGroupingEnabled = !isReadOnly
@@ -3156,7 +3169,17 @@ final class LivePresentationStore {
             row.canAnswerProgressFYISeen = canAnswerSeen
         }
         if row.isFYI, !isReadOnly {
-            row.fyiSeenFlagPending = row.usesFYISeenFlag && request.itemOpenPending
+            let awaitingExplicitSeen = request.itemOpenPending || (explicitFYIOpens[request.key].map { explicit in
+                explicit.requestRevision == request.requestRevision &&
+                    presentation.revision < explicit.storeRevision
+            } ?? false)
+            row.fyiSeenFlagPending = row.usesFYISeenFlag && awaitingExplicitSeen
+            // Running Progress remains useful after Seen and stays in its
+            // current list throughout the write.
+            let runningProgress = row.isProgressFYI && !row.fyiHasEnded && !row.fyiProgressIsFinished
+            if row.fyiSeenFlagPending && !runningProgress {
+                row.hidesDuringInboxSubmission = true
+            }
             row.fyiSeenFlagFailed = row.usesFYISeenFlag && request.itemOpenFailed && row.isActiveFYI
             let answerIsRetryable: Bool = switch submissionPhases[request.key]?.phase {
             case .sending, .confirmed: request.intentReceipt != nil
@@ -3356,9 +3379,24 @@ final class LivePresentationStore {
         guard permitsDelivery, !isReadOnly, !isLocalExample,
               request.requestRevision > 0 else { return false }
         do {
-            _ = try attentionStore.enqueueMessageOpen(request.key,
-                                                      requestRevision: request.requestRevision,
-                                                      context: profileContext)
+            let operation = try attentionStore.enqueueMessageOpen(request.key,
+                requestRevision: request.requestRevision, context: profileContext)
+            let revision = (try? attentionStore.presentationRevision(context: profileContext))
+                ?? presentation.revision
+            explicitFYIOpens[request.key] = ExplicitFYIOpen(
+                requestRevision: operation.requestRevision, storeRevision: revision)
+            #if DEBUG
+            if rejectFYIOpenInUITest {
+                // Exercise the same durable refusal projection as the relay.
+                Task { [weak self] in
+                    try await Task.sleep(for: .seconds(4))
+                    guard let self else { return }
+                    try self.attentionStore.retireMessageOpen(operation.operationID, rejected: true,
+                                                              context: self.profileContext)
+                    try self.refreshFromDurableStore()
+                }
+            }
+            #endif
         } catch {
             diagnostics?.record(area: .localStore, phase: .messageOpen, transition: .failed,
                                 error: error, request: request.key,
@@ -3368,6 +3406,15 @@ final class LivePresentationStore {
         }
         Task { await NativeRelayLifecycle.shared.sendPendingMessageOpens(expected: profileContext) }
         return true
+    }
+
+    private func reconcileExplicitFYIOpens() {
+        guard !explicitFYIOpens.isEmpty else { return }
+        explicitFYIOpens = explicitFYIOpens.filter { key, open in
+            if presentation.revision < open.storeRevision { return true }
+            guard let request = requestsByKey[key] else { return false }
+            return request.requestRevision == open.requestRevision && request.itemOpenPending
+        }
     }
 
     func failedResponseWarning(for key: RequestKey,
@@ -4308,6 +4355,7 @@ final class LivePresentationStore {
         }
         presentation = snapshot
         requestsByKey = Dictionary(uniqueKeysWithValues: snapshot.requests.map { ($0.key, $0) })
+        reconcileExplicitFYIOpens()
         if !locallyReconciledRead { reconcileReplyItemArea() }
         refreshFailedResponseWarnings(for: snapshot.requests)
         recordNoReplyRoutingChanges(from: previousRoutingStates, in: snapshot.requests)
@@ -4436,6 +4484,7 @@ final class LivePresentationStore {
                 locallyReconciledConversationReadRevisions.filter { $0 > snapshot.revision })
             presentation = snapshot
             requestsByKey = prepared.requestsByKey
+            reconcileExplicitFYIOpens()
             failedResponseWarnings = prepared.failedResponseWarnings
             failedResponseWarningGeneration &+= 1
             recordNoReplyRoutingChanges(prepared.noReplyRoutingChanges)

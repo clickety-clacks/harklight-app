@@ -6,6 +6,28 @@ import HarklightNativeRelay
 import SwiftUI
 
 final class InboxVisualRulesTests: XCTestCase {
+    func testServerMembershipChangesFinishBeforePriorityReorder() {
+        let previous = ["first", "removed", "last"]
+        let desired = ["inserted", "last", "first"]
+
+        let membership = ["first", "inserted", "last"]
+        XCTAssertEqual(InboxListMotion.nextStage(from: previous, to: desired), .membership(membership))
+        XCTAssertEqual(InboxListMotion.nextStage(from: membership, to: desired), .reorder(desired))
+        XCTAssertNil(InboxListMotion.nextStage(from: desired, to: desired))
+    }
+
+    func testFailedSubmissionReturnsToOriginalIndexBeforeApplyingNewPriority() {
+        let previous = ["first", "submitted", "last"]
+        let withoutSubmission = ["first", "last"]
+        XCTAssertEqual(InboxListMotion.nextStage(from: previous, to: withoutSubmission),
+                       .membership(withoutSubmission))
+
+        let desired = ["submitted", "last", "first"]
+        XCTAssertEqual(InboxListMotion.nextStage(from: withoutSubmission, to: desired,
+                                                restoring: ["submitted": 1]), .membership(previous))
+        XCTAssertEqual(InboxListMotion.nextStage(from: previous, to: desired), .reorder(desired))
+    }
+
     @MainActor
     func testOpeningStoreWithBuild351NewAreaDefaultsKeepsNormalRows() throws {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("fixture.invalid"),
@@ -474,11 +496,16 @@ final class InboxVisualRulesTests: XCTestCase {
             progressPercent: 40, gardenSeen: true, museumSeen: true)
         let original = try XCTUnwrap(store.inboxRows.first { $0.isProgressFYI })
         XCTAssertTrue(store.markProgressFYISeen(original.key, requestRevision: original.requestRevision))
+        let pending = try XCTUnwrap(store.inboxRow(for: original.key))
+        XCTAssertTrue(pending.isFYISeenPending)
+        XCTAssertTrue(pending.isActiveFYI)
+        XCTAssertFalse(pending.hidesDuringInboxSubmission)
 
         try store.applyFYIProgressTestSnapshot(percent: 40, seen: true, revision: 5)
         let seen = try XCTUnwrap(store.inboxRow(for: original.key))
         XCTAssertFalse(seen.isUnseenFYI)
         XCTAssertTrue(seen.isActiveFYI)
+        XCTAssertFalse(seen.hidesDuringInboxSubmission)
         XCTAssertFalse(seen.isRepliedFYI)
         XCTAssertFalse(seen.canMarkFYISeen)
         XCTAssertEqual(FYIDigest.highlights(store.inboxRows).map(\.key), [original.key])

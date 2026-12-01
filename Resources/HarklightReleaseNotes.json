@@ -575,6 +575,12 @@
           "symbol": "person.2",
           "title": "Keep several Harklight accounts signed in",
           "detail": "Add and switch accounts in Settings. Each account keeps its own messages and drafts, and signing out of one leaves the others signed in."
+        },
+        {
+          "id": "inbox-fyi-row-transitions",
+          "symbol": "arrow.up.arrow.down",
+          "title": "Inbox and FYI rows return if an action fails",
+          "detail": "Rows shrink as Harklight sends your action. Priority changes animate after rows enter or leave. The lists respect Reduce Motion."
         }
       ]
     }
