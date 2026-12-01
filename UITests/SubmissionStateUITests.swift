@@ -237,10 +237,16 @@ final class SubmissionStateUITests: XCTestCase {
     }
 
     private func openInformation(_ app: XCUIApplication) {
-        let information = element("request-row-status-seen-01", in: app)
-        if !information.waitForExistence(timeout: 2) {
+        let inboxDigest = app.buttons["inbox-fyi"]
+        if inboxDigest.waitForExistence(timeout: 3) {
+            inboxDigest.tap()
+        } else {
             workspaceTab("Replied", in: app).tap()
+            let repliedDigest = app.buttons["replied-fyi"]
+            XCTAssertTrue(repliedDigest.waitForExistence(timeout: 5), app.debugDescription)
+            repliedDigest.tap()
         }
+        let information = element("fyi-row-status-seen-01", in: app)
         XCTAssertTrue(information.waitForExistence(timeout: 10), app.debugDescription)
         information.tap()
         XCTAssertTrue(app.scrollViews["message-card-scroll"].waitForExistence(timeout: 5))

@@ -4363,15 +4363,25 @@ private struct LiveCompatibilityActions: View {
         HarklightDesignSystem.palette(for: colorScheme).message(messageType)
     }
 
+    private var submittedCompatibilityDraft: CompatibilityDraft? {
+        if submission.isSending(.answer) {
+            return request.submittedAnswer?.compatibility
+        }
+        if submission.isFailed(.answer) {
+            return request.failedAnswer?.compatibility
+        }
+        return nil
+    }
+
     private var selected: ExactText? {
         if request.isDefaultAnswered {
             return request.defaultAnswerAction?.inputID == nil
                 ? request.defaultAnswerAction?.actionID : nil
         }
+        if let submittedCompatibilityDraft { return submittedCompatibilityDraft.selectedActionID }
         if let localReplyDraftSession {
             return localReplyDraftSession.draft.compatibility.selectedActionID
         }
-        if let failed = request.failedAnswer { return failed.compatibility.selectedActionID }
         return readOnly ? (request.submittedAnswer ?? request.draft).compatibility.selectedActionID
             : store.draft(for: request.key, revision: request.requestRevision)?.compatibility.selectedActionID
     }
@@ -4475,10 +4485,10 @@ private struct LiveCompatibilityActions: View {
                 ForEach(actions, id: \.id) { action in
                     let option = localExample?.message.options.first { $0.id == action.id.rawValue }
                     let isSelected = selected == action.id
-                    let compatibilityDraft: CompatibilityDraft? = readOnly
-                        ? (request.submittedAnswer ?? request.draft).compatibility :
-                        (localReplyDraftSession?.draft.compatibility ??
-                         store.draft(for: request.key, revision: request.requestRevision)?.compatibility)
+                    let compatibilityDraft = submittedCompatibilityDraft ??
+                        (readOnly ? (request.submittedAnswer ?? request.draft).compatibility
+                         : (localReplyDraftSession?.draft.compatibility ??
+                            store.draft(for: request.key, revision: request.requestRevision)?.compatibility))
                     let replyText = compatibilityDraft?.textByActionID[action.id]?.rawValue ?? ""
                     if action.kind == .text && (isSelected || !replyText.isEmpty) {
                         compatibilityChoice(action, selected: isSelected, detail: option?.detail ?? "",
@@ -4492,9 +4502,12 @@ private struct LiveCompatibilityActions: View {
                                     suggested: option.map { if case .suggested = $0.role { true } else { false } } ?? false)
                         }
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        .accessibilityValue(isSelected && submission.isSending(.answer) ? "Sending"
-                                            : isSelected && submission.isFailed(.answer) ? "Did not send"
-                                            : isSelected ? "Selected" : "Not selected")
+                        .accessibilityValue(Text(isSelected && submission.isSending(.answer) ? "Sending"
+                                                : isSelected && submission.isFailed(.answer) ? "Did not send"
+                                                : isSelected ? "Selected" : "Not selected"))
+                        .accessibilityHint(isSelected && submission.retryAction(.answer) != nil
+                                           ? "Retries the same answer." : "")
+                        .accessibilityIdentifier("request-choice-\(action.id.rawValue)")
                         if choiceNotesMode, Self.isChoice(action), isSelected,
                            !(readOnly && replyText.isEmpty) {
                             ChoiceNoteField(

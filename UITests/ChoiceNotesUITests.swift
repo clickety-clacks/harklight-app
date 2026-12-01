@@ -87,7 +87,7 @@ final class ChoiceNotesUITests: XCTestCase {
         let row = app.descendants(matching: .any)["request-row-choices-01"]
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
         row.tap()
-        let selected = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Approve")).firstMatch
+        let selected = app.buttons["request-choice-approve"]
         XCTAssertTrue(selected.waitForExistence(timeout: 5))
         XCTAssertEqual(selected.value as? String, "Sending")
         XCTAssertFalse(app.staticTexts["Sending"].exists)
