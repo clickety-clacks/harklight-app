@@ -56,7 +56,8 @@ final class ErrorLogForegroundConnectTests: XCTestCase {
             ("me_save", "Couldn't save account details"),
             ("push_registration", "Couldn't check notification settings"),
             ("publish", "Couldn't update saved messages"),
-            ("priority_levels", "Couldn't refresh priority levels")
+            ("priority_levels", "Couldn't refresh priority levels"),
+            ("settings", "Couldn't refresh account settings")
         ] {
             log.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
                 operation: operation, phase: "read", reason: .serverReason("internal_error"), retryable: false))

@@ -382,6 +382,12 @@ final class RecordingErrorLogV2: ErrorLogging, @unchecked Sendable {
     var reports: [ErrorLogReport] { lock.withLock { _reports } }
     private var _resolutions: [String] = []
     var resolutions: [String] { lock.withLock { _resolutions } }
+    func hasUnresolved(concern: ErrorLogConcern, operation: String, phase: String) -> Bool {
+        lock.withLock {
+            !_resolutions.contains("\(concern.rawValue).\(operation)") &&
+            _reports.contains { $0.concern == concern && $0.operation == operation && $0.phase == phase }
+        }
+    }
     func report(_ report: ErrorLogReport) { lock.withLock { _reports.append(report) } }
     func resolve(concern: ErrorLogConcern, operation: String, resolvedBy: String?) {
         lock.withLock { _resolutions.append("\(concern.rawValue).\(operation)") }

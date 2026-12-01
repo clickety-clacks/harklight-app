@@ -267,6 +267,12 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         }
         if update.resumed, access.state == .available { await outbox.resumeAfterReenrolment() }
         onMe(me)
+        if access.state == .available, me.features["priority_level_editing"] != true,
+           errors.hasUnresolved(concern: .snapshot, operation: "priority_levels", phase: "read") {
+            // Older builds labeled shared Settings/alerts failures as priority
+            // reads. A disabled editor does not prove that resource recovered.
+            await refreshSettings(userInitiated: userInitiated)
+        }
         signalQueuedReplies()
         if update.editingEnabled {
             await recoverPendingPriorityLevels()
@@ -863,7 +869,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 return true
             }
             if current {
-                errors.resolve(concern: .snapshot, operation: "priority_levels")
+                resolveSettingsReadFailures()
                 onPriorityLevelsChanged()
             }
         } catch is CancellationError {
@@ -872,16 +878,46 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             return
         } catch {
             let api = error as? APIError
+            if let api, (api.status == 404 && api.token == .notFound) ||
+                (api.status == 400 && api.token == .unsupported) {
+                let current = lock.withLock {
+                    guard settingsReadID == readID else { return false }
+                    settingsETag = nil
+                    pausedPriorityLevelsRead = false
+                    return true
+                }
+                if current {
+                    // Older Servers may omit this optional resource. Keep any
+                    // saved choices read-only and retire obsolete read warnings.
+                    resolveSettingsReadFailures()
+                    onPriorityLevelsChanged()
+                }
+                return
+            }
             if api?.token == .internalError {
                 lock.withLock {
                     if settingsReadID == readID { pausedPriorityLevelsRead = true }
                 }
             }
+            let operation = priorityLevelsEditingEnabled ? "priority_levels" : "settings"
             errors.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
-                operation: "priority_levels", phase: "read", reason: .api(error),
+                operation: operation, phase: "read", reason: .api(error),
                 initiator: .forFailure(error), retryable: api?.token != .internalError,
                 correlation: .request(api?.requestID ?? response?.requestID),
                 httpStatus: api?.status ?? response?.status))
+            if operation == "settings" {
+                // The revalidated failure is now visible with its correct label
+                // and retry route. Keep the old record as superseded history.
+                errors.resolve(concern: .snapshot, operation: "priority_levels", resolvedBy: "reclassified_settings") {
+                    $0.phase == "read"
+                }
+            }
+        }
+    }
+
+    private func resolveSettingsReadFailures() {
+        for operation in ["priority_levels", "settings"] {
+            errors.resolve(concern: .snapshot, operation: operation, resolvedBy: nil) { $0.phase == "read" }
         }
     }
 
@@ -1124,7 +1160,11 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 try await loadEntriesIfNeeded(itemID: ExactText(resource))
             }
         case (.snapshot, "priority_levels"):
-            await refreshPriorityLevels(userInitiated: true)
+            // Also handles warnings persisted by an older app while editing
+            // was off: they came from the shared Settings/alerts endpoint.
+            await refreshSettings(userInitiated: true)
+        case (.snapshot, "settings"):
+            await refreshSettings(userInitiated: true)
         case (.actions, "stage_reply_upload"):
             lock.withLock { pausedReplyUploads.removeAll() }
             signalQueuedReplies()

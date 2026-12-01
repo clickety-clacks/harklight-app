@@ -80,6 +80,7 @@ enum ErrorLogBannerText {
             return "Couldn't save account details"
         case "push_registration": return "Couldn't check notification settings"
         case "priority_levels": return "Couldn't refresh priority levels"
+        case "settings": return "Couldn't refresh account settings"
         case "publish": return "Couldn't update saved messages"
         case "load_entries", ErrorLogOperation.readEntries: return "Couldn't refresh this conversation"
         case "confirm_reply", "reply": return "Couldn't confirm your reply"
