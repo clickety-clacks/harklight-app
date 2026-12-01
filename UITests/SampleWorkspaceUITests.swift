@@ -177,6 +177,82 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertEqual(sort.label, "Sort: Priority")
     }
 
+    // Settings in the Inbox toolbar must open Settings, never the Sort menu
+    // beside it. The phone runs portrait (compact) and landscape (the
+    // regular-width stand-in for an unfolded Duo); iPad runs the landscape
+    // sidebar. Each runs before and after scrolling minimizes the toolbar.
+    func testInboxSettingsOpensSettingsNotSort() {
+        assertInboxSettingsOpensSettings(landscape: UIDevice.current.userInterfaceIdiom == .pad,
+                                         afterScrollMinimize: false)
+    }
+
+    func testInboxSettingsOpensSettingsNotSortAfterScrollMinimize() {
+        assertInboxSettingsOpensSettings(landscape: UIDevice.current.userInterfaceIdiom == .pad,
+                                         afterScrollMinimize: true)
+    }
+
+    func testInboxSettingsOpensSettingsNotSortInPhoneLandscape() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else {
+            throw XCTSkip("The iPad runs its landscape sidebar in the tests above.")
+        }
+        assertInboxSettingsOpensSettings(landscape: true, afterScrollMinimize: false)
+        assertInboxSettingsOpensSettings(landscape: true, afterScrollMinimize: true)
+    }
+
+    private func assertInboxSettingsOpensSettings(landscape: Bool, afterScrollMinimize: Bool,
+                                                  file: StaticString = #filePath, line: UInt = #line) {
+        XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        // A list long enough to scroll, with the Inbox Sort menu showing.
+        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-inbox-sort-thread"]
+        app.launch()
+        defer { app.terminate() }
+        let state = "\(landscape ? "landscape" : "portrait")\(afterScrollMinimize ? " after scroll" : "")"
+
+        let sort = app.buttons["inbox-sort"]
+        let settings = app.buttons["inbox-settings"].firstMatch
+        XCTAssertTrue(sort.waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
+        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+        XCTAssertEqual(sort.label, "Sort: Priority", file: file, line: line)
+        XCTAssertEqual(settings.label, "Settings", file: file, line: line)
+        XCTAssertFalse(sort.frame.intersects(settings.frame),
+                       "Sort \(sort.frame) and Settings \(settings.frame) are separate controls.",
+                       file: file, line: line)
+
+        if afterScrollMinimize {
+            let list = app.collectionViews.firstMatch
+            XCTAssertTrue(list.waitForExistence(timeout: 5), file: file, line: line)
+            list.swipeUp()
+            list.swipeUp()
+            capture("Inbox toolbar \(state) before Settings", app)
+            // A minimized toolbar comes back when the person scrolls up, as
+            // it does in the app; Settings is then tapped like any other time.
+            for _ in 0..<3 where !settings.isHittable { list.swipeDown() }
+        } else {
+            capture("Inbox toolbar \(state) before Settings", app)
+        }
+
+        XCTAssertTrue(settings.isHittable, app.debugDescription, file: file, line: line)
+        settings.tap()
+        let textSize = app.buttons["message-text-size"].firstMatch
+        XCTAssertTrue(textSize.waitForExistence(timeout: 5),
+                      "Settings opens from the Inbox (\(state)). \(app.debugDescription)", file: file, line: line)
+        XCTAssertFalse(app.buttons["Posted"].exists,
+                       "Tapping Settings must not open the Sort menu (\(state)).", file: file, line: line)
+        capture("Settings opened from Inbox \(state)", app)
+        app.buttons["Done"].firstMatch.tap()
+
+        // Sort is still its own control and still opens its own menu.
+        XCTAssertTrue(sort.waitForExistence(timeout: 5), file: file, line: line)
+        for _ in 0..<3 where !sort.isHittable { app.collectionViews.firstMatch.swipeDown() }
+        sort.tap()
+        XCTAssertTrue(app.buttons["Posted"].waitForExistence(timeout: 5),
+                      "Sort opens its own menu (\(state)). \(app.debugDescription)", file: file, line: line)
+        XCTAssertFalse(textSize.exists, file: file, line: line)
+        capture("Sort menu from Inbox \(state)", app)
+    }
+
     func testInboxSortUsesTheExistingReplyDateWhenTheQuoteHasNoTimestamp() {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-inbox-sort-reply"]
