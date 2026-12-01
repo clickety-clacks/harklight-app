@@ -9,17 +9,17 @@ struct ProgressRenderedHost: View {
 
     init() {
         do {
+            let projectsChat = ProcessInfo.processInfo.arguments.contains("--progress-chat-projection")
             let identity = ProfileIdentity(trustedRelayAuthority: ExactText("fixture-only:progress"),
                 personID: ExactText("progress-person"), deviceID: ExactText("progress-device"))
-            let context = ProfileContext(identity: identity, transportMode: .fixture)
+            let context = ProfileContext(identity: identity, transportMode: projectsChat ? .relay : .fixture)
             let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
             let defaults = UserDefaults(suiteName: "progress-ui-\(UUID().uuidString)")!
-            let model = try LivePresentationStore(localFixtureStore: domain, context: context,
-                                                   replyItemAreaDefaults: defaults)
             var messages: [StoredRequest] = []
-            for index in 0..<7 {
+            var projection = ServerModelV2()
+            for index in 0..<(projectsChat ? 3 : 7) {
                 let date = "2026-11-09T10:0\(6-index):00Z"
-                let percent = index == 1 ? 100 : 45
+                let percent = !projectsChat && index == 1 ? 100 : 45
                 let progress: [String: Any] = [
                     "updated_at": date, "percent": percent, "stage": "packaging",
                     "note": "Preparing the generated studio handoff.",
@@ -33,21 +33,58 @@ struct ProgressRenderedHost: View {
                          "visit_at": date, "reported_percent": percent, "delta": -15]
                     ]
                 ]
+                let title = index == 0 ? "Prepare the studio handoff" : "Generated progress work \(index + 1)"
+                if projectsChat {
+                    try Self.addChatProjection(index: index, title: title, progress: progress, to: &projection)
+                    continue
+                }
                 let member = index == 6 ? NSNull() as Any : progress
-                messages.append(try Self.message("progress-\(index)", title: index == 0
-                    ? "Prepare the studio handoff" : "Generated progress work \(index + 1)",
+                messages.append(try Self.message("progress-\(index)", title: title,
                     progress: member, context: context))
                 messages.append(try Self.message("ordinary-\(index)", title: "Generated New message \(index + 1)",
                                                  progress: nil, context: context))
             }
-            try domain.registerFixtureRequests(messages, context: context)
-            try model.refreshFromDurableStore()
-            _store = State(initialValue: model)
+            if projectsChat {
+                try domain.restoreCachedServerState(ServerModelV2Projection.cachedState(projection, identity: identity),
+                                                    context: context)
+                let availability = NativeConversationAvailability()
+                availability.confirm(for: context, conversationsUnavailable: false)
+                _store = State(initialValue: try LivePresentationStore(store: domain, context: context,
+                    conversationAvailability: availability, replyItemAreaDefaults: defaults))
+            } else {
+                try domain.registerFixtureRequests(messages, context: context)
+                _store = State(initialValue: try LivePresentationStore(localFixtureStore: domain, context: context,
+                    replyItemAreaDefaults: defaults))
+            }
         } catch { preconditionFailure("Progress fixture failed: \(error)") }
     }
 
     var body: some View {
         LiveContentView(store: store, samples: samples)
+    }
+
+    private static func addChatProjection(index: Int, title: String, progress: [String: Any],
+                                          to projection: inout ServerModelV2) throws {
+        let id = "progress-\(index)"
+        let process = index != 0
+        let savedReply = index != 1
+        let message: [String: Any] = [
+            "title": title, "message_type": "fyi", "progress": progress,
+            "sender_kind": process ? "process" : "agent",
+            "display_name": process ? "Studio monitor" : "Studio agent",
+        ]
+        let item: [String: Any] = [
+            "item_id": id, "rev": savedReply ? 2 : 1, "sender": "studio", "request_revision": 1,
+            "message": message, "files": [], "seen": false,
+            "chat": ["available": !process, "started": savedReply],
+            "rank": ["key": id, "section": "current"],
+        ]
+        _ = projection.putForTesting(try APIItem(json: JSONValue.parse(JSONSerialization.data(withJSONObject: item))))
+        if savedReply {
+            let text = process ? "Saved monitor conversation" : "Studio agent conversation"
+            let entry = #"{"entry_id":"reply-\#(index)","item_id":"\#(id)","rev":2,"position":2,"kind":"reply","author":"origin","request_revision":1,"text":"\#(text)"}"#
+            _ = projection.putForTesting(try APIEntry(json: JSONValue.parse(Data(entry.utf8))))
+        }
     }
 
     private static func message(_ id: String, title: String, progress: Any?,

@@ -721,20 +721,18 @@ struct LiveContentView: View {
                         if store.progressInboxEnabled, row?.isProgressFYI == true,
                            let progress = request.messageProgress,
                            !request.isResolved, row?.isRetracted != true {
-                            ProgressMessageDetail(title: request.title?.rawValue ?? "Message",
-                                sender: request.senderDisplayName?.rawValue ?? key.senderID.rawValue,
-                                bodyText: request.body?.rawValue, progress: progress,
-                                messageType: context.messageType,
-                                metadata: .init(declaredType: request.messageType, kind: request.messageKind,
-                                                hasSeenDescriptor: request.informationalSeenStatus != nil),
-                                createdAt: request.createdAt,
+                            ProgressMessageDetail(request: request, progress: progress, store: store,
+                                context: context,
                                 itemID: store.isLocalExample ? nil : key.messageID,
                                 seenPending: row?.isFYISeenPending == true,
                                 onSeen: row?.canMarkFYISeen == true
                                     ? { store.markProgressFYISeen(key, requestRevision: request.requestRevision) }
                                     : nil,
                                 onDismiss: row?.canDismissProgress == true
-                                    ? { store.dismissProgressFromUser(key, revision: request.requestRevision) } : nil)
+                                    ? { store.dismissProgressFromUser(key, revision: request.requestRevision) } : nil,
+                                testNotificationRouter: testNotificationRouter,
+                                testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
+                                testConversationSheetDidAppear: testConversationSheetDidAppear)
                         } else {
                             LiveRequestDetail(request: request, store: store, context: context,
                                 fixtureStore: fixtureStore,
@@ -1771,6 +1769,53 @@ private struct RequestDetailLifecycleContent: View {
 
 /// Keep the presenting navigation stack from starting an interactive pop
 /// while Chat owns the interaction. Restore its recognizers on dismissal.
+@MainActor
+struct DetailChatPopoverButton<Panel: View>: View {
+    @Binding var isPresented: Bool
+    let hasUnreadReply: Bool
+    let open: () -> Void
+    @ViewBuilder let panel: () -> Panel
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let color = HarklightDesignSystem.palette(for: colorScheme).text
+        Button(action: open) {
+            Label("Chat", systemImage: "bubble.left")
+                .labelStyle(.iconOnly)
+                .foregroundStyle(color)
+        }
+        .tint(color)
+        .badge(hasUnreadReply ? 1 : 0)
+        .accessibilityLabel("Chat")
+        .accessibilityHint(hasUnreadReply ? "Unread conversation" : "")
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            panel()
+                .harklightSheetSurface()
+                .frame(idealWidth: 420, idealHeight: 640)
+                .presentationCompactAdaptation(.popover)
+                .navigationTransition(.automatic)
+                .interactiveDismissDisabled()
+                .background {
+                    ChatPopoverTransition { isPresented = false }
+                        .frame(width: 0, height: 0)
+                        .allowsHitTesting(false)
+                }
+        }
+    }
+}
+
+extension View {
+    func guardsChatPopoverNavigation(whilePresented presented: Bool) -> some View {
+        background {
+            if presented {
+                ChatPopoverNavigationGestures()
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
 private struct ChatPopoverNavigationGestures: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> Controller { Controller() }
 
@@ -1820,7 +1865,7 @@ private struct ChatPopoverNavigationGestures: UIViewControllerRepresentable {
 
 /// Report when the detail has finished appearing, so route-driven Chat can
 /// present its toolbar-anchored popover only after the navigation push ends.
-private struct DetailSettleProbe: UIViewControllerRepresentable {
+struct DetailSettleProbe: UIViewControllerRepresentable {
     let settled: () -> Void
     let unsettled: () -> Void
 
@@ -3095,13 +3140,7 @@ struct LiveRequestDetail: View {
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
         }
-        .background {
-            if chatPresented {
-                ChatPopoverNavigationGestures()
-                    .frame(width: 0, height: 0)
-                    .allowsHitTesting(false)
-            }
-        }
+        .guardsChatPopoverNavigation(whilePresented: chatPresented)
         .preference(key: ReplyEditorFocusKey.self, value: focusedReplyActionID != nil)
     }
 
@@ -3458,7 +3497,8 @@ struct LiveRequestDetail: View {
     }
 
     private var chatButton: some View {
-        Button {
+        DetailChatPopoverButton(isPresented: $detailState.chatPresented,
+                                hasUnreadReply: conversationIndicator == true) {
             if localExample == nil {
                 activatePassivePushContent()
                 NativePushedViewCoordinator.shared.recordOwnOpen()
@@ -3469,31 +3509,10 @@ struct LiveRequestDetail: View {
             } else {
                 chatPresented = true
             }
-        } label: {
-            Label("Chat", systemImage: "bubble.left")
-                .labelStyle(.iconOnly)
-                .foregroundStyle(HarklightDesignSystem.palette(for: colorScheme).text)
-        }
-        .tint(HarklightDesignSystem.palette(for: colorScheme).text)
-        .badge(conversationIndicator == true ? 1 : 0)
-        .accessibilityLabel("Chat")
-        .accessibilityHint(conversationIndicator == true ? "Unread conversation" : "")
-        // Chat opens as a system popover anchored to its button, on iPhone too.
-        // Tapping outside or Close dismisses it; drags inside never do.
-        .popover(isPresented: $detailState.chatPresented, arrowEdge: .bottom) {
+        } panel: {
             conversationPanel
                 .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
                                                  testOpen: testOpenForegroundChatIndicator)
-                .harklightSheetSurface()
-                .frame(idealWidth: 420, idealHeight: 640)
-                .presentationCompactAdaptation(.popover)
-                .navigationTransition(.automatic)
-                .interactiveDismissDisabled()
-                .background {
-                    ChatPopoverTransition { chatPresented = false }
-                        .frame(width: 0, height: 0)
-                        .allowsHitTesting(false)
-                }
                 .onDisappear { pendingChatScrollTarget = nil }
         }
     }
