@@ -398,8 +398,11 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         }
         // Pull-to-refresh and push catch-up need not read /me again. Their
         // authenticated refresh still recovers an earlier profile-read outage
-        // for this account. Keep unrelated save, thread and delivery failures.
-        errors.resolve(concern: .snapshot, operation: "me")
+        // for this account. Endpoint-specific refusals still need a successful
+        // /me read; keep their retry action and unrelated failures.
+        errors.resolve(concern: .snapshot, operation: "me", resolvedBy: nil) {
+            $0.retryable && ErrorLogReason.isConnectivityFailure(domain: $0.domain, code: $0.code)
+        }
         if !foregroundOnlyWrites { sendSavedWrites() }
     }
 

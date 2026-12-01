@@ -226,6 +226,9 @@ public protocol ErrorLogging: Sendable {
     /// Marks every unresolved record of `concern` at `operation` resolved by the
     /// concern's next success. The records and all their fields are kept.
     func resolve(concern: ErrorLogConcern, operation: String, resolvedBy: String?)
+    /// Resolves only failures whose recovery is established by this success.
+    func resolve(concern: ErrorLogConcern, operation: String, resolvedBy: String?,
+                 matching: (ErrorLogRecord) -> Bool)
 }
 
 public extension ErrorLogging {
@@ -239,6 +242,8 @@ public struct NoopErrorLog: ErrorLogging {
     public init() {}
     public func report(_ report: ErrorLogReport) {}
     public func resolve(concern: ErrorLogConcern, operation: String, resolvedBy: String?) {}
+    public func resolve(concern: ErrorLogConcern, operation: String, resolvedBy: String?,
+                        matching: (ErrorLogRecord) -> Bool) {}
 }
 
 // MARK: - Record
