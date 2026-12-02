@@ -226,6 +226,33 @@ final class SubmissionControlPhaseTests: XCTestCase {
     }
 
     @MainActor
+    func testSenderRevisionKeepsTypedReplyWhenTheEditorIsReopened() throws {
+        let context = ProfileContext(identity: ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+            personID: ExactText("reply-revision"), deviceID: ExactText("device")), transportMode: .relay)
+        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let key = RequestKey(accountScope: context.identity.personID, senderID: ExactText("sender"),
+                             messageID: ExactText("request"))
+        let payload = try JSONValue.parse(Data(#"{"title":"Question","answer_ui":{"schema":"attention-client.actions/1","actions":[{"id":"reply","label":"Reply","kind":"text"}]}}"#.utf8))
+        try domain.apply(RelayEvent(sequence: 1, body: .delivery(StoredRequest(key: key, originalPayload: payload), .message)),
+                         context: context)
+        try domain.applyConversation(ConversationEvent(sequence: 1, binding: ConversationBinding(request: key, revision: 1),
+            fact: .request(sessionHandle: ExactText("origin"), payload: payload)), context: context)
+        let live = try LivePresentationStore(store: domain, context: context)
+        let session = live.replyEditorSession(for: try XCTUnwrap(live.request(for: key)))
+        session.selectAction(ExactText("reply"), inputID: nil)
+        session.updateText("Keep these exact words.", target: ReplyEditorTarget(inputID: nil, actionID: "reply"))
+
+        try domain.applyConversation(ConversationEvent(sequence: 2, binding: ConversationBinding(request: key, revision: 2),
+            fact: .request(sessionHandle: ExactText("origin"), payload: payload)), context: context)
+        try live.refreshFromDurableStore()
+        XCTAssertFalse(live.submitFromUser(key, answerDraft: session.draft, requestRevision: session.requestRevision),
+                       "An answer to the old revision must not be delivered as an answer to the new one.")
+        let reopened = live.replyEditorSession(for: try XCTUnwrap(live.request(for: key)))
+        XCTAssertEqual(reopened.draft.compatibility.textByActionID[ExactText("reply")], ExactText("Keep these exact words."),
+                       "A sender revision must not erase the person's typed reply.")
+    }
+
+    @MainActor
     func testANewerVersionRetiresTheOldAnswerAndTakesANewOne() throws {
         let context = ProfileContext(identity: ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
             personID: ExactText("phase-revision"), deviceID: ExactText("device")), transportMode: .relay)
