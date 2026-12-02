@@ -46,7 +46,8 @@ final class ConversationPresentationTests: XCTestCase {
             let attribution = speaker.map {
                 #","shared_entry_id":"shared-\#(position)","speaker":{"kind":"person","id":"\#($0)","display_name":"Dana","handle":null}"#
             } ?? ""
-            let json = #"{"entry_id":"entry-\#(position)","item_id":"local","rev":\#(position + 40),"position":\#(position),"kind":"reply","author":"person","request_revision":2,"text":"Checking","files":[]\#(attribution)}"#
+            let timestamp = speaker == nil ? "" : #","at_ms":\#(position * 1000)"#
+            let json = #"{"entry_id":"entry-\#(position)","item_id":"local","rev":\#(position + 40),"position":\#(position),"kind":"reply","author":"person","request_revision":2,"text":"Checking","files":[]\#(attribution)\#(timestamp)}"#
             try model.putForTesting(APIEntry(json: JSONValue.parse(Data(json.utf8))))
         }
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
@@ -55,6 +56,9 @@ final class ConversationPresentationTests: XCTestCase {
         var thread = try XCTUnwrap(ServerModelV2Projection.cachedState(restored, identity: identity)
             .conversations.values.first)
         XCTAssertEqual(thread.turns.map(\.isOwnTurn), [true, false, true, true])
+        XCTAssertEqual(thread.turns.map(\.createdAtMilliseconds), [1000, 2000, nil, 4000])
+        XCTAssertEqual(try JSONDecoder().decode([ConversationTurn].self,
+            from: JSONEncoder().encode(thread.turns)), thread.turns)
         XCTAssertEqual(thread.latestIncomingReply?.id, ExactText("entry-2"))
         XCTAssertTrue(thread.hasUnreadAgentReply)
         thread.accountReadThroughConversationSequence = 2

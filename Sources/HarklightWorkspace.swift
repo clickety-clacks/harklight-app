@@ -986,32 +986,51 @@ enum InboxFriendlyDate {
     /// An open message's day and time, such as "Today, 9:12 AM".
     static func detailLabel(for date: Date, now: Date = .now,
                             calendar: Calendar = .current, locale: Locale = .current) -> String {
-        let day = calendar.startOfDay(for: date)
-        let today = calendar.startOfDay(for: now)
-        let daysAgo = calendar.dateComponents([.day], from: day, to: today).day ?? Int.max
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.timeStyle = .short
-        let time = formatter.string(from: date)
-        let dayText: String
-        switch daysAgo {
-        case 0:
-            dayText = String(localized: "Today")
-        case 1:
-            dayText = String(localized: "Yesterday")
-        case 2...6:
-            formatter.timeStyle = .none
-            formatter.setLocalizedDateFormatFromTemplate("EEEE")
-            dayText = formatter.string(from: date)
-        default:
-            formatter.timeStyle = .none
-            formatter.dateStyle = .medium
-            dayText = formatter.string(from: date)
-        }
-        return String(localized: "\(dayText), \(time)")
+        DetailFormatter(now: now, calendar: calendar, locale: locale).label(for: date)
     }
+
+    struct DetailFormatter {
+        let calendar: Calendar
+        let locale: Locale
+        let today: Date
+        private let time: DateFormatter
+        private let weekday: DateFormatter
+        private let shortDate: DateFormatter
+
+        init(now: Date, calendar: Calendar, locale: Locale) {
+            self.calendar = calendar
+            self.locale = locale
+            today = calendar.startOfDay(for: now)
+            func formatter() -> DateFormatter {
+                let formatter = DateFormatter()
+                formatter.locale = locale
+                formatter.calendar = calendar
+                formatter.timeZone = calendar.timeZone
+                return formatter
+            }
+            time = formatter()
+            time.timeStyle = .short
+            weekday = formatter()
+            weekday.setLocalizedDateFormatFromTemplate("EEEE")
+            shortDate = formatter()
+            shortDate.dateStyle = .medium
+        }
+
+        func label(for date: Date) -> String {
+            let day = calendar.startOfDay(for: date)
+            let daysAgo = calendar.dateComponents([.day], from: day, to: today).day ?? Int.max
+            let dayText: String
+            switch daysAgo {
+            case 0: dayText = String(localized: "Today", locale: locale)
+            case 1: dayText = String(localized: "Yesterday", locale: locale)
+            case 2...6: dayText = weekday.string(from: date)
+            default: dayText = shortDate.string(from: date)
+            }
+            let timeText = time.string(from: date)
+            return String(localized: "\(dayText), \(timeText)", locale: locale)
+        }
+    }
+
 }
 
 enum InboxSenderDisplay {

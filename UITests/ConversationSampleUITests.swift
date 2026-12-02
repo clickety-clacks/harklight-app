@@ -459,6 +459,58 @@ final class ConversationSampleUITests: XCTestCase {
         verifyFloatingScrollToBottom(appearance: "Dark")
     }
 
+    func testFriendlyChatDatesInLightMode() {
+        verifyFriendlyChatDates(appearance: "Light")
+    }
+
+    func testFriendlyChatDatesInDarkMode() {
+        verifyFriendlyChatDates(appearance: "Dark")
+    }
+
+    func testFriendlyChatDatesInWidePhoneLayout() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else {
+            throw XCTSkip("The wide-phone stand-in for unfolded Duo requires a phone simulator.")
+        }
+        verifyFriendlyChatDates(appearance: "Light", widePhone: true)
+        verifyFriendlyChatDates(appearance: "Dark", widePhone: true)
+    }
+
+    private func verifyFriendlyChatDates(appearance: String, widePhone: Bool = false) {
+        continueAfterFailure = false
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        XCUIDevice.shared.orientation = isPad || widePhone ? .landscapeLeft : .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--reset-attention-fixture", "--harklight-samples",
+                               "-uiUserInterfaceStyle", appearance,
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        if widePhone { app.launchArguments.append("--harklight-test-duo-portrait-layout") }
+        app.launch()
+        defer { app.terminate() }
+
+        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10), app.debugDescription)
+        enterSearch("Thursday", in: app)
+        let row = app.descendants(matching: .any)["request-row-sample-information-0"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+        row.tap()
+        let toolbarChat = app.toolbars.buttons["Chat"].firstMatch
+        let chat = isPad && toolbarChat.exists ? toolbarChat : app.buttons["Chat"].firstMatch
+        XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
+        chat.tap()
+
+        let surface: XCUIElement = isPad ? app.popovers.firstMatch : app
+        let history = surface.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
+        let headings = history.staticTexts.matching(identifier: "conversation-message-heading")
+        for sender in ["You", "Agent"] {
+            let heading = headings.matching(NSPredicate(format: "label BEGINSWITH %@", "\(sender), Today, "))
+                .firstMatch
+            XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription)
+        }
+        let layout = isPad ? "ipad-popover" : (widePhone ? "wide-phone" : "compact-phone")
+        capture("friendly-chat-dates-\(layout)-\(appearance.lowercased())", app)
+    }
+
     func testAnsweredStatusScrollsInsideTheConversation() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
@@ -1053,8 +1105,9 @@ final class ConversationSampleUITests: XCTestCase {
         )).firstMatch.exists)
         XCTAssertTrue(app.staticTexts["Local example · status is simulated; nothing was sent."].exists,
                       "The fixture must keep its local delivery state truthful")
-        XCTAssertTrue(app.staticTexts["Agent"].waitForExistence(timeout: 5),
-                      "An agent-authored answer must keep its distinct author in the ordinary conversation view")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Agent, "))
+            .firstMatch.waitForExistence(timeout: 5),
+            "An agent-authored answer must expose its distinct author and time together")
         XCTAssertTrue(app.staticTexts["Agent example: the shorter path is faster, while the longer path is easier to revise."].exists)
         XCTAssertTrue(app.buttons["Add sample attachment"].isHittable)
         capture("ordinary-conversation-agent-answer", app)

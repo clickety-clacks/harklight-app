@@ -2952,7 +2952,8 @@ public final class ClientRepository: @unchecked Sendable {
             throw ConversationError.emptyDraft
         }
         let turn = ConversationTurn(id: ExactText(UUID().uuidString.lowercased()), binding: binding,
-            author: .person, sessionHandle: thread.sessionHandle, text: draft.text, files: draft.files)
+            author: .person, sessionHandle: thread.sessionHandle, text: draft.text, files: draft.files,
+            createdAtMilliseconds: UInt64(Date.now.timeIntervalSince1970 * 1_000))
         try conversation.apply(ConversationEvent(sequence: conversation.cursor + 1, binding: binding, fact: .turn(turn)))
         if let simulatedAcceptanceObservedAtMilliseconds,
            var acceptedThread = conversation.threads[binding.request] {
@@ -3684,7 +3685,8 @@ public final class ClientRepository: @unchecked Sendable {
             operationID: turn.operationID,
             files: try turn.files.map { try externalizingConversationFiles(in: $0, using: references, allowInlinePersistence: allowInlinePersistence) },
             contentRedacted: turn.contentRedacted, kind: turn.kind, resultStatus: turn.resultStatus,
-            conversationSequence: turn.conversationSequence, deliveryAcks: turn.deliveryAcks, speaker: turn.speaker)
+            conversationSequence: turn.conversationSequence, deliveryAcks: turn.deliveryAcks, speaker: turn.speaker,
+            createdAtMilliseconds: turn.createdAtMilliseconds)
     }
 
     private static func externalizingConversationFiles(in draft: ConversationDraft,

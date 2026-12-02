@@ -66,6 +66,7 @@ final class SampleFixtureDomain {
         let requests = try domain.snapshot(context: context).requests
         let existing = try domain.conversationSnapshot(context: context)
         var sequence = existing.cursor
+        let fixtureTimestamp = UInt64(Date.now.timeIntervalSince1970 * 1_000)
         for message in SampleCatalog.messages where message.hasChat && existing.threads[key(for: message)] == nil {
             let key = key(for: message)
             let binding = ConversationBinding(request: key, revision: 1)
@@ -76,9 +77,11 @@ final class SampleFixtureDomain {
                 switch fact {
                 case .turn(var turn):
                     turn.conversationSequence = sequence
+                    turn.createdAtMilliseconds = fixtureTimestamp
                     sequencedFact = .turn(turn)
                 case .revision(var turn, let payload):
                     turn.conversationSequence = sequence
+                    turn.createdAtMilliseconds = fixtureTimestamp
                     sequencedFact = .revision(turn, payload: payload)
                 default:
                     sequencedFact = fact

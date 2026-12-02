@@ -1149,6 +1149,26 @@ final class InboxVisualRulesTests: XCTestCase {
         XCTAssertEqual(label(19), "Today, 9:12 AM")
         XCTAssertEqual(label(18), "Yesterday, 9:12 AM")
         XCTAssertEqual(label(15), "Thursday, 9:12 AM")
+        XCTAssertEqual(label(13), "Tuesday, 9:12 AM")
+        XCTAssertEqual(label(12), "Oct 12, 2026, 9:12 AM")
+    }
+
+    func testOpenMessageDateUsesLocalTimeAndChangesDayAtMidnight() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/London")!
+        let locale = Locale(identifier: "en_GB")
+        func date(_ day: Int, hour: Int, minute: Int) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: 10, day: day,
+                                               hour: hour, minute: minute))!
+        }
+        let message = date(19, hour: 14, minute: 34)
+        func label(at now: Date) -> String {
+            InboxFriendlyDate.DetailFormatter(now: now, calendar: calendar, locale: locale)
+                .label(for: message)
+        }
+        XCTAssertEqual(label(at: date(19, hour: 14, minute: 35)), "Today, 14:34")
+        XCTAssertEqual(label(at: date(19, hour: 23, minute: 59)), "Today, 14:34")
+        XCTAssertEqual(label(at: date(20, hour: 0, minute: 0)), "Yesterday, 14:34")
     }
 
     func testDuePhrasePresentationSplitsBetweenDayAndTimeButKeepsOneAccessiblePhrase() {
