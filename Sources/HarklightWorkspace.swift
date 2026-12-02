@@ -4084,12 +4084,17 @@ private struct FYIList: View {
     @State private var order = InboxOrder.priority
     @Environment(\.colorScheme) private var colorScheme
 
+    private var allUnseenFYIsAreWaiting: Bool {
+        let unseen = items.filter(\.isUnseenFYI)
+        return !unseen.isEmpty && unseen.allSatisfy(\.isWaitingForFYISeen)
+    }
+
     private var markAllDisabledReason: LocalizedStringKey? {
         guard !items.contains(where: \.canMarkFYISeen) else { return nil }
         guard activeFYIsOnly, !isReplied else { return nil }
         let unseen = items.filter(\.isUnseenFYI)
         if unseen.isEmpty { return "All FYIs are seen" }
-        if unseen.allSatisfy(\.isWaitingForFYISeen) { return "Waiting for confirmation" }
+        if allUnseenFYIsAreWaiting { return "Waiting for confirmation" }
         return "Seen is unavailable for these FYIs"
     }
 
@@ -4107,7 +4112,7 @@ private struct FYIList: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if actionError != nil || (!items.isEmpty && disabledReason != nil) {
+            if actionError != nil || (!items.isEmpty && disabledReason != nil && !allUnseenFYIsAreWaiting) {
                 (actionError.map { Text($0) } ?? Text(disabledReason ?? ""))
                     .font(.caption)
                     .foregroundStyle(.hkSecondary)

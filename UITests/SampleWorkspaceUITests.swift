@@ -767,7 +767,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         let pending = list.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier == %@ AND label == %@", "submission-status-mark", "Sending")).firstMatch
         XCTAssertTrue(pending.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Waiting for confirmation"].exists)
+        XCTAssertFalse(app.staticTexts["Waiting for confirmation"].exists)
         XCTAssertFalse(app.buttons["Mark All Seen"].isEnabled)
         capture("Progress FYI Seen pending in list", app)
         row.swipeLeft()
