@@ -2092,6 +2092,24 @@ final class LivePresentationStore {
     @ObservationIgnored private var conversationProjectionRevision: UInt64?
     @ObservationIgnored private let replyAreaStore: ReplyItemAreaStore?
     @ObservationIgnored private var pendingDrafts: [DraftBufferKey: RequestDraft] = [:]
+    // Shared Inbox rows (see inboxRows). Readers observe only the version,
+    // which changes when the cached rows are dropped.
+    private struct InboxRowsCache {
+        let rows: [InboxRequestRow]
+        let canDismissProgress: Bool
+        let validUntil: Date
+        let duePhraseFormat: DuePhraseFormat
+    }
+    /// Due phrases are formatted with the current calendar (including its
+    /// time zone) and locale; rows built under other settings are rebuilt.
+    private struct DuePhraseFormat: Equatable {
+        let calendar: Calendar
+        let locale: Locale
+        static var current: Self { Self(calendar: .current, locale: .current) }
+    }
+    @ObservationIgnored private var inboxRowsCache: InboxRowsCache?
+    @ObservationIgnored private var inboxRowsCacheGeneration: UInt64 = 0
+    private var inboxRowsVersion: UInt64 = 0
     @ObservationIgnored private var pendingDraftSaveTasks: [DraftBufferKey: Task<Void, Never>] = [:]
     @ObservationIgnored private let replyDraftWrites = DraftWriteGate<DraftBufferKey>()
     @ObservationIgnored private let conversationDraftWrites = DraftWriteGate<ConversationBinding>()
@@ -3146,9 +3164,60 @@ final class LivePresentationStore {
         }
     }
 
+    /// Every Inbox and Replied row. The list and the app badge both read this
+    /// on each update, so the rows are built once and shared until something
+    /// they depend on changes: an observed input (tracked while building), the
+    /// relay's untracked progress-dismissal availability, the clock passing a
+    /// due time or midnight, or the calendar, time zone or locale changing,
+    /// which a row's due phrase depends on.
     var inboxRows: [InboxRequestRow] {
+        _ = inboxRowsVersion
+        let canDismissProgress = NativeRelayLifecycle.shared.canDismissProgress(expected: profileContext)
+        let now = Date()
+        let duePhraseFormat = DuePhraseFormat.current
+        if let cached = inboxRowsCache, cached.canDismissProgress == canDismissProgress,
+           now < cached.validUntil, cached.duePhraseFormat == duePhraseFormat {
+            return cached.rows
+        }
+        inboxRowsCacheGeneration &+= 1
+        let generation = inboxRowsCacheGeneration
+        var built: (rows: [InboxRequestRow], dueTimes: [Int]) = ([], [])
+        withObservationTracking {
+            built = buildInboxRows(canDismissProgress: canDismissProgress)
+        } onChange: { [weak self] in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.invalidateInboxRows(generation) }
+            } else {
+                Task { @MainActor in self?.invalidateInboxRows(generation) }
+            }
+        }
+        inboxRowsCache = InboxRowsCache(rows: built.rows, canDismissProgress: canDismissProgress,
+                                        validUntil: Self.inboxRowsValidUntil(now: now, dueTimes: built.dueTimes),
+                                        duePhraseFormat: duePhraseFormat)
+        return built.rows
+    }
+
+    private func invalidateInboxRows(_ generation: UInt64) {
+        guard generation == inboxRowsCacheGeneration, inboxRowsCache != nil else { return }
+        inboxRowsCache = nil
+        inboxRowsVersion &+= 1
+    }
+
+    /// Due phrases read the clock: the day wording changes at midnight, and
+    /// "Due" becomes "Was due" when the due time passes.
+    private static func inboxRowsValidUntil(now: Date, dueTimes: [Int]) -> Date {
+        let calendar = Calendar.current
+        let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
+        let nextDue = dueTimes
+            .map { Date(timeIntervalSince1970: Double($0) / 1_000) }
+            .filter { $0 > now }
+            .min()
+        return min(midnight, nextDue ?? midnight)
+    }
+
+    private func buildInboxRows(canDismissProgress: Bool) -> (rows: [InboxRequestRow], dueTimes: [Int]) {
         let skippedMessageRequestTags = completedSkippedMessageRequestTags
-        return presentation.requests
+        let requests = presentation.requests
             .filter { $0.lifecycleStatus != .superseded ||
                 (!isReadOnly && $0.messageProgress != nil && $0.isFYIRequest) }
             .filter { request in
@@ -3156,7 +3225,11 @@ final class LivePresentationStore {
                 return !Self.isRetractionExpired(
                     retractionDate: retractionDate(request), at: retractionVisibilityTime)
             }
-            .compactMap { makeInboxRow(for: $0, skippedMessageRequestTags: skippedMessageRequestTags) }
+        let rows = requests.compactMap {
+            makeInboxRow(for: $0, skippedMessageRequestTags: skippedMessageRequestTags,
+                         canDismissProgress: canDismissProgress)
+        }
+        return (rows, requests.compactMap(\.inboxDueAtMilliseconds))
     }
 
     var expiredRetractionSearchRows: [InboxRequestRow] {
@@ -3232,7 +3305,8 @@ final class LivePresentationStore {
     }
 
     private func makeInboxRow(for request: PresentedRequest,
-                              skippedMessageRequestTags: Set<String>) -> InboxRequestRow? {
+                              skippedMessageRequestTags: Set<String>,
+                              canDismissProgress: Bool? = nil) -> InboxRequestRow? {
         let retracted = isRetracted(request)
         if retracted, clearedRetractions.contains(request.key) { return nil }
         let thread = conversation(for: request.key)
@@ -3240,8 +3314,9 @@ final class LivePresentationStore {
             (thread?.terminal == .answered || thread?.terminal == .noComment)
         let hasKnownDeliveryFailure = failedResponseWarning(for: request) != nil
         let hasDeliveryWarning = hasKnownDeliveryFailure || request.staleAnswerRevision != nil
-        let hasMessageLoadWarning = requestTag(for: request.key)
-            .map(skippedMessageRequestTags.contains) ?? false
+        // Hash the request only when some message was skipped (rare).
+        let hasMessageLoadWarning = !skippedMessageRequestTags.isEmpty &&
+            (requestTag(for: request.key).map(skippedMessageRequestTags.contains) ?? false)
         let hasAcceptedSenderRevision = hasAcceptedUpdate(for: request.key)
         let hasUnconfirmedOwnSubmission = request.intentReceipt != nil &&
             request.receiptFacts?.ownOutcome == .unconfirmed &&
@@ -3354,7 +3429,8 @@ final class LivePresentationStore {
         }
         row.progressDismissed = row.isProgressFYI && request.fyiInboxEntry?.progressDismissed == true
         row.canDismissProgress = row.isProgressFYI && !row.progressDismissed && !retracted &&
-            canSendToCurrentServer && NativeRelayLifecycle.shared.canDismissProgress(expected: profileContext)
+            canSendToCurrentServer &&
+            (canDismissProgress ?? NativeRelayLifecycle.shared.canDismissProgress(expected: profileContext))
         let inboxEntry = request.fyiInboxEntry
         row.serverPostedAt = inboxEntry?.itemCreatedAtMilliseconds.map {
             Date(timeIntervalSince1970: Double($0) / 1_000)
@@ -3690,10 +3766,7 @@ final class LivePresentationStore {
     }
 
     private func requestTag(for request: RequestKey) -> String? {
-        NativeClientDiagnosticEvent(area: .conversation,
-                                    phase: .conversationReplay,
-                                    transition: .observed,
-                                    request: request).requestTag
+        NativeClientDiagnosticEvent.requestTag(for: request)
     }
 
     private func failedResponseWarning(for request: PresentedRequest) -> FailedResponseWarning? {

@@ -1,6 +1,7 @@
 import XCTest
 @testable import Harklight
 import AttentionDomain
+import Observation
 
 /// The icon badge counts the Inbox rows that still need attention: the rows
 /// the Inbox tab lists, excluding retractions and FYIs that no longer
@@ -142,5 +143,66 @@ final class InboxBadgeCountTests: XCTestCase {
         let afterAction = InboxBadge.count(requests: [], samples: samples,
                                            showsLocalExamples: true)
         XCTAssertEqual(afterAction, shown - 1)
+    }
+
+    // The list and the badge share one build of the rows. A view that read
+    // them must still update when a message arrives, and see the new row.
+    func testSharedInboxRowsUpdateWhenAMessageArrives() throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+            personID: ExactText("badge-rows"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        func deliver(_ id: String, sequence: UInt64) throws {
+            let key = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"),
+                                 messageID: ExactText(id))
+            try domain.apply(RelayEvent(sequence: sequence, body: .delivery(StoredRequest(key: key,
+                originalPayload: try JSONValue.parse(Data(#"{"title":"Message \#(id)"}"#.utf8))), .message)),
+                context: context)
+        }
+        try deliver("first", sequence: 1)
+        let store = try LivePresentationStore(store: domain, context: context)
+        let before = store.inboxRows.map(\.key.messageID)
+        XCTAssertEqual(before, [ExactText("first")])
+
+        final class Flag: @unchecked Sendable { var fired = false }
+        let changed = Flag()
+        withObservationTracking { _ = store.inboxRows } onChange: { changed.fired = true }
+        try deliver("second", sequence: 2)
+        try store.refreshFromDurableStore()
+
+        XCTAssertTrue(changed.fired, "A view showing the shared rows is told to update.")
+        XCTAssertEqual(Set(store.inboxRows.map(\.key.messageID)), [ExactText("first"), ExactText("second")])
+        XCTAssertEqual(InboxBadge.count(requests: store.inboxRows, samples: SampleLibrary(),
+                                        showsLocalExamples: false), 2)
+    }
+
+    // Due phrases show local time. After the time zone changes, the next read
+    // shows the due time in the new zone, even though no message changed.
+    func testSharedInboxRowsFollowATimeZoneChange() throws {
+        let original = NSTimeZone.default
+        defer { NSTimeZone.default = original }
+        NSTimeZone.default = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+            personID: ExactText("due-zone"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let key = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"),
+                             messageID: ExactText("due"))
+        let due = 1_793_300_000_000
+        try domain.apply(RelayEvent(sequence: 1, body: .delivery(StoredRequest(key: key,
+            originalPayload: try JSONValue.parse(Data(#"{"title":"Due message"}"#.utf8))), .message)),
+            context: context)
+        try domain.setInboxView(InboxView(revision: ExactText("view"), algorithm: ExactText("jev-set"),
+            basis: ExactText("fallback"), entries: [InboxViewEntry(key: key, priority: .normal,
+                dueAtMilliseconds: due)]), context: context)
+        let store = try LivePresentationStore(store: domain, context: context)
+        let inUTC = try XCTUnwrap(store.inboxRows.first?.duePhrase)
+        XCTAssertEqual(inUTC, InboxDuePhrase.presentation(for: due))
+
+        NSTimeZone.default = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+
+        let inTokyo = try XCTUnwrap(store.inboxRows.first?.duePhrase)
+        XCTAssertEqual(inTokyo, InboxDuePhrase.presentation(for: due))
+        XCTAssertNotEqual(inTokyo.timeLine, inUTC.timeLine, "The due time is shown in the new zone.")
     }
 }
