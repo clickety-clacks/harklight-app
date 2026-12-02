@@ -371,7 +371,7 @@ struct ProgressMessageDetail: View {
                             .foregroundStyle(.hkSecondary)
                     }
                 }
-        }
+            }
         }
         if let note = snapshot.note, !note.isEmpty {
             Text(note)
