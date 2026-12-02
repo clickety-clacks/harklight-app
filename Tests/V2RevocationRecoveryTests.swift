@@ -7,6 +7,34 @@ import XCTest
 
 final class V2RevocationRecoveryTests: XCTestCase {
     @MainActor
+    func testSessionSignInAndColdRestoreOpenInboxInsteadOfWelcome() async throws {
+        let namespace = "session-landing-test-" + UUID().uuidString
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        let join = NativeGuidedJoinStore(namespace: namespace)
+        defer { _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                                  kSecAttrService as String: namespace] as CFDictionary) }
+        let origin = try XCTUnwrap(URL(string: "https://session.example"))
+        let result = try JSONDecoder().decode(NativeSignInAPI.Result.self, from:
+            Data("{\"person_id\":\"\(namespace)\",\"device_id\":\"device\",\"duplicate\":false}".utf8))
+        let record = try enrollment.retainSignedInSession(origin: origin, proof: NativeSessionProof(),
+            result: result, label: "Phone", attachedLegacy: nil)
+
+        // finishSharedSignIn hands the retained session to this exact connection path.
+        let signedIn = NativeAppLaunch(arguments: [], enrollmentStore: enrollment, joinStore: join)
+        try await signedIn.connectSignedInSession(record)
+        XCTAssertNotNil(signedIn.inboxPresentation)
+        XCTAssertFalse(signedIn.showsEnrollment, "Session sign-in must reveal the Inbox, not Welcome.")
+        await NativeRelayLifecycle.shared.deactivate()
+
+        let cold = NativeAppLaunch(arguments: [], enrollmentStore: enrollment,
+            joinStore: NativeGuidedJoinStore(namespace: namespace))
+        await cold.restoreInstallation()
+        XCTAssertNotNil(cold.inboxPresentation)
+        XCTAssertFalse(cold.showsEnrollment, "Cold restore of a signed-in session must reveal the Inbox.")
+        await NativeRelayLifecycle.shared.deactivate()
+    }
+
+    @MainActor
     func testStartupRetainsSelectedAccountWithUnavailableCertificate() async throws {
         let namespace = "account-restore-test-" + UUID().uuidString
         let enrollment = NativeEnrollmentStore(service: namespace)
