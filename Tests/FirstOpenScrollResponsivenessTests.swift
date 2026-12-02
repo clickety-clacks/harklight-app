@@ -612,6 +612,65 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
             .draft.compatibility.textByActionID[ExactText("note")], ExactText("Typed reply"))
     }
 
+    // An open message must follow its own Chat, including a first arrival,
+    // without refreshing its detail for activity on another message.
+    func testSelectedConversationIgnoresUnrelatedChatUpdates() throws {
+        let (domain, _, context, selected) = try makeChatDomain(person: "selected-chat")
+        let store = try LivePresentationStore(store: domain, context: context)
+        let other = RequestKey(accountScope: selected.accountScope,
+            senderID: selected.senderID, messageID: ExactText("other-chat"))
+        let payload = try JSONValue.parse(Data(#"{"title":"Other conversation"}"#.utf8))
+        let binding = ConversationBinding(request: other, revision: 1)
+        let session = ExactText("session")
+        let missing = InvalidationFlag()
+        withObservationTracking { _ = store.conversation(for: other) } onChange: { missing.set() }
+        XCTAssertNil(store.conversation(for: other))
+        try domain.applyConversation(ConversationEvent(sequence: 2, binding: binding,
+            fact: .request(sessionHandle: session, payload: payload)), context: context)
+        try store.refreshFromDurableStore()
+        XCTAssertTrue(missing.value, "A first Chat arrival must update an already open message.")
+        XCTAssertNotNil(store.conversation(for: other))
+
+        var broadInvalidations = 0
+        var selectedInvalidations = 0
+        for sequence in 3...34 {
+            let broad = InvalidationFlag()
+            let narrow = InvalidationFlag()
+            withObservationTracking { _ = store.conversationThreads } onChange: { broad.set() }
+            withObservationTracking { _ = store.conversation(for: selected) } onChange: { narrow.set() }
+            let turn = ConversationTurn(id: ExactText("reply-\(sequence)"), binding: binding,
+                author: .origin, sessionHandle: session, text: ExactText("Another reply"), kind: .reply)
+            try domain.applyConversation(ConversationEvent(sequence: UInt64(sequence), binding: binding,
+                fact: .turn(turn)), context: context)
+            try store.refreshFromDurableStore()
+            if broad.value { broadInvalidations += 1 }
+            if narrow.value { selectedInvalidations += 1 }
+        }
+        XCTAssertEqual(broadInvalidations, 32)
+        XCTAssertEqual(selectedInvalidations, 0)
+        print("Chat observation invalidations for 32 unrelated replies: whole collection=\(broadInvalidations), selected thread=\(selectedInvalidations)")
+
+        let changed = InvalidationFlag()
+        withObservationTracking { _ = store.conversation(for: selected) } onChange: { changed.set() }
+        let selectedBinding = ConversationBinding(request: selected, revision: 1)
+        let reply = ConversationTurn(id: ExactText("selected-reply"), binding: selectedBinding,
+            author: .origin, sessionHandle: session, text: ExactText("Selected reply"), kind: .reply)
+        try domain.applyConversation(ConversationEvent(sequence: 35, binding: selectedBinding,
+            fact: .turn(reply)), context: context)
+        try store.refreshFromDurableStore()
+        XCTAssertTrue(changed.value)
+        XCTAssertEqual(store.conversation(for: selected)?.latestAgentReply?.id, reply.id)
+
+        let removed = InvalidationFlag()
+        withObservationTracking { _ = store.conversation(for: selected) } onChange: { removed.set() }
+        try domain.restoreCachedServerState(CachedAttentionServerState(identity: context.identity,
+            requests: [:], remoteStates: [:], cursor: 1, conversationCursor: 35,
+            conversations: [:], inboxView: nil, currentRequestKeys: []), context: context)
+        try store.refreshFromDurableStore()
+        XCTAssertTrue(removed.value, "Replacing the server cache must clear a removed thread.")
+        XCTAssertNil(store.conversation(for: selected))
+    }
+
     private func makeChatDomain(person: String) throws
         -> (ClientRepository, DelayedAttentionPersistence, ProfileContext, RequestKey) {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),

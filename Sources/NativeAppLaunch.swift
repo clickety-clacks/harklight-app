@@ -1857,7 +1857,27 @@ final class LivePresentationStore {
     /// Each message's latest answer, No comment or Seen, for the control that
     /// sent it. A pure projection of the store, refreshed with submissionProgress.
     private(set) var submissionPhases: [RequestKey: SubmissionControlPhase] = [:]
-    private(set) var conversationThreads: [RequestKey: ConversationThread]
+    private(set) var conversationThreads: [RequestKey: ConversationThread] {
+        didSet {
+            conversationThreadValues = conversationThreads
+            for (key, observation) in conversationObservations {
+                let thread = conversationThreadValues[key]
+                if observation.thread != thread { observation.thread = thread }
+            }
+        }
+    }
+
+    @MainActor
+    @Observable
+    private final class ConversationObservation {
+        var thread: ConversationThread?
+        init(thread: ConversationThread?) { self.thread = thread }
+    }
+
+    // Keep the lookup unobserved: only the selected thread's value establishes
+    // a dependency. The dictionary shares value storage with conversationThreads.
+    @ObservationIgnored private var conversationThreadValues: [RequestKey: ConversationThread] = [:]
+    @ObservationIgnored private var conversationObservations: [RequestKey: ConversationObservation] = [:]
     private(set) var priorityLevelsState = PriorityLevelsStoreState.empty
     private(set) var priorityLevelsLocalError: LocalizedStringResource?
     private(set) var priorityLevelsRelayConfirmed = false
@@ -2282,6 +2302,7 @@ final class LivePresentationStore {
         self.requestsByKey = preparedInitialState?.requestsByKey ??
             Dictionary(uniqueKeysWithValues: snapshot.requests.map { ($0.key, $0) })
         self.conversationThreads = conversationThreads
+        self.conversationThreadValues = conversationThreads
         if let preparedInitialState {
             self.submissionProgress = preparedInitialState.submissionProgress
             self.submissionPhases = preparedInitialState.submissionPhases
@@ -2393,7 +2414,7 @@ final class LivePresentationStore {
         conversationThreads[key]?.acceptedUpdates.isEmpty == false
     }
     func isRetracted(_ key: RequestKey) -> Bool {
-        if conversationThreads[key]?.isRetracted == true { return true }
+        if conversation(for: key)?.isRetracted == true { return true }
         if request(for: key)?.ownAnswerWasRefusedByRetraction == true { return true }
         if let outcome = request(for: key)?.intentReceipt?.relayOutcome,
            case .refusedByRetraction = outcome { return true }
@@ -2470,7 +2491,10 @@ final class LivePresentationStore {
     }
 
     func conversation(for key: RequestKey) -> ConversationThread? {
-        conversationThreads[key]
+        if let observation = conversationObservations[key] { return observation.thread }
+        let observation = ConversationObservation(thread: conversationThreadValues[key])
+        conversationObservations[key] = observation
+        return observation.thread
     }
 
     func hasUnreadAgentReply(_ key: RequestKey) -> Bool {

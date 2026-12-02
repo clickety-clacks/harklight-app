@@ -2152,7 +2152,6 @@ struct LiveRequestDetail: View {
         var activeReplyEditor: ReplyEditorTarget? = nil
         var replyDraftSession: ReplyEditorDraftSession? = nil
         var localReplyEditingActive: Bool = false
-        var storePresentationSnapshot: StorePresentationSnapshot
     }
 
     @State private var detailState: DetailPresentationState
@@ -2195,8 +2194,7 @@ struct LiveRequestDetail: View {
         nonmutating set { detailState.localReplyEditingActive = newValue }
     }
     private var storePresentationSnapshot: StorePresentationSnapshot {
-        get { detailState.storePresentationSnapshot }
-        nonmutating set { detailState.storePresentationSnapshot = newValue }
+        Self.storePresentationSnapshot(request: request, store: store)
     }
     @FocusState private var focusedReplyActionID: String?
 
@@ -2225,12 +2223,7 @@ struct LiveRequestDetail: View {
         self.testNotificationRouter = testNotificationRouter
         self.testOpenForegroundChatIndicator = testOpenForegroundChatIndicator
         self.testConversationSheetDidAppear = testConversationSheetDidAppear
-        let snapshot = Self.storePresentationSnapshot(request: request, store: store)
-        let canSubmit = localExample == nil &&
-            Self.canEditSnapshot(request: request, store: store, context: context)
-        _detailState = State(initialValue: DetailPresentationState(
-            replyDraftSession: canSubmit ? store.replyEditorSession(for: request) : nil,
-            storePresentationSnapshot: snapshot))
+        _detailState = State(initialValue: DetailPresentationState())
     }
 
     private var detailColors: HarklightMessageColors {
@@ -3216,6 +3209,7 @@ struct LiveRequestDetail: View {
             testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
             requestDetailsSheet: { requestDetailsSheet },
             conversationPanel: { conversationPanel }))
+        .onAppear { refreshUneditedReplySession() }
         .task(id: request.isProcessNotice) {
             if request.isProcessNotice { _ = await store.loadDiscussionOnOpen(request.key) }
         }
@@ -3226,7 +3220,7 @@ struct LiveRequestDetail: View {
             inlineChat: context.inlineChat,
             chatTargetFallsBackToMessage: context.chatTargetFallsBackToMessage,
             notificationChatRouteSerial: context.notificationChatRouteSerial,
-            request: request, conversationThreads: store.conversationThreads,
+            request: request, conversationThread: store.conversation(for: request.key),
             focusedReplyActionID: focusedReplyActionID,
             failedResponseWarning: failedResponseWarning,
             skippedMessageWarning: skippedMessageWarning,
@@ -3370,7 +3364,7 @@ struct LiveRequestDetail: View {
         let chatTargetFallsBackToMessage: Bool
         let notificationChatRouteSerial: UInt64?
         let request: PresentedRequest
-        let conversationThreads: [RequestKey: ConversationThread]
+        let conversationThread: ConversationThread?
         let focusedReplyActionID: String?
         let failedResponseWarning: LivePresentationStore.FailedResponseWarning?
         let skippedMessageWarning: LivePresentationStore.SkippedMessageWarning?
@@ -3418,7 +3412,7 @@ struct LiveRequestDetail: View {
                     warningDialog = nil
                 }
             }
-            .onChange(of: conversationThreads) { _, _ in
+            .onChange(of: conversationThread) { _, _ in
                 refreshRequestPresentation()
             }
             .onChange(of: request.key) { _, _ in
@@ -3476,7 +3470,6 @@ struct LiveRequestDetail: View {
     }
 
     private func refreshRequestPresentation() {
-        refreshStorePresentationSnapshot()
         refreshUneditedReplySession()
     }
 
@@ -3513,10 +3506,6 @@ struct LiveRequestDetail: View {
             }
             replyDraftSession = nil
         }
-    }
-
-    private func refreshStorePresentationSnapshot() {
-        storePresentationSnapshot = Self.storePresentationSnapshot(request: request, store: store)
     }
 
     private var submitReplyButton: some View {
