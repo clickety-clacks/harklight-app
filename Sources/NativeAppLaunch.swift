@@ -3253,23 +3253,39 @@ final class LivePresentationStore {
             kept.scope == scope && now < kept.validUntil ? kept.rows : nil
         } ?? [:]
         var reusable: [RequestKey: (inputs: InboxRowInputs, row: InboxRequestRow?)] = [:]
+        // Read each observed collection once: every observed read inside the
+        // tracked build is recorded, which dominated per-row reuse checks.
+        let threads = conversationThreads
+        let warnings = failedResponseWarnings
+        let progress = submissionProgress
+        let phases = submissionPhases
+        let cleared = clearedRetractions
+        let sending = sendingAnswerIntentIDs
+        let readOnly = isReadOnly
+        func retracted(_ request: PresentedRequest) -> Bool {
+            // Same rule as isRetracted(_:), on the local copy.
+            if threads[request.key]?.isRetracted == true { return true }
+            if let outcome = request.intentReceipt?.relayOutcome,
+               case .refusedByRetraction = outcome { return true }
+            return false
+        }
         let requests = presentation.requests
             .filter { $0.lifecycleStatus != .superseded ||
-                (!isReadOnly && $0.messageProgress != nil && $0.isFYIRequest) }
+                (!readOnly && $0.messageProgress != nil && $0.isFYIRequest) }
             .filter { request in
-                guard isRetracted(request) else { return true }
+                guard retracted(request) else { return true }
                 return !Self.isRetractionExpired(
                     retractionDate: retractionDate(request), at: retractionVisibilityTime)
             }
         let rows = requests.compactMap { request -> InboxRequestRow? in
             let inputs = InboxRowInputs(
                 request: request,
-                thread: conversationThreads[request.key],
-                failedResponseWarning: failedResponseWarnings[request.key],
-                submissionProgress: submissionProgress[request.key],
-                submissionPhase: submissionPhases[request.key],
-                isCleared: clearedRetractions.contains(request.key),
-                isSendingAnswer: request.intentReceipt.map { sendingAnswerIntentIDs.contains($0.intentID) } ?? false)
+                thread: threads[request.key],
+                failedResponseWarning: warnings[request.key],
+                submissionProgress: progress[request.key],
+                submissionPhase: phases[request.key],
+                isCleared: cleared.contains(request.key),
+                isSendingAnswer: request.intentReceipt.map { sending.contains($0.intentID) } ?? false)
             let row: InboxRequestRow?
             if let kept = previous[request.key], kept.inputs == inputs {
                 row = kept.row
