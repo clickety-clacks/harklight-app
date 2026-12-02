@@ -1947,6 +1947,8 @@ struct DetailSettleProbe: UIViewControllerRepresentable {
 
 /// Keep the native popover, with a tap-only backdrop and no interactive
 /// zoom dismissal. UIKit's default dismissal also responds to edge drags.
+/// One deliberate tap outside Chat closes it, and the keyboard with it, even
+/// while the keyboard is up. Drags, scrolls and taps inside never do.
 private struct ChatPopoverTransition: UIViewControllerRepresentable {
     let dismiss: () -> Void
 
@@ -1960,9 +1962,20 @@ private struct ChatPopoverTransition: UIViewControllerRepresentable {
         controller.removeBackdrop()
     }
 
-    final class Controller: UIViewController {
+    final class Controller: UIViewController, UIGestureRecognizerDelegate {
         var dismiss: () -> Void
         private let backdrop = UIView()
+        /// Watches the presenting window, so a tap in the narrow space left
+        /// outside Chat while the keyboard is up still counts as outside.
+        private lazy var windowTap: UITapGestureRecognizer = {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(didTapOutside))
+            tap.cancelsTouchesInView = false
+            tap.delaysTouchesBegan = false
+            tap.delaysTouchesEnded = false
+            tap.delegate = self
+            return tap
+        }()
+        private weak var popoverView: UIView?
 
         init(dismiss: @escaping () -> Void) {
             self.dismiss = dismiss
@@ -1970,7 +1983,7 @@ private struct ChatPopoverTransition: UIViewControllerRepresentable {
             backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             backdrop.accessibilityElementsHidden = true
             backdrop.addGestureRecognizer(UITapGestureRecognizer(
-                target: self, action: #selector(didTapBackdrop)))
+                target: self, action: #selector(didTapOutside)))
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -2014,14 +2027,51 @@ private struct ChatPopoverTransition: UIViewControllerRepresentable {
                   presentedView.isDescendant(of: container) else { return }
             var popover = presentedView
             while let parent = popover.superview, parent !== container { popover = parent }
-            guard popover.superview === container, backdrop.superview !== container else { return }
+            guard popover.superview === container else { return }
+            popoverView = popover
+            if let window = container.window, windowTap.view !== window {
+                windowTap.view?.removeGestureRecognizer(windowTap)
+                window.addGestureRecognizer(windowTap)
+            }
+            guard backdrop.superview !== container else { return }
             backdrop.frame = container.bounds
             container.insertSubview(backdrop, belowSubview: popover)
         }
 
-        func removeBackdrop() { backdrop.removeFromSuperview() }
+        func removeBackdrop() {
+            backdrop.removeFromSuperview()
+            windowTap.view?.removeGestureRecognizer(windowTap)
+        }
 
-        @objc private func didTapBackdrop() { dismiss() }
+        @objc private func didTapOutside(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended, popoverHost?.presentedViewController == nil,
+                  isOutsidePopover(recognizer) else { return }
+            // Keep the draft: the composer saves as it edits, so ending editing
+            // only lowers the keyboard.
+            recognizer.view?.window?.endEditing(true)
+            dismiss()
+        }
+
+        private func isOutsidePopover(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let popover = popoverView, popover.window != nil else { return false }
+            return !popover.bounds.contains(recognizer.location(in: popover))
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldReceive touch: UITouch) -> Bool {
+            guard let popover = popoverView, popover.window != nil,
+                  touch.window === popover.window else { return false }
+            // While Chat shows something of its own on top (a file preview,
+            // the camera, a share sheet), taps belong to that, not to "outside".
+            // The recognizer resumes once it is dismissed.
+            guard popoverHost?.presentedViewController == nil else { return false }
+            return !popover.bounds.contains(touch.location(in: popover))
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            true
+        }
     }
 }
 
@@ -3325,20 +3375,22 @@ struct LiveRequestDetail: View {
         }
         // Capture the scroll target before didOpen, which may clear the route.
         pendingChatScrollTarget = context.chatScrollTargetTurnID
-        if !context.inlineChat {
+        if context.inlineChat, context.reopenInlineChat != nil {
+            context.notificationChatRouteDidOpen?()
+        } else if chatPresented {
+            context.notificationChatRouteDidOpen?()
+        } else if detailState.detailSettled {
+            // The popover acknowledges the route once its content appears.
+            chatPresented = true
+        } else {
             // The popover anchors to the Chat toolbar button. Presenting it
             // while the detail is still being pushed makes UIKit present from
             // a toolbar that is mid-transition, which aborts on iPhone. Wait
             // until the push has finished.
-            if !detailState.detailSettled {
-                // Keep the route pending until Chat really opens, so a detail
-                // that never finishes appearing doesn't swallow it.
-                detailState.chatOpenAwaitingSettle = true
-                return
-            }
-            chatPresented = true
+            // The route stays pending until Chat really opens, so a detail
+            // that never finishes appearing doesn't swallow it.
+            detailState.chatOpenAwaitingSettle = true
         }
-        context.notificationChatRouteDidOpen?()
     }
 
     private func detailDidSettle() {
@@ -3346,9 +3398,11 @@ struct LiveRequestDetail: View {
         guard detailState.chatOpenAwaitingSettle else { return }
         detailState.chatOpenAwaitingSettle = false
         if !context.inlineChat, !context.chatTargetFallsBackToMessage {
+            // The popover acknowledges the route once its content appears.
             chatPresented = true
+        } else {
+            context.notificationChatRouteDidOpen?()
         }
-        context.notificationChatRouteDidOpen?()
     }
 
     private func cancelChatOpenAwaitingSettle() {
@@ -3513,6 +3567,8 @@ struct LiveRequestDetail: View {
             conversationPanel
                 .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
                                                  testOpen: testOpenForegroundChatIndicator)
+                // A route is acknowledged only once Chat's content appears.
+                .onAppear { context.notificationChatRouteDidOpen?() }
                 .onDisappear { pendingChatScrollTarget = nil }
         }
     }

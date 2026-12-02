@@ -576,6 +576,9 @@ final class NativeAppLaunch {
         guard case let .live(presentation) = state,
               !presentation.isReadOnly, !presentation.isLocalExample else { return }
 
+        selectedArchivedAccount = nil
+        selectedArchivedPresentation = nil
+        isShowingDisconnectedArchive = false
         let key = messageKey(for: deepLink, in: presentation)
         navigateToMessage(key, in: presentation, from: deepLink)
         if presentation.isRetracted(key) {
@@ -637,34 +640,17 @@ final class NativeAppLaunch {
                                    from deepLink: NativeMessageDeepLink) {
         let serial = max(notificationNavigation?.serial ?? 0,
                          notificationRouter.intent?.serial ?? 0) &+ 1
-        let opensChat: Bool
-        let chatTargetFallsBackToMessage: Bool
-        if deepLink.opensChat && presentation.request(for: key)?.isProcessNotice == true {
-            opensChat = false
-            chatTargetFallsBackToMessage = true
-        } else if deepLink.opensChat {
-            switch presentation.conversationAvailabilityState {
-            case .unavailable:
-                opensChat = false
-                chatTargetFallsBackToMessage = true
-            case .available:
-                opensChat = presentation.conversation(for: key) != nil
-                chatTargetFallsBackToMessage = !opensChat
-            case .unconfirmed:
-                // Opening cached chat is a local navigation action, not a
-                // promise that replay or capability discovery has completed.
-                opensChat = true
-                chatTargetFallsBackToMessage = false
-            }
-        } else {
-            opensChat = false
-            chatTargetFallsBackToMessage = false
-        }
+        // A one-way notice never opens Chat; its link shows the message.
+        // Other Chat links stay open through presentation (the popover
+        // acknowledges once its content appears).
+        let processNotice = deepLink.opensChat && presentation.request(for: key)?.isProcessNotice == true
+        let opensChat = deepLink.opensChat && !processNotice
+        let chatTargetFallsBackToMessage = processNotice
         notificationNavigation = NativeInboxNavigation(serial: serial, request: key,
                                                         opensChat: opensChat,
                                                         chatTargetFallsBackToMessage: chatTargetFallsBackToMessage,
                                                         isPushed: deepLink.isPushed,
-                                                        showsMessageOnly: deepLink.isPushed && !deepLink.opensChat)
+                                                        showsMessageOnly: deepLink.isPushed && !opensChat)
         if presentation.request(for: key) != nil {
             presentation.selectRequest(key)
         } else {
@@ -961,6 +947,9 @@ final class NativeAppLaunch {
             guard activationGeneration == generation else { return }
         }
         isShowingDisconnectedArchive = false
+        // A URL can arrive while restoration is still opening the local store.
+        // A cached target is ready as soon as that store becomes active.
+        await resolveMessageDeepLink(synchronized: false)
         Task { [weak self] in
             guard let self else { return }
             await notifications.resume { self.activationGeneration == generation }
@@ -1632,7 +1621,11 @@ final class NativeAppLaunch {
         guard let destination = await lifecycle.v2DestinationForPush(payload),
               case let .live(presentation) = state,
               !presentation.isReadOnly, !presentation.isLocalExample,
-              lifecycle.isActive(for: presentation.notificationContext) else { return }
+              lifecycle.isActive(for: presentation.notificationContext),
+              destination.locator.map({
+                  $0.request.accountScope == presentation.notificationContext.identity.personID &&
+                  $0.deviceID == presentation.notificationContext.identity.deviceID
+              }) ?? true else { return }
         do {
             try presentation.refreshFromDurableStore()
         } catch {
@@ -1648,7 +1641,9 @@ final class NativeAppLaunch {
         selectedArchivedPresentation = nil
         isShowingDisconnectedArchive = false
         presentation.selectRequest(locator?.request)
-        notificationNavigation = NativeInboxNavigation(serial: intent.serial, request: locator?.request,
+        // URL and notification intents share the workspace's navigation serial.
+        let serial = max((notificationNavigation?.serial ?? 0) &+ 1, intent.serial)
+        notificationNavigation = NativeInboxNavigation(serial: serial, request: locator?.request,
             opensChat: locator?.target == "chat", opensInbox: locator == nil)
         notificationNavigationMessage = nil
         notificationRouter.consumed()

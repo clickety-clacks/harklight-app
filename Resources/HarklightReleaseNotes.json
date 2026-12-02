@@ -556,7 +556,7 @@
           "id": "chat-close-button",
           "symbol": "bubble.left",
           "title": "Chat opens as a popover again",
-          "detail": "Moving the cursor or selection handles in the composer no longer closes Chat. Close it with the Close button or by tapping outside. Opening Chat from the message list, a reply or a notification on iPhone no longer closes the app."
+          "detail": "Moving the cursor or selection handles in the composer no longer closes Chat. Opening Chat from the message list, a reply or a notification on iPhone no longer closes the app."
         },
         {
           "id": "chat-clear-bottom",
@@ -659,6 +659,12 @@
           "symbol": "bubble.left",
           "title": "Chat from progress updates",
           "detail": "When the agent behind a progress update can take replies, its detail offers Chat next to Dismiss, the same as other messages."
+        },
+        {
+          "id": "chat-after-answer",
+          "symbol": "bubble.left",
+          "title": "Open Chat after answering",
+          "detail": "Open the conversation from an answered request, a Chat notification, or a Chat link. Tap outside the popover once to close it, even while you’re typing (your draft is kept), or use VoiceOver’s escape gesture. A menu or preview opened from Chat keeps its own taps."
         }
       ]
     }

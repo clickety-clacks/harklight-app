@@ -1182,16 +1182,29 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         ProcessInfo.processInfo.arguments.contains("--harklight-test-notification-navigation")
     }
 
+    private var notificationChatTestIsEnabled: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("--harklight-test-notification-chat")
+        #else
+        false
+        #endif
+    }
+
     private func triggerNotificationTestAction() {
         guard exposesNotificationTestAction else { return }
         let prefix = "--harklight-test-notification-item="
         let itemID = ProcessInfo.processInfo.arguments.first { $0.hasPrefix(prefix) }
             .map { ExactText(String($0.dropFirst(prefix.count))) }
-        let target = itemID.flatMap { id in requests.first { $0.key.messageID == id } } ?? requests.first
+        let target = if let itemID {
+            requests.first { $0.key.messageID == itemID }
+        } else {
+            requests.first
+        }
         guard let key = target?.key else { return }
         let serial = max(notificationNavigation?.serial ?? 0,
                          testNotificationNavigation?.serial ?? 0) &+ 1
-        testNotificationNavigation = NativeInboxNavigation(serial: serial, request: key)
+        testNotificationNavigation = NativeInboxNavigation(serial: serial, request: key,
+                                                            opensChat: notificationChatTestIsEnabled)
     }
 
     private func currentItem(for selection: InboxSelection) -> InboxItem? {
@@ -1748,6 +1761,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                       notificationPendingPresentation: notificationPendingListPresentation,
                       triggerNotification: exposesNotificationTestAction
                           ? { triggerNotificationTestAction() } : nil,
+                      showsNotificationTestActionWithRows: notificationChatTestIsEnabled,
                       isRegularSidebar: horizontalSizeClass == .regular)
             .searchable(text: searchTextBinding, isPresented: $searchPresented,
                         prompt: isPortraitOverlay ? Text(verbatim: "") : Text("Search messages"))
@@ -1853,6 +1867,9 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             chatRouteSerial = route.serial
             chatRouteDidOpen = { [self] in
                 self.dismissedInlineChatRequests.remove(key)
+                if self.testNotificationNavigation?.serial == route.serial {
+                    self.testNotificationNavigation?.opensChat = false
+                }
                 self.notificationChatRouteDidOpen(route.serial)
             }
         } else if case let .request(key) = id,
@@ -1955,6 +1972,13 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 dismissPendingNotification()
             }
             split
+            .task {
+                if notificationChatTestIsEnabled,
+                   ProcessInfo.processInfo.arguments.contains("--harklight-test-notification-at-launch"),
+                   testNotificationNavigation == nil {
+                    triggerNotificationTestAction()
+                }
+            }
             .onChange(of: activeNotificationNavigation, initial: true) { _, route in
                 guard let route,
                       InboxNotificationNavigationPolicy.shouldApply(
@@ -2333,6 +2357,7 @@ struct InboxList: View {
     let notificationNavigation: NativeInboxNavigation?
     var notificationPendingPresentation: InboxNotificationPendingPresentation? = nil
     let triggerNotification: (() -> Void)?
+    var showsNotificationTestActionWithRows = false
     /// Whether the window is regular width, so the list is the split view's
     /// floating sidebar. Read from the scene by the owner: inside a split
     /// view the sidebar column itself always reports a compact width.
@@ -3263,7 +3288,9 @@ struct InboxList: View {
                         .accessibilityIdentifier("expired-retraction-history-header")
                 }
             }
-            if normalEntries.isEmpty, retractionRows.isEmpty, historyRows.isEmpty, let triggerNotification {
+            if (showsNotificationTestActionWithRows
+                || (normalEntries.isEmpty && retractionRows.isEmpty && historyRows.isEmpty)),
+               let triggerNotification {
                 Button("Open notification", action: triggerNotification)
                     .accessibilityIdentifier("harklight-test-notification")
             }

@@ -65,7 +65,7 @@ final class DetailChatButtonUITests: XCTestCase {
         let popover = app.popovers.firstMatch
         XCTAssertTrue(popover.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(popover.textViews["sample-chat-composer"].exists, app.debugDescription)
-        XCTAssertTrue(popover.buttons["conversation-close"].exists, app.debugDescription)
+        XCTAssertFalse(popover.buttons["conversation-close"].exists, app.debugDescription)
         attachScreenshot("wide-detail-chat-popover-open")
         tapOutside(popover, in: app)
         XCTAssertTrue(popover.waitForNonExistence(timeout: 5), app.debugDescription)
@@ -95,15 +95,13 @@ final class DetailChatButtonUITests: XCTestCase {
         let composer = app.textViews["sample-chat-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5),
                       app.debugDescription)
-        XCTAssertTrue(app.buttons["conversation-close"].exists,
-                      "Chat offers the system Close button. \(app.debugDescription)")
         dismissChatPopover(app, composer)
         XCTAssertNotEqual(chat.value as? String, "1 item",
                           "Opening the conversation clears its unread indicator.")
         attachScreenshot("chat-toolbar-after-reading")
     }
 
-    func testHorizontalSwipeInsideChatKeepsItOpenAndCloseReturnsToDetail() {
+    func testHorizontalSwipeInsideChatKeepsItOpenAndOutsideTapReturnsToDetail() {
         for direction in ["left", "right"] {
             let app = XCUIApplication()
             app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
@@ -139,12 +137,10 @@ final class DetailChatButtonUITests: XCTestCase {
                 captureLastMessage(in: popover, keyboard: "up")
             }
 
-            let close = popover.buttons["conversation-close"]
-            XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription)
-            close.tap()
+            dismissChatPopover(app, composer)
             let detail = app.scrollViews["message-card-scroll"]
             XCTAssertTrue(detail.waitForExistence(timeout: 5),
-                          "Close returns to the selected message detail, not the list. \(app.debugDescription)")
+                          "Dismissing Chat returns to the selected message detail. \(app.debugDescription)")
             XCTAssertTrue(chat.isHittable, app.debugDescription)
             XCTAssertFalse(composer.exists, app.debugDescription)
 
@@ -176,27 +172,17 @@ final class DetailChatButtonUITests: XCTestCase {
         let detail = app.scrollViews["message-card-scroll"]
         let chat = app.buttons["Chat"]
         let popover = app.popovers.firstMatch
-        for dismissByOutsideTap in [false, true] {
-            chat.tap()
-            XCTAssertTrue(popover.waitForExistence(timeout: 5))
-            swipeFromLeadingEdge(in: app)
-            XCTAssertTrue(popover.exists, "A leading-edge swipe keeps the popover open.")
-            XCTAssertTrue(detail.exists, "A leading-edge swipe cannot navigate away while Chat is open.")
-
-            if dismissByOutsideTap {
-                tapOutside(popover, in: app)
-            } else {
-                popover.buttons["conversation-close"].tap()
-            }
-            XCTAssertTrue(popover.waitForNonExistence(timeout: 5))
-            swipeFromLeadingEdge(in: app)
-            XCTAssertTrue(detail.waitForNonExistence(timeout: 5),
-                          "Swipe-back returns to the inbox after closing Chat.")
-            XCTAssertTrue(app.collectionViews.firstMatch.isHittable)
-            if !dismissByOutsideTap {
-                openConversationSample(in: app)
-            }
-        }
+        chat.tap()
+        XCTAssertTrue(popover.waitForExistence(timeout: 5))
+        swipeFromLeadingEdge(in: app)
+        XCTAssertTrue(popover.exists, "A leading-edge swipe keeps the popover open.")
+        XCTAssertTrue(detail.exists, "A leading-edge swipe cannot navigate away while Chat is open.")
+        tapOutside(popover, in: app)
+        XCTAssertTrue(popover.waitForNonExistence(timeout: 5))
+        swipeFromLeadingEdge(in: app)
+        XCTAssertTrue(detail.waitForNonExistence(timeout: 5),
+                      "Swipe-back returns to the inbox after closing Chat.")
+        XCTAssertTrue(app.collectionViews.firstMatch.isHittable)
     }
 
     private func swipeFromLeadingEdge(in app: XCUIApplication) {
@@ -280,6 +266,108 @@ final class DetailChatButtonUITests: XCTestCase {
         XCTAssertTrue(popover.waitForNonExistence(timeout: 5),
                       "Tapping outside the popover closes Chat. \(app.debugDescription)")
         XCTAssertTrue(chatButton.isHittable, app.debugDescription)
+    }
+
+    func testKeyboardUpOutsideTapClosesChatOnceAndKeepsTheDraft() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
+        app.launch()
+        defer { app.terminate() }
+
+        openConversationSample(in: app)
+        let chatButton = app.buttons["Chat"]
+        XCTAssertTrue(chatButton.waitForExistence(timeout: 5), app.debugDescription)
+        chatButton.tap()
+        let popover = app.popovers.firstMatch
+        XCTAssertTrue(popover.waitForExistence(timeout: 5), app.debugDescription)
+        let composer = popover.textViews["sample-chat-composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+        composer.tap()
+        let draft = "Kept after an outside tap."
+        composer.typeText(draft)
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), app.debugDescription)
+
+        // A tap inside Chat, on its history, keeps it open.
+        let history = popover.scrollViews["conversation-history-scroll"]
+        XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
+        history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        XCTAssertTrue(popover.exists, "A tap inside Chat keeps it open. \(app.debugDescription)")
+        XCTAssertTrue(composer.exists, app.debugDescription)
+
+        // Scrolling the history keeps it open.
+        history.swipeDown()
+        XCTAssertTrue(popover.exists, "Scrolling inside Chat keeps it open. \(app.debugDescription)")
+
+        // Moving the selection in the composer keeps it open.
+        if !keyboard.exists { composer.tap() }
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), app.debugDescription)
+        composer.doubleTap()
+        let handleStart = composer.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        handleStart.press(forDuration: 0.6,
+                          thenDragTo: handleStart.withOffset(CGVector(dx: 120, dy: 0)),
+                          withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertTrue(popover.exists, "A selection drag keeps Chat open. \(app.debugDescription)")
+        XCTAssertTrue(keyboard.exists, app.debugDescription)
+        attachScreenshot("chat-keyboard-up-before-outside-tap")
+
+        // One deliberate outside tap, with the keyboard still up, closes both.
+        tapOutside(popover, in: app)
+        XCTAssertTrue(popover.waitForNonExistence(timeout: 5),
+                      "One outside tap closes Chat while the keyboard is up. \(app.debugDescription)")
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5),
+                      "The same tap lowers the keyboard. \(app.debugDescription)")
+
+        chatButton.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(composer.value as? String, draft, "Reopening Chat keeps the draft.")
+        attachScreenshot("chat-reopened-with-draft")
+    }
+
+    /// Something Chat shows on top of itself (here its attachment menu) owns
+    /// the taps while it's up; a tap outside the popover then doesn't close
+    /// Chat. Once it's gone, an outside tap closes Chat again.
+    func testOutsideTapIgnoredWhileChatShowsItsOwnPresentation() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
+        app.launch()
+        defer { app.terminate() }
+
+        openConversationSample(in: app)
+        let chatButton = app.buttons["Chat"]
+        XCTAssertTrue(chatButton.waitForExistence(timeout: 5), app.debugDescription)
+        chatButton.tap()
+        let popover = app.popovers.firstMatch
+        XCTAssertTrue(popover.waitForExistence(timeout: 5), app.debugDescription)
+        let composer = popover.textViews["sample-chat-composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+
+        let addAttachment = popover.buttons["Add sample attachment"]
+        XCTAssertTrue(addAttachment.waitForExistence(timeout: 5), app.debugDescription)
+        addAttachment.tap()
+        let photos = app.buttons["Photos"]
+        XCTAssertTrue(photos.waitForExistence(timeout: 5), app.debugDescription)
+        let menuFrame = photos.frame
+        // Tap outside the Chat popover while the menu is up.
+        let window = app.windows.firstMatch
+        let frame = window.frame
+        let outside = CGPoint(x: frame.midX, y: max(popover.frame.maxY + 20, menuFrame.maxY + 20))
+        if frame.contains(outside), !popover.frame.contains(outside) {
+            window.coordinate(withNormalizedOffset: CGVector(dx: (outside.x - frame.minX) / frame.width,
+                                                             dy: (outside.y - frame.minY) / frame.height)).tap()
+        } else {
+            tapOutside(popover, in: app)
+        }
+        XCTAssertTrue(composer.exists, "Chat stays while its own menu is up. \(app.debugDescription)")
+        XCTAssertTrue(popover.exists, app.debugDescription)
+
+        // With the menu gone, the outside tap closes Chat as usual.
+        if photos.exists { photos.tap() }
+        XCTAssertTrue(photos.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(composer.exists, app.debugDescription)
+        tapOutside(popover, in: app)
+        XCTAssertTrue(popover.waitForNonExistence(timeout: 5),
+                      "An outside tap closes Chat once its menu is gone. \(app.debugDescription)")
     }
 
     func testDetailVersionIndicatorOpensReadOnlyHistoricalMessageAndChatHasNoVersionPicker() {
@@ -396,7 +484,7 @@ final class DetailChatButtonUITests: XCTestCase {
         chat.tap()
         let composer = app.textViews["sample-chat-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.popovers.buttons["conversation-close"].exists, app.debugDescription)
+        XCTAssertFalse(app.popovers.buttons["conversation-close"].exists, app.debugDescription)
         attachScreenshot("chat-popover-open-\(appearance.lowercased())")
         if appearance == "Light" {
             composer.tap()
@@ -417,34 +505,14 @@ final class DetailChatButtonUITests: XCTestCase {
     }
 
     private func dismissChatPopover(_ app: XCUIApplication, _ composer: XCUIElement) {
-        // Chat is a popover: Close (or a tap outside) dismisses it.
-        let close = app.buttons["conversation-close"]
-        XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription)
-        close.tap()
+        let popover = app.popovers.firstMatch
+        tapOutside(popover, in: app)
+        XCTAssertTrue(popover.waitForNonExistence(timeout: 5),
+                      "An outside tap dismisses Chat. \(app.debugDescription)")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5),
+                      "The same outside tap lowers the keyboard. \(app.debugDescription)")
         XCTAssertTrue(composer.waitForNonExistence(timeout: 5),
-                      "Close dismisses Chat. \(app.debugDescription)")
-    }
-
-    private func tapOutside(_ popover: XCUIElement, in app: XCUIApplication) {
-        let window = app.windows.firstMatch
-        let frame = window.frame
-        let presentation = popover.frame.insetBy(dx: -12, dy: -12)
-        // Exclude system bars and the popover arrow when looking for a backdrop point.
-        let usable = frame.insetBy(dx: frame.width > frame.height ? 64 : 16, dy: 72)
-        let candidates = [
-            CGPoint(x: usable.midX, y: (presentation.maxY + usable.maxY) / 2),
-            CGPoint(x: (usable.minX + presentation.minX) / 2, y: usable.midY),
-            CGPoint(x: (presentation.maxX + usable.maxX) / 2, y: usable.midY),
-            CGPoint(x: usable.midX, y: (usable.minY + presentation.minY) / 2)
-        ]
-        guard let point = candidates.first(where: { usable.contains($0) && !presentation.contains($0) })
-        else {
-            XCTFail("Expected room for an outside tap around the popover. \(app.debugDescription)")
-            return
-        }
-        window.coordinate(withNormalizedOffset: CGVector(
-            dx: (point.x - frame.minX) / frame.width,
-            dy: (point.y - frame.minY) / frame.height)).tap()
+                      "An outside tap dismisses Chat. \(app.debugDescription)")
     }
 
     private func captureLastMessage(in popover: XCUIElement, keyboard: String) {

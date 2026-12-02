@@ -89,7 +89,7 @@ struct NativeMessageDeepLink: Equatable {
     static func recognizes(_ url: URL) -> Bool {
         guard let scheme = url.scheme, let host = url.host else { return false }
         return scheme.caseInsensitiveCompare("harklight") == .orderedSame &&
-            host.caseInsensitiveCompare("message") == .orderedSame
+            ["message", "chat"].contains(host.lowercased())
     }
 
     init?(url: URL) {
@@ -108,7 +108,7 @@ struct NativeMessageDeepLink: Equatable {
         }
         self.senderID = senderID
         self.messageID = messageID
-        opensChat = false
+        opensChat = components.host?.lowercased() == "chat"
     }
 
     init(senderID: String, messageID: String,
