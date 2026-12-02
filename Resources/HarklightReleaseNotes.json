@@ -748,7 +748,7 @@
           "id": "chat-errors-per-conversation",
           "symbol": "bubble.left.and.bubble.right",
           "title": "Chat errors stay with their conversation",
-          "detail": "A failed Chat edit or send shows its notice only in that conversation. Saving another chat keeps the original notice available."
+          "detail": "Failed Chat edits and sends keep their notice in the affected conversation, even while you work in another chat."
         }
       ]
     }
