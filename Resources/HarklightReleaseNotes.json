@@ -629,6 +629,12 @@
           "symbol": "arrow.down",
           "title": "More room to read in Chat",
           "detail": "The down arrow floats over Chat, and the request status scrolls with the conversation. New replies scroll into view above the composer, with the status directly below them."
+        },
+        {
+          "id": "inbox-fyi-row-transitions",
+          "symbol": "arrow.up.arrow.down",
+          "title": "Inbox and FYI rows return if an action fails",
+          "detail": "Rows shrink as Harklight sends your action. Priority changes animate after rows enter or leave. The lists respect Reduce Motion."
         }
       ]
     }

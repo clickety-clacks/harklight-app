@@ -2233,6 +2233,14 @@ public final class ClientRepository: @unchecked Sendable {
                                       answerScreenRules: state.answerScreenRules)
     }
 
+    /// Reads the revision without materializing the presentation snapshot.
+    public func presentationRevision(context suppliedContext: ProfileContext) throws -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        try validate(suppliedContext)
+        return state.revision
+    }
+
     /// Returns only the contiguous relay cursor after validating the profile.
     /// Unlike `snapshot(context:)`, this does not project retained presentation history.
     public func relayCursor(context suppliedContext: ProfileContext) throws -> UInt64 {
