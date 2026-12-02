@@ -432,7 +432,12 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
             personID: ExactText("chat-attach"), deviceID: ExactText("device"))
         let context = ProfileContext(identity: identity, transportMode: .fixture)
         let persistence = DelayedAttentionPersistence()
-        let domain = try ClientRepository(context: context, persistence: persistence)
+        // Durable drafts keep attachments as account-owned local files.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storage = try ConversationFileStorage(identity: identity, root: root)
+        let domain = try ClientRepository(context: context, persistence: persistence,
+            conversationFileReferences: storage)
         let request = RequestKey(accountScope: identity.personID,
             senderID: ExactText("sender"), messageID: ExactText("attach"))
         let binding = ConversationBinding(request: request, revision: 1)
@@ -454,7 +459,8 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
 
         let draft = try XCTUnwrap(domain.conversationSnapshot(context: context).threads[request]?.drafts[1])
         XCTAssertEqual(draft.text, ExactText("AB"), "The text saved during the attachment change is kept.")
-        XCTAssertEqual(draft.files.map(\.id), [ExactText("photo")])
+        XCTAssertEqual(draft.files.map(\.id), [ExactText("photo")], "The attachment is kept with the text.")
+        XCTAssertEqual(store.conversationDraft(for: request, revision: 1).files.map(\.id), [ExactText("photo")])
     }
 
     // The reply editor saves typed text 450 ms after a pause. With live
