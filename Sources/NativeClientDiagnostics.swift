@@ -59,6 +59,10 @@ final class NativeClientDiagnosticJournal {
     static let retainedEventLimit = 256
 
     private(set) var events: [NativeClientDiagnosticEvent] = []
+    /// Request tags of messages a completed conversation replay skipped,
+    /// derived from `events`. Kept separately so readers that need only this
+    /// set (the Inbox rows) are not invalidated by every other event.
+    private(set) var completedSkippedMessageRequestTags: Set<String> = []
     private(set) var persistenceStatus: PersistenceStatus = .new
     private(set) var persistenceCauseCode: String?
     private let fileURL: URL?
@@ -95,7 +99,27 @@ final class NativeClientDiagnosticJournal {
         if events.count > Self.retainedEventLimit {
             events.removeFirst(events.count - Self.retainedEventLimit)
         }
+        refreshCompletedSkippedMessageRequestTags()
         persist()
+    }
+
+    /// A rejection can be logged before a cursor write fails; only this
+    /// post-commit event marks a message as actually skipped.
+    static func isCompletedSkippedMessage(_ event: NativeClientDiagnosticEvent) -> Bool {
+        event.area == .conversation &&
+            event.phase == .conversationReplay &&
+            event.transition == .observed &&
+            event.causeCode == "conversation_message_skipped" &&
+            event.requestRevision != nil &&
+            event.conversationSequence != nil
+    }
+
+    private func refreshCompletedSkippedMessageRequestTags() {
+        let tags = Set(events.compactMap { event in
+            Self.isCompletedSkippedMessage(event) ? event.requestTag : nil
+        })
+        // Assign only on change: readers observe this property.
+        if tags != completedSkippedMessageRequestTags { completedSkippedMessageRequestTags = tags }
     }
 
     func recordNoReplyRoutingIfChanged(request: RequestKey,
@@ -271,6 +295,7 @@ final class NativeClientDiagnosticJournal {
                 return lhs.element.occurredAtMilliseconds < rhs.element.occurredAtMilliseconds
             }.map(\.element)
             events = Array(ordered.suffix(Self.retainedEventLimit))
+            refreshCompletedSkippedMessageRequestTags()
             persistenceStatus = .saved
         } catch {
             let value = error as NSError
