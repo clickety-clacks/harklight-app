@@ -1819,7 +1819,9 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             && horizontalSizeClass == .regular
             && (geometry.size.height > geometry.size.width || Self.duoPortraitLayoutTestOverride)
         let splitView = NavigationSplitView(preferredCompactColumn: $preferredCompactColumn) {
-            InboxList(tab: tab, rows: rows, warnings: visibleWarnings,
+            InboxList(tab: tab, rows: rows,
+                  rowsBuild: showsLocalExamples ? nil : requestsBuild,
+                  warnings: visibleWarnings,
                   fyiInboxRow: search.isEmpty ? fyiInboxRow(for: tab) : nil,
                   activeFYIsOnly: activeFYIsOnly,
                   inboxOrder: tab == .inbox ? $inboxOrder : nil,
@@ -2415,6 +2417,9 @@ struct InboxListMotionTestFixture: View {
 struct InboxList: View {
     let tab: InboxWorkspaceTab
     let rows: [InboxItem]
+    /// The store build behind `rows` (`inboxRowsBuild`); nil for local
+    /// examples. It keys the list projections kept in `entriesMemo`.
+    var rowsBuild: UInt64? = nil
     let warnings: [String]
     var fyiInboxRow: FYIInboxRow? = nil
     var activeFYIsOnly = false
@@ -2457,6 +2462,8 @@ struct InboxList: View {
     @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
     @State private var isRetractedExpanded = false
     @State private var lastViewedReplyTarget: RequestKey?
+    // A plain reference: keeping a result must not invalidate the view.
+    @State private var entriesMemo = InboxListEntriesMemo()
 
     private enum AnimatedRow: Identifiable {
         case progress(InboxRequestRow)
@@ -2569,8 +2576,34 @@ struct InboxList: View {
         return inboxOrder.wrappedValue
     }
 
-    private var normalListEntries: [InboxNormalListDisplayEntry] {
-        normalListEntries(localReplies: localReplyEntries)
+    private var normalListEntries: [InboxNormalListDisplayEntry] { projected.entries }
+
+    /// The list's row projections. They are derived from every row, and the
+    /// body reads them several times per evaluation, so they are kept until
+    /// the rows, the tab, the search, the order, the server list, the local
+    /// replies or the Progress flag change.
+    private var projected: InboxListProjected {
+        let progressEnabled = NativeRelayLifecycle.shared.featureFlags.isEnabled(.progressInbox)
+        guard let rowsBuild else { return computeProjected(progressEnabled: progressEnabled) }
+        let key = InboxListEntriesMemo.Key(rowsBuild: rowsBuild, tab: tab, search: search,
+            activeFYIsOnly: activeFYIsOnly, hasFYIInboxRow: fyiInboxRow != nil, order: normalOrder,
+            serverItems: conversationStore?.presentation.inboxViewListItems,
+            freeOrderVersion: conversationStore?.presentation.inboxFreeOrderVersion,
+            replyEntries: tab == .inbox ? replyItemAreaStore?.entries ?? [] : [],
+            progressEnabled: progressEnabled)
+        if let kept = entriesMemo.value(for: key) { return kept }
+        let value = computeProjected(progressEnabled: progressEnabled)
+        entriesMemo.keep(value, for: key)
+        return value
+    }
+
+    private func computeProjected(progressEnabled: Bool) -> InboxListProjected {
+        let localReplies = localReplyEntries
+        return InboxListProjected(
+            progressRows: ProgressInboxProjection.rows(rows, search: search, in: tab.messageTab,
+                                                       enabled: progressEnabled),
+            localReplies: localReplies,
+            entries: normalListEntries(localReplies: localReplies))
     }
 
     private func normalListEntries(localReplies: [ReplyItemEntry]) -> [InboxNormalListDisplayEntry] {
@@ -2746,8 +2779,7 @@ struct InboxList: View {
             didRestoreLastViewed()
             return
         }
-        if ProgressInboxProjection.rows(rows, search: search, in: tab.messageTab,
-               enabled: NativeRelayLifecycle.shared.featureFlags.isEnabled(.progressInbox)).contains(where: {
+        if projected.progressRows.contains(where: {
                InboxSelection.request($0.key) == lastViewedSelection
            }) {
             isProgressExpanded = true
@@ -3195,11 +3227,11 @@ struct InboxList: View {
     @ViewBuilder
     private func listContent(for tab: InboxWorkspaceTab,
                              using proxy: ScrollViewProxy) -> some View {
-        let progressRows = ProgressInboxProjection.rows(rows, search: search, in: tab.messageTab,
-            enabled: NativeRelayLifecycle.shared.featureFlags.isEnabled(.progressInbox))
+        let projection = projected
+        let progressRows = projection.progressRows
         let shownProgressRows = ProgressInboxProjection.shown(progressRows, expanded: isProgressExpanded)
-        let localReplies = localReplyEntries
-        let entries = normalListEntries(localReplies: localReplies)
+        let localReplies = projection.localReplies
+        let entries = projection.entries
         let sections = tab == .inbox ? InboxNormalListProjection.inboxSections(entries) : (mixed: entries, retracted: [])
         let normalEntries = sections.mixed
         let history = matchingExpiredRetractionRows
@@ -4219,6 +4251,42 @@ final class CardNavigationMemo {
         kept.removeAll { $0.key.rowsBuild != key.rowsBuild }
         if kept.count >= 6 { kept.removeFirst() }
         kept.append((key, ids))
+    }
+}
+
+struct InboxListProjected {
+    let progressRows: [InboxRequestRow]
+    let localReplies: [ReplyItemEntry]
+    let entries: [InboxNormalListDisplayEntry]
+}
+
+/// InboxList projections for the few recent input combinations. Not
+/// observed: reading or keeping a result never re-renders anything.
+final class InboxListEntriesMemo {
+    struct Key: Equatable {
+        let rowsBuild: UInt64
+        let tab: InboxWorkspaceTab
+        let search: String
+        let activeFYIsOnly: Bool
+        let hasFYIInboxRow: Bool
+        let order: InboxOrder
+        let serverItems: [InboxViewListItem]?
+        let freeOrderVersion: Int?
+        let replyEntries: [ReplyItemEntry]
+        let progressEnabled: Bool
+    }
+
+    private var kept: [(key: Key, value: InboxListProjected)] = []
+
+    func value(for key: Key) -> InboxListProjected? {
+        kept.first(where: { $0.key == key })?.value
+    }
+
+    func keep(_ value: InboxListProjected, for key: Key) {
+        // Older builds can never be asked for again.
+        kept.removeAll { $0.key.rowsBuild != key.rowsBuild }
+        if kept.count >= 4 { kept.removeFirst() }
+        kept.append((key, value))
     }
 }
 
