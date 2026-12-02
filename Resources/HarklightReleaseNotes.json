@@ -652,7 +652,7 @@
           "id": "progress-chat",
           "symbol": "bubble.left",
           "title": "Chat from progress updates",
-          "detail": "When the agent behind a progress update can take replies, its detail offers Chat, the same as other messages."
+          "detail": "When the agent behind a progress update can take replies, its detail offers Chat next to Dismiss, the same as other messages."
         }
       ]
     }

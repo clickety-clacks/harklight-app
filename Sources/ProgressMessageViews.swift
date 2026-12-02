@@ -271,9 +271,8 @@ struct ProgressMessageDetail: View {
     private var chatButton: some View {
         DetailChatPopoverButton(isPresented: $chatPresented, hasUnreadReply: store.hasUnreadAgentReply(request.key)) {
             if !store.isLocalExample {
-                NativePushedViewCoordinator.shared.contentWasTouched(request.key) {
-                    store.reportMessageContentOpened(request)
-                }
+                // Opening Chat counts as touching the content; Seen stays explicit.
+                NativePushedViewCoordinator.shared.contentWasTouched(request.key)
                 NativePushedViewCoordinator.shared.recordOwnOpen()
             }
             chatPresented = true
