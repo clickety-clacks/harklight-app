@@ -176,13 +176,22 @@ final class ProgressRenderedUITests: XCTestCase {
             "conversation-turn-reply-2", "Saved monitor conversation")).firstMatch
         XCTAssertTrue(text.waitForExistence(timeout: 5), app.debugDescription)
         let detail = app.scrollViews["progress.detail"].firstMatch
-        for _ in 0..<16 where !text.isHittable {
+        func bodyIsVisible() -> Bool {
+            let frame = text.frame
+            let window = app.windows.firstMatch.frame
+            let navigationBottom = app.navigationBars.firstMatch.frame.maxY
+            return frame.width > 0 && frame.height > 0 &&
+                frame.minY >= navigationBottom && frame.maxY <= window.maxY &&
+                frame.minX >= window.minX && frame.maxX <= window.maxX
+        }
+        for _ in 0..<16 where !bodyIsVisible() {
             let start = detail.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.6))
-            let dy: CGFloat = text.frame.minY < detail.frame.minY + 80 ? 0.8 : 0.4
+            let dy: CGFloat = text.frame.minY < app.navigationBars.firstMatch.frame.maxY ? 0.8 : 0.4
             let end = detail.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: dy))
             start.press(forDuration: 0.05, thenDragTo: end)
         }
-        XCTAssertTrue(text.isHittable, app.debugDescription)
+        XCTAssertTrue(bodyIsVisible(),
+                      "The entire retained body must be visible below navigation at the largest text size. \(app.debugDescription)")
         XCTAssertFalse(app.textViews["sample-chat-composer"].exists)
         XCTAssertFalse(app.buttons["sample-chat-send"].exists)
         capture("saved-progress-accessibility5", app)
