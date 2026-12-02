@@ -234,7 +234,8 @@ final class ChatMessageQueueTests: XCTestCase {
             context: context, directory: nil, errors: RecordingErrorLogV2(), foregroundOnlyWrites: true,
             outboxWaitBeforeRetry: { _, _ in try await Task.sleep(for: .seconds(3600)) })
         try await connection.submitQueuedReply(message)
-        XCTAssertTrue(server.received.isEmpty)
+        // Only the eligibility read goes out while writes wait for the foreground.
+        XCTAssertTrue(server.received.allSatisfy { $0.method == .get })
         let first = Task { await connection.runForeground() }
         defer { first.cancel() }
         let deadline = ContinuousClock.now + .seconds(2)
@@ -311,6 +312,43 @@ final class ChatMessageQueueTests: XCTestCase {
                           "\(testCase.name): the item is read before deciding.")
             XCTAssertFalse(server.received.contains { $0.path.hasSuffix("/replies") }, testCase.name)
         }
+    }
+
+    /// Work restored into the outbox before a relaunch has never been sent. The
+    /// new connection holds it until a fresh read confirms the item takes Chat,
+    /// while a write that was already sent once keeps its same-key resend.
+    func testRestoredFreshOutboxReplyWaitsForConfirmedEligibility() async throws {
+        let (repository, context, binding) = try repository(v2: true)
+        try type("staged before relaunch", repository, binding, context)
+        let message = try repository.queueChatMessage(binding, context: context)
+        let server = FakeClientAPIServer()
+        server.inboxItems = [V2Fixture.item("i", rev: 1, rankKey: "a")]
+        let first = try ClientAPIv2Connection(transport: server, repository: repository,
+            context: context, directory: nil, errors: RecordingErrorLogV2(), foregroundOnlyWrites: true,
+            outboxWaitBeforeRetry: { _, _ in try await Task.sleep(for: .seconds(3600)) })
+        try await first.submitQueuedReply(message)
+        let staged = try XCTUnwrap(await first.outbox.pending.first)
+        XCTAssertFalse(ClientAPIv2Connection.isReconciling(staged))
+        XCTAssertTrue(first.replyMayLeave(staged), "Confirmed this session.")
+
+        // After a relaunch nothing is confirmed yet, so the staged reply waits.
+        let relaunched = try ClientAPIv2Connection(transport: server, repository: repository,
+            context: context, directory: nil, errors: RecordingErrorLogV2(), foregroundOnlyWrites: true,
+            outboxWaitBeforeRetry: { _, _ in try await Task.sleep(for: .seconds(3600)) })
+        XCTAssertFalse(relaunched.replyMayLeave(staged))
+        // The item became a one-way notice meanwhile: confirmation refuses it.
+        server.inboxItems = [V2Fixture.item("i", rev: 2, rankKey: "a",
+            message: #"{"title":"Notice","body":"b","sender_kind":"process"}"#,
+            chat: #"{"available":false,"started":false}"#)]
+        let refused = try await relaunched.confirmChatEligibility(ExactText("i"))
+        XCTAssertFalse(refused)
+        XCTAssertFalse(relaunched.replyMayLeave(staged))
+        // Back to accepting: the same entry may leave.
+        server.inboxItems = [V2Fixture.item("i", rev: 3, rankKey: "a")]
+        let accepted = try await relaunched.confirmChatEligibility(ExactText("i"))
+        XCTAssertTrue(accepted)
+        XCTAssertTrue(relaunched.replyMayLeave(staged))
+        XCTAssertFalse(server.received.contains { $0.path.hasSuffix("/replies") })
     }
 
     func testOneMessagesOutcomeLeavesTheOthersAlone() throws {

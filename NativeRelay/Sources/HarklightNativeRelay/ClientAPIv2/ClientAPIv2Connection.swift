@@ -47,6 +47,9 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     private var negotiatingForegroundScope = false
     private var meReadID: UUID?
     private var repositoryPublicationPending = false
+    /// Items read from the server this session and confirmed to take Chat.
+    /// Fresh reply work leaves the outbox only for these.
+    private var confirmedChatItems = Set<ExactText>()
     private let lock = NSLock()
 
     /// `directory` holds the model, outbox and last `/v2/me` for this
@@ -186,11 +189,31 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     /// take Chat: a declared process notice, explicit unavailability, or a
     /// shared item that isn't writable. A same-key resend after an unknown
     /// outcome still goes out so the server can reconcile it.
-    fileprivate func replyMayLeave(_ entry: OutboxEntry) -> Bool {
-        guard entry.operation == "reply", !entry.outcomeUnknown, entry.attempts == 0,
-              let itemID = entry.resourceID else { return true }
-        guard let item = lock.withLock({ model.snapshot.items[ExactText(itemID)] }) else { return true }
-        return Self.acceptsChat(item)
+    func replyMayLeave(_ entry: OutboxEntry) -> Bool {
+        guard entry.operation == "reply", !Self.isReconciling(entry) else { return true }
+        guard let itemID = entry.resourceID else { return false }
+        let id = ExactText(itemID)
+        return lock.withLock {
+            guard confirmedChatItems.contains(id), let item = model.snapshot.items[id] else { return false }
+            return Self.acceptsChat(item)
+        }
+    }
+
+    /// A write already sent once (or whose outcome is unknown) resends under
+    /// its key so the server can reconcile it; it isn't new Chat.
+    static func isReconciling(_ entry: OutboxEntry) -> Bool {
+        entry.outcomeUnknown || entry.attempts > 0
+    }
+
+    /// Reads the item from the server and records whether it takes Chat. A
+    /// failed read throws, leaving queued work queued.
+    func confirmChatEligibility(_ itemID: ExactText) async throws -> Bool {
+        let item = try await fetchCurrentItem(itemID)
+        let accepts = item.map(Self.acceptsChat) ?? false
+        lock.withLock {
+            if accepts { confirmedChatItems.insert(itemID) } else { confirmedChatItems.remove(itemID) }
+        }
+        return accepts
     }
 
     static func acceptsChat(_ item: APIItem) -> Bool {
@@ -781,17 +804,13 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         guard let operation = message.operationID,
               message.binding.request.accountScope == context.identity.personID else { return }
         let itemID = message.binding.request.messageID
-        // Fresh queued work confirms the item takes Chat before it reaches
-        // transport. Work already in the outbox keeps its same-key resend.
-        let staged = await (outbox.pending + outbox.failedWrites).contains { $0.id == operation }
-        if !staged {
-            var item = model.snapshot.items[itemID]
-            if item == nil || item?.chat.available == nil {
-                // An incomplete list projection doesn't say; read the item.
-                // A failed read throws and leaves the draft queued for retry.
-                item = try await fetchCurrentItem(itemID)
-            }
-            guard let item, Self.acceptsChat(item) else { throw ConversationError.closed }
+        // Work that has never been sent confirms, from a fresh read of the
+        // item, that it takes Chat, including work restored into the outbox
+        // before a relaunch. A write already sent once keeps its same-key
+        // resend so the server can reconcile it.
+        let saved = await (outbox.pending + outbox.failedWrites).first { $0.id == operation }
+        if saved.map(Self.isReconciling) != true {
+            guard try await confirmChatEligibility(itemID) else { throw ConversationError.closed }
         }
         let handles: [UploadHandle]
         if message.files.isEmpty {
