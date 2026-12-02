@@ -2506,6 +2506,20 @@ final class LivePresentationStore {
         return observation.thread
     }
 
+    /// The detail needs the server's Seen flag, without building an Inbox row
+    /// and subscribing to every Chat thread used by that row's other fields.
+    func progressSeenAlreadySet(for request: PresentedRequest) -> Bool {
+        guard request.messageType == .progress,
+              request.informationalSeenStatus == .available else { return false }
+        let thread = observedConversation(for: request.key)
+        if clearedRetractions.contains(request.key) {
+            if thread?.isRetracted == true { return false }
+            if let outcome = request.intentReceipt?.relayOutcome,
+               case .refusedByRetraction = outcome { return false }
+        }
+        return request.fyiInboxEntry?.itemSeen == true
+    }
+
     func hasUnreadAgentReply(_ key: RequestKey) -> Bool {
         conversation(for: key)?.hasUnreadAgentReply == true
     }

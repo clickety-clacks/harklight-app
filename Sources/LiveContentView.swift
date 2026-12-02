@@ -2432,8 +2432,7 @@ struct LiveRequestDetail: View {
     }
 
     private var progressSeenAlreadySet: Bool {
-        request.messageType == .progress && request.informationalSeenStatus == .available &&
-            store.inboxRow(for: request.key)?.serverSeen == true
+        store.progressSeenAlreadySet(for: request)
     }
 
     private var availableSeenAction: ExactText? {

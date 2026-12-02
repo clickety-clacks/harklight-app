@@ -615,8 +615,28 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
     // An open message must follow its own Chat, including a first arrival,
     // without refreshing its detail for activity on another message.
     func testSelectedConversationIgnoresUnrelatedChatUpdates() throws {
-        let (domain, _, context, selected) = try makeChatDomain(person: "selected-chat")
-        let store = try LivePresentationStore(store: domain, context: context)
+        let (domain, _, context, selected) = try makeChatDomain(person: "selected-chat", progress: true)
+        let flags = RemoteFeatureFlags()
+        let connection = UUID()
+        flags.connect(context: context, connectionID: connection)
+        flags.replace(RemoteFeatureFlagSnapshot(field: .object([
+            JSONMember("progress_inbox", .bool(false))
+        ])), connectionID: connection)
+        let store = try LivePresentationStore(store: domain, context: context, featureFlags: flags)
+        XCTAssertFalse(store.progressInboxEnabled)
+        var displayed = try XCTUnwrap(store.request(for: selected))
+        XCTAssertEqual(displayed.messageType, .progress)
+        XCTAssertEqual(displayed.informationalSeenStatus, .available)
+        XCTAssertFalse(store.progressSeenAlreadySet(for: displayed))
+        for seen in [false, true] {
+            try domain.setInboxView(InboxView(revision: ExactText("seen-\(seen)"),
+                entries: [InboxViewEntry(key: selected, itemSeen: seen)]), context: context)
+            try store.refreshFromDurableStore()
+            displayed = try XCTUnwrap(store.request(for: selected))
+            XCTAssertEqual(store.progressSeenAlreadySet(for: displayed), seen)
+            XCTAssertEqual(store.progressSeenAlreadySet(for: displayed),
+                           store.inboxRow(for: selected)?.serverSeen == true)
+        }
         let other = RequestKey(accountScope: selected.accountScope,
             senderID: selected.senderID, messageID: ExactText("other-chat"))
         let payload = try JSONValue.parse(Data(#"{"title":"Other conversation"}"#.utf8))
@@ -637,7 +657,10 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
             let broad = InvalidationFlag()
             let narrow = InvalidationFlag()
             withObservationTracking { _ = store.conversationThreads } onChange: { broad.set() }
-            withObservationTracking { _ = store.observedConversation(for: selected) } onChange: { narrow.set() }
+            withObservationTracking {
+                _ = store.observedConversation(for: selected)
+                _ = store.progressSeenAlreadySet(for: displayed)
+            } onChange: { narrow.set() }
             let turn = ConversationTurn(id: ExactText("reply-\(sequence)"), binding: binding,
                 author: .origin, sessionHandle: session, text: ExactText("Another reply"), kind: .reply)
             try domain.applyConversation(ConversationEvent(sequence: UInt64(sequence), binding: binding,
@@ -671,7 +694,7 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
         XCTAssertNil(store.observedConversation(for: selected))
     }
 
-    private func makeChatDomain(person: String) throws
+    private func makeChatDomain(person: String, progress: Bool = false) throws
         -> (ClientRepository, DelayedAttentionPersistence, ProfileContext, RequestKey) {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
             personID: ExactText(person), deviceID: ExactText("device"))
@@ -680,7 +703,10 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
         let domain = try ClientRepository(context: context, persistence: persistence)
         let request = RequestKey(accountScope: identity.personID,
             senderID: ExactText("sender"), messageID: ExactText("chat"))
-        let payload = try JSONValue.parse(Data(#"{"title":"Conversation"}"#.utf8))
+        let content = progress
+            ? #"{"title":"Conversation","message_type":"progress","answer_ui":{"schema":"attention-client.actions/1","actions":[{"id":"seen","label":"Seen","kind":"value","value":{"acknowledgment":"seen"}}]}}"#
+            : #"{"title":"Conversation"}"#
+        let payload = try JSONValue.parse(Data(content.utf8))
         try domain.apply(RelayEvent(sequence: 1, body: .delivery(
             StoredRequest(key: request, originalPayload: payload), .message)), context: context)
         let binding = ConversationBinding(request: request, revision: 1)
