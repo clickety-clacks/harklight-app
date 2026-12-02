@@ -635,6 +635,12 @@
           "symbol": "iphone",
           "title": "Keep first-agent setup available after adding your phone",
           "detail": "On supported Servers, adding your phone keeps the web prompt available if you still need to connect your first agent."
+        },
+        {
+          "id": "inbox-fyi-row-transitions",
+          "symbol": "arrow.up.arrow.down",
+          "title": "Inbox and FYI rows return if an action fails",
+          "detail": "Rows shrink as Harklight sends your action. Priority changes animate after rows enter or leave. The lists respect Reduce Motion."
         }
       ]
     }
