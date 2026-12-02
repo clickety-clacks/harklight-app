@@ -1869,7 +1869,7 @@ final class LivePresentationStore {
 
     @MainActor
     @Observable
-    private final class ConversationObservation {
+    fileprivate final class ConversationObservation {
         var thread: ConversationThread?
         init(thread: ConversationThread?) { self.thread = thread }
     }
