@@ -2229,6 +2229,61 @@ extension View {
     }
 }
 
+#if DEBUG
+/// Synthetic snapshots rendered by the same native List motion code as FYIs.
+struct InboxListMotionTestFixture: View {
+    @State private var useUpdate = false
+    @State private var observations: [String] = []
+
+    private let initial = [("A", 9), ("R", 7), ("B", 5)]
+    private let updated = [("I", 9), ("B", 8), ("A", 2)]
+
+    var body: some View {
+        VStack {
+            Button("Apply Server snapshot") { useUpdate = true }
+                .accessibilityIdentifier("motion-apply-snapshot")
+                .disabled(useUpdate)
+            Text(observations.joined(separator: ";"))
+                .accessibilityIdentifier("motion-observations")
+            AnimatedInboxRows(rows: rows(), rollbackKeys: [], requestKeys: { [$0.key] }) { shown, shrinking in
+                let ids = shown.map { $0.key.messageID.rawValue }.joined()
+                let hidden = shrinking.map(\.messageID.rawValue).sorted().joined()
+                let observation = ids + ":" + hidden
+                List(shown) { row in
+                    Text(row.title)
+                        .accessibilityIdentifier("motion-row-" + row.key.messageID.rawValue)
+                        .inboxRowMotion(shrinking: shrinking.contains(row.key))
+                }
+                .onChange(of: observation, initial: true) { _, value in
+                    if observations.last != value { observations.append(value) }
+                }
+            }
+        }
+    }
+
+    private func rows() -> [InboxRequestRow] {
+        let revision = useUpdate ? 2 : 1
+        let items = (useUpdate ? updated : initial).map { label, score in
+            #"""
+            {"item_id":"\#(label)","rev":\#(revision),"sender":"fixture:motion",
+             "request_revision":1,"seen":false,"message":{"title":"\#(label)","message_type":"fyi"},
+             "files":[],"chat":{"started":false},"rank":{"key":"\#(label)","score":0.\#(score),"section":"current"}}
+            """#
+        }.joined(separator: ",")
+        let snapshot = #"{"rev":\#(revision),"counts":{"unresolved":3},"items":[\#(items)]}"#
+        guard let json = try? JSONValue.parse(Data(snapshot.utf8)),
+              let page = try? APIInboxPage(json: json), page.items.count == 3 else { return [] }
+        return InboxOrder.priority.sortedFYIs(page.items.map { item in
+            let key = RequestKey(accountScope: ExactText("motion-fixture"), senderID: item.sender,
+                                 messageID: item.itemID)
+            return InboxRequestRow(key: key, title: item.itemID.rawValue,
+                                   sender: item.sender.rawValue, status: "",
+                                   fyiPriorityScore: item.rank.score.flatMap { Double($0.lexeme) })
+        })
+    }
+}
+#endif
+
 struct InboxList: View {
     let tab: InboxWorkspaceTab
     let rows: [InboxItem]

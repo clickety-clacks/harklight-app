@@ -697,6 +697,40 @@ final class SampleWorkspaceUITests: XCTestCase {
     }
 
 
+    func testBatchedMembershipAndPriorityAnimateInSeparatePhases() {
+        assertBatchedListMotion(reduceMotion: false, expected: "ARB:;ARB:R;AIB:IR;AIB:;IBA:")
+    }
+
+    func testBatchedMembershipAndPrioritySnapWithReduceMotion() {
+        assertBatchedListMotion(reduceMotion: true, expected: "ARB:;IBA:")
+    }
+
+    private func assertBatchedListMotion(reduceMotion: Bool, expected: String) {
+        let app = XCUIApplication()
+        app.launchArguments = ["--attention-fixture", "--harklight-test-list-motion",
+                               reduceMotion ? "--harklight-test-reduce-motion-on"
+                                            : "--harklight-test-reduce-motion-off"]
+        app.launch()
+        defer { app.terminate() }
+
+        let trace = app.staticTexts["motion-observations"]
+        XCTAssertTrue(trace.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(trace.label, "ARB:")
+        app.buttons["motion-apply-snapshot"].tap()
+        let final = XCTNSPredicateExpectation(predicate: NSPredicate(
+            format: "label ENDSWITH %@", "IBA:"), object: trace)
+        XCTAssertEqual(XCTWaiter.wait(for: [final], timeout: 5), .completed, app.debugDescription)
+        XCTAssertEqual(trace.label, expected)
+        XCTAssertFalse(app.staticTexts["motion-row-R"].exists)
+        let inserted = app.staticTexts["motion-row-I"]
+        let lower = app.staticTexts["motion-row-A"]
+        let higher = app.staticTexts["motion-row-B"]
+        XCTAssertTrue(inserted.exists && lower.exists && higher.exists, app.debugDescription)
+        XCTAssertLessThan(inserted.frame.minY, higher.frame.minY)
+        XCTAssertLessThan(higher.frame.minY, lower.frame.minY)
+        capture(reduceMotion ? "Batched snapshot with Reduce Motion" : "Batched snapshot animation phases", app)
+    }
+
     func testFYISeenFailureRestoresOriginalRow() {
         if UIDevice.current.userInterfaceIdiom == .pad || UIScreen.main.nativeBounds.height > 2_700 {
             XCUIDevice.shared.orientation = .landscapeLeft
