@@ -231,4 +231,106 @@ final class InboxBadgeCountTests: XCTestCase {
                           "Each store's first build has its own number.")
         XCTAssertEqual(first.inboxRowsBuild, firstBuild, "Reading the rows again keeps the build.")
     }
+
+    // A single row asked for by a view matches the shared list row and follows
+    // store changes at once, whether or not the shared rows are current.
+    func testSingleInboxRowFollowsTheSharedRows() throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+            personID: ExactText("single-row"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let key = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"),
+                             messageID: ExactText("single"))
+        try domain.apply(RelayEvent(sequence: 1, body: .delivery(StoredRequest(key: key,
+            originalPayload: try JSONValue.parse(Data(#"{"title":"Single"}"#.utf8))), .message)),
+            context: context)
+        let store = try LivePresentationStore(store: domain, context: context)
+        XCTAssertEqual(store.inboxRow(for: key)?.canNoComment, true, "Built directly before any list read.")
+        let listed = try XCTUnwrap(store.inboxRows.first { $0.key == key })
+        let single = try XCTUnwrap(store.inboxRow(for: key))
+        XCTAssertEqual(single.title, listed.title)
+        XCTAssertEqual(single.canNoComment, listed.canNoComment)
+
+        store.enterReadOnlyMode()
+
+        XCTAssertEqual(store.inboxRow(for: key)?.canNoComment, false,
+                       "A store change reaches the single row without a list read.")
+        XCTAssertEqual(store.inboxRows.first { $0.key == key }?.canNoComment, false)
+    }
+
+    private func relayStore(_ person: String) throws
+        -> (ClientRepository, ProfileContext, LivePresentationStore) {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+            personID: ExactText(person), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        return (domain, context, try LivePresentationStore(store: domain, context: context))
+    }
+
+    private func deliver(_ id: String, sequence: UInt64, to domain: ClientRepository,
+                         context: ProfileContext) throws -> RequestKey {
+        let key = RequestKey(accountScope: context.identity.personID, senderID: ExactText("sender"),
+                             messageID: ExactText(id))
+        try domain.apply(RelayEvent(sequence: sequence, body: .delivery(StoredRequest(key: key,
+            originalPayload: try JSONValue.parse(Data(#"{"title":"Message \#(id)"}"#.utf8))), .message)),
+            context: context)
+        return key
+    }
+
+    // An Inbox that starts empty shows the first message that arrives.
+    func testSharedInboxRowsFillAnEmptyInbox() throws {
+        let (domain, context, store) = try relayStore("empty-inbox")
+        XCTAssertTrue(store.inboxRows.isEmpty)
+        let key = try deliver("first", sequence: 1, to: domain, context: context)
+        try store.refreshFromDurableStore()
+        XCTAssertEqual(store.inboxRows.map(\.key), [key])
+    }
+
+    // A Chat reply changes only the message's thread. The shared row must
+    // still show the unread reply.
+    func testSharedInboxRowsFollowAThreadOnlyChange() throws {
+        let (domain, context, _) = try relayStore("thread-only")
+        let key = try deliver("chat", sequence: 1, to: domain, context: context)
+        let binding = ConversationBinding(request: key, revision: 1)
+        try domain.applyConversation(ConversationEvent(sequence: 1, binding: binding,
+            fact: .request(sessionHandle: ExactText("session"), payload: .null)), context: context)
+        let store = try LivePresentationStore(store: domain, context: context)
+        XCTAssertNotEqual(store.inboxRows.first?.chatUnread, true)
+        let build = store.inboxRowsBuild
+
+        let reply = ConversationTurn(id: ExactText("reply"), binding: binding, author: .origin,
+            sessionHandle: ExactText("session"), text: ExactText("A reply"), kind: .reply)
+        try domain.applyConversation(ConversationEvent(sequence: 2, binding: binding,
+            fact: .turn(reply)), context: context)
+        try store.refreshFromDurableStore()
+
+        XCTAssertEqual(store.inboxRows.first?.chatUnread, true, "The row shows the new reply.")
+        XCTAssertNotEqual(store.inboxRowsBuild, build, "The reply rebuilt the shared rows.")
+
+        // Saving Chat text changes only the thread, not the presentation.
+        let revision = store.presentation.revision
+        let replyBuild = store.inboxRowsBuild
+        XCTAssertTrue(store.updateConversation(for: key, revision: 1, text: "Draft"))
+        XCTAssertEqual(store.presentation.revision, revision, "Only the thread changed.")
+        _ = store.inboxRows
+        XCTAssertNotEqual(store.inboxRowsBuild, replyBuild,
+                          "A thread-only change invalidates the shared rows by itself.")
+    }
+
+    // A view that reads only one row is told to update when the store
+    // changes, including when that row came from the shared rows.
+    func testSingleInboxRowReaderIsNotifiedOfChanges() throws {
+        let (domain, context, store) = try relayStore("single-reader")
+        let key = try deliver("single", sequence: 1, to: domain, context: context)
+        try store.refreshFromDurableStore()
+        _ = store.inboxRows
+        final class Flag: @unchecked Sendable { var fired = false }
+        let changed = Flag()
+        withObservationTracking { _ = store.inboxRow(for: key) } onChange: { changed.fired = true }
+
+        store.enterReadOnlyMode()
+
+        XCTAssertTrue(changed.fired)
+        XCTAssertEqual(store.inboxRow(for: key)?.canNoComment, false)
+    }
 }

@@ -1,5 +1,6 @@
 import AttentionDomain
 import Foundation
+import Synchronization
 import Observation
 import SwiftUI
 
@@ -657,9 +658,26 @@ enum HarklightReleaseNotes {
         }
     }
 
+    /// Decoded main-bundle notes by build identifier. The bundled file never
+    /// changes while the app runs, and Settings asks on every evaluation.
+    private static let mainBundleEntries = Mutex<[String?: [HarklightReleaseNote]]>([:])
+
     static func numberedEntries(
         currentBuildIdentifier: String?,
         in bundle: Bundle = .main
+    ) -> [HarklightReleaseNote] {
+        guard bundle == .main else {
+            return decodedNumberedEntries(currentBuildIdentifier: currentBuildIdentifier, in: bundle)
+        }
+        if let kept = mainBundleEntries.withLock({ $0[currentBuildIdentifier] }) { return kept }
+        let decoded = decodedNumberedEntries(currentBuildIdentifier: currentBuildIdentifier, in: bundle)
+        mainBundleEntries.withLock { $0[currentBuildIdentifier] = decoded }
+        return decoded
+    }
+
+    private static func decodedNumberedEntries(
+        currentBuildIdentifier: String?,
+        in bundle: Bundle
     ) -> [HarklightReleaseNote] {
         let generated: [HarklightReleaseNote]
         if let url = bundle.url(forResource: "HarklightReleaseNotes", withExtension: "json"),
