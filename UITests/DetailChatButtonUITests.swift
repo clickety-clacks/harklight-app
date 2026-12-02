@@ -612,18 +612,21 @@ final class DetailChatButtonUITests: XCTestCase {
         }
     }
 
-    /// Swipes a full-screen Chat sheet down from its grabber, in screen
-    /// coordinates. A drag that starts inside the history scrolls it (the
-    /// history sits at the newest message), and the presenting window is
+    /// Swipes a full-screen Chat sheet down from the system grabber's center,
+    /// in screen coordinates. A drag that starts inside the history scrolls it
+    /// (the history sits at the newest message), and the presenting window is
     /// scaled while the sheet is up, so window-relative points drift.
     private func swipeChatSheetDown(in app: XCUIApplication) {
-        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        // The system grabber the sheet shows (drag indicator visible).
+        let grabber = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label == %@ OR identifier == %@", "Sheet Grabber", "Sheet Grabber")).firstMatch
+        XCTAssertTrue(grabber.waitForExistence(timeout: 5), "The full-screen sheet shows its grabber. \(app.debugDescription)")
+        let start = grabber.frame
         let screen = app.frame.size
-        let grabberY = max(8, history.frame.minY - 10)
         let origin = app.coordinate(withNormalizedOffset: .zero)
-        origin.withOffset(CGVector(dx: screen.width / 2, dy: grabberY))
+        origin.withOffset(CGVector(dx: start.midX, dy: start.midY))
             .press(forDuration: 0.05,
-                   thenDragTo: origin.withOffset(CGVector(dx: screen.width / 2, dy: screen.height * 0.92)),
+                   thenDragTo: origin.withOffset(CGVector(dx: start.midX, dy: screen.height * 0.92)),
                    withVelocity: .fast, thenHoldForDuration: 0)
     }
 
