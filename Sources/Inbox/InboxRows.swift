@@ -1,0 +1,353 @@
+import SwiftUI
+import UIKit
+import AttentionDomain
+import HarklightNativeRelay
+
+struct InboxRequestRow: Identifiable {
+    let key: RequestKey
+    var requestRevision: UInt64 = 1
+    let title: String
+    let sender: String
+    let status: String
+    var senderDisplayName: String? = nil
+    var bodyText: String? = nil
+    var symbol: String = "envelope"
+    var isResolved = false
+    var createdAt: Date? = nil
+    var isLocalExample = false
+    var localStatus: String? = nil
+    var informationalSeenStatus: InformationalSeenStatus? = nil
+    var declaredMessageType: MessageTypeValue? = nil
+    var declaredMessageKind: MessageKindValue? = nil
+    var progress: MessageProgress? = nil
+    var progressDismissed = false
+    var canDismissProgress = false
+    var canMarkSeen = false
+    var canNoComment = false
+    var noCommentUnavailable = false
+    var localSeenSelected = false
+    var hasUserAction = false
+    var hasFailedResponse = false
+    /// List-only visibility for an operation saved to the outbox. Details
+    /// continue to show its existing pending or delivery status.
+    var hidesDuringInboxSubmission = false
+    var hasDeliveryWarning = false
+    var hasMessageLoadWarning = false
+    var isRetracted = false
+    var chatUnread: Bool? = nil
+    var sharedUnreadChatCount: Int? = nil
+    var isSharedAnswerSettled = false
+    var sharedRequestCanAnswer: Bool?
+    var initials: String = ""
+    var emphasis: InboxRowEmphasis = .standard
+    var messageType: HarklightMessageType? = nil
+    /// A prompt or answer the person sent from this message that is still
+    /// waiting on the agent, or that definitively failed to send. Supplied
+    /// by the send queue; nil when nothing is outstanding.
+    var submissionProgress: InboxRowSubmissionProgress? = nil
+    var tier: InboxAttentionTier = .middle
+    var isAlarm = false
+    var inboxPriority: InboxMessagePriority? = nil
+    var inboxScore: Double? = nil
+    var inboxReplyPriorities: [UInt64: InboxMessagePriority] = [:]
+    var inboxReplyScores: [UInt64: Double] = [:]
+    var thread: ExactText? = nil
+    var hasInboxViewEntry = false
+    var duePhrase: InboxDuePhrase.Presentation? = nil
+    var orderingReason: String? = nil
+    var defaultAnswerStatus: String? = nil
+    var serverPostedAt: Date? = nil
+    var postedAt: Date? { serverPostedAt ?? createdAt }
+    var serverSeen: Bool? = nil
+    var usesSharedSeenFlag = false
+    var seenHasEnded = false
+    var seenFlagPending = false
+    var seenFlagFailed = false
+    var fyiGroupingEnabled = true
+    var fyiAnsweredOtherwise = false
+    var isSuperseded = false
+    var canRetrySeen = false
+    var progressIsFinished = false
+    var canAnswerProgressSeen = false
+    var fyiPriority: InboxMessagePriority? = nil
+    var fyiPriorityScore: Double? = nil
+    var id: RequestKey { key }
+
+    var isFYI: Bool {
+        declaredMessageType == .fyi ||
+            (declaredMessageType == nil && informationalSeenStatus != nil)
+    }
+
+    var isProgress: Bool { declaredMessageType == .progress }
+
+    var progressTab: InboxMessageTab? {
+        guard isProgress, progress != nil, !progressDismissed, !isRetracted else { return nil }
+        if isSuperseded { return .inbox }
+        let finishedAndSeen = progressIsFinished &&
+            (serverSeen == true || informationalSeenStatus == .confirmed)
+        return isResolved || seenHasEnded || finishedAndSeen || isSharedAnswerSettled ? .replied : .inbox
+    }
+
+    var isUnseenFYI: Bool { isFYI && isUnseen }
+    var isUnseenProgress: Bool { isProgress && serverSeen != true && isUnseen }
+
+    private var isUnseen: Bool {
+        guard !isRetracted, !localSeenSelected else { return false }
+        if let informationalSeenStatus {
+            return informationalSeenStatus == .available || informationalSeenStatus == .pending
+        }
+        return serverSeen != true
+    }
+
+    var isActiveFYI: Bool {
+        isFYI && !seenHasEnded && !isRepliedFYI && (isSeenPending || isUnseenFYI)
+    }
+
+    var isRepliedFYI: Bool {
+        guard isFYI, fyiGroupingEnabled, !isRetracted, !isSuperseded, !fyiAnsweredOtherwise else {
+            return false
+        }
+        if informationalSeenStatus == .confirmed { return true }
+        return !isSeenPending && serverSeen == true && informationalSeenStatus == nil
+    }
+
+    func isBundledFYI(in tab: InboxMessageTab) -> Bool {
+        guard isFYI else { return false }
+        switch tab {
+        case .inbox: return isActiveFYI || isRepliedFYI || (seenHasEnded && belongsToReplied)
+        case .replied: return isRepliedFYI
+        }
+    }
+
+    var isSeenPending: Bool {
+        informationalSeenStatus == .pending || (seenFlagPending && serverSeen != true)
+    }
+
+    var seenSubmissionMark: SubmissionStatusMark.State? {
+        if hasFailedResponse || seenFlagFailed { return .failed }
+        if isSeenPending { return .sending }
+        if informationalSeenStatus == .confirmed || serverSeen == true { return .sent }
+        return nil
+    }
+
+    var isWaitingForSeen: Bool { isSeenPending && (!hasFailedResponse || canRetrySeen) }
+
+    var isSettledFYI: Bool { isFYI && !isActiveFYI }
+
+    var usesSeenFlag: Bool {
+        usesSharedSeenFlag || informationalSeenStatus == nil ||
+            (isProgress && !seenHasEnded && !progressIsFinished)
+    }
+
+    var fyiSeenAction: MessageSeenAction? {
+        guard isFYI else { return nil }
+        return explicitSeenAction(isUnseen: isUnseen, canAnswer: canMarkSeen)
+    }
+
+    var progressSeenAction: MessageSeenAction? {
+        explicitSeenAction(isUnseen: isUnseenProgress, canAnswer: canAnswerProgressSeen)
+    }
+
+    private func explicitSeenAction(isUnseen: Bool, canAnswer: Bool) -> MessageSeenAction? {
+        guard !seenHasEnded, isUnseen, !isSeenPending else { return nil }
+        if usesSeenFlag { return canSetSeenFlag ? .seenFlag : nil }
+        return canAnswer ? .answer : nil
+    }
+
+    var canMarkFYISeen: Bool { fyiSeenAction != nil }
+    var canSetSeenFlag = false
+
+    func fyiRowActions(isLive: Bool, isReplied: Bool) -> [InboxRowAction] {
+        guard isLive, isFYI, !isRetracted else { return [] }
+        return seenRowActions(fyiSeenAction, isReplied: isReplied)
+    }
+
+    func progressRowActions(isLive: Bool, isReplied: Bool) -> [InboxRowAction] {
+        guard isLive, isProgress, !isRetracted, !progressDismissed else { return [] }
+        let dismiss: [InboxRowAction] = canDismissProgress ? [.dismissProgress] : []
+        return dismiss + seenRowActions(progressSeenAction, isReplied: isReplied)
+    }
+
+    private func seenRowActions(_ action: MessageSeenAction?, isReplied: Bool) -> [InboxRowAction] {
+        guard !isReplied, !seenHasEnded else { return [] }
+        if action != nil { return [.seen] }
+        if isWaitingForSeen, canRetrySeen { return [.retrySeen] }
+        return []
+    }
+
+    var visibleStatus: String {
+        status.components(separatedBy: " · ")
+            .filter { $0 != "Open" }
+            .joined(separator: " · ")
+    }
+
+    var senderLabel: String {
+        InboxSenderDisplay.label(displayName: senderDisplayName, senderID: sender)
+    }
+
+    var resolvedMessageType: HarklightMessageType {
+        if let messageType { return messageType }
+        return HarklightMessageType(declaredType: declaredMessageType, kind: declaredMessageKind,
+                                    hasSeenDescriptor: informationalSeenStatus != nil)
+    }
+
+    var messageMetadata: MessageMetadataPresentation {
+        MessageMetadataPresentation(declaredType: declaredMessageType, kind: declaredMessageKind,
+                                    hasSeenDescriptor: informationalSeenStatus != nil)
+    }
+
+    static func responseReceiptStatus(_ receipt: IntentReceipt?,
+                                      hasUnconfirmedOutcome: Bool = false,
+                                      serverReportedFinalResponse: Bool = false,
+                                      hasAcceptedOwnSubmission: Bool = false) -> InboxResponseReceiptStatus? {
+        if serverReportedFinalResponse {
+            // A current answered or no-comment lifecycle settles list routing. Only an accepted
+            // own-operation receipt identifies this device's answer as confirmed.
+            return hasAcceptedOwnSubmission ? .pendingOrAccepted : nil
+        }
+        if hasUnconfirmedOutcome { return .failed }
+        guard let state = receipt?.localState else { return nil }
+        return switch state {
+        case .durable, .queuedForRelay, .accepted: .pendingOrAccepted
+        case .refusedByRetraction, .refusedClosed, .refusedNotFound, .terminalUnconfirmed, .notDelivered, .unsupported, .repairRequired: .failed
+        }
+    }
+
+    var belongsToReplied: Bool {
+        if isSharedAnswerSettled { return true }
+        if isRepliedFYI { return true }
+        if fyiGroupingEnabled && isActiveFYI { return false }
+        // A failed delivery returns a response-marked row to Inbox, even if its
+        // previous Seen state was still reported as pending.
+        guard !hasFailedResponse else { return false }
+        return hasUserAction || localSeenSelected || informationalSeenStatus == .pending ||
+            informationalSeenStatus == .confirmed
+    }
+}
+
+enum InboxRowEmphasis {
+    case standard, error, warning, completed
+}
+
+enum InboxAttentionTier: Equatable {
+    case top, middle, low
+}
+
+enum InboxFriendlyDate {
+    static func label(for date: Date, now: Date = .now,
+                      calendar: Calendar = .current, locale: Locale = .current) -> String {
+        let day = calendar.startOfDay(for: date)
+        let today = calendar.startOfDay(for: now)
+        let daysAgo = calendar.dateComponents([.day], from: day, to: today).day ?? Int.max
+        let formatters = cache.value(calendar: calendar, locale: locale)
+        switch daysAgo {
+        case 0: return formatters.time.string(from: date)
+        case 1: return String(localized: "Yesterday")
+        case 2...6: return formatters.weekday.string(from: date)
+        default: return formatters.shortDate.string(from: date)
+        }
+    }
+
+    /// An open message's day and time, such as "Today, 9:12 AM".
+    static func detailLabel(for date: Date, now: Date = .now,
+                            calendar: Calendar = .current, locale: Locale = .current) -> String {
+        DetailFormatter(now: now, calendar: calendar, locale: locale).label(for: date)
+    }
+
+    struct DetailFormatter {
+        let calendar: Calendar
+        let locale: Locale
+        let today: Date
+        private let formatters: Formatters
+
+        init(now: Date, calendar: Calendar, locale: Locale) {
+            self.calendar = calendar
+            self.locale = locale
+            today = calendar.startOfDay(for: now)
+            formatters = cache.value(calendar: calendar, locale: locale)
+        }
+
+        func label(for date: Date) -> String {
+            let day = calendar.startOfDay(for: date)
+            let daysAgo = calendar.dateComponents([.day], from: day, to: today).day ?? Int.max
+            let dayText: String
+            switch daysAgo {
+            case 0: dayText = String(localized: "Today", locale: locale)
+            case 1: dayText = String(localized: "Yesterday", locale: locale)
+            case 2...6: dayText = formatters.weekday.string(from: date)
+            default: dayText = formatters.mediumDate.string(from: date)
+            }
+            let timeText = formatters.time.string(from: date)
+            return String(localized: "\(dayText), \(timeText)", locale: locale)
+        }
+    }
+
+    /// Formatters are configured once and never mutated after publication.
+    private final class Formatters: @unchecked Sendable {
+        let time: DateFormatter
+        let weekday: DateFormatter
+        let shortDate: DateFormatter
+        let mediumDate: DateFormatter
+
+        init(calendar: Calendar, locale: Locale) {
+            func make() -> DateFormatter {
+                let value = DateFormatter()
+                value.locale = locale
+                value.calendar = calendar
+                value.timeZone = calendar.timeZone
+                return value
+            }
+            time = make()
+            time.timeStyle = .short
+            weekday = make()
+            weekday.setLocalizedDateFormatFromTemplate("EEEE")
+            shortDate = make()
+            shortDate.dateStyle = .short
+            mediumDate = make()
+            mediumDate.dateStyle = .medium
+        }
+    }
+
+    private final class FormatterCache: @unchecked Sendable {
+        private struct Key: Hashable {
+            let calendar: Calendar
+            let locale: Locale
+        }
+        private let lock = NSLock()
+        private var values: [Key: Formatters] = [:]
+
+        func value(calendar: Calendar, locale: Locale) -> Formatters {
+            lock.lock()
+            defer { lock.unlock() }
+            let key = Key(calendar: calendar, locale: locale)
+            if let cached = values[key] { return cached }
+            let value = Formatters(calendar: calendar, locale: locale)
+            if values.count >= 16 { values.removeAll(keepingCapacity: true) }
+            values[key] = value
+            return value
+        }
+    }
+
+    private static let cache = FormatterCache()
+
+}
+
+enum InboxSenderDisplay {
+    static func label(displayName: String?, senderID: String) -> String {
+        displayName ?? name(for: senderID)
+    }
+
+    /// Detail and conversation surfaces retain the complete sender identity
+    /// when no sender-authored display name was supplied.
+    static func detailLabel(displayName: String?, senderID: String) -> String {
+        displayName ?? senderID
+    }
+
+    static func name(for senderID: String) -> String {
+        let withoutKind = senderID.split(separator: ":", omittingEmptySubsequences: false).last
+            .map(String.init) ?? senderID
+        let agentName = withoutKind.split(separator: "/", omittingEmptySubsequences: false).last
+            .map(String.init) ?? withoutKind
+        return agentName.isEmpty ? senderID : agentName
+    }
+}

@@ -1,0 +1,741 @@
+import SwiftUI
+import UIKit
+import AttentionDomain
+import HarklightNativeRelay
+
+/// Read the framework's current presentation rather than inferring it from
+/// orientation or size class. Hiding an overlaid primary column leaves the
+/// split view's automatic layout policy intact when the window changes size.
+@MainActor
+@Observable
+final class InboxSplitPresentation {
+    @ObservationIgnored weak var reader: UIViewController?
+    private(set) var isOverlay = false
+
+    func update(from reader: UIViewController) {
+        self.reader = reader
+        guard let split = reader.splitViewController, !split.isCollapsed else {
+            if isOverlay { isOverlay = false }
+            return
+        }
+        let overlay = split.displayMode == .oneOverSecondary || split.displayMode == .twoOverSecondary
+        if isOverlay != overlay { isOverlay = overlay }
+    }
+
+    func dismissOverlay() {
+        guard let split = reader?.splitViewController, !split.isCollapsed else { return }
+        switch split.displayMode {
+        case .oneOverSecondary, .twoOverSecondary:
+            split.hide(.primary)
+        default:
+            break
+        }
+    }
+}
+
+struct InboxSplitPresentationReader: UIViewControllerRepresentable {
+    let presentation: InboxSplitPresentation
+
+    func makeUIViewController(context: Context) -> Reader {
+        Reader(presentation: presentation)
+    }
+
+    func updateUIViewController(_ controller: Reader, context: Context) {}
+
+    final class Reader: UIViewController {
+        let presentation: InboxSplitPresentation
+
+        init(presentation: InboxSplitPresentation) {
+            self.presentation = presentation
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func loadView() {
+            let probe = Probe()
+            probe.reader = self
+            probe.backgroundColor = .clear
+            probe.isAccessibilityElement = UIDiagnostics.shared.enabled
+            probe.accessibilityIdentifier = "inbox-split-presentation"
+            probe.accessibilityLabel = "Inbox split presentation"
+            view = probe
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            updatePresentation()
+
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            updatePresentation()
+        }
+
+        private func updatePresentation() {
+            // Layout can occur during a SwiftUI update. Publish the UIKit mode
+            // after that update, using the current hierarchy.
+            Task { @MainActor [weak self] in
+                guard let self, view.window != nil else { return }
+                presentation.update(from: self)
+            }
+        }
+    }
+
+    final class Probe: UIView {
+        weak var reader: UIViewController?
+
+        override var accessibilityValue: String? {
+            get {
+                guard let split = reader?.splitViewController else { return "presentation=unknown" }
+                if split.isCollapsed { return "presentation=compact" }
+                switch split.displayMode {
+                case .oneOverSecondary, .twoOverSecondary: return "presentation=overlay"
+                case .oneBesideSecondary, .twoBesideSecondary: return "presentation=sideBySide"
+                case .secondaryOnly: return "presentation=detailOnly"
+                default: return "presentation=other"
+                }
+            }
+            set {}
+        }
+    }
+}
+
+extension HarklightMessageType {
+    /// The design type of a message from its wire type and kind, as the app
+    /// and the web page share it. An untyped legacy message is an fyi when it
+    /// carries the Seen descriptor and a request otherwise.
+    init(declaredType: MessageTypeValue?, kind: MessageKindValue?, hasSeenDescriptor: Bool) {
+        let type = MessageMetadataPresentation(declaredType: declaredType, kind: kind,
+                                               hasSeenDescriptor: hasSeenDescriptor).resolvedType
+        switch (type, kind) {
+        case (.request, .blocker): self = .error
+        case (.request, _): self = .request
+        case (.fyi, .blocker): self = .warning
+        case (.fyi, .success): self = .done
+        case (.fyi, nil), (.progress, nil): self = .info
+        case (.progress, .blocker): self = .warning
+        case (.progress, .success): self = .done
+        }
+    }
+}
+
+enum InboxPriorityDisplay: String, Equatable {
+    case alarm
+    case urgent = "now"
+    case high
+    case low
+
+    var title: LocalizedStringResource {
+        switch self {
+        case .alarm: "Alarm"
+        case .urgent: "Urgent"
+        case .high: "High priority"
+        case .low: "Low priority"
+        }
+    }
+
+    static func forEntry(score: Double?, priority: InboxMessagePriority?, isAlarm: Bool = false) -> Self? {
+        if isAlarm { return .alarm }
+        if let score, score.isFinite, (0.0...1.0).contains(score) {
+            return forScore(score)
+        }
+        return priority.flatMap { Self(rawValue: $0.rawValue) }
+    }
+
+    static func forScore(_ score: Double?) -> Self? {
+        guard let score, score.isFinite, (0.0...1.0).contains(score) else { return nil }
+        return switch score {
+        case ..<0.25: .low
+        case ..<0.70: nil
+        case ..<0.90: .high
+        default: .urgent
+        }
+    }
+}
+
+/// Whether the workspace is in landscape and shows Chat inline beside the
+/// message (wide iPad, landscape) instead of in a sheet. Decided from the
+/// window, which keeps its size when the on-screen keyboard appears; the
+/// content size shrinks by the keyboard, so it is used only until the window
+/// has been measured.
+struct WorkspaceChatLayout: Equatable {
+    let landscape: Bool
+    let inlineChat: Bool
+
+    init(window: CGSize?, container: CGSize, isPad: Bool) {
+        let size = window.flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil } ?? container
+        landscape = size.width > size.height
+        inlineChat = isPad && size.width >= 820 && landscape
+    }
+}
+
+/// Window bounds describe the available app window without shrinking when the
+/// keyboard appears. Read this view's window, never a global screen or window.
+struct WorkspaceWindowReader: UIViewRepresentable {
+    let changed: (CGSize) -> Void
+    func makeUIView(context: Context) -> WindowMeasurementView {
+        let view = WindowMeasurementView()
+        view.changed = changed
+        view.isUserInteractionEnabled = false
+        return view
+    }
+    func updateUIView(_ view: WindowMeasurementView, context: Context) {
+        view.changed = changed
+    }
+}
+
+final class WindowMeasurementView: UIView {
+    var changed: ((CGSize) -> Void)?
+    private var lastSize: CGSize = .zero
+    override func didMoveToWindow() { super.didMoveToWindow(); measure() }
+    override func layoutSubviews() { super.layoutSubviews(); measure() }
+    private func measure() {
+        guard let size = window?.bounds.size, size != lastSize else { return }
+        lastSize = size
+        Task { @MainActor [weak self] in self?.changed?(size) }
+    }
+}
+
+struct HarklightBrand: View {
+    var large = false
+
+    var body: some View {
+        VStack(spacing: HarklightDesignSystem.shape(.brandPromptGap)) {
+            Image("HarklightLockup")
+                .resizable()
+                .scaledToFit()
+                .frame(width: HarklightDesignSystem.shape(large ? .brandEmptyDetailWidth : .brandHeaderWidth))
+                .accessibilityLabel("Harklight")
+
+            if large {
+                Text("Select a message").harklightType(.rowBody).foregroundStyle(.hkSecondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+enum InboxSelection: Hashable {
+    case request(RequestKey)
+    case sample(String)
+    case fyis
+    case notificationPending(UInt64)
+}
+
+enum RelatedMessageTarget: Hashable {
+    case fyi(RequestKey)
+    case supersedes(RequestKey)
+    case supersedesLookup(RequestKey, ExactText)
+    case replacement(RequestKey)
+}
+
+struct SupersedesLookupView<Detail: View>: View {
+    private enum Phase {
+        case loading, found(RequestKey), unavailable, failed
+    }
+
+    let load: () async throws -> RequestKey?
+    @ViewBuilder let detail: (RequestKey) -> Detail
+    @State private var state = Phase.loading
+    @State private var attempt = 0
+
+    var body: some View {
+        Group {
+            switch state {
+            case .loading:
+                ProgressView("Loading message")
+            case let .found(key):
+                detail(key)
+            case .unavailable:
+                ContentUnavailableView("Message not available", systemImage: "questionmark.folder")
+            case .failed:
+                ContentUnavailableView {
+                    Label("Couldn’t load message", systemImage: "exclamationmark.circle")
+                } actions: {
+                    Button("Retry") { attempt += 1 }
+                }
+            }
+        }
+        .task(id: attempt) {
+            state = .loading
+            do {
+                let key = try await load()
+                try Task.checkCancellation()
+                state = key.map(Phase.found) ?? .unavailable
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                state = .failed
+            }
+        }
+    }
+}
+
+enum InboxMessageTab: String, Hashable {
+    case inbox
+    case replied
+}
+
+/// Inbox and Replied are two views of the same messages, so they switch in
+/// the list column's own toolbar rather than as app-level tabs.
+struct InboxMailboxPicker: View {
+    @Binding var selection: InboxWorkspaceTab
+    /// Icons leave room for Search where the bar is narrow beside an open message.
+    var iconOnly = false
+
+    var body: some View {
+        Picker("Mailbox", selection: $selection) {
+            if iconOnly {
+                Label("Inbox", systemImage: "tray").labelStyle(.iconOnly)
+                    .tag(InboxWorkspaceTab.inbox)
+                Label("Replied", systemImage: "arrowshape.turn.up.left").labelStyle(.iconOnly)
+                    .tag(InboxWorkspaceTab.replied)
+            } else {
+                Text("Inbox").tag(InboxWorkspaceTab.inbox)
+                Text("Replied").tag(InboxWorkspaceTab.replied)
+            }
+        }
+        .pickerStyle(.segmented)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier(iconOnly ? "inbox-mailbox-picker-icons" : "inbox-mailbox-picker")
+    }
+}
+
+enum InboxWorkspaceTab: Hashable {
+    case inbox
+    case replied
+
+    var messageTab: InboxMessageTab {
+        switch self {
+        case .inbox: .inbox
+        case .replied: .replied
+        }
+    }
+}
+
+@MainActor
+enum InboxListProjection {
+    static func filteredRows(_ rows: [InboxItem], in tab: InboxWorkspaceTab,
+                             search: String) -> [InboxItem] {
+        let messageTab = tab.messageTab
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let inTab = rows.filter {
+            $0.usesNormalMessageList &&
+                $0.belongsToMessageTab(messageTab)
+        }
+        guard !query.isEmpty else { return inTab }
+        return inTab.filter { $0.matchesSearch(query) }
+    }
+
+    static func visibleEntries(_ rows: [InboxItem], in tab: InboxWorkspaceTab,
+                               search: String) -> [InboxListEntry] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return InboxThreadListProjection.grouped(rows).compactMap { entry in
+            let matches = entry.members.filter { item in
+                item.usesNormalMessageList &&
+                    item.belongsToMessageTab(tab.messageTab) &&
+                    (query.isEmpty || item.matchesSearch(query))
+            }
+            guard !matches.isEmpty else { return nil }
+            guard case let .thread(thread, _) = entry, matches.count > 1 else {
+                return .row(matches[0])
+            }
+            return .thread(thread: thread, members: matches)
+        }
+    }
+}
+
+@MainActor
+struct InboxNotificationDestination: Equatable {
+    let selection: InboxSelection?
+    let selectedTab: InboxMessageTab
+    let workspaceTab: InboxWorkspaceTab
+    let search = ""
+
+    init(route: NativeInboxNavigation, rows: [InboxItem], usesFreeOrder: Bool = false) {
+        guard let key = route.request else {
+            selection = route.isPending ? .notificationPending(route.serial) : nil
+            selectedTab = .inbox
+            workspaceTab = .inbox
+            return
+        }
+
+        let selection = InboxSelection.request(key)
+        let item = rows.first(where: { $0.id == selection })
+        let usesRepliedRegardlessOfOrder: Bool = if case let .request(row)? = item {
+            row.progressTab == .replied || row.isRepliedFYI || row.isSharedAnswerSettled
+        } else { false }
+        let isReplied = usesRepliedRegardlessOfOrder || (!usesFreeOrder && item?.belongsToReplied == true)
+        let messageTab: InboxMessageTab = isReplied ? .replied : .inbox
+        self.selection = selection
+        selectedTab = messageTab
+        workspaceTab = isReplied ? .replied : .inbox
+    }
+}
+
+struct InboxNotificationPendingPresentation: Equatable {
+    enum Target: Equatable {
+        case message
+        case chat
+    }
+
+    enum State: Equatable {
+        case opening
+        case checkingAgain
+        case invalid
+        case accountUnavailable
+        case messageUnavailable
+        case retracted
+    }
+
+    enum ListRowState: Equatable {
+        case opening(Target)
+        case checkingAgain
+        case invalid
+        case accountUnavailable
+        case messageUnavailable
+        case retracted
+
+        var showsProgress: Bool {
+            switch self {
+            case .opening, .checkingAgain: true
+            case .invalid, .accountUnavailable, .messageUnavailable, .retracted: false
+            }
+        }
+
+        var title: LocalizedStringResource {
+            switch self {
+            case .opening(.message): "Opening message"
+            case .opening(.chat): "Opening chat"
+            case .checkingAgain: "Checking notification again"
+            case .invalid: "Message link unavailable"
+            case .accountUnavailable: "Account unavailable"
+            case .messageUnavailable: "Message unavailable"
+            case .retracted: "Message retracted"
+            }
+        }
+
+        var symbolName: String? {
+            switch self {
+            case .opening, .checkingAgain: nil
+            case .invalid: "bell.slash"
+            case .accountUnavailable: "person.crop.circle.badge.questionmark"
+            case .messageUnavailable: "clock"
+            case .retracted: "arrow.uturn.backward"
+            }
+        }
+    }
+
+    let serial: UInt64
+    let locator: NativeNotificationLocator?
+    let target: Target
+    let state: State
+
+    init(route: NativeInboxNavigation, intent: NativeNotificationIntent?,
+         statusMessage: String?) {
+        let matchingIntent = intent.flatMap { $0.serial == route.serial ? $0 : nil }
+        serial = route.serial
+        locator = matchingIntent?.locator
+        target = matchingIntent?.locator?.target == "chat" ? .chat : .message
+        state = Self.presentationState(for: statusMessage,
+                                       hasMatchingIntent: matchingIntent != nil,
+                                       hasLocator: matchingIntent?.locator != nil)
+    }
+
+    var listRowState: ListRowState {
+        switch state {
+        case .opening: .opening(target)
+        case .checkingAgain: .checkingAgain
+        case .invalid: .invalid
+        case .accountUnavailable: .accountUnavailable
+        case .messageUnavailable: .messageUnavailable
+        case .retracted: .retracted
+        }
+    }
+
+    static func isNotificationStatusMessage(_ message: String) -> Bool {
+        switch message {
+        case "Checking this notification.",
+             "Could not verify notification. Checking again while open.",
+             "Could not check this notification's account.",
+             "This notification's message has not loaded yet.",
+             "This message link couldn't be opened.",
+             "The sender retracted this message.",
+             "Looking for this message.":
+            true
+        default:
+            false
+        }
+    }
+
+    private static func presentationState(for message: String?,
+                                          hasMatchingIntent: Bool,
+                                          hasLocator: Bool) -> State {
+        guard hasMatchingIntent, hasLocator else { return .invalid }
+        switch message {
+        case "Could not verify notification. Checking again while open.":
+            return .checkingAgain
+        case "Could not check this notification's account.":
+            return .accountUnavailable
+        case "This notification's message has not loaded yet.":
+            return .messageUnavailable
+        case "This message link couldn't be opened.":
+            return .invalid
+        case "The sender retracted this message.":
+            return .retracted
+        default:
+            return .opening
+        }
+    }
+}
+
+enum InboxNotificationNavigationPolicy {
+    static func dismissalSerial(from previous: InboxSelection?, to next: InboxSelection?,
+                                route: NativeInboxNavigation? = nil) -> UInt64? {
+        guard previous != next else { return nil }
+        if case let .notificationPending(serial)? = previous { return serial }
+        return route?.showsMessageOnly == true ? route?.serial : nil
+    }
+
+    static func excludesInlineChat(for selection: InboxSelection?,
+                                   route: NativeInboxNavigation?) -> Bool {
+        guard case let .request(key)? = selection, let route, route.request == key else {
+            return false
+        }
+        return route.chatTargetFallsBackToMessage || route.showsMessageOnly
+    }
+
+    static func shouldApply(_ route: NativeInboxNavigation,
+                            afterDismissedSerial dismissedSerial: UInt64?) -> Bool {
+        dismissedSerial != route.serial
+    }
+}
+
+struct InboxNotificationPendingDetail: View {
+    let presentation: InboxNotificationPendingPresentation
+    let canRefreshInbox: Bool
+    let onRefreshInbox: () -> Void
+    let onReturnToInbox: () -> Void
+
+    var body: some View {
+        VStack(spacing: 18) {
+            InboxNotificationPendingStatusContent(presentation: presentation)
+            if presentation.state == .messageUnavailable, canRefreshInbox {
+                Button("Refresh inbox", action: onRefreshInbox)
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("notification-pending-refresh")
+            }
+            Button("Back to inbox", action: onReturnToInbox)
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("notification-pending-back")
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityIdentifier("notification-pending-detail")
+    }
+}
+
+struct InboxNotificationPendingListRow: View {
+    let state: InboxNotificationPendingPresentation.ListRowState
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if state.showsProgress {
+                ProgressView()
+                    .controlSize(.small)
+            } else if let symbolName = state.symbolName {
+                Image(systemName: symbolName)
+                    .foregroundStyle(.hkSecondary)
+                    .accessibilityHidden(true)
+            }
+            Text(state.title)
+        }
+    }
+}
+
+private struct InboxNotificationPendingStatusContent: View {
+    let presentation: InboxNotificationPendingPresentation
+
+    @ViewBuilder
+    var body: some View {
+        switch presentation.state {
+        case .opening:
+            ProgressView()
+                .controlSize(.large)
+            targetTitle
+            Text("Verifying this notification before showing its destination.")
+                .foregroundStyle(.hkSecondary)
+                .multilineTextAlignment(.center)
+        case .checkingAgain:
+            ProgressView()
+                .controlSize(.large)
+            targetTitle
+            Text("Harklight is checking this notification again.")
+                .foregroundStyle(.hkSecondary)
+                .multilineTextAlignment(.center)
+        case .invalid:
+            Image(systemName: "bell.slash")
+                .font(.largeTitle)
+                .foregroundStyle(.hkSecondary)
+            Text("This message link couldn't be opened.")
+                .font(.title2)
+                .accessibilityIdentifier("notification-pending-title")
+            Text("Return to your inbox to continue.")
+                .foregroundStyle(.hkSecondary)
+                .multilineTextAlignment(.center)
+        case .accountUnavailable:
+            Image(systemName: "person.crop.circle.badge.questionmark")
+                .font(.largeTitle)
+                .foregroundStyle(.hkSecondary)
+            Text("Could not check this notification's account.")
+                .font(.title2)
+                .accessibilityIdentifier("notification-pending-title")
+            Text("Return to your inbox and try again.")
+                .foregroundStyle(.hkSecondary)
+                .multilineTextAlignment(.center)
+        case .messageUnavailable:
+            Image(systemName: "clock")
+                .font(.largeTitle)
+                .foregroundStyle(.hkSecondary)
+            Text("This notification's message has not loaded yet.")
+                .font(.title2)
+                .accessibilityIdentifier("notification-pending-title")
+            Text("Refresh the inbox or return to it.")
+                .foregroundStyle(.hkSecondary)
+                .multilineTextAlignment(.center)
+        case .retracted:
+            Image(systemName: "arrow.uturn.backward")
+                .font(.largeTitle)
+                .foregroundStyle(.hkSecondary)
+            Text("The sender retracted this message.")
+                .font(.title2)
+                .accessibilityIdentifier("notification-pending-title")
+            Text("Return to your inbox to continue.")
+                .foregroundStyle(.hkSecondary)
+                .multilineTextAlignment(.center)
+        }
+    }
+
+    @ViewBuilder
+    private var targetTitle: some View {
+        switch presentation.target {
+        case .message:
+            Text("Opening message")
+                .font(.title2)
+                .accessibilityIdentifier("notification-pending-title")
+        case .chat:
+            Text("Opening chat")
+                .font(.title2)
+                .accessibilityIdentifier("notification-pending-title")
+        }
+    }
+}
+
+struct InboxListRowScrollTarget: Hashable {
+    let tab: InboxWorkspaceTab
+    let selection: InboxSelection
+    var placement: InboxListRowPlacement = .normal
+}
+
+enum InboxSortScrollTarget: Equatable {
+    case row(InboxListRowScrollTarget)
+    case thread(group: InboxListRowScrollTarget, member: InboxListRowScrollTarget)
+}
+
+struct InboxSortScrollState {
+    struct Context: Equatable {
+        let selection: InboxSelection?
+        let search: String
+        let tab: InboxWorkspaceTab
+        let order: InboxOrder?
+    }
+
+    struct Request: Equatable {
+        let target: InboxSortScrollTarget
+        let context: Context
+        private let identity = UUID()
+
+        init(target: InboxSortScrollTarget, context: Context) {
+            self.target = target
+            self.context = context
+        }
+    }
+
+    private(set) var pending: Request?
+
+    mutating func start(_ target: InboxSortScrollTarget, in context: Context) {
+        pending = Request(target: target, context: context)
+    }
+
+    mutating func cancel() {
+        pending = nil
+    }
+
+    mutating func contextDidChange(to context: Context) {
+        if pending?.context != context {
+            cancel()
+        }
+    }
+
+    func accepts(_ request: Request, in context: Context) -> Bool {
+        pending == request && request.context == context
+    }
+}
+
+struct InboxThreadListMember: Identifiable {
+    let item: InboxItem
+    let tab: InboxWorkspaceTab
+
+    var id: InboxListRowScrollTarget { .init(tab: tab, selection: item.id) }
+}
+
+enum InboxListRowPlacement: Hashable {
+    case normal
+    case threadGroup
+    case normalReplyItem
+}
+
+/// A tapped reply item: open the parent's chat with the item's earliest
+/// unseen reply in view. Serials share the notification chat route's field
+/// in InboxCardContext, so they start above any notification serial.
+struct ReplyChatRoute: Equatable {
+    static let serialBase: UInt64 = 1 << 32
+
+    let serial: UInt64
+    let key: RequestKey
+    let targetTurnID: ExactText?
+    let targetConversationSequence: UInt64?
+}
+
+enum InboxResponseReceiptStatus: Equatable {
+    case pendingOrAccepted
+    case failed
+}
+
+/// The view-side state of something the person just sent from a message.
+struct InboxRowSubmissionProgress: Equatable {
+    enum State: Equatable {
+        /// Sent or still sending, with no agent reply or server result yet.
+        case awaiting
+        /// Did not go through, or the outcome is unknown; Retry applies. The
+        /// detail is a reason in plain words, shown only when there is one;
+        /// otherwise the row shows the error mark alone.
+        case notSent(detail: String?)
+    }
+
+    let state: State
+}
+
+enum MessageSeenAction: Equatable {
+    case seenFlag
+    case answer
+}
+
+enum InboxRowAction: Hashable {
+    case seen
+    case retrySeen
+    case dismissProgress
+}
