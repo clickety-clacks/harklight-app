@@ -724,18 +724,18 @@ struct LiveContentView: View {
                 requestDetail: { key, context in
                     if let request = store.request(for: key) {
                         let row = store.inboxRow(for: key)
-                        if store.progressInboxEnabled, row?.isProgressFYI == true,
+                        if store.progressInboxEnabled, request.usesProgressControls,
                            let progress = request.messageProgress,
                            !request.isResolved, row?.isRetracted != true {
                             ProgressMessageDetail(request: request, progress: progress, store: store,
                                 context: context,
                                 itemID: store.isLocalExample ? nil : key.messageID,
                                 seenMark: row?.seenSubmissionMark,
-                                onSeen: row?.canMarkFYISeen == true
-                                    ? { store.markProgressFYISeen(key, requestRevision: request.requestRevision) }
+                                onSeen: row?.progressSeenAction != nil
+                                    ? { store.markProgressSeen(key, requestRevision: request.requestRevision) }
                                     : nil,
-                                onRetrySeen: row?.canRetryFYISeen == true
-                                    ? { _ = store.retryFYISeen(key, requestRevision: request.requestRevision) }
+                                onRetrySeen: row?.canRetrySeen == true
+                                    ? { _ = store.retrySeen(key, requestRevision: request.requestRevision) }
                                     : nil,
                                 onDismiss: row?.canDismissProgress == true
                                     ? { store.dismissProgressFromUser(key, revision: request.requestRevision) } : nil,
@@ -2436,8 +2436,8 @@ struct LiveRequestDetail: View {
     }
 
     private var progressSeenAlreadySet: Bool {
-        request.messageProgress != nil && request.informationalSeenStatus == .available &&
-            store.inboxRow(for: request.key)?.fyiServerSeen == true
+        request.messageType == .progress && request.informationalSeenStatus == .available &&
+            store.inboxRow(for: request.key)?.serverSeen == true
     }
 
     private var availableSeenAction: ExactText? {
@@ -4800,8 +4800,8 @@ private struct LiveCompatibilityActions: View {
             InformationalSeenControl(status: seenStatus,
                 locallyCompleted: localExample?.localSeenSelected == true,
                 hidden: hideAnswerControls ||
-                    (seenStatus == .available && request.messageProgress != nil &&
-                        store.inboxRow(for: request.key)?.isUnseenFYI == false),
+                    (seenStatus == .available && request.messageType == .progress &&
+                        store.inboxRow(for: request.key)?.isUnseenProgress == false),
                 sendDisabled: sendDisabled,
                 textColor: detailColors.text,
                 secondaryTextColor: detailColors.secondary,

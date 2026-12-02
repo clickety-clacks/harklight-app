@@ -1687,12 +1687,6 @@ private struct NoReplyRoutingState: Sendable {
     let route: NativeDiagnosticNoReplyRoute?
 }
 
-private extension PresentedRequest {
-    var isFYIRequest: Bool {
-        messageType == .fyi || (messageType == nil && informationalSeenStatus != nil)
-    }
-}
-
 private struct PreparedNoReplyRoutingChange: Sendable {
     let request: RequestKey
     let revision: UInt64
@@ -1849,12 +1843,12 @@ final class LivePresentationStore {
     }
 
     /// An explicit Seen tap can precede publication of its durable pending flag.
-    private var explicitFYIOpens: [RequestKey: ExplicitFYIOpen] = [:]
+    private var explicitSeenFlags: [RequestKey: ExplicitSeenFlag] = [:]
     #if DEBUG
     fileprivate var rejectFYIOpenInUITest = false
     #endif
 
-    private struct ExplicitFYIOpen {
+    private struct ExplicitSeenFlag {
         let requestRevision: UInt64
         let storeRevision: UInt64
     }
@@ -3219,7 +3213,7 @@ final class LivePresentationStore {
         let skippedMessageRequestTags = completedSkippedMessageRequestTags
         let requests = presentation.requests
             .filter { $0.lifecycleStatus != .superseded ||
-                (!isReadOnly && $0.messageProgress != nil && $0.isFYIRequest) }
+                (!isReadOnly && $0.messageType == .progress) }
             .filter { request in
                 guard isRetracted(request) else { return true }
                 return !Self.isRetractionExpired(
@@ -3386,8 +3380,7 @@ final class LivePresentationStore {
             declaredMessageType: request.messageType,
             declaredMessageKind: request.messageKind,
             progress: progress,
-            hasProgressMarker: request.messageProgress != nil,
-            canMarkSeen: (request.messageProgress == nil || !request.isFYIRequest) && canAnswerSeen,
+            canMarkSeen: !request.usesProgressControls && canAnswerSeen,
             canNoComment: progress == nil && canNoComment(request, isRetracted: retracted),
             noCommentUnavailable: request.noCommentUnavailable,
             hasUserAction: receiptStatus == .pendingOrAccepted ||
@@ -3418,55 +3411,55 @@ final class LivePresentationStore {
             defaultAnswerStatus: request.defaultAnswerStatusText)
 
         row.hidesDuringInboxSubmission = request.intentReceipt != nil && receiptStatus == .pendingOrAccepted
-        if row.isFYI {
-            row.usesSharedSeenFlag = thread?.shared.map { $0.answerPolicy == nil } == true
-            row.fyiGroupingEnabled = !isReadOnly
-            row.fyiIsSuperseded = request.lifecycleStatus == .superseded
-            row.fyiAnsweredOtherwise = (request.lifecycleStatus == .answered || request.lifecycleStatus == .noComment) &&
-                request.informationalSeenStatus != .confirmed
-            row.fyiHasEnded = retracted || request.isResolved ||
-                request.informationalSeenStatus == .resolvedWithoutSeen
-        }
-        row.progressDismissed = row.isProgressFYI && request.fyiInboxEntry?.progressDismissed == true
-        row.canDismissProgress = row.isProgressFYI && !row.progressDismissed && !retracted &&
-            canSendToCurrentServer &&
-            (canDismissProgress ?? NativeRelayLifecycle.shared.canDismissProgress(expected: profileContext))
         let inboxEntry = request.fyiInboxEntry
         row.serverPostedAt = inboxEntry?.itemCreatedAtMilliseconds.map {
             Date(timeIntervalSince1970: Double($0) / 1_000)
         }
-        if row.isFYI, let item = inboxEntry {
-            row.fyiServerSeen = item.itemSeen
-            row.fyiPriority = item.priority
-            row.fyiPriorityScore = item.score
-            row.canSetFYISeenFlag = item.itemSeen != nil && canSendToCurrentServer &&
-                (row.usesSharedSeenFlag || request.informationalSeenStatus == nil ||
-                    (row.isProgressFYI && request.lifecycleStatus == .open && request.intentReceipt == nil))
-        }
-        if row.isProgressFYI {
-            row.fyiProgressIsFinished = !retracted && !request.isResolved &&
+        row.isSuperseded = request.lifecycleStatus == .superseded
+        guard row.isFYI || row.isProgress else { return row }
+
+        row.usesSharedSeenFlag = thread?.shared.map { $0.answerPolicy == nil } == true
+        row.seenHasEnded = retracted || request.isResolved ||
+            request.informationalSeenStatus == .resolvedWithoutSeen
+        row.serverSeen = inboxEntry?.itemSeen
+        row.canSetSeenFlag = (row.isFYI || request.usesProgressControls) &&
+            row.serverSeen != nil && canSendToCurrentServer &&
+            (row.usesSharedSeenFlag || request.informationalSeenStatus == nil ||
+                (row.isProgress && request.lifecycleStatus == .open && request.intentReceipt == nil))
+
+        if row.isProgress {
+            row.progressDismissed = inboxEntry?.progressDismissed == true
+            row.canDismissProgress = request.supportsProgressDismissal && !row.progressDismissed &&
+                !retracted && canSendToCurrentServer &&
+                (canDismissProgress ?? NativeRelayLifecycle.shared.canDismissProgress(expected: profileContext))
+            row.progressIsFinished = !retracted && !request.isResolved &&
                 request.messageProgress?.snapshot?.percent == 100
-            row.canAnswerProgressFYISeen = canAnswerSeen
+            row.canAnswerProgressSeen = request.usesProgressControls && canAnswerSeen
+        } else {
+            row.fyiGroupingEnabled = !isReadOnly
+            row.fyiAnsweredOtherwise = (request.lifecycleStatus == .answered || request.lifecycleStatus == .noComment) &&
+                request.informationalSeenStatus != .confirmed
+            row.fyiPriority = inboxEntry?.priority
+            row.fyiPriorityScore = inboxEntry?.score
         }
-        if row.isFYI, !isReadOnly {
-            let awaitingExplicitSeen = request.itemOpenPending || (explicitFYIOpens[request.key].map { explicit in
+
+        if !isReadOnly {
+            row.seenFlagPending = request.itemOpenPending || (explicitSeenFlags[request.key].map { explicit in
                 explicit.requestRevision == request.requestRevision &&
                     presentation.revision < explicit.storeRevision
             } ?? false)
-            row.fyiSeenFlagPending = awaitingExplicitSeen
-            // Running Progress remains useful after Seen and stays in its
-            // current list throughout the write.
-            let runningProgress = row.isProgressFYI && !row.fyiHasEnded && !row.fyiProgressIsFinished
-            if row.fyiSeenFlagPending && !runningProgress {
+            if row.isFYI && row.seenFlagPending {
                 row.hidesDuringInboxSubmission = true
             }
-            row.fyiSeenFlagFailed = row.usesFYISeenFlag && request.itemOpenFailed && row.isActiveFYI
+            let isActive = row.isFYI ? row.isActiveFYI :
+                request.usesProgressControls && !row.seenHasEnded && !row.progressDismissed
+            row.seenFlagFailed = row.usesSeenFlag && request.itemOpenFailed && isActive
             let answerIsRetryable: Bool = switch submissionPhases[request.key]?.phase {
             case .sending, .confirmed: request.intentReceipt != nil
             default: false
             }
-            row.canRetryFYISeen = canSendToCurrentServer && row.isActiveFYI && row.isFYISeenPending &&
-                (row.fyiSeenFlagPending || answerIsRetryable)
+            row.canRetrySeen = canSendToCurrentServer && isActive && row.isSeenPending &&
+                (row.seenFlagPending || answerIsRetryable)
         }
         return row
     }
@@ -3630,22 +3623,26 @@ final class LivePresentationStore {
     }
 
     @discardableResult
-    func markProgressFYISeen(_ key: RequestKey, requestRevision: UInt64) -> Bool {
-        guard inboxRow(for: key)?.isProgressFYI == true else { return false }
-        return markFYISeen(key, requestRevision: requestRevision)
+    func markProgressSeen(_ key: RequestKey, requestRevision: UInt64) -> Bool {
+        markSeen(key, requestRevision: requestRevision, action: \.progressSeenAction)
     }
 
     @discardableResult
     func markFYISeen(_ key: RequestKey, requestRevision: UInt64) -> Bool {
-        guard let request = request(for: key), let row = inboxRow(for: key), row.isFYI,
-              row.requestRevision == requestRevision, let action = row.fyiSeenAction else {
+        markSeen(key, requestRevision: requestRevision, action: \.fyiSeenAction)
+    }
+
+    private func markSeen(_ key: RequestKey, requestRevision: UInt64,
+                          action: KeyPath<InboxRequestRow, MessageSeenAction?>) -> Bool {
+        guard let request = request(for: key), let row = inboxRow(for: key),
+              row.requestRevision == requestRevision, let action = row[keyPath: action] else {
             actionErrorRequest = key
-            actionError = "This FYI changed. Review its latest status before marking it Seen."
+            actionError = "This message changed. Review its latest status before marking it Seen."
             return false
         }
         switch action {
         case .seenFlag:
-            if enqueueFYISeenFlag(request) {
+            if enqueueSeenFlag(request) {
                 clearActionError()
                 return true
             }
@@ -3660,10 +3657,10 @@ final class LivePresentationStore {
     }
 
     @discardableResult
-    func retryFYISeen(_ key: RequestKey, requestRevision: UInt64) -> Bool {
+    func retrySeen(_ key: RequestKey, requestRevision: UInt64) -> Bool {
         guard let row = inboxRow(for: key), row.requestRevision == requestRevision,
-              row.canRetryFYISeen else { return false }
-        if row.fyiSeenFlagPending {
+              row.canRetrySeen else { return false }
+        if row.seenFlagPending {
             // Retry the saved Seen flag with its original operation ID.
             Task { await NativeRelayLifecycle.shared.sendPendingMessageOpens(expected: profileContext) }
             return true
@@ -3678,7 +3675,7 @@ final class LivePresentationStore {
     }
 
     @discardableResult
-    private func enqueueFYISeenFlag(_ request: PresentedRequest) -> Bool {
+    private func enqueueSeenFlag(_ request: PresentedRequest) -> Bool {
         // The outbox keeps the explicit Seen write until the relay can send it.
         guard permitsDelivery, !isReadOnly, !isLocalExample,
               request.requestRevision > 0 else { return false }
@@ -3687,7 +3684,7 @@ final class LivePresentationStore {
                 requestRevision: request.requestRevision, context: profileContext)
             let revision = (try? attentionStore.presentationRevision(context: profileContext))
                 ?? presentation.revision
-            explicitFYIOpens[request.key] = ExplicitFYIOpen(
+            explicitSeenFlags[request.key] = ExplicitSeenFlag(
                 requestRevision: operation.requestRevision, storeRevision: revision)
             #if DEBUG
             if rejectFYIOpenInUITest {
@@ -3714,9 +3711,9 @@ final class LivePresentationStore {
         return true
     }
 
-    private func reconcileExplicitFYIOpens() {
-        guard !explicitFYIOpens.isEmpty else { return }
-        explicitFYIOpens = explicitFYIOpens.filter { key, open in
+    private func reconcileExplicitSeenFlags() {
+        guard !explicitSeenFlags.isEmpty else { return }
+        explicitSeenFlags = explicitSeenFlags.filter { key, open in
             if presentation.revision < open.storeRevision { return true }
             guard let request = requestsByKey[key] else { return false }
             return request.requestRevision == open.requestRevision && request.itemOpenPending
@@ -4155,12 +4152,12 @@ final class LivePresentationStore {
         guard permitsDelivery, !isReadOnly else { return false }
         let selectedNoComment: Bool
         guard let request = try? inspectedRequest(key, revision: requestRevision) else { return false }
+        if explicitCompatibilityAction == ExactText("seen"), request.usesProgressControls {
+            return markProgressSeen(key, requestRevision: request.requestRevision)
+        }
         if explicitCompatibilityAction == ExactText("seen"), request.informationalSeenStatus == .available,
            let shared = conversation(for: key)?.shared, shared.answerPolicy == nil {
             return markFYISeen(key, requestRevision: request.requestRevision)
-        }
-        if explicitCompatibilityAction == ExactText("seen"), request.isFYIRequest, request.messageProgress != nil {
-            return markProgressFYISeen(key, requestRevision: request.requestRevision)
         }
         let bufferKey = DraftBufferKey(request: key, revision: request.requestRevision)
         selectedNoComment = (pendingDrafts[bufferKey] ?? request.draft).noCommentSelected
@@ -4736,7 +4733,7 @@ final class LivePresentationStore {
         presentation = snapshot
         releaseAdoptedDrafts(at: snapshot.revision)
         requestsByKey = Dictionary(uniqueKeysWithValues: snapshot.requests.map { ($0.key, $0) })
-        reconcileExplicitFYIOpens()
+        reconcileExplicitSeenFlags()
         if !locallyReconciledRead { reconcileReplyItemArea() }
         refreshFailedResponseWarnings(for: snapshot.requests)
         recordNoReplyRoutingChanges(from: previousRoutingStates, in: snapshot.requests)
@@ -4867,7 +4864,7 @@ final class LivePresentationStore {
             presentation = snapshot
             releaseAdoptedDrafts(at: snapshot.revision)
             requestsByKey = prepared.requestsByKey
-            reconcileExplicitFYIOpens()
+            reconcileExplicitSeenFlags()
             failedResponseWarnings = prepared.failedResponseWarnings
             failedResponseWarningGeneration &+= 1
             recordNoReplyRoutingChanges(prepared.noReplyRoutingChanges)
@@ -5573,7 +5570,8 @@ extension NativeAppLaunch {
                                                  progressTerminal: String = "", kind: MessageKindValue? = nil,
                                                  revision: Int,
                                                  requestRevision: Int? = nil,
-                                                 title: String = "Progress with a Seen response") -> String {
+                                                 title: String = "Progress with a Seen response",
+                                                 wireType: MessageTypeValue = .fyi) -> String {
         let progress = progressPercent.map {
             #"{"percent":\#($0),"updated_at":"2026-11-24T00:00:00Z","stage":"","segments":[{"stage":"","width":\#($0)}]}"#
         } ?? #"{"percent":100}"#
@@ -5583,7 +5581,7 @@ extension NativeAppLaunch {
         {"rev":\#(revision),"counts":{"unresolved":3},"items":[
             {"item_id":"progress-fyi","rev":\#(revision),"sender":"fixture:community",
              "request_revision":\#(requestRevision ?? revision),"created_at_ms":1700000002000,"seen":\#(progressSeen),
-             "message":{"message_type":"fyi",\#(kindField)"title":"\#(title)",
+             "message":{"message_type":"\#(wireType.rawValue)",\#(kindField)"title":"\#(title)",
                         "progress":\#(progress),
                         "answer_ui":{"schema":"attention-client.actions/1","actions":[
                             {"id":"seen","label":"Seen","kind":"value","value":{"acknowledgment":"seen"}}]}},
@@ -5611,10 +5609,12 @@ extension LivePresentationStore {
 
     func applyFYIProgressTestSnapshot(percent: Int?, seen: Bool, revision: Int,
                                       requestRevision: Int? = nil,
-                                      title: String = "Progress with a Seen response") throws {
+                                      title: String = "Progress with a Seen response",
+                                      wireType: MessageTypeValue = .fyi) throws {
         let model = ServerModelV2Store(fileURL: nil)
         let page = NativeAppLaunch.fyiProgressTestPage(progressPercent: percent, progressSeen: seen,
-                                                        revision: revision, requestRevision: requestRevision, title: title)
+                                                        revision: revision, requestRevision: requestRevision,
+                                                        title: title, wireType: wireType)
         try model.apply(APIInboxPage(json: JSONValue.parse(Data(page.utf8))))
         try attentionStore.restoreCachedServerState(
             ServerModelV2Projection.cachedState(model.snapshot, identity: profileContext.identity),

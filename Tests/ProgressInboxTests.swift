@@ -10,11 +10,10 @@ final class ProgressInboxTests: XCTestCase {
         var row = InboxRequestRow(key: RequestKey(accountScope: ExactText("account"),
             senderID: ExactText("sender"), messageID: ExactText(id)),
             title: id, sender: "Studio", status: "Pending")
-        row.declaredMessageType = .fyi
-        row.canSetFYISeenFlag = true
+        row.declaredMessageType = marked ? .progress : .fyi
+        row.canSetSeenFlag = true
         if marked {
-            row.hasProgressMarker = true
-            row.fyiProgressIsFinished = percent == 100
+            row.progressIsFinished = percent == 100
             let raw = """
             {"message_type":"fyi","progress":{"updated_at":"\(time)",
              "percent":\(percent),"stage":"coding","segments":[{"stage":"coding","width":\(percent)}]}}
@@ -43,6 +42,8 @@ final class ProgressInboxTests: XCTestCase {
             body: .delivery(StoredRequest(key: key, originalPayload: payload), .message)), context: context)
         try live.refreshFromDurableStore()
 
+        XCTAssertEqual(live.request(for: key)?.messageType, .progress)
+        XCTAssertEqual(live.request(for: key)?.supportsProgressDismissal, true)
         let onItems = live.inboxRows.map(InboxItem.request)
         XCTAssertEqual(ProgressInboxProjection.rows(onItems, search: "").map(\.key), [key])
         XCTAssertTrue(InboxListProjection.filteredRows(onItems, in: .inbox, search: "").isEmpty)
@@ -54,7 +55,7 @@ final class ProgressInboxTests: XCTestCase {
         XCTAssertNotNil(live.request(for: key)?.messageProgress, "The flag must not delete Server data")
         let ordinary = try XCTUnwrap(live.inboxRow(for: key))
         XCTAssertNil(ordinary.progress, "OFF restores ordinary row rendering and controls")
-        XCTAssertTrue(ordinary.hasProgressMarker, "Server badge classification survives the UI flag")
+        XCTAssertTrue(ordinary.isProgress, "Server badge classification survives the UI flag")
         XCTAssertEqual(ordinary.title, "Work in progress")
         XCTAssertEqual(ordinary.bodyText, "Keep this message visible")
         let offItems = live.inboxRows.map(InboxItem.request)
@@ -80,6 +81,34 @@ final class ProgressInboxTests: XCTestCase {
                                                    search: "").map(\.key), [key])
     }
 
+    func testNativeAndLegacyProgressClassifyOnceWhileRequestRemainsRequest() throws {
+        let context = ProfileContext(identity: ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+            personID: ExactText("progress-person"), deviceID: ExactText("progress-device")), transportMode: .relay)
+        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let live = try LivePresentationStore(store: domain, context: context)
+        for (index, wireType) in ["fyi", "progress", "request"].enumerated() {
+            let key = RequestKey(accountScope: context.identity.personID,
+                senderID: ExactText("sender"), messageID: ExactText("work-\(index)"))
+            let payload = try JSONValue.parse(Data("""
+                {"title":"Work update","message_type":"\(wireType)","progress":null}
+                """.utf8))
+            _ = try domain.apply(RelayEvent(sequence: UInt64(index + 1),
+                body: .delivery(StoredRequest(key: key, originalPayload: payload), .message)), context: context)
+            try live.refreshFromDurableStore()
+            let request = try XCTUnwrap(live.request(for: key))
+            let isProgress = wireType != "request"
+            XCTAssertEqual(request.messageType, isProgress ? .progress : .request)
+            XCTAssertEqual(request.messageProgress, isProgress ? .unavailable : nil)
+            XCTAssertEqual(request.usesProgressControls, isProgress)
+            XCTAssertEqual(request.supportsProgressDismissal, isProgress)
+            let row = try XCTUnwrap(live.inboxRow(for: key))
+            XCTAssertEqual(row.isProgress, isProgress)
+            XCTAssertFalse(row.isFYI)
+            XCTAssertNil(row.fyiSeenAction)
+            XCTAssertFalse(live.markFYISeen(key, requestRevision: row.requestRevision))
+        }
+    }
+
     func testProgressSortsByAgentTimeThenIdentityWithUnavailableLast() throws {
         let a = try row("a")
         let b = try row("b")
@@ -100,25 +129,24 @@ final class ProgressInboxTests: XCTestCase {
 
     func testDismissalHidesSeenRunningProgressWithoutClearingSeen() throws {
         var item = try row("running")
-        item.declaredMessageType = .fyi
-        item.hasProgressMarker = true
-        item.fyiServerSeen = true
-        XCTAssertTrue(item.isActiveFYI)
-        XCTAssertFalse(item.isUnseenFYI)
+        item.serverSeen = true
+        item.canDismissProgress = true
+        XCTAssertEqual(item.progressTab, .inbox)
+        XCTAssertFalse(item.isUnseenProgress)
+        XCTAssertEqual(item.progressRowActions(isLive: true, isReplied: false), [.dismissProgress])
+        XCTAssertTrue(item.fyiRowActions(isLive: true, isReplied: false).isEmpty)
         item.progressDismissed = true
-        XCTAssertFalse(item.isActiveFYI)
-        XCTAssertFalse(item.isUnseenFYI)
-        XCTAssertTrue(ProgressInboxProjection.rows([.request(item)], search: "").isEmpty)
+        XCTAssertNil(item.progressTab)
+        XCTAssertFalse(item.isUnseenProgress)
+        XCTAssertTrue(item.progressRowActions(isLive: true, isReplied: false).isEmpty)
         item.progressDismissed = false
-        XCTAssertTrue(item.isActiveFYI)
-        XCTAssertFalse(item.isUnseenFYI)
+        XCTAssertEqual(item.progressTab, .inbox)
+        XCTAssertFalse(item.isUnseenProgress)
     }
 
     func testDismissedFinishedSeenProgressLeavesRepliedAndSearch() throws {
         var item = try row("finished", percent: 100)
-        item.declaredMessageType = .fyi
-        item.hasProgressMarker = true
-        item.fyiProgressIsFinished = true
+        item.progressIsFinished = true
         item.informationalSeenStatus = .confirmed
         XCTAssertEqual(ProgressInboxProjection.rows([.request(item)], search: "finished", in: .replied).count, 1)
         item.progressDismissed = true
@@ -147,12 +175,19 @@ final class ProgressInboxTests: XCTestCase {
         let complete = try row("complete", percent: 100)
         let malformed = try row("malformed", time: "bad")
         var runningSeen = try row("running-seen")
-        runningSeen.fyiServerSeen = true
+        runningSeen.serverSeen = true
         var repliedProgress = complete
-        repliedProgress.fyiServerSeen = true
+        repliedProgress.serverSeen = true
         var sharedProgress = try row("shared")
         sharedProgress.sharedUnreadChatCount = 1
-        let requests = [ordinary, complete, malformed, runningSeen, sharedProgress]
+        let progressRows = [complete, malformed, runningSeen, sharedProgress]
+        let requests = [ordinary] + progressRows
+        XCTAssertTrue(progressRows.allSatisfy { $0.isProgress && !$0.isFYI && !$0.isUnseenFYI })
+        XCTAssertEqual(InboxOrder.priority.sortedFYIs(requests).map(\.key), [ordinary.key])
+        XCTAssertEqual(InboxOrder.posted.sortedFYIs(requests).map(\.key), [ordinary.key])
+        let inboxFYIs = FYIDigest.rows(requests, in: .inbox, activeFYIsOnly: true)
+        XCTAssertEqual(inboxFYIs.filter(\.canMarkFYISeen).map(\.key), [ordinary.key])
+        XCTAssertTrue(progressRows.allSatisfy { $0.fyiRowActions(isLive: true, isReplied: false).isEmpty })
         XCTAssertEqual(FYIDigest.rows(requests, in: .inbox, activeFYIsOnly: true).map(\.key), [ordinary.key])
         XCTAssertEqual(FYIDigest.rows(requests, in: .inbox, activeFYIsOnly: false).map(\.key), [ordinary.key])
         XCTAssertTrue(FYIDigest.rows([repliedProgress], in: .replied, activeFYIsOnly: true).isEmpty)

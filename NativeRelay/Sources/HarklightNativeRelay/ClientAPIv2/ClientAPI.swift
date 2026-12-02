@@ -36,6 +36,7 @@ public struct APIRequest: Equatable, Sendable {
     public var idempotencyKey: UUID?
     public var ifMatch: String?
     var sharedMessages = false
+    var progressKind = false
     var continuation: String?
     var queuedRetry = false
 
@@ -245,6 +246,8 @@ public protocol ClientAPITransport: Sendable {
     func changeBatch(after: Rev) async throws -> FeedBatch
     func changeFeed(after: Rev, continuation: String) -> AsyncThrowingStream<FeedEvent, any Error>
     func changeBatch(after: Rev, continuation: String) async throws -> FeedBatch
+    func changeFeed(after: Rev, continuation: String?, progressKind: Bool) -> AsyncThrowingStream<FeedEvent, any Error>
+    func changeBatch(after: Rev, continuation: String?, progressKind: Bool) async throws -> FeedBatch
 }
 
 public extension ClientAPITransport {
@@ -256,6 +259,16 @@ public extension ClientAPITransport {
 
     func changeBatch(after: Rev, continuation: String) async throws -> FeedBatch {
         throw URLError(.unsupportedURL)
+    }
+
+    func changeFeed(after: Rev, continuation: String?, progressKind: Bool) -> AsyncThrowingStream<FeedEvent, any Error> {
+        if let continuation { return changeFeed(after: after, continuation: continuation) }
+        return changeFeed(after: after)
+    }
+
+    func changeBatch(after: Rev, continuation: String?, progressKind: Bool) async throws -> FeedBatch {
+        if let continuation { return try await changeBatch(after: after, continuation: continuation) }
+        return try await changeBatch(after: after)
     }
 
     func download(_ request: APIRequest, to destination: URL) async throws -> APIResponse {

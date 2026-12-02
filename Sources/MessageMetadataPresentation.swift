@@ -20,6 +20,7 @@ struct MessageMetadataPresentation {
         case (.request, .success): .requestSuccess
         case (.fyi, .blocker): .fyiBlocker
         case (.fyi, .success): .fyiSuccess
+        case (.progress, _): .progress
         case (.request, nil) where declaredType != nil: .request
         case (.fyi, nil) where declaredType != nil: .fyi
         case (_, nil): designType.iconRole
@@ -31,6 +32,7 @@ struct MessageMetadataPresentation {
     var accessibilityLabels: [LocalizedStringResource] {
         let typeLabel: LocalizedStringResource? = switch declaredType {
         case .fyi: "FYI"
+        case .progress: "Progress"
         case .request: "Request"
         case nil: nil
         }
