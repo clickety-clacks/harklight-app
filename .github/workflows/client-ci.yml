@@ -160,6 +160,18 @@ jobs:
             HarklightNativeRelayTests
         run: Scripts/verify.sh test
 
+      - name: Build UI-test targets without running
+        run: |
+          ui_build_started=$(date +%s)
+          xcodebuild -project Harklight.xcodeproj -scheme Harklight \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
+            -only-testing:HarklightUITests -only-testing:HarklightConversationUITests \
+            build-for-testing
+          ui_build_seconds=$(( $(date +%s) - ui_build_started ))
+          printf 'UI-test compilation reused DerivedData and took %s seconds.\n' \
+            "$ui_build_seconds" >> "$GITHUB_STEP_SUMMARY"
+
   # The two UI suites run one after the other in one concurrency group, so with
   # the iPad layout group this repository runs at most two long simulator jobs
   # at once. Each suite finishes well inside its limit on its own; together in
