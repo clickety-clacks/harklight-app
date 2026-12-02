@@ -612,9 +612,11 @@ public final class AttentionDomainPort: @unchecked Sendable {
 
     @discardableResult
     public func updateConversationDraftText(_ text: ExactText, for binding: ConversationBinding,
-                                            context suppliedContext: PortContext) throws -> ConversationDraft {
+                                            context suppliedContext: PortContext,
+                                            notifyingObservers: Bool = true) throws -> ConversationDraft {
         try validate(suppliedContext)
-        return try store.updateConversationDraftText(text, for: binding, context: profileContext)
+        return try store.updateConversationDraftText(text, for: binding, context: profileContext,
+                                                     notifyingObservers: notifyingObservers)
     }
 
     @discardableResult

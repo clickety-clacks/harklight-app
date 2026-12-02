@@ -2793,8 +2793,12 @@ public final class ClientRepository: @unchecked Sendable {
     /// Updates only the text of an existing draft. Its files were normalized
     /// when they entered the store, so editing text must not walk them again.
     @discardableResult
+    /// Saves Chat composer text. `notifyingObservers: false` commits it
+    /// durably without announcing a new revision, for a caller that applies
+    /// the returned draft itself; the next announced revision includes it.
     public func updateConversationDraftText(_ text: ExactText, for binding: ConversationBinding,
-                                           context suppliedContext: ProfileContext) throws -> ConversationDraft {
+                                           context suppliedContext: ProfileContext,
+                                           notifyingObservers: Bool = true) throws -> ConversationDraft {
         writerLock.lock()
         defer { writerLock.unlock() }
         lock.lock()
@@ -2825,7 +2829,7 @@ public final class ClientRepository: @unchecked Sendable {
         thread.drafts[binding.revision] = draft
         conversation.threads[binding.request] = thread
         next.conversation = conversation
-        try commit(next)
+        try commit(next, notifyingObservers: notifyingObservers)
         return draft
     }
 
@@ -3605,7 +3609,8 @@ public final class ClientRepository: @unchecked Sendable {
     }
 
     private func commit(_ proposed: ClientSessionState,
-                        allowingCommittedReads: Bool = true) throws {
+                        allowingCommittedReads: Bool = true,
+                        notifyingObservers: Bool = true) throws {
         var next = proposed
         next.revision = state.revision &+ 1
         let queue = PersistedPendingActions(state: next)
@@ -3621,6 +3626,7 @@ public final class ClientRepository: @unchecked Sendable {
         }
         if allowingCommittedReads { lock.lock() }
         state = next
+        guard notifyingObservers else { return }
         for observer in Array(changeObservers.values) { observer.yield(state.revision) }
     }
 
