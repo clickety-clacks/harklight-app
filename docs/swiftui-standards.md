@@ -99,6 +99,16 @@ With `@Observable`, a view depends on exactly the properties its body reads. Rea
 - **Do** state before and after numbers for performance changes. Use the SwiftUI template in Instruments (long body updates, cause and effect) on a device or simulator, or a focused timing test for model code.
 - **Do** use `Self._printChanges()` locally to see why a body re-ran. Never commit it.
 
+## Lessons from recent regressions
+
+- **Toolbar overflow (#496).** In the side panel, Sort and Settings were folded into one overflow menu that hid Settings. Count the items at the narrowest width where each bar appears (rule 8), and check the folded and unfolded phone.
+- **Floating controls (#502).** The Chat jump button's clearance lived inside the scrolled content, so the last message could scroll under the button. Float controls in an `overlay` or `safeAreaInset` of the scroll view, not as padding inside it, and check that the last row clears them.
+- **One presentation decision for every entry point (#497, #510).**
+  - Size classes can't tell a folded phone from an iPhone, so full-screen Chat on short screens is decided from the measured scene height.
+  - #510 was needed because a second entry point (Progress) did not use that shared decision (`ChatPresentationLayout`).
+  - Keep each such rule in one place, and call it from every screen that presents the same thing.
+- **Lists built from changing data.** The Progress legend lists stages by position (`ForEach(... enumerated(), id: \.offset)`), so its rows have no stable identity when the stage list changes. Give each item an identity from its data and remove duplicates in the model (rule 4).
+
 ## Behaviour to preserve in any refactor
 
 - Explicit Seen.
