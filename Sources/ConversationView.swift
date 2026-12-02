@@ -208,6 +208,9 @@ struct ConversationPanel: View {
                     thread: thread, pendingSubmissions: ConversationPendingSubmission.rows(in: thread),
                     request: request, sender: sender,
                     local: store.isLocalExample,
+                    terminalLabel: thread.terminal.map {
+                        thread.isRetracted ? store.retractionLabel(key) : "Request \($0.rawValue)"
+                    },
                     hasNotAcceptedCardForRetainedAnswer: hasNotAcceptedCard,
                     initialScrollTurnID: initialScrollTurnID,
                     dynamicTypeSize: dynamicTypeSize,
@@ -219,10 +222,6 @@ struct ConversationPanel: View {
                     })
                     .equatable()
                     .id(key)
-                if let terminal = thread.terminal {
-                    Label(thread.isRetracted ? store.retractionLabel(key) : "Request \(terminal.rawValue)", systemImage: "checkmark.circle")
-                        .font(.caption).padding(8)
-                }
                 if let error = store.conversationError(for: key, revision: revision) {
                     Text(error).font(.caption).foregroundStyle(.hkSecondary).padding(.horizontal)
                 }
@@ -398,6 +397,15 @@ struct ConversationPanel: View {
 
 }
 
+enum ConversationHistoryAnchor: Hashable {
+    case terminalStatus
+
+    static func arrivalTarget<ID: Hashable>(last: ID?, showsTerminalStatus: Bool) -> AnyHashable? {
+        guard let last else { return nil }
+        return showsTerminalStatus ? AnyHashable(Self.terminalStatus) : AnyHashable(last)
+    }
+}
+
 @MainActor
 private struct ConversationHistoryContent: View, Equatable {
     let store: LivePresentationStore
@@ -408,6 +416,7 @@ private struct ConversationHistoryContent: View, Equatable {
     let request: PresentedRequest?
     let sender: String
     let local: Bool
+    let terminalLabel: String?
     let hasNotAcceptedCardForRetainedAnswer: Bool
     let initialScrollTurnID: ExactText?
     let dynamicTypeSize: DynamicTypeSize
@@ -418,13 +427,15 @@ private struct ConversationHistoryContent: View, Equatable {
     @State private var focusScrollSampling = NativeFocusScrollSampling()
     @State private var scrollPosition = ScrollPosition()
     @State private var showsScrollToBottom = false
+    @ScaledMetric(relativeTo: .body) private var jumpLabelSize: CGFloat = 30
     @Environment(\.isFYIDetail) private var isFYIDetail
 
     private enum BottomProximity {
         case near, between, away
 
         init(_ geometry: ScrollGeometry) {
-            let bottom = geometry.contentSize.height + geometry.contentInsets.bottom
+            // The arrow's additional clearance is scrollable space, not history.
+            let bottom = geometry.contentSize.height + 16
             let canScroll = bottom + geometry.contentInsets.top > geometry.containerSize.height
             let gap = bottom - geometry.contentOffset.y - geometry.containerSize.height
             if !canScroll || gap <= 44 {
@@ -460,6 +471,7 @@ private struct ConversationHistoryContent: View, Equatable {
         lhs.request == rhs.request &&
         lhs.sender == rhs.sender &&
         lhs.local == rhs.local &&
+        lhs.terminalLabel == rhs.terminalLabel &&
         lhs.hasNotAcceptedCardForRetainedAnswer == rhs.hasNotAcceptedCardForRetainedAnswer &&
         lhs.initialScrollTurnID == rhs.initialScrollTurnID &&
         lhs.dynamicTypeSize == rhs.dynamicTypeSize &&
@@ -469,10 +481,7 @@ private struct ConversationHistoryContent: View, Equatable {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            history
-            // Give the button its own row so even a tall last message can scroll
-            // past it without running underneath it.
+        history.overlay(alignment: .bottomTrailing) {
             if showsScrollToBottom {
                 Button {
                     activatePassivePushContent()
@@ -482,14 +491,13 @@ private struct ConversationHistoryContent: View, Equatable {
                 } label: {
                     Image(systemName: "arrow.down")
                         .font(.body.weight(.semibold))
-                        .frame(minWidth: 30, minHeight: 30)
+                        .frame(minWidth: max(30, jumpLabelSize), minHeight: max(30, jumpLabelSize))
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
                 .controlSize(.regular)
                 .accessibilityLabel("Scroll to bottom")
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.horizontal, 16)
+                .padding(.trailing, 16)
                 .padding(.bottom, 6)
             }
         }
@@ -564,14 +572,22 @@ private struct ConversationHistoryContent: View, Equatable {
                             inspect: { file in inspect(file, pending.revision) })
                         .id(pending.id)
                     }
+                    if let terminalLabel {
+                        Label(terminalLabel, systemImage: "checkmark.circle")
+                            .font(.caption)
+                            .frame(maxWidth: .infinity)
+                            .accessibilityIdentifier("conversation-terminal-status")
+                            .id(ConversationHistoryAnchor.terminalStatus)
+                    }
                 }.padding(.horizontal)
             }
             // Room under the sheet's grabber, inside the history so a drag from
             // its top still reaches the chat's dismissal gesture.
             .contentMargins(.top, 20, for: .scrollContent)
-            // Breathing room so the last message always rests clear of the
-            // composer, with the keyboard up or down.
-            .contentMargins(.bottom, 16, for: .scrollContent)
+            // Regular glass adds 14 points around the label. Reserve room
+            // inside the scroll content for the arrow and its bottom padding.
+            .contentMargins(.bottom, showsScrollToBottom ? 36 + max(30, jumpLabelSize) : 16,
+                            for: .scrollContent)
             .accessibilityIdentifier("conversation-history-scroll")
             .uiDiagnostics("conversation-history-diagnostics",
                 "renderedTurns=\(thread.turns.count) pending=\(pendingSubmissions.count) latestTurn=\(thread.turns.last?.id.rawValue ?? "nil")")
@@ -643,15 +659,22 @@ private struct ConversationHistoryContent: View, Equatable {
                 if thread.turns.isEmpty { reportVisibleChatTurn() }
             }
             .onChange(of: thread.turns.count) { _, _ in
-                if let last = thread.turns.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                scrollForArrival(thread.turns.last?.id, proxy: proxy)
             }
             .onChange(of: pendingSubmissions.map(\.id)) { _, ids in
-                if let last = ids.last { proxy.scrollTo(last, anchor: .bottom) }
+                scrollForArrival(ids.last, proxy: proxy)
             }
             .onChange(of: initialScrollTurnID, initial: true) { _, target in
                 guard let target, turnIDs.contains(target) else { return }
                 proxy.scrollTo(target, anchor: .center)
             }
+        }
+    }
+
+    private func scrollForArrival<ID: Hashable>(_ last: ID?, proxy: ScrollViewProxy) {
+        if let target = ConversationHistoryAnchor.arrivalTarget(last: last,
+                                                                showsTerminalStatus: terminalLabel != nil) {
+            proxy.scrollTo(target, anchor: .bottom)
         }
     }
 

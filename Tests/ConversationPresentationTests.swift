@@ -10,6 +10,16 @@ import HarklightNativeRelay
 
 @MainActor
 final class ConversationPresentationTests: XCTestCase {
+    func testAnsweredChatArrivalTargetsTheEndOfItsHistory() {
+        let latest = ExactText("latest-reply")
+        XCTAssertEqual(ConversationHistoryAnchor.arrivalTarget(last: latest, showsTerminalStatus: true),
+                       AnyHashable(ConversationHistoryAnchor.terminalStatus),
+                       "The answered status must be visible in the automatic newest-turn position.")
+        XCTAssertEqual(ConversationHistoryAnchor.arrivalTarget(last: latest, showsTerminalStatus: false),
+                       AnyHashable(latest))
+        XCTAssertNil(ConversationHistoryAnchor.arrivalTarget(last: nil as ExactText?, showsTerminalStatus: true))
+    }
+
     func testSendButtonCarriesConnectionStateInsteadOfAStatusLine() {
         let listening = ConversationAvailabilityObservation(state: .listening)
         let notListening = ConversationAvailabilityObservation(state: .notListening(lastDetachedAt: nil))
