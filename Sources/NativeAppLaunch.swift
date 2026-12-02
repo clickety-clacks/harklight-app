@@ -2618,33 +2618,36 @@ final class LivePresentationStore {
         guard !isReadOnly else { return false }
         let writeBinding = ConversationBinding(request: key, revision: revision)
         do {
-            // Presentation adoption is asynchronous. Validate against the latest
-            // committed Server facts before changing the local draft.
-            guard var thread = try attentionStore.conversationSnapshot(context: profileContext).threads[key] else {
-                throw ConversationError.missingRequest
-            }
-            guard thread.isComposerOpen else { throw ConversationError.closed }
-            if let text, files == nil, appendingFile == nil {
-                let binding = ConversationBinding(request: key, revision: revision)
-                let updated = try conversationDraftWrites.immediate(writeBinding) {
-                    try port.updateConversationDraftText(ExactText(text), for: binding, context: port.context)
+            // Read, validate and write under one immediate write, so a pause
+            // save still writing lands first and this change builds on it.
+            let textOnly = try conversationDraftWrites.immediate(writeBinding) { () throws -> ConversationThread? in
+                // Presentation adoption is asynchronous. Validate against the latest
+                // committed Server facts before changing the local draft.
+                guard var thread = try attentionStore.conversationSnapshot(context: profileContext).threads[key] else {
+                    throw ConversationError.missingRequest
                 }
-                thread.drafts[revision] = updated
+                guard thread.isComposerOpen else { throw ConversationError.closed }
+                if let text, files == nil, appendingFile == nil {
+                    thread.drafts[revision] = try port.updateConversationDraftText(ExactText(text), for: writeBinding,
+                                                                                   context: port.context)
+                    return thread
+                }
+                var draft = thread.drafts[revision] ?? ConversationDraft(binding: writeBinding)
+                if let text { draft.text = ExactText(text) }
+                if let files { draft.files = files }
+                if let appendingFile { draft.files.append(appendingFile) }
+                draft.disposition = .saved
+                try port.saveConversationDraft(draft, context: port.context)
+                return nil
+            }
+            if let thread = textOnly {
                 conversationThreads[key] = thread
-                pendingConversationTextByBinding.removeValue(forKey: binding)
-                discussionSubmissionNotices.removeValue(forKey: binding)
+                pendingConversationTextByBinding.removeValue(forKey: writeBinding)
+                discussionSubmissionNotices.removeValue(forKey: writeBinding)
                 conversationError = nil
                 return true
             }
-            var draft = thread.drafts[revision] ?? ConversationDraft(binding: ConversationBinding(request: key, revision: revision))
-            if let text { draft.text = ExactText(text) }
-            if let files { draft.files = files }
-            if let appendingFile { draft.files.append(appendingFile) }
-            draft.disposition = .saved
-            try conversationDraftWrites.immediate(writeBinding) {
-                try port.saveConversationDraft(draft, context: port.context)
-            }
-            discussionSubmissionNotices.removeValue(forKey: draft.binding)
+            discussionSubmissionNotices.removeValue(forKey: writeBinding)
             try refreshFromDurableStore()
             conversationError = nil
             return true
@@ -2887,17 +2890,21 @@ final class LivePresentationStore {
     func editRejectedDiscussion(for key: RequestKey, revision: UInt64) {
         guard !isReadOnly else { return }
         do {
-            guard let thread = try attentionStore.conversationSnapshot(context: profileContext).threads[key],
-                  thread.isComposerOpen else { throw ConversationError.closed }
-            var draft = thread.drafts[revision] ?? ConversationDraft(binding: ConversationBinding(request: key, revision: revision))
-            guard case .rejected = draft.disposition else { return }
-            let rejectedOperation = draft.operationID
-            draft.disposition = .saved
-            // The repository clears the failed operation's frozen identity.
-            // Retry retains that identity; Edit begins a different submission.
-            try conversationDraftWrites.immediate(draft.binding) {
+            let binding = ConversationBinding(request: key, revision: revision)
+            // Read and write under one immediate write (see updateConversation).
+            let edited = try conversationDraftWrites.immediate(binding) { () throws -> (draft: ConversationDraft, rejectedOperation: UUID?)? in
+                guard let thread = try attentionStore.conversationSnapshot(context: profileContext).threads[key],
+                      thread.isComposerOpen else { throw ConversationError.closed }
+                var draft = thread.drafts[revision] ?? ConversationDraft(binding: binding)
+                guard case .rejected = draft.disposition else { return nil }
+                let rejectedOperation = draft.operationID
+                draft.disposition = .saved
+                // The repository clears the failed operation's frozen identity.
+                // Retry retains that identity; Edit begins a different submission.
                 try port.saveConversationDraft(draft, context: port.context)
+                return (draft, rejectedOperation)
             }
+            guard let (draft, rejectedOperation) = edited else { return }
             if let operation = rejectedOperation,
                let notice = discussionSubmissionNotices[draft.binding],
                notice.context == profileContext, notice.operation == operation {

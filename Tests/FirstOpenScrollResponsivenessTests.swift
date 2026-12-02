@@ -1,4 +1,5 @@
 import AttentionDomain
+import CryptoKit
 import Foundation
 import XCTest
 @testable import Harklight
@@ -398,6 +399,62 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
         XCTAssertTrue(saved)
         XCTAssertEqual(try domain.conversationSnapshot(context: context).threads[request]?.drafts[1]?.text,
                        ExactText("ABC"), "The newest pause save is the saved draft.")
+    }
+
+    // Saved "A", a slow pause save of "AB", undo to "A", then another pause
+    // (no Send): the second pause save must still run, so "A" ends up saved.
+    func testPauseAfterUndoStillSavesWhileAnEarlierPauseSaveIsWriting() async throws {
+        let (domain, persistence, context, request) = try makeChatDomain(person: "chat-undo-pause")
+        let store = try LivePresentationStore(store: domain, context: context,
+            replyItemAreaDefaults: DelayedUserDefaults())
+        let session = ConversationComposerTextSession()
+        session.stagedBinding = ConversationBinding(request: request, revision: 1)
+        session.stagedText = "A"
+        XCTAssertTrue(session.persist(in: store))
+        session.stagedText = "AB"
+        persistence.delayNextWrite(by: 0.3)
+        let slow = Task { await session.persistAfterTypingPause(in: store) }
+        await waitUntil { persistence.hasDelayedWriteStarted }
+        session.stagedText = "A"
+
+        await session.persistAfterTypingPause(in: store)
+        await slow.value
+
+        XCTAssertEqual(try domain.conversationSnapshot(context: context).threads[request]?.drafts[1]?.text,
+                       ExactText("A"), "The text on screen after the last pause is the saved draft.")
+        XCTAssertEqual(session.savedText, "A")
+    }
+
+    // Adding an attachment while a pause save is writing must keep that
+    // saved text: the attachment change builds on it, not on older text.
+    func testAttachmentAddedDuringPauseSaveKeepsTheSavedText() async throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+            personID: ExactText("chat-attach"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .fixture)
+        let persistence = DelayedAttentionPersistence()
+        let domain = try ClientRepository(context: context, persistence: persistence)
+        let request = RequestKey(accountScope: identity.personID,
+            senderID: ExactText("sender"), messageID: ExactText("attach"))
+        let binding = ConversationBinding(request: request, revision: 1)
+        try domain.applyConversation(ConversationEvent(sequence: 1, binding: binding,
+            fact: .request(sessionHandle: ExactText("session"), payload: .null)), context: context)
+        try domain.finishConversationReplay(at: 1, chatReadPositions: [], context: context)
+        let store = try LivePresentationStore(localFixtureStore: domain, context: context)
+        XCTAssertTrue(store.updateConversation(for: request, revision: 1, text: "A"))
+        let bytes = Data([1, 2, 3])
+        let file = ConversationFile(id: ExactText("photo"), name: ExactText("photo.bin"), byteCount: 3,
+            sha256: ExactText(SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()),
+            content: .inline(bytes))
+
+        persistence.delayNextWrite(by: 0.3)
+        let pause = Task { await store.saveConversationTextInBackground(for: request, revision: 1, text: "AB") }
+        await waitUntil { persistence.hasDelayedWriteStarted }
+        XCTAssertTrue(store.updateConversation(for: request, revision: 1, appendingFile: file))
+        _ = await pause.value
+
+        let draft = try XCTUnwrap(domain.conversationSnapshot(context: context).threads[request]?.drafts[1])
+        XCTAssertEqual(draft.text, ExactText("AB"), "The text saved during the attachment change is kept.")
+        XCTAssertEqual(draft.files.map(\.id), [ExactText("photo")])
     }
 
     // The reply editor saves typed text 450 ms after a pause. With live

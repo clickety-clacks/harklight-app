@@ -940,7 +940,9 @@ final class ConversationComposerTextSession {
         guard let binding = stagedBinding else { return }
         let text = stagedText
         let previouslySaved = savedText
-        guard text != previouslySaved else { return }
+        // Matching the last saved text proves nothing while another pause save
+        // of different text is still writing; this one must land after it.
+        guard text != previouslySaved || pauseSavesInFlight[binding, default: 0] > 0 else { return }
         pauseSavesInFlight[binding, default: 0] += 1
         defer {
             pauseSavesInFlight[binding, default: 1] -= 1
