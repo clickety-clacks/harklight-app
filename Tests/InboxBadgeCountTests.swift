@@ -231,4 +231,30 @@ final class InboxBadgeCountTests: XCTestCase {
                           "Each store's first build has its own number.")
         XCTAssertEqual(first.inboxRowsBuild, firstBuild, "Reading the rows again keeps the build.")
     }
+
+    // A single row asked for by a view matches the shared list row and follows
+    // store changes at once, whether or not the shared rows are current.
+    func testSingleInboxRowFollowsTheSharedRows() throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+            personID: ExactText("single-row"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let key = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"),
+                             messageID: ExactText("single"))
+        try domain.apply(RelayEvent(sequence: 1, body: .delivery(StoredRequest(key: key,
+            originalPayload: try JSONValue.parse(Data(#"{"title":"Single"}"#.utf8))), .message)),
+            context: context)
+        let store = try LivePresentationStore(store: domain, context: context)
+        XCTAssertEqual(store.inboxRow(for: key)?.canNoComment, true, "Built directly before any list read.")
+        let listed = try XCTUnwrap(store.inboxRows.first { $0.key == key })
+        let single = try XCTUnwrap(store.inboxRow(for: key))
+        XCTAssertEqual(single.title, listed.title)
+        XCTAssertEqual(single.canNoComment, listed.canNoComment)
+
+        store.enterReadOnlyMode()
+
+        XCTAssertEqual(store.inboxRow(for: key)?.canNoComment, false,
+                       "A store change reaches the single row without a list read.")
+        XCTAssertEqual(store.inboxRows.first { $0.key == key }?.canNoComment, false)
+    }
 }

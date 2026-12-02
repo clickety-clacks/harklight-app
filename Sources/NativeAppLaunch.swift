@@ -2110,6 +2110,7 @@ final class LivePresentationStore {
     // which changes when the cached rows are dropped.
     private struct InboxRowsCache {
         let rows: [InboxRequestRow]
+        let rowsByKey: [RequestKey: InboxRequestRow]
         let canDismissProgress: Bool
         let validUntil: Date
         let duePhraseFormat: DuePhraseFormat
@@ -3226,8 +3227,8 @@ final class LivePresentationStore {
         let canDismissProgress = NativeRelayLifecycle.shared.canDismissProgress(expected: profileContext)
         let now = Date()
         let duePhraseFormat = DuePhraseFormat.current
-        if let cached = inboxRowsCache, cached.canDismissProgress == canDismissProgress,
-           now < cached.validUntil, cached.duePhraseFormat == duePhraseFormat {
+        if let cached = currentInboxRowsCache(canDismissProgress: canDismissProgress, now: now,
+                                              duePhraseFormat: duePhraseFormat) {
             return cached.rows
         }
         // Drawn from one counter for all stores, so a build number is never
@@ -3245,7 +3246,10 @@ final class LivePresentationStore {
                 Task { @MainActor in self?.invalidateInboxRows(generation) }
             }
         }
-        inboxRowsCache = InboxRowsCache(rows: built.rows, canDismissProgress: canDismissProgress,
+        inboxRowsCache = InboxRowsCache(rows: built.rows,
+                                        rowsByKey: Dictionary(built.rows.map { ($0.key, $0) },
+                                                              uniquingKeysWith: { first, _ in first }),
+                                        canDismissProgress: canDismissProgress,
                                         validUntil: Self.inboxRowsValidUntil(now: now, dueTimes: built.dueTimes),
                                         duePhraseFormat: duePhraseFormat)
         return built.rows
@@ -3256,6 +3260,13 @@ final class LivePresentationStore {
     /// right after `inboxRows` so views can key work derived from those rows
     /// without comparing them.
     var inboxRowsBuild: UInt64 { inboxRowsCacheGeneration }
+
+    private func currentInboxRowsCache(canDismissProgress: Bool, now: Date,
+                                       duePhraseFormat: DuePhraseFormat) -> InboxRowsCache? {
+        guard let cached = inboxRowsCache, cached.canDismissProgress == canDismissProgress,
+              now < cached.validUntil, cached.duePhraseFormat == duePhraseFormat else { return nil }
+        return cached
+    }
 
     private func invalidateInboxRows(_ generation: UInt64) {
         guard generation == inboxRowsCacheGeneration, inboxRowsCache != nil else { return }
@@ -3359,7 +3370,19 @@ final class LivePresentationStore {
                         parentScope: preparedInput.parentScope)
     }
 
+    /// One message's row. Views ask per reply row on every evaluation, so a
+    /// row already in the shared Inbox rows is returned from there; rows the
+    /// list leaves out (superseded, expired retractions) are built as before.
     func inboxRow(for key: RequestKey) -> InboxRequestRow? {
+        // Never builds every row for one: only rows that are already current
+        // are reused. Readers observe the version, as with inboxRows.
+        _ = inboxRowsVersion
+        if let cached = currentInboxRowsCache(
+               canDismissProgress: NativeRelayLifecycle.shared.canDismissProgress(expected: profileContext),
+               now: Date(), duePhraseFormat: .current),
+           let shared = cached.rowsByKey[key] {
+            return shared
+        }
         guard let request = request(for: key) else { return nil }
         return makeInboxRow(for: request, skippedMessageRequestTags: completedSkippedMessageRequestTags)
     }
