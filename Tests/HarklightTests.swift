@@ -1028,21 +1028,26 @@ final class HarklightTests: XCTestCase {
                             messageID: ExactText("parent")),
             title: "Answered parent", sender: "Assistant", status: "Answered",
             hasUserAction: true, hasInboxViewEntry: true)
-        let replyRef = InboxViewListItem(kind: .reply, key: parent.key,
+        let seen = InboxViewListItem(kind: .reply, key: parent.key,
             conversationSequence: 9, openAtConversationSequence: 9,
             unseenCount: 0, score: 0.8, scoreKind: .historical)
+        let unseen = InboxViewListItem(kind: .reply, key: parent.key,
+            conversationSequence: 10, openAtConversationSequence: 10,
+            unseenCount: 1, score: 0.8, scoreKind: .current)
         let rows: [InboxItem] = [.request(parent)]
 
         let allSeen = InboxNormalListProjection.entries(
-            rows: rows, serverItems: [replyRef], in: .replied, search: "")
-        XCTAssertEqual(allSeen.map(\.id), [.reply(parent.key)],
-                       "The reply group remains in the seen tab independently of parent lifecycle.")
+            rows: rows, serverItems: [seen], in: .replied, search: "")
+        XCTAssertTrue(allSeen.isEmpty, "Seen replies stay in their message's Chat.")
+        let unreadWithAnsweredParent = InboxNormalListProjection.entries(
+            rows: rows, serverItems: [unseen], in: .inbox, search: "")
+        XCTAssertEqual(unreadWithAnsweredParent.map(\.id), [.reply(parent.key)])
         let replyWithoutLoadedParent = InboxNormalListProjection.entries(
-            rows: [], serverItems: [replyRef], in: .replied, search: "")
+            rows: [], serverItems: [unseen], in: .inbox, search: "")
         XCTAssertEqual(replyWithoutLoadedParent.map(\.id), [.reply(parent.key)],
                        "A reply group remains a row when its parent message is outside the loaded page.")
         let searchedReplyWithoutLoadedParent = InboxNormalListProjection.entries(
-            rows: [], serverItems: [replyRef], in: .replied, search: "sender")
+            rows: [], serverItems: [unseen], in: .inbox, search: "sender")
         XCTAssertEqual(searchedReplyWithoutLoadedParent.map(\.id), [.reply(parent.key)],
                        "An unloaded reply parent can still be found by its stable sender identity.")
         let legacyRows = InboxNormalListProjection.entries(
@@ -1203,9 +1208,14 @@ final class HarklightTests: XCTestCase {
                             messageID: ExactText("answered")),
             title: "Answered request", sender: "Planning assistant", status: "Answered",
             hasUserAction: true)
+        let differentAccount = InboxRequestRow(
+            key: RequestKey(accountScope: ExactText("other"), senderID: replied.key.senderID,
+                            messageID: replied.key.messageID),
+            title: "Different account", sender: "Planning assistant", status: "Open",
+            hasUserAction: false)
         let destination = InboxNotificationDestination(
-            route: NativeInboxNavigation(serial: 1, request: replied.key),
-            rows: [.request(replied)])
+            route: NativeInboxNavigation(serial: 1, request: replied.key, opensChat: true),
+            rows: [.request(differentAccount), .request(replied)])
 
         XCTAssertEqual(destination.selection, .request(replied.key))
         XCTAssertEqual(destination.selectedTab, .replied)
@@ -1317,12 +1327,53 @@ final class HarklightTests: XCTestCase {
             for: .request(shown), route: visibleRoute))
     }
 
+    @MainActor
+    func testChatDeepLinkTargetsTheExactAnsweredRequestBeforeHistoryArrives() async throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+                                       personID: ExactText("person"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let store = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let target = RequestKey(accountScope: identity.personID,
+                                senderID: ExactText("sender"), messageID: ExactText("answered"))
+        let other = RequestKey(accountScope: identity.personID,
+                               senderID: ExactText("other"), messageID: target.messageID)
+        let payload = try JSONValue.parse(Data(#"{"title":"Request"}"#.utf8))
+        try store.apply(RelayEvent(sequence: 1,
+            body: .delivery(StoredRequest(key: target, originalPayload: payload), .message)), context: context)
+        try store.apply(RelayEvent(sequence: 2,
+            body: .delivery(StoredRequest(key: other, originalPayload: payload), .message)), context: context)
+        try store.apply(RelayEvent(sequence: 3, body: .terminal(target, .answered, nil)), context: context)
+
+        let presentation = try LivePresentationStore(store: store, context: context)
+        presentation.selectRequest(other)
+        XCTAssertEqual(presentation.request(for: target)?.lifecycleStatus, .answered)
+        XCTAssertNil(presentation.conversation(for: target))
+        let launch = NativeAppLaunch(initialState: .live(presentation))
+        await launch.receiveInvitation(try XCTUnwrap(URL(string: "harklight://chat/sender/answered")))
+
+        let route = try XCTUnwrap(launch.notificationNavigation)
+        XCTAssertEqual(route.request, target)
+        XCTAssertEqual(presentation.selectedRequestKey, target)
+        XCTAssertTrue(route.opensChat)
+        XCTAssertFalse(route.chatTargetFallsBackToMessage)
+        launch.notificationChatRouteWasOpened(serial: route.serial)
+        XCTAssertEqual(launch.notificationNavigation?.opensChat, false)
+        XCTAssertEqual(launch.notificationNavigation?.request, target)
+    }
+
     func testMessageDeepLinkDecodesEachIdentityAsOnePathSegment() {
         let url = URL(string: "harklight://message/app%3Aone/message%2Fwith%25")!
         let deepLink = NativeMessageDeepLink(url: url)
 
         XCTAssertEqual(deepLink?.senderID, "app:one")
         XCTAssertEqual(deepLink?.messageID, "message/with%")
+        XCTAssertEqual(deepLink?.opensChat, false)
+
+        let chat = NativeMessageDeepLink(url: URL(string: "harklight://chat/app%3Aone/message%2Fwith%25")!)
+        XCTAssertEqual(chat?.senderID, deepLink?.senderID)
+        XCTAssertEqual(chat?.messageID, deepLink?.messageID)
+        XCTAssertEqual(chat?.opensChat, true)
+
         XCTAssertNil(NativeMessageDeepLink(url: URL(string: "harklight://message/app%3Aone/message/extra")!))
         XCTAssertNil(NativeMessageDeepLink(url: URL(string: "harklight://join#invitation")!))
     }
@@ -2772,4 +2823,35 @@ final class HarklightTests: XCTestCase {
 
 private enum FixtureVectorError: Error {
     case invalid
+}
+
+final class ChatPresentationLayoutTests: XCTestCase {
+    func testShortCompactScreensFillAndOthersKeepThePopover() {
+        // Short compact phones (folded Duo, small iPhones) get the full-height sheet.
+        XCTAssertTrue(ChatPresentationLayout.fillsScreen(sceneSize: CGSize(width: 375, height: 667),
+                                                         horizontalSizeClass: .compact))
+        // Ordinary iPhones keep the popover.
+        for height in [812.0, 844, 874, 956] {
+            XCTAssertFalse(ChatPresentationLayout.fillsScreen(sceneSize: CGSize(width: 390, height: height),
+                                                              horizontalSizeClass: .compact))
+        }
+        // Regular width (iPad, unfolded Duo) keeps the popover at any height.
+        XCTAssertFalse(ChatPresentationLayout.fillsScreen(sceneSize: CGSize(width: 820, height: 600),
+                                                          horizontalSizeClass: .regular))
+        // Before the scene is measured, keep the popover.
+        XCTAssertFalse(ChatPresentationLayout.fillsScreen(sceneSize: .zero, horizontalSizeClass: .compact))
+    }
+}
+
+final class ChatComposerSizingTests: XCTestCase {
+    func testComposerCapFollowsChatHeightButNeverDropsBelowOneLine() {
+        XCTAssertNil(ChatComposerSizing.maxHeight(forPanelHeight: 0))
+        XCTAssertEqual(ChatComposerSizing.maxHeight(forPanelHeight: 200), 50)
+        XCTAssertEqual(ChatComposerSizing.maxHeight(forPanelHeight: 640), 160)
+        let five = CGSize(width: 300, height: 110)
+        XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: 50).height, 50)
+        XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: 10).height, 22)
+        XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: nil).height, 110)
+        XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: 400).height, 110)
+    }
 }

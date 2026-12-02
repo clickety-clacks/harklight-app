@@ -514,7 +514,7 @@
           "id": "explicit-fyi-seen",
           "symbol": "checkmark",
           "title": "Mark FYIs Seen when you’re ready",
-          "detail": "Reading an FYI leaves it unseen until you choose Seen. Progress you mark Seen stays in Inbox FYIs while it’s running and moves to Replied when it finishes."
+          "detail": "Reading an FYI leaves it unseen until you choose Seen. Progress has its own section, separate from the FYI digest and Mark All Seen. Progress you mark Seen stays in Inbox while it’s running and moves to Replied when it finishes."
         },
         {
           "id": "unread-chat-bubble",
@@ -547,10 +547,16 @@
           "detail": "Unread replies show their priority when no score is available, and Chat recognizes when the agent has acted on a message."
         },
         {
+          "id": "typing-stays-responsive",
+          "symbol": "keyboard",
+          "title": "Typing stays responsive",
+          "detail": "Saving what you type in Chat or a reply no longer pauses the keyboard, and typing in Chat no longer redraws your whole Inbox."
+        },
+        {
           "id": "chat-close-button",
           "symbol": "bubble.left",
           "title": "Chat opens as a popover again",
-          "detail": "Moving the cursor or selection handles in the composer no longer closes Chat. Close it with the Close button or by tapping outside. Opening Chat from the message list, a reply or a notification on iPhone no longer closes the app."
+          "detail": "Moving the cursor or selection handles in the composer no longer closes Chat. Opening Chat from the message list, a reply or a notification on iPhone no longer closes the app. On short screens, such as a folded iPhone Duo or an iPhone turned sideways, Chat fills the screen; swipe down to close it. A long draft scrolls inside the message box instead of squeezing the conversation."
         },
         {
           "id": "chat-clear-bottom",
@@ -635,6 +641,36 @@
           "symbol": "iphone",
           "title": "Keep first-agent setup available after adding your phone",
           "detail": "On supported Servers, adding your phone keeps the web prompt available if you still need to connect your first agent."
+        },
+        {
+          "id": "inbox-fyi-row-transitions",
+          "symbol": "arrow.up.arrow.down",
+          "title": "Inbox and FYI rows return if an action fails",
+          "detail": "Rows shrink as Harklight sends your action. Priority changes animate after rows enter or leave. The lists respect Reduce Motion."
+        },
+        {
+          "id": "one-way-notices",
+          "symbol": "bell",
+          "title": "Automated notices identify their sender",
+          "detail": "One-way notices show the process name and keep saved replies readable in the message. You can still use the notice’s answer controls, and messages you queued earlier, even before restarting the app, wait until the server confirms Chat is open and are never sent to them."
+        },
+        {
+          "id": "progress-chat",
+          "symbol": "bubble.left",
+          "title": "Chat from progress updates",
+          "detail": "When the agent behind a progress update can take replies, its detail offers Chat next to Dismiss, the same as other messages, including full-screen Chat on short screens."
+        },
+        {
+          "id": "chat-after-answer",
+          "symbol": "bubble.left",
+          "title": "Open Chat after answering",
+          "detail": "Open the conversation from an answered request, a Chat notification, or a Chat link. Tap outside the popover once to close it, even while you’re typing (your draft is kept), or use VoiceOver’s escape gesture. A menu or preview opened from Chat keeps its own taps."
+        },
+        {
+          "id": "chat-inbox-read-position",
+          "symbol": "bubble.left",
+          "title": "Inbox honors the Chat replies you’ve read",
+          "detail": "After you read a Chat reply, it leaves the message list in both Priority and Posted order. You can still read it in its message’s Chat."
         },
         {
           "id": "answer-status-marks",

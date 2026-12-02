@@ -184,7 +184,9 @@ final class NativeAppLaunch {
                 includeBulk: arguments.contains("--harklight-test-fyi-bulk"),
                 repliedFixture: arguments.contains("--harklight-test-fyi-tab-switch"),
                 includeBulkReplied: arguments.contains("--harklight-test-fyi-bulk-replied"),
-                includeInboxSortRows: arguments.contains("--harklight-test-inbox-sort")) {
+                includeInboxSortRows: arguments.contains("--harklight-test-inbox-sort"),
+                typingLoad: arguments.contains("--harklight-test-typing-load")) {
+                seeded.rejectFYIOpenInUITest = arguments.contains("--harklight-test-fyi-seen-refusal")
                 state = .live(seeded)
                 isIsolatedRelayTestSeed = true
             } else {
@@ -574,6 +576,9 @@ final class NativeAppLaunch {
         guard case let .live(presentation) = state,
               !presentation.isReadOnly, !presentation.isLocalExample else { return }
 
+        selectedArchivedAccount = nil
+        selectedArchivedPresentation = nil
+        isShowingDisconnectedArchive = false
         let key = messageKey(for: deepLink, in: presentation)
         navigateToMessage(key, in: presentation, from: deepLink)
         if presentation.isRetracted(key) {
@@ -635,31 +640,17 @@ final class NativeAppLaunch {
                                    from deepLink: NativeMessageDeepLink) {
         let serial = max(notificationNavigation?.serial ?? 0,
                          notificationRouter.intent?.serial ?? 0) &+ 1
-        let opensChat: Bool
-        let chatTargetFallsBackToMessage: Bool
-        if deepLink.opensChat {
-            switch presentation.conversationAvailabilityState {
-            case .unavailable:
-                opensChat = false
-                chatTargetFallsBackToMessage = true
-            case .available:
-                opensChat = presentation.conversation(for: key) != nil
-                chatTargetFallsBackToMessage = !opensChat
-            case .unconfirmed:
-                // Opening cached chat is a local navigation action, not a
-                // promise that replay or capability discovery has completed.
-                opensChat = true
-                chatTargetFallsBackToMessage = false
-            }
-        } else {
-            opensChat = false
-            chatTargetFallsBackToMessage = false
-        }
+        // A one-way notice never opens Chat; its link shows the message.
+        // Other Chat links stay open through presentation (the popover
+        // acknowledges once its content appears).
+        let processNotice = deepLink.opensChat && presentation.request(for: key)?.isProcessNotice == true
+        let opensChat = deepLink.opensChat && !processNotice
+        let chatTargetFallsBackToMessage = processNotice
         notificationNavigation = NativeInboxNavigation(serial: serial, request: key,
                                                         opensChat: opensChat,
                                                         chatTargetFallsBackToMessage: chatTargetFallsBackToMessage,
                                                         isPushed: deepLink.isPushed,
-                                                        showsMessageOnly: deepLink.isPushed && !deepLink.opensChat)
+                                                        showsMessageOnly: deepLink.isPushed && !opensChat)
         if presentation.request(for: key) != nil {
             presentation.selectRequest(key)
         } else {
@@ -956,6 +947,9 @@ final class NativeAppLaunch {
             guard activationGeneration == generation else { return }
         }
         isShowingDisconnectedArchive = false
+        // A URL can arrive while restoration is still opening the local store.
+        // A cached target is ready as soon as that store becomes active.
+        await resolveMessageDeepLink(synchronized: false)
         Task { [weak self] in
             guard let self else { return }
             await notifications.resume { self.activationGeneration == generation }
@@ -1627,7 +1621,11 @@ final class NativeAppLaunch {
         guard let destination = await lifecycle.v2DestinationForPush(payload),
               case let .live(presentation) = state,
               !presentation.isReadOnly, !presentation.isLocalExample,
-              lifecycle.isActive(for: presentation.notificationContext) else { return }
+              lifecycle.isActive(for: presentation.notificationContext),
+              destination.locator.map({
+                  $0.request.accountScope == presentation.notificationContext.identity.personID &&
+                  $0.deviceID == presentation.notificationContext.identity.deviceID
+              }) ?? true else { return }
         do {
             try presentation.refreshFromDurableStore()
         } catch {
@@ -1643,7 +1641,9 @@ final class NativeAppLaunch {
         selectedArchivedPresentation = nil
         isShowingDisconnectedArchive = false
         presentation.selectRequest(locator?.request)
-        notificationNavigation = NativeInboxNavigation(serial: intent.serial, request: locator?.request,
+        // URL and notification intents share the workspace's navigation serial.
+        let serial = max((notificationNavigation?.serial ?? 0) &+ 1, intent.serial)
+        notificationNavigation = NativeInboxNavigation(serial: serial, request: locator?.request,
             opensChat: locator?.target == "chat", opensInbox: locator == nil)
         notificationNavigationMessage = nil
         notificationRouter.consumed()
@@ -1781,14 +1781,82 @@ final class LivePresentationStore {
         case unknown
     }
 
-    private struct DraftBufferKey: Hashable {
+    private struct DraftBufferKey: Hashable, Sendable {
         let request: RequestKey
         let revision: UInt64
+    }
+
+    /// Orders draft saves made away from the main actor with the immediate
+    /// ones. A background save writes only while it is still the newest
+    /// reservation for its draft, so it can never replace newer text that an
+    /// immediate save (send, navigation, attachment change) already wrote.
+    ///
+    /// Reserving and checking take only a short counter lock, so a typing
+    /// pause never waits for a write in progress. The write lock is held by a
+    /// background save across its check and write, and by an immediate save
+    /// across its write; only an explicit immediate save can wait for it.
+    private final class DraftWriteGate<Key: Hashable & Sendable>: @unchecked Sendable {
+        private let counter = NSLock()
+        private let writing = NSRecursiveLock()
+        private var generations: [Key: UInt64] = [:]
+
+        func reserve(_ key: Key) -> UInt64 {
+            counter.withLock {
+                generations[key, default: 0] &+= 1
+                return generations[key, default: 0]
+            }
+        }
+
+        func isCurrent(_ key: Key, generation: UInt64) -> Bool {
+            counter.withLock { generations[key] == generation }
+        }
+
+        /// An immediate write. Every earlier reservation becomes stale at
+        /// once; a background write already in progress finishes first, so
+        /// this write lands after it.
+        func immediate<T>(_ key: Key, _ write: () throws -> T) rethrows -> T {
+            counter.withLock { generations[key, default: 0] &+= 1 }
+            writing.lock()
+            defer { writing.unlock() }
+            return try write()
+        }
+
+        /// Runs a background write only if no newer reservation or immediate
+        /// write exists. Call off the main actor.
+        func writeIfCurrent<T>(_ key: Key, generation: UInt64, _ write: () throws -> T) rethrows -> T? {
+            writing.lock()
+            defer { writing.unlock() }
+            guard isCurrent(key, generation: generation) else { return nil }
+            return try write()
+        }
+    }
+
+    /// Chat text committed without announcing a revision, with that revision.
+    private struct QuietConversationText: Sendable {
+        let draft: ConversationDraft
+        let revision: UInt64
+    }
+
+    private enum BackgroundDraftSave<Value: Sendable>: Sendable {
+        case saved(Value)
+        case superseded
+        case failed(String)
     }
 
     private struct ConversationReadKey: Hashable, Sendable {
         let request: RequestKey
         let turnID: ExactText
+    }
+
+    /// An explicit Seen tap can precede publication of its durable pending flag.
+    private var explicitFYIOpens: [RequestKey: ExplicitFYIOpen] = [:]
+    #if DEBUG
+    fileprivate var rejectFYIOpenInUITest = false
+    #endif
+
+    private struct ExplicitFYIOpen {
+        let requestRevision: UInt64
+        let storeRevision: UInt64
     }
 
     private(set) var submissionProgress: [RequestKey: InboxSubmissionProgress] = [:]
@@ -1975,7 +2043,8 @@ final class LivePresentationStore {
         return canSendToCurrentServer && request(for: key)?.inboxStateIsCurrent == true
     }
     func canEditDiscussionDraft(for key: RequestKey) -> Bool {
-        guard !isReadOnly, let thread = conversationThreads[key] else { return false }
+        guard !isReadOnly, request(for: key)?.isProcessNotice != true,
+              let thread = conversationThreads[key] else { return false }
         return thread.isComposerOpen
     }
 
@@ -2007,6 +2076,7 @@ final class LivePresentationStore {
 
     func canSendDiscussion(for key: RequestKey) -> Bool {
         guard (canSendToCurrentServer || isLocalExample) && !isReadOnly,
+              request(for: key)?.isProcessNotice != true,
               let thread = conversationThreads[key],
               thread.isComposerOpen else { return false }
         return thread.drafts[thread.currentRevision]?.isPermanentlyRefused != true
@@ -2023,6 +2093,15 @@ final class LivePresentationStore {
     @ObservationIgnored private let replyAreaStore: ReplyItemAreaStore?
     @ObservationIgnored private var pendingDrafts: [DraftBufferKey: RequestDraft] = [:]
     @ObservationIgnored private var pendingDraftSaveTasks: [DraftBufferKey: Task<Void, Never>] = [:]
+    @ObservationIgnored private let replyDraftWrites = DraftWriteGate<DraftBufferKey>()
+    @ObservationIgnored private let conversationDraftWrites = DraftWriteGate<ConversationBinding>()
+    // Chat text saved after a typing pause. Only Chat reads it, so a save
+    // re-renders the composer and not the Inbox; the store commits the text
+    // without announcing a revision, and the next adoption carries it.
+    private var conversationTextOverrides: [ConversationBinding: QuietConversationText] = [:]
+    // Reply drafts saved in the background stay buffered until the observed
+    // presentation reaches the revision that contains them.
+    @ObservationIgnored private var draftsAwaitingAdoption: [DraftBufferKey: (revision: UInt64, draft: RequestDraft)] = [:]
     // Reply edits remain local until submission, but must outlive a detail view
     // recreated by ordinary navigation in this app session.
     @ObservationIgnored private var replyEditorSessions: [RequestKey: ReplyEditorDraftSession] = [:]
@@ -2507,7 +2586,41 @@ final class LivePresentationStore {
     }
 
     func conversationDraft(for key: RequestKey, revision: UInt64) -> ConversationDraft {
-        conversationThreads[key]?.drafts[revision] ?? ConversationDraft(binding: ConversationBinding(request: key, revision: revision))
+        let binding = ConversationBinding(request: key, revision: revision)
+        let adopted = conversationThreads[key]?.drafts[revision]
+        // Text saved after a typing pause is shown from here until a later
+        // adoption carries it, unless the draft has since moved on (sending).
+        if let saved = conversationTextOverrides[binding], adopted.map({ Self.isSavedDraft($0) }) ?? true {
+            return saved.draft
+        }
+        return adopted ?? ConversationDraft(binding: binding)
+    }
+
+    private static func isSavedDraft(_ draft: ConversationDraft) -> Bool {
+        if case .saved = draft.disposition { return true }
+        return false
+    }
+
+    /// Drops typing-pause text once Chat state adopted at or after its commit
+    /// is shown. That state includes the text, or whatever later consumed it
+    /// (a send empties or removes the draft), so it is authoritative.
+    private func releaseAdoptedConversationText(at revision: UInt64) {
+        guard !conversationTextOverrides.isEmpty else { return }
+        for (binding, saved) in conversationTextOverrides where saved.revision <= revision {
+            conversationTextOverrides.removeValue(forKey: binding)
+        }
+    }
+
+    private func clearConversationTextOverride(_ binding: ConversationBinding) {
+        if conversationTextOverrides[binding] != nil {
+            conversationTextOverrides.removeValue(forKey: binding)
+        }
+    }
+
+    private func clearConversationTextOverrides(for key: RequestKey) {
+        for binding in conversationTextOverrides.keys where binding.request == key {
+            conversationTextOverrides.removeValue(forKey: binding)
+        }
     }
 
     func unsavedConversationText(for binding: ConversationBinding) -> String? {
@@ -2547,31 +2660,39 @@ final class LivePresentationStore {
     func updateConversation(for key: RequestKey, revision: UInt64, text: String? = nil,
                             files: [ConversationFile]? = nil, appendingFile: ConversationFile? = nil) -> Bool {
         guard !isReadOnly else { return false }
+        let writeBinding = ConversationBinding(request: key, revision: revision)
+        clearConversationTextOverride(writeBinding)
         do {
-            // Presentation adoption is asynchronous. Validate against the latest
-            // committed Server facts before changing the local draft.
-            guard var thread = try attentionStore.conversationSnapshot(context: profileContext).threads[key] else {
-                throw ConversationError.missingRequest
+            // Read, validate and write under one immediate write, so a pause
+            // save still writing lands first and this change builds on it.
+            let textOnly = try conversationDraftWrites.immediate(writeBinding) { () throws -> ConversationThread? in
+                // Presentation adoption is asynchronous. Validate against the latest
+                // committed Server facts before changing the local draft.
+                guard var thread = try attentionStore.conversationSnapshot(context: profileContext).threads[key] else {
+                    throw ConversationError.missingRequest
+                }
+                guard thread.isComposerOpen else { throw ConversationError.closed }
+                if let text, files == nil, appendingFile == nil {
+                    thread.drafts[revision] = try port.updateConversationDraftText(ExactText(text), for: writeBinding,
+                                                                                   context: port.context)
+                    return thread
+                }
+                var draft = thread.drafts[revision] ?? ConversationDraft(binding: writeBinding)
+                if let text { draft.text = ExactText(text) }
+                if let files { draft.files = files }
+                if let appendingFile { draft.files.append(appendingFile) }
+                draft.disposition = .saved
+                try port.saveConversationDraft(draft, context: port.context)
+                return nil
             }
-            guard thread.isComposerOpen else { throw ConversationError.closed }
-            if let text, files == nil, appendingFile == nil {
-                let binding = ConversationBinding(request: key, revision: revision)
-                let updated = try port.updateConversationDraftText(ExactText(text), for: binding,
-                    context: port.context)
-                thread.drafts[revision] = updated
+            if let thread = textOnly {
                 conversationThreads[key] = thread
-                pendingConversationTextByBinding.removeValue(forKey: binding)
-                discussionSubmissionNotices.removeValue(forKey: binding)
+                pendingConversationTextByBinding.removeValue(forKey: writeBinding)
+                discussionSubmissionNotices.removeValue(forKey: writeBinding)
                 conversationError = nil
                 return true
             }
-            var draft = thread.drafts[revision] ?? ConversationDraft(binding: ConversationBinding(request: key, revision: revision))
-            if let text { draft.text = ExactText(text) }
-            if let files { draft.files = files }
-            if let appendingFile { draft.files.append(appendingFile) }
-            draft.disposition = .saved
-            try port.saveConversationDraft(draft, context: port.context)
-            discussionSubmissionNotices.removeValue(forKey: draft.binding)
+            discussionSubmissionNotices.removeValue(forKey: writeBinding)
             try refreshFromDurableStore()
             conversationError = nil
             return true
@@ -2594,6 +2715,64 @@ final class LivePresentationStore {
             do { try refreshFromDurableStore() }
             catch { diagnose(.localStore, .projectionRefresh, .failed, error: error, request: key) }
             return false
+        }
+    }
+
+    /// Saves typed Chat text after a pause in typing, away from the main actor.
+    /// Encoding the saved-actions file and flushing it to disk takes long
+    /// enough to stall typing, so only the result is applied here. Returns
+    /// whether this text is now saved. A newer immediate save supersedes it
+    /// without error; a failure is retried here so the person sees the same
+    /// message and keeps the same copy of their text as an immediate save.
+    func saveConversationTextInBackground(for key: RequestKey, revision: UInt64, text: String) async -> Bool {
+        guard !isReadOnly else { return false }
+        let binding = ConversationBinding(request: key, revision: revision)
+        let gate = conversationDraftWrites
+        let generation = gate.reserve(binding)
+        let port = self.port
+        let store = attentionStore
+        let context = profileContext
+        let outcome = await Task.detached(priority: .userInitiated) { () -> BackgroundDraftSave<QuietConversationText> in
+            do {
+                let saved = try gate.writeIfCurrent(binding, generation: generation) { () throws -> QuietConversationText in
+                    // Validate against the latest committed Server facts, as the
+                    // immediate save does.
+                    guard let thread = try store.conversationSnapshot(context: context).threads[key] else {
+                        throw ConversationError.missingRequest
+                    }
+                    guard thread.isComposerOpen else { throw ConversationError.closed }
+                    let draft = try port.updateConversationDraftText(ExactText(text), for: binding,
+                                                                     context: port.context,
+                                                                     notifyingObservers: false)
+                    return QuietConversationText(draft: draft,
+                                                 revision: try store.committedRevision(context: context))
+                }
+                return saved.map { BackgroundDraftSave<QuietConversationText>.saved($0) } ?? .superseded
+            } catch {
+                return .failed(String(describing: error))
+            }
+        }.value
+        guard !isReadOnly, profileContext == context else { return false }
+        switch outcome {
+        case let .saved(quiet):
+            // A newer save already wrote and applied newer text.
+            guard gate.isCurrent(binding, generation: generation) else { return false }
+            conversationTextOverrides[binding] = quiet
+            // Touch observed state only when it changes, so the save does not
+            // re-render views that merely read it.
+            if pendingConversationTextByBinding[binding] != nil {
+                pendingConversationTextByBinding.removeValue(forKey: binding)
+            }
+            if discussionSubmissionNotices[binding] != nil {
+                discussionSubmissionNotices.removeValue(forKey: binding)
+            }
+            if conversationError != nil { conversationError = nil }
+            return true
+        case .superseded:
+            return false
+        case .failed:
+            guard gate.isCurrent(binding, generation: generation) else { return false }
+            return updateConversation(for: key, revision: revision, text: text)
         }
     }
 
@@ -2662,7 +2841,8 @@ final class LivePresentationStore {
     func sendDiscussion(for key: RequestKey, revision: UInt64,
                         onQueued: (() -> Void)? = nil,
                         onResult: ((Bool) -> Void)? = nil) {
-        guard !isReadOnly, conversationUnavailableMessage == nil else { return }
+        guard !isReadOnly, request(for: key)?.isProcessNotice != true,
+              conversationUnavailableMessage == nil else { return }
         do {
             guard canSendToCurrentServer || isLocalExample,
                   let thread = try attentionStore.conversationSnapshot(context: profileContext).threads[key] else {
@@ -2676,7 +2856,12 @@ final class LivePresentationStore {
                 // It is saved with its id, the composer empties and stays
                 // enabled, and the message is handed to the outbox; nothing
                 // waits for an earlier message to finish.
-                let message = try attentionStore.queueChatMessage(binding, context: profileContext)
+                // Sending consumes the draft: clear its pause text and fence any
+                // pause save still pending so it cannot write the text back.
+                clearConversationTextOverride(binding)
+                let message = try conversationDraftWrites.immediate(binding) {
+                    try attentionStore.queueChatMessage(binding, context: profileContext)
+                }
                 endConversationImports(for: key, revision: revision)
                 if conversationEditErrorBinding == binding { conversationError = nil }
                 try refreshFromDurableStore()
@@ -2684,7 +2869,10 @@ final class LivePresentationStore {
                 chatMessageQueued?(message)
                 return
             }
-            try port.appendFixtureDiscussion(binding, context: port.context)
+            clearConversationTextOverride(binding)
+            try conversationDraftWrites.immediate(binding) {
+                try port.appendFixtureDiscussion(binding, context: port.context)
+            }
             endConversationImports(for: key, revision: revision)
             try refreshFromDurableStore()
             onQueued?()
@@ -2730,7 +2918,13 @@ final class LivePresentationStore {
     func editQueuedChatMessage(_ operation: UUID, for key: RequestKey) {
         guard !isReadOnly else { return }
         do {
-            try attentionStore.editQueuedChatMessage(operation, in: key, context: profileContext)
+            // The message's text returns to the composer: drop pause text and
+            // fence pending pause saves for this Chat's current draft.
+            clearConversationTextOverrides(for: key)
+            let current = ConversationBinding(request: key, revision: conversationThreads[key]?.currentRevision ?? 1)
+            try conversationDraftWrites.immediate(current) {
+                try attentionStore.editQueuedChatMessage(operation, in: key, context: profileContext)
+            }
             let context = profileContext
             Task { await NativeRelayLifecycle.shared.v2QueuedReplyWasEdited(operation, expected: context) }
             conversationError = nil
@@ -2763,15 +2957,22 @@ final class LivePresentationStore {
     func editRejectedDiscussion(for key: RequestKey, revision: UInt64) {
         guard !isReadOnly else { return }
         do {
-            guard let thread = try attentionStore.conversationSnapshot(context: profileContext).threads[key],
-                  thread.isComposerOpen else { throw ConversationError.closed }
-            var draft = thread.drafts[revision] ?? ConversationDraft(binding: ConversationBinding(request: key, revision: revision))
-            guard case .rejected = draft.disposition else { return }
-            let rejectedOperation = draft.operationID
-            draft.disposition = .saved
-            // The repository clears the failed operation's frozen identity.
-            // Retry retains that identity; Edit begins a different submission.
-            try port.saveConversationDraft(draft, context: port.context)
+            let binding = ConversationBinding(request: key, revision: revision)
+            clearConversationTextOverride(binding)
+            // Read and write under one immediate write (see updateConversation).
+            let edited = try conversationDraftWrites.immediate(binding) { () throws -> (draft: ConversationDraft, rejectedOperation: UUID?)? in
+                guard let thread = try attentionStore.conversationSnapshot(context: profileContext).threads[key],
+                      thread.isComposerOpen else { throw ConversationError.closed }
+                var draft = thread.drafts[revision] ?? ConversationDraft(binding: binding)
+                guard case .rejected = draft.disposition else { return nil }
+                let rejectedOperation = draft.operationID
+                draft.disposition = .saved
+                // The repository clears the failed operation's frozen identity.
+                // Retry retains that identity; Edit begins a different submission.
+                try port.saveConversationDraft(draft, context: port.context)
+                return (draft, rejectedOperation)
+            }
+            guard let (draft, rejectedOperation) = edited else { return }
             if let operation = rejectedOperation,
                let notice = discussionSubmissionNotices[draft.binding],
                notice.context == profileContext, notice.operation == operation {
@@ -3111,7 +3312,7 @@ final class LivePresentationStore {
             declaredMessageKind: request.messageKind,
             progress: progress,
             hasProgressMarker: request.messageProgress != nil,
-            canMarkSeen: request.messageProgress == nil && canAnswerSeen,
+            canMarkSeen: (request.messageProgress == nil || !request.isFYIRequest) && canAnswerSeen,
             canNoComment: progress == nil && canNoComment(request, isRetracted: retracted),
             noCommentUnavailable: request.noCommentUnavailable,
             hasUserAction: receiptStatus == .pendingOrAccepted ||
@@ -3141,6 +3342,7 @@ final class LivePresentationStore {
             orderingReason: request.inboxReason?.rawValue,
             defaultAnswerStatus: request.defaultAnswerStatusText)
 
+        row.hidesDuringInboxSubmission = request.intentReceipt != nil && receiptStatus == .pendingOrAccepted
         if row.isFYI {
             row.usesSharedSeenFlag = thread?.shared.map { $0.answerPolicy == nil } == true
             row.fyiGroupingEnabled = !isReadOnly
@@ -3149,10 +3351,6 @@ final class LivePresentationStore {
                 request.informationalSeenStatus != .confirmed
             row.fyiHasEnded = retracted || request.isResolved ||
                 request.informationalSeenStatus == .resolvedWithoutSeen
-            row.fyiUsesRepliedForProgress = !isReadOnly && progress != nil &&
-                !retracted && serverReportedFinalResponse && row.belongsToReplied
-            row.fyiUsesInboxSearchForProgress = !isReadOnly && row.hasProgressMarker &&
-                row.fyiHasEnded && !row.belongsToReplied
         }
         row.progressDismissed = row.isProgressFYI && request.fyiInboxEntry?.progressDismissed == true
         row.canDismissProgress = row.isProgressFYI && !row.progressDismissed && !retracted &&
@@ -3175,7 +3373,17 @@ final class LivePresentationStore {
             row.canAnswerProgressFYISeen = canAnswerSeen
         }
         if row.isFYI, !isReadOnly {
-            row.fyiSeenFlagPending = request.itemOpenPending
+            let awaitingExplicitSeen = request.itemOpenPending || (explicitFYIOpens[request.key].map { explicit in
+                explicit.requestRevision == request.requestRevision &&
+                    presentation.revision < explicit.storeRevision
+            } ?? false)
+            row.fyiSeenFlagPending = awaitingExplicitSeen
+            // Running Progress remains useful after Seen and stays in its
+            // current list throughout the write.
+            let runningProgress = row.isProgressFYI && !row.fyiHasEnded && !row.fyiProgressIsFinished
+            if row.fyiSeenFlagPending && !runningProgress {
+                row.hidesDuringInboxSubmission = true
+            }
             row.fyiSeenFlagFailed = row.usesFYISeenFlag && request.itemOpenFailed && row.isActiveFYI
             let answerIsRetryable: Bool = switch submissionPhases[request.key]?.phase {
             case .sending, .confirmed: request.intentReceipt != nil
@@ -3399,9 +3607,24 @@ final class LivePresentationStore {
         guard permitsDelivery, !isReadOnly, !isLocalExample,
               request.requestRevision > 0 else { return false }
         do {
-            _ = try attentionStore.enqueueMessageOpen(request.key,
-                                                      requestRevision: request.requestRevision,
-                                                      context: profileContext)
+            let operation = try attentionStore.enqueueMessageOpen(request.key,
+                requestRevision: request.requestRevision, context: profileContext)
+            let revision = (try? attentionStore.presentationRevision(context: profileContext))
+                ?? presentation.revision
+            explicitFYIOpens[request.key] = ExplicitFYIOpen(
+                requestRevision: operation.requestRevision, storeRevision: revision)
+            #if DEBUG
+            if rejectFYIOpenInUITest {
+                // Exercise the same durable refusal projection as the relay.
+                Task { [weak self] in
+                    try await Task.sleep(for: .seconds(4))
+                    guard let self else { return }
+                    try self.attentionStore.retireMessageOpen(operation.operationID, rejected: true,
+                                                              context: self.profileContext)
+                    try self.refreshFromDurableStore()
+                }
+            }
+            #endif
         } catch {
             diagnostics?.record(area: .localStore, phase: .messageOpen, transition: .failed,
                                 error: error, request: request.key,
@@ -3413,6 +3636,15 @@ final class LivePresentationStore {
         catch { diagnose(.localStore, .projectionRefresh, .failed, error: error, request: request.key) }
         Task { await NativeRelayLifecycle.shared.sendPendingMessageOpens(expected: profileContext) }
         return true
+    }
+
+    private func reconcileExplicitFYIOpens() {
+        guard !explicitFYIOpens.isEmpty else { return }
+        explicitFYIOpens = explicitFYIOpens.filter { key, open in
+            if presentation.revision < open.storeRevision { return true }
+            guard let request = requestsByKey[key] else { return false }
+            return request.requestRevision == open.requestRevision && request.itemOpenPending
+        }
     }
 
     func failedResponseWarning(for key: RequestKey,
@@ -3854,7 +4086,7 @@ final class LivePresentationStore {
            let shared = conversation(for: key)?.shared, shared.answerPolicy == nil {
             return markFYISeen(key, requestRevision: request.requestRevision)
         }
-        if explicitCompatibilityAction == ExactText("seen"), request.messageProgress != nil {
+        if explicitCompatibilityAction == ExactText("seen"), request.isFYIRequest, request.messageProgress != nil {
             return markProgressFYISeen(key, requestRevision: request.requestRevision)
         }
         let bufferKey = DraftBufferKey(request: key, revision: request.requestRevision)
@@ -4073,10 +4305,13 @@ final class LivePresentationStore {
             let bufferKey = DraftBufferKey(request: key, revision: request.requestRevision)
             var draft = pendingDrafts[bufferKey] ?? request.draft
             change(&draft)
-            try port.saveDraft(context: port.context, selector: selector, completeDraft: draft)
+            try replyDraftWrites.immediate(bufferKey) {
+                try port.saveDraft(context: port.context, selector: selector, completeDraft: draft)
+            }
             do {
                 try refreshFromDurableStore()
                 pendingDrafts.removeValue(forKey: bufferKey)
+                draftsAwaitingAdoption.removeValue(forKey: bufferKey)
                 pendingDraftSaveTasks[bufferKey]?.cancel()
                 pendingDraftSaveTasks[bufferKey] = nil
             } catch { diagnose(.localStore, .projectionRefresh, .failed, error: error, request: key) }
@@ -4115,8 +4350,78 @@ final class LivePresentationStore {
             catch { return }
             guard let self else { return }
             self.pendingDraftSaveTasks[bufferKey] = nil
-            do { try self.persistPendingDraft(for: bufferKey) }
-            catch { self.recordDraftSaveFailure(error, for: bufferKey.request) }
+            await self.persistPendingDraftAfterTypingPause(for: bufferKey)
+        }
+    }
+
+    /// The reply editor's save after a pause in typing. The durable write runs
+    /// off the main actor, and the live observer adopts the new revision with
+    /// its own off-main preparation, so typing never waits for a disk flush or
+    /// a whole-Inbox projection. The edit stays buffered until that adoption
+    /// shows it. Without a live observer this keeps the immediate save.
+    private func persistPendingDraftAfterTypingPause(for bufferKey: DraftBufferKey) async {
+        guard let draft = pendingDrafts[bufferKey] else { return }
+        guard observation != nil else {
+            do { try persistPendingDraft(for: bufferKey) }
+            catch { recordDraftSaveFailure(error, for: bufferKey.request) }
+            return
+        }
+        guard !isRetracted(bufferKey.request) else {
+            recordDraftSaveFailure(LiveReplyError.notOpen, for: bufferKey.request)
+            return
+        }
+        let gate = replyDraftWrites
+        let generation = gate.reserve(bufferKey)
+        let port = self.port
+        let store = attentionStore
+        let context = profileContext
+        let outcome = await Task.detached(priority: .userInitiated) { () -> BackgroundDraftSave<UInt64> in
+            do {
+                let revision = try gate.writeIfCurrent(bufferKey, generation: generation) { () throws -> UInt64 in
+                    let snapshot = try port.inspect(context: port.context, request: bufferKey.request,
+                                                    revision: bufferKey.revision)
+                    guard let request = snapshot.requests.first,
+                          request.lifecycleStatus == .open, request.intentReceipt == nil,
+                          let selector = request.selector else { throw LiveReplyError.notOpen }
+                    try port.saveDraft(context: port.context, selector: selector, completeDraft: draft)
+                    return try store.committedRevision(context: context)
+                }
+                return revision.map { BackgroundDraftSave<UInt64>.saved($0) } ?? .superseded
+            } catch {
+                return .failed(String(describing: error))
+            }
+        }.value
+        guard !isReadOnly, profileContext == context else { return }
+        switch outcome {
+        case let .saved(revision):
+            guard pendingDrafts[bufferKey] == draft else { return }
+            if presentation.revision >= revision {
+                pendingDrafts.removeValue(forKey: bufferKey)
+                draftsAwaitingAdoption.removeValue(forKey: bufferKey)
+            } else {
+                draftsAwaitingAdoption[bufferKey] = (revision, draft)
+            }
+        case .superseded:
+            return
+        case .failed:
+            guard gate.isCurrent(bufferKey, generation: generation),
+                  pendingDrafts[bufferKey] == draft else { return }
+            // Repeat it as an immediate save so the failure is reported, and
+            // the edit kept, exactly as before.
+            do { try persistPendingDraft(for: bufferKey) }
+            catch { recordDraftSaveFailure(error, for: bufferKey.request) }
+        }
+    }
+
+    /// Drops reply edits saved in the background once the adopted presentation
+    /// contains them. An edit changed since its save stays buffered.
+    private func releaseAdoptedDrafts(at revision: UInt64) {
+        guard !draftsAwaitingAdoption.isEmpty else { return }
+        for (bufferKey, saved) in draftsAwaitingAdoption where saved.revision <= revision {
+            draftsAwaitingAdoption.removeValue(forKey: bufferKey)
+            if pendingDrafts[bufferKey] == saved.draft {
+                pendingDrafts.removeValue(forKey: bufferKey)
+            }
         }
     }
 
@@ -4126,11 +4431,14 @@ final class LivePresentationStore {
         guard !isRetracted(bufferKey.request), request.lifecycleStatus == .open,
               request.intentReceipt == nil,
               let selector = request.selector else { throw LiveReplyError.notOpen }
-        try port.saveDraft(context: port.context, selector: selector, completeDraft: draft)
+        try replyDraftWrites.immediate(bufferKey) {
+            try port.saveDraft(context: port.context, selector: selector, completeDraft: draft)
+        }
         do {
             try refreshFromDurableStore()
             if pendingDrafts[bufferKey] == draft {
                 pendingDrafts.removeValue(forKey: bufferKey)
+                draftsAwaitingAdoption.removeValue(forKey: bufferKey)
                 pendingDraftSaveTasks[bufferKey]?.cancel()
                 pendingDraftSaveTasks[bufferKey] = nil
             }
@@ -4339,6 +4647,7 @@ final class LivePresentationStore {
         if !locallyReconciledRead {
             do {
                 conversationThreads = try port.conversations(context: port.context).threads
+                releaseAdoptedConversationText(at: snapshot.revision)
                 let attentionSnapshot = try attentionStore.snapshot(context: profileContext)
                 submissionProgress = InboxSubmissionProgress.project(
                     snapshot: attentionSnapshot, threads: conversationThreads)
@@ -4352,7 +4661,9 @@ final class LivePresentationStore {
             }
         }
         presentation = snapshot
+        releaseAdoptedDrafts(at: snapshot.revision)
         requestsByKey = Dictionary(uniqueKeysWithValues: snapshot.requests.map { ($0.key, $0) })
+        reconcileExplicitFYIOpens()
         if !locallyReconciledRead { reconcileReplyItemArea() }
         refreshFailedResponseWarnings(for: snapshot.requests)
         recordNoReplyRoutingChanges(from: previousRoutingStates, in: snapshot.requests)
@@ -4473,6 +4784,7 @@ final class LivePresentationStore {
                 locallyReconciledConversationReadRevisions.remove(snapshot.revision)
             } else {
                 conversationThreads = prepared.conversationThreads
+                releaseAdoptedConversationText(at: snapshot.revision)
                 submissionProgress = prepared.submissionProgress
                 submissionPhases = prepared.submissionPhases
                 conversationProjectionRevision = snapshot.revision
@@ -4480,7 +4792,9 @@ final class LivePresentationStore {
             locallyReconciledConversationReadRevisions = Set(
                 locallyReconciledConversationReadRevisions.filter { $0 > snapshot.revision })
             presentation = snapshot
+            releaseAdoptedDrafts(at: snapshot.revision)
             requestsByKey = prepared.requestsByKey
+            reconcileExplicitFYIOpens()
             failedResponseWarnings = prepared.failedResponseWarnings
             failedResponseWarningGeneration &+= 1
             recordNoReplyRoutingChanges(prepared.noReplyRoutingChanges)
@@ -4946,7 +5260,11 @@ extension NativeAppLaunch {
                                  gardenSeen: Bool = false, museumSeen: Bool = false,
                                  includeBulk: Bool = false, repliedFixture: Bool = false,
                                  includeBulkReplied: Bool = false,
-                                 includeInboxSortRows: Bool = false) throws -> LivePresentationStore {
+                                 includeInboxSortRows: Bool = false,
+                                 typingLoad: Bool = false) throws -> LivePresentationStore {
+        // Typing load: the bulk Inbox, one open Chat with a long history, and
+        // the saved-actions file on disk, so typing exercises real saves.
+        let includeBulk = includeBulk || typingLoad
         // Measure the large list opening from Inbox, free of the other fixture's restored selection.
         let fixtureID = includeInboxSortRows ? "inbox-order-fixture" : (repliedFixture ? "fyi-tab-fixture" : "fyi-fixture")
         let personID = includeBulk || includeBulkReplied || !progressTerminal.isEmpty || messageKindFixture != nil
@@ -5019,8 +5337,32 @@ extension NativeAppLaunch {
         } else if includeBulk {
             try model.apply(fyiBulkTestChanges(indices: 0..<840, firstRevision: 6, openCount: 135), cursor: 845)
         }
+        if typingLoad {
+            try model.apply([ServerModelV2Store.Change(rev: 900, kind: "item", data: Data(#"""
+                {"item_id":"typing-chat","rev":900,"sender":"fixture:studio","request_revision":1,
+                 "created_at_ms":1700000009000,"seen":true,
+                 "message":{"title":"Long chat","body":"A conversation with a long history."},
+                 "files":[],"chat":{"available":true,"started":true},
+                 "rank":{"key":"0","score":1,"section":"current"}}
+                """#.utf8))], cursor: 900)
+            let entries = (1...300).map { index in
+                #"""
+                {"entry_id":"e-\#(index)","item_id":"typing-chat","rev":\#(900 + index),"position":\#(index),
+                 "kind":"reply","author":"\#(index.isMultiple(of: 2) ? "origin" : "person")",
+                 "at_ms":\#(1700000009000 + index * 1000),"request_revision":1,
+                 "text":"Message \#(index) in a long conversation, long enough to wrap onto a second line.","files":[]}
+                """#
+            }.joined(separator: ",")
+            try model.apply(APIEntriesPage(json: JSONValue.parse(Data(
+                ("{\"rev\":1200,\"entries\":[" + entries + "],\"older\":false}").utf8))),
+                of: ExactText("typing-chat"))
+        }
         let cached = ServerModelV2Projection.cachedState(model.snapshot, identity: identity)
-        let repo = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let persistence: any PendingActionPersistence = typingLoad
+            ? FilePendingActionPersistence(directoryURL: FileManager.default.temporaryDirectory
+                .appendingPathComponent("harklight-typing-load-\(UUID().uuidString)", isDirectory: true))
+            : MemoryPendingActionPersistence()
+        let repo = try ClientRepository(context: context, persistence: persistence)
         try repo.restoreCachedServerState(cached, context: context)
         return try LivePresentationStore(store: repo, context: context)
     }
@@ -5131,9 +5473,15 @@ extension NativeAppLaunch {
         if scenario != .thread, let parent = entries.first?.key {
             conversations[parent]?.facts[replyID] =
                 ConversationTurnFacts(localLiveArrivalAtMilliseconds: 1_700_432_000_000)
-            references.append(.init(kind: .reply, key: parent, conversationSequence: 1,
-                                    openAtConversationSequence: 1, unseenCount: scenario == .dates ? 0 : 1,
-                                    freeSection: section, postedAtMilliseconds: scenario == .dates ? 1_700_172_800_000 : nil))
+            let reply = InboxViewListItem(kind: .reply, key: parent, conversationSequence: 1,
+                openAtConversationSequence: 1, unseenCount: 1,
+                freeSection: scenario == .dates ? .init(state: .active, group: .common) : nil,
+                postedAtMilliseconds: scenario == .dates ? 1_700_172_800_000 : nil)
+            if scenario == .dates {
+                references.insert(reply, at: 0)
+            } else {
+                references.append(reply)
+            }
         }
         if scenario == .mixedRetractions {
             // Server priority places one ordinary row on either side of the reply.

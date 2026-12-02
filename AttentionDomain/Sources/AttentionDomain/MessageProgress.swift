@@ -1,7 +1,7 @@
 import Foundation
 
 /// The current ordinary revision carries the entire bar. No local history is
-/// consulted, and malformed marked FYIs remain Progress for routing/counting.
+/// consulted, and malformed marked messages remain Progress for routing/counting.
 public enum MessageProgress: Equatable, Sendable {
     case unavailable
     case available(ProgressSnapshot)
@@ -12,8 +12,7 @@ public enum MessageProgress: Equatable, Sendable {
     }
 
     public static func read(from message: JSONValue) -> MessageProgress? {
-        guard message.uniqueValue(named: "message_type")?.stringValue == ExactText("fyi"),
-              message.objectMembers?.contains(where: { $0.key == ExactText("progress") }) == true else {
+        guard message.objectMembers?.contains(where: { $0.key == ExactText("progress") }) == true else {
             return nil
         }
         guard let raw = message.uniqueValue(named: "progress"),

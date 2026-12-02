@@ -1098,7 +1098,8 @@ final class NativeRelayLifecycle {
             guard let item = connection.model.snapshot.items[hint.itemID] else { return nil }
             let request = ServerModelV2Projection.key(for: hint.itemID, sender: item.sender, identity: context.identity)
             return .item(NativeNotificationLocator(v2Request: request, bindingID: hint.bindingID,
-                deviceID: hint.deviceID, serverID: hint.serverID.rawValue, target: hint.target))
+                deviceID: hint.deviceID, serverID: hint.serverID.rawValue,
+                target: item.isProcessNotice && hint.target == "chat" ? "message" : hint.target))
         }
     }
 

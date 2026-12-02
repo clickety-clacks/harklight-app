@@ -18,8 +18,11 @@ final class ProgressDismissalUITests: XCTestCase {
                 app.buttons["progress-detail-dismiss"].tap()
                 returnToList(app)
             } else {
-                row.swipeLeft()
                 let dismiss = app.buttons["progress-dismiss"].firstMatch
+                row.swipeRight()
+                XCTAssertTrue(dismiss.waitForExistence(timeout: 5))
+                row.swipeLeft()
+                if !dismiss.exists { row.swipeLeft() }
                 XCTAssertTrue(dismiss.waitForExistence(timeout: 5))
                 XCTAssertTrue(row.exists, "Revealing the action must not dismiss the item.")
                 snapshot("row-deliberate-dismiss-control", app)

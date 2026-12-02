@@ -724,35 +724,27 @@ struct LiveContentView: View {
                 requestDetail: { key, context in
                     if let request = store.request(for: key) {
                         let row = store.inboxRow(for: key)
-                        if store.progressInboxEnabled, let progress = request.messageProgress,
-                           row?.fyiUsesRepliedForProgress != true, row?.fyiUsesInboxSearchForProgress != true {
-                            if request.isResolved || row?.isRetracted == true {
-                                ContentUnavailableView("Progress unavailable", systemImage: "checkmark.circle")
-                            } else {
-                                ProgressMessageDetail(title: request.title?.rawValue ?? "Message",
-                                    sender: request.senderDisplayName?.rawValue ?? key.senderID.rawValue,
-                                    bodyText: request.body?.rawValue, progress: progress,
-                                    messageType: context.messageType,
-                                    metadata: .init(declaredType: request.messageType, kind: request.messageKind,
-                                                    hasSeenDescriptor: request.informationalSeenStatus != nil),
-                                    createdAt: request.createdAt,
-                                    itemID: store.isLocalExample ? nil : key.messageID,
-                                    seenMark: row?.seenSubmissionMark,
-                                    onSeen: row?.canMarkFYISeen == true
-                                        ? { store.markProgressFYISeen(key, requestRevision: request.requestRevision) }
-                                        : nil,
-                                    onRetrySeen: row?.canRetryFYISeen == true
-                                        ? { _ = store.retryFYISeen(key, requestRevision: request.requestRevision) }
-                                        : nil,
-                                    onDismiss: row?.canDismissProgress == true
-                                        ? { store.dismissProgressFromUser(key, revision: request.requestRevision) } : nil)
-                            }
+                        if store.progressInboxEnabled, row?.isProgressFYI == true,
+                           let progress = request.messageProgress,
+                           !request.isResolved, row?.isRetracted != true {
+                            ProgressMessageDetail(request: request, progress: progress, store: store,
+                                context: context,
+                                itemID: store.isLocalExample ? nil : key.messageID,
+                                seenMark: row?.seenSubmissionMark,
+                                onSeen: row?.canMarkFYISeen == true
+                                    ? { store.markProgressFYISeen(key, requestRevision: request.requestRevision) }
+                                    : nil,
+                                onDismiss: row?.canDismissProgress == true
+                                    ? { store.dismissProgressFromUser(key, revision: request.requestRevision) } : nil,
+                                testNotificationRouter: testNotificationRouter,
+                                testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
+                                testConversationSheetDidAppear: testConversationSheetDidAppear)
                         } else {
-                        LiveRequestDetail(request: request, store: store, context: context,
-                            fixtureStore: fixtureStore,
-                            testNotificationRouter: testNotificationRouter,
-                            testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
-                            testConversationSheetDidAppear: testConversationSheetDidAppear)
+                            LiveRequestDetail(request: request, store: store, context: context,
+                                fixtureStore: fixtureStore,
+                                testNotificationRouter: testNotificationRouter,
+                                testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
+                                testConversationSheetDidAppear: testConversationSheetDidAppear)
                         }
                     } else {
                         ContentUnavailableView("Request unavailable", systemImage: "questionmark.folder")
@@ -1783,6 +1775,61 @@ private struct RequestDetailLifecycleContent: View {
 
 /// Keep the presenting navigation stack from starting an interactive pop
 /// while Chat owns the interaction. Restore its recognizers on dismissal.
+@MainActor
+struct DetailChatPopoverButton<Panel: View>: View {
+    @Binding var isPresented: Bool
+    let hasUnreadReply: Bool
+    /// On a short compact screen (a folded Duo) a popover leaves room for only
+    /// a few lines above the keyboard, so Chat adapts to a full-height sheet
+    /// there and closes with the standard swipe down. See ChatPresentationLayout.
+    var fillsScreen = false
+    let open: () -> Void
+    @ViewBuilder let panel: () -> Panel
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let color = HarklightDesignSystem.palette(for: colorScheme).text
+        Button(action: open) {
+            Label("Chat", systemImage: "bubble.left")
+                .labelStyle(.iconOnly)
+                .foregroundStyle(color)
+        }
+        .tint(color)
+        .badge(hasUnreadReply ? 1 : 0)
+        .accessibilityLabel("Chat")
+        .accessibilityHint(hasUnreadReply ? "Unread conversation" : "")
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            panel()
+                .harklightSheetSurface()
+                .frame(idealWidth: 420, idealHeight: 640)
+                .presentationCompactAdaptation(fillsScreen ? .sheet : .popover)
+                .presentationDetents([.large])
+                .presentationDragIndicator(fillsScreen ? .visible : .hidden)
+                .navigationTransition(.automatic)
+                .interactiveDismissDisabled(!fillsScreen)
+                .background {
+                    if !fillsScreen {
+                        ChatPopoverTransition { isPresented = false }
+                            .frame(width: 0, height: 0)
+                            .allowsHitTesting(false)
+                    }
+                }
+        }
+    }
+}
+
+extension View {
+    func guardsChatPopoverNavigation(whilePresented presented: Bool) -> some View {
+        background {
+            if presented {
+                ChatPopoverNavigationGestures()
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
 private struct ChatPopoverNavigationGestures: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> Controller { Controller() }
 
@@ -1830,10 +1877,28 @@ private struct ChatPopoverNavigationGestures: UIViewControllerRepresentable {
     }
 }
 
+/// Chooses how Chat presents. Size classes can't tell a folded Duo from an
+/// ordinary iPhone: both are compact width and regular height in portrait. So
+/// on compact width, a scene shorter than `minimumPopoverHeight` points gets a
+/// full-height sheet; anything taller keeps the anchored popover. Regular
+/// width (iPad, unfolded Duo) always keeps the popover.
+enum ChatPresentationLayout {
+    /// Tall enough for the popover to show the latest messages and the
+    /// composer above the keyboard. Ordinary iPhones are 812 points or taller.
+    static let minimumPopoverHeight: CGFloat = 740
+
+    static func fillsScreen(sceneSize: CGSize, horizontalSizeClass: UserInterfaceSizeClass?) -> Bool {
+        guard horizontalSizeClass == .compact, sceneSize.height > 0 else { return false }
+        return sceneSize.height < minimumPopoverHeight
+    }
+}
+
 /// Report when the detail has finished appearing, so route-driven Chat can
 /// present its toolbar-anchored popover only after the navigation push ends.
-private struct DetailSettleProbe: UIViewControllerRepresentable {
-    let settled: () -> Void
+struct DetailSettleProbe: UIViewControllerRepresentable {
+    /// Receives the window size, so layout choices never rely on an
+    /// unmeasured scene.
+    let settled: (CGSize) -> Void
     let unsettled: () -> Void
 
     func makeUIViewController(context: Context) -> Controller {
@@ -1846,10 +1911,10 @@ private struct DetailSettleProbe: UIViewControllerRepresentable {
     }
 
     final class Controller: UIViewController {
-        var settled: () -> Void
+        var settled: (CGSize) -> Void
         var unsettled: () -> Void
 
-        init(settled: @escaping () -> Void, unsettled: @escaping () -> Void) {
+        init(settled: @escaping (CGSize) -> Void, unsettled: @escaping () -> Void) {
             self.settled = settled
             self.unsettled = unsettled
             super.init(nibName: nil, bundle: nil)
@@ -1905,8 +1970,8 @@ private struct DetailSettleProbe: UIViewControllerRepresentable {
             let expected = generation
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == expected, self.appeared,
-                      self.viewIfLoaded?.window != nil else { return }
-                self.settled()
+                      let window = self.viewIfLoaded?.window else { return }
+                self.settled(window.bounds.size)
             }
         }
     }
@@ -1914,6 +1979,8 @@ private struct DetailSettleProbe: UIViewControllerRepresentable {
 
 /// Keep the native popover, with a tap-only backdrop and no interactive
 /// zoom dismissal. UIKit's default dismissal also responds to edge drags.
+/// One deliberate tap outside Chat closes it, and the keyboard with it, even
+/// while the keyboard is up. Drags, scrolls and taps inside never do.
 private struct ChatPopoverTransition: UIViewControllerRepresentable {
     let dismiss: () -> Void
 
@@ -1927,9 +1994,20 @@ private struct ChatPopoverTransition: UIViewControllerRepresentable {
         controller.removeBackdrop()
     }
 
-    final class Controller: UIViewController {
+    final class Controller: UIViewController, UIGestureRecognizerDelegate {
         var dismiss: () -> Void
         private let backdrop = UIView()
+        /// Watches the presenting window, so a tap in the narrow space left
+        /// outside Chat while the keyboard is up still counts as outside.
+        private lazy var windowTap: UITapGestureRecognizer = {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(didTapOutside))
+            tap.cancelsTouchesInView = false
+            tap.delaysTouchesBegan = false
+            tap.delaysTouchesEnded = false
+            tap.delegate = self
+            return tap
+        }()
+        private weak var popoverView: UIView?
 
         init(dismiss: @escaping () -> Void) {
             self.dismiss = dismiss
@@ -1937,7 +2015,7 @@ private struct ChatPopoverTransition: UIViewControllerRepresentable {
             backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             backdrop.accessibilityElementsHidden = true
             backdrop.addGestureRecognizer(UITapGestureRecognizer(
-                target: self, action: #selector(didTapBackdrop)))
+                target: self, action: #selector(didTapOutside)))
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -1981,14 +2059,51 @@ private struct ChatPopoverTransition: UIViewControllerRepresentable {
                   presentedView.isDescendant(of: container) else { return }
             var popover = presentedView
             while let parent = popover.superview, parent !== container { popover = parent }
-            guard popover.superview === container, backdrop.superview !== container else { return }
+            guard popover.superview === container else { return }
+            popoverView = popover
+            if let window = container.window, windowTap.view !== window {
+                windowTap.view?.removeGestureRecognizer(windowTap)
+                window.addGestureRecognizer(windowTap)
+            }
+            guard backdrop.superview !== container else { return }
             backdrop.frame = container.bounds
             container.insertSubview(backdrop, belowSubview: popover)
         }
 
-        func removeBackdrop() { backdrop.removeFromSuperview() }
+        func removeBackdrop() {
+            backdrop.removeFromSuperview()
+            windowTap.view?.removeGestureRecognizer(windowTap)
+        }
 
-        @objc private func didTapBackdrop() { dismiss() }
+        @objc private func didTapOutside(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended, popoverHost?.presentedViewController == nil,
+                  isOutsidePopover(recognizer) else { return }
+            // Keep the draft: the composer saves as it edits, so ending editing
+            // only lowers the keyboard.
+            recognizer.view?.window?.endEditing(true)
+            dismiss()
+        }
+
+        private func isOutsidePopover(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let popover = popoverView, popover.window != nil else { return false }
+            return !popover.bounds.contains(recognizer.location(in: popover))
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldReceive touch: UITouch) -> Bool {
+            guard let popover = popoverView, popover.window != nil,
+                  touch.window === popover.window else { return false }
+            // While Chat shows something of its own on top (a file preview,
+            // the camera, a share sheet), taps belong to that, not to "outside".
+            // The recognizer resumes once it is dismissed.
+            guard popoverHost?.presentedViewController == nil else { return false }
+            return !popover.bounds.contains(touch.location(in: popover))
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            true
+        }
     }
 }
 
@@ -2023,6 +2138,9 @@ struct LiveRequestDetail: View {
         var detailSettled: Bool = false
         /// A route asked for Chat before the detail settled.
         var chatOpenAwaitingSettle: Bool = false
+        var savedHistoryExpanded = false
+        /// Full scene size, including safe areas, for choosing how Chat presents.
+        var sceneSize: CGSize = .zero
         var pendingChatScrollTarget: ExactText? = nil
         var enlargedPicture: SampleOption? = nil
         var fixtureOutcomePresented: Bool = false
@@ -2800,6 +2918,23 @@ struct LiveRequestDetail: View {
                                                           hasSeenDescriptor: request.informationalSeenStatus != nil),
                     detail: .init(itemID: localExample == nil && !store.isLocalExample ? request.key.messageID : nil,
                                   onOpenDetails: { requestDetailsPresented = true }))
+                if request.isProcessNotice {
+                    Text("Automated notice")
+                        .font(.subheadline)
+                        .foregroundStyle(detailColors.secondary)
+                        .accessibilityIdentifier("automated-notice-sender-kind")
+                }
+                if request.isProcessNotice,
+                   store.conversation(for: request.key)?.hasSavedDiscussion == true {
+                    DisclosureGroup("Saved conversation", isExpanded: $detailState.savedHistoryExpanded) {
+                        ConversationPanel(store: store, key: request.key,
+                            sender: detailSenderLabel, title: request.title?.rawValue ?? "",
+                            initialScrollTurnID: pendingChatScrollTarget,
+                            showsSavedHistoryOnly: true)
+                        .frame(height: 320)
+                    }
+                    .accessibilityIdentifier("process-notice-saved-history")
+                }
                 RequestDetailMetadata(isAlarm: request.isAlarm, inboxPriority: request.inboxPriority,
                     inboxScore: request.inboxScore,
                     deadline: byWhenDate, stake: request.stakeText?.rawValue,
@@ -3025,8 +3160,10 @@ struct LiveRequestDetail: View {
                 }
             }
             ToolbarSpacer(.flexible, placement: .bottomBar)
-            ToolbarItem(placement: .bottomBar) {
-                chatButton
+            if !request.isProcessNotice {
+                ToolbarItem(placement: .bottomBar) {
+                    chatButton
+                }
             }
             // The action check stays in place once it cannot apply (completed,
             // answered or superseded), shown greyed out rather than removed.
@@ -3076,6 +3213,12 @@ struct LiveRequestDetail: View {
             testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
             requestDetailsSheet: { requestDetailsSheet },
             conversationPanel: { conversationPanel }))
+        .task(id: request.isProcessNotice) {
+            if request.isProcessNotice { _ = await store.loadDiscussionOnOpen(request.key) }
+        }
+        .onChange(of: request.isProcessNotice) { _, isProcess in
+            if isProcess { chatPresented = false }
+        }
         .modifier(DetailChangeEffects(
             inlineChat: context.inlineChat,
             chatTargetFallsBackToMessage: context.chatTargetFallsBackToMessage,
@@ -3090,20 +3233,24 @@ struct LiveRequestDetail: View {
             refreshRequestPresentation: refreshRequestPresentation,
             activateReplyFocus: activateReplyFocus,
             resetReplyForRequest: resetReplyForRequest))
+        .onGeometryChange(for: CGSize.self) { proxy in
+            CGSize(width: proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing,
+                   height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom)
+        } action: { size in
+            detailState.sceneSize = size
+        }
+        .uiDiagnostics("chat-layout-diagnostics",
+                       "layout=\(chatFillsScreen ? "full-screen" : "popover") "
+                       + "sizeClass=\(horizontalSizeClass == .compact ? "compact" : "regular") "
+                       + "scene=\(Int(detailState.sceneSize.width))x\(Int(detailState.sceneSize.height))")
         .background {
             DetailSettleProbe(
-                settled: detailDidSettle,
+                settled: { detailDidSettle(windowSize: $0) },
                 unsettled: { detailState.detailSettled = false })
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
         }
-        .background {
-            if chatPresented {
-                ChatPopoverNavigationGestures()
-                    .frame(width: 0, height: 0)
-                    .allowsHitTesting(false)
-            }
-        }
+        .guardsChatPopoverNavigation(whilePresented: chatPresented)
         .preference(key: ReplyEditorFocusKey.self, value: focusedReplyActionID != nil)
     }
 
@@ -3278,32 +3425,45 @@ struct LiveRequestDetail: View {
     }
 
     private func openNotificationChat() {
+        guard !request.isProcessNotice else {
+            if let target = context.chatScrollTargetTurnID {
+                pendingChatScrollTarget = target
+                detailState.savedHistoryExpanded = true
+            }
+            context.notificationChatRouteDidOpen?()
+            return
+        }
         // Capture the scroll target before didOpen, which may clear the route.
         pendingChatScrollTarget = context.chatScrollTargetTurnID
-        if !context.inlineChat {
+        if context.inlineChat, context.reopenInlineChat != nil {
+            context.notificationChatRouteDidOpen?()
+        } else if chatPresented {
+            context.notificationChatRouteDidOpen?()
+        } else if detailState.detailSettled {
+            // The popover acknowledges the route once its content appears.
+            chatPresented = true
+        } else {
             // The popover anchors to the Chat toolbar button. Presenting it
             // while the detail is still being pushed makes UIKit present from
             // a toolbar that is mid-transition, which aborts on iPhone. Wait
             // until the push has finished.
-            if !detailState.detailSettled {
-                // Keep the route pending until Chat really opens, so a detail
-                // that never finishes appearing doesn't swallow it.
-                detailState.chatOpenAwaitingSettle = true
-                return
-            }
-            chatPresented = true
+            // The route stays pending until Chat really opens, so a detail
+            // that never finishes appearing doesn't swallow it.
+            detailState.chatOpenAwaitingSettle = true
         }
-        context.notificationChatRouteDidOpen?()
     }
 
-    private func detailDidSettle() {
+    private func detailDidSettle(windowSize: CGSize) {
+        if detailState.sceneSize == .zero { detailState.sceneSize = windowSize }
         detailState.detailSettled = true
         guard detailState.chatOpenAwaitingSettle else { return }
         detailState.chatOpenAwaitingSettle = false
         if !context.inlineChat, !context.chatTargetFallsBackToMessage {
+            // The popover acknowledges the route once its content appears.
             chatPresented = true
+        } else {
+            context.notificationChatRouteDidOpen?()
         }
-        context.notificationChatRouteDidOpen?()
     }
 
     private func cancelChatOpenAwaitingSettle() {
@@ -3452,7 +3612,9 @@ struct LiveRequestDetail: View {
     }
 
     private var chatButton: some View {
-        Button {
+        DetailChatPopoverButton(isPresented: $detailState.chatPresented,
+                                hasUnreadReply: conversationIndicator == true,
+                                fillsScreen: chatFillsScreen) {
             if localExample == nil {
                 activatePassivePushContent()
                 NativePushedViewCoordinator.shared.recordOwnOpen()
@@ -3463,33 +3625,20 @@ struct LiveRequestDetail: View {
             } else {
                 chatPresented = true
             }
-        } label: {
-            Label("Chat", systemImage: "bubble.left")
-                .labelStyle(.iconOnly)
-                .foregroundStyle(HarklightDesignSystem.palette(for: colorScheme).text)
-        }
-        .tint(HarklightDesignSystem.palette(for: colorScheme).text)
-        .badge(conversationIndicator == true ? 1 : 0)
-        .accessibilityLabel("Chat")
-        .accessibilityHint(conversationIndicator == true ? "Unread conversation" : "")
-        // Chat opens as a system popover anchored to its button, on iPhone too.
-        // Tapping outside or Close dismisses it; drags inside never do.
-        .popover(isPresented: $detailState.chatPresented, arrowEdge: .bottom) {
+        } panel: {
             conversationPanel
                 .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
                                                  testOpen: testOpenForegroundChatIndicator)
-                .harklightSheetSurface()
-                .frame(idealWidth: 420, idealHeight: 640)
-                .presentationCompactAdaptation(.popover)
-                .navigationTransition(.automatic)
-                .interactiveDismissDisabled()
-                .background {
-                    ChatPopoverTransition { chatPresented = false }
-                        .frame(width: 0, height: 0)
-                        .allowsHitTesting(false)
-                }
+                // A route is acknowledged only once Chat's content appears.
+                .onAppear { context.notificationChatRouteDidOpen?() }
                 .onDisappear { pendingChatScrollTarget = nil }
         }
+    }
+
+    /// Whether Chat should take the whole screen instead of a popover.
+    private var chatFillsScreen: Bool {
+        ChatPresentationLayout.fillsScreen(sceneSize: detailState.sceneSize,
+                                           horizontalSizeClass: horizontalSizeClass)
     }
 
     private func activatePassivePushContent() {

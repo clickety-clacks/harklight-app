@@ -82,9 +82,8 @@ final class FreeRenderedUITests: XCTestCase {
             returnToInbox(app)
             let history = app.staticTexts["History"]
             reveal(history, in: list)
-            reveal(normalReply, in: list)
             XCTAssertTrue(history.exists, app.debugDescription)
-            XCTAssertGreaterThan(normalReply.frame.minY, history.frame.minY)
+            XCTAssertFalse(normalReply.exists, app.debugDescription)
             XCTAssertTrue(status(provenance).contains("Captured history"), app.debugDescription)
             capture("free-\(appearance)-captured-history", app)
             app.terminate()
@@ -120,7 +119,7 @@ final class FreeRenderedUITests: XCTestCase {
             XCTAssertTrue(historical.isHittable, "Return must preserve the scrolled history row.\n\(app.debugDescription)")
             capture("free-\(appearance)-scrolled-history-return", app)
             let historicalUnknown = element("normal-reply-item-history-unknown", in: app)
-            reveal(historicalUnknown, in: list)
+            XCTAssertFalse(historicalUnknown.exists, app.debugDescription)
             capture("free-\(appearance)-generated-legacy-history", app)
             app.terminate()
         }

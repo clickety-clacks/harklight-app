@@ -2233,6 +2233,14 @@ public final class ClientRepository: @unchecked Sendable {
                                       answerScreenRules: state.answerScreenRules)
     }
 
+    /// Reads the revision without materializing the presentation snapshot.
+    public func presentationRevision(context suppliedContext: ProfileContext) throws -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        try validate(suppliedContext)
+        return state.revision
+    }
+
     /// Returns only the contiguous relay cursor after validating the profile.
     /// Unlike `snapshot(context:)`, this does not project retained presentation history.
     public func relayCursor(context suppliedContext: ProfileContext) throws -> UInt64 {
@@ -2243,6 +2251,14 @@ public final class ClientRepository: @unchecked Sendable {
             throw AttentionStoreError.fixtureOnlyOperation
         }
         return state.cursor
+    }
+
+    /// The revision of the last committed write, without projecting a snapshot.
+    public func committedRevision(context suppliedContext: ProfileContext) throws -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        try validate(suppliedContext)
+        return state.revision
     }
 
     /// Checks that a caller still owns the active profile without materializing
@@ -2777,8 +2793,12 @@ public final class ClientRepository: @unchecked Sendable {
     /// Updates only the text of an existing draft. Its files were normalized
     /// when they entered the store, so editing text must not walk them again.
     @discardableResult
+    /// Saves Chat composer text. `notifyingObservers: false` commits it
+    /// durably without announcing a new revision, for a caller that applies
+    /// the returned draft itself; the next announced revision includes it.
     public func updateConversationDraftText(_ text: ExactText, for binding: ConversationBinding,
-                                           context suppliedContext: ProfileContext) throws -> ConversationDraft {
+                                           context suppliedContext: ProfileContext,
+                                           notifyingObservers: Bool = true) throws -> ConversationDraft {
         writerLock.lock()
         defer { writerLock.unlock() }
         lock.lock()
@@ -2809,7 +2829,7 @@ public final class ClientRepository: @unchecked Sendable {
         thread.drafts[binding.revision] = draft
         conversation.threads[binding.request] = thread
         next.conversation = conversation
-        try commit(next)
+        try commit(next, notifyingObservers: notifyingObservers)
         return draft
     }
 
@@ -2991,7 +3011,8 @@ public final class ClientRepository: @unchecked Sendable {
         var next = state
         guard var conversation = next.conversation, var thread = conversation.threads[binding.request],
               let draft = thread.drafts[binding.revision] else { throw ConversationError.missingRequest }
-        guard thread.chatNeverCloses == true, thread.shared?.chatWritable != false else { throw ConversationError.closed }
+        guard thread.chatNeverCloses == true, thread.isComposerOpen,
+              state.requests[binding.request]?.isProcessNotice != true else { throw ConversationError.closed }
         guard !draft.text.rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.files.isEmpty else {
             throw ConversationError.emptyDraft
         }
@@ -3589,7 +3610,8 @@ public final class ClientRepository: @unchecked Sendable {
     }
 
     private func commit(_ proposed: ClientSessionState,
-                        allowingCommittedReads: Bool = true) throws {
+                        allowingCommittedReads: Bool = true,
+                        notifyingObservers: Bool = true) throws {
         var next = proposed
         next.revision = state.revision &+ 1
         let queue = PersistedPendingActions(state: next)
@@ -3605,6 +3627,7 @@ public final class ClientRepository: @unchecked Sendable {
         }
         if allowingCommittedReads { lock.lock() }
         state = next
+        guard notifyingObservers else { return }
         for observer in Array(changeObservers.values) { observer.yield(state.revision) }
     }
 

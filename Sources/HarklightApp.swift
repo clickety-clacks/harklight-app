@@ -106,11 +106,22 @@ struct HarklightApp: App {
         #endif
     }
 
+    private var listMotionFixture: AnyView? {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--harklight-test-list-motion") {
+            return AnyView(InboxListMotionTestFixture())
+        }
+        #endif
+        return nil
+    }
+
     var body: some Scene {
         WindowGroup {
             @Bindable var releaseNotes = self.releaseNotes
             Group {
-                if showsTierReference {
+                if let listMotionFixture {
+                    listMotionFixture
+                } else if showsTierReference {
                     InboxTierReferenceScreen()
                 } else if case .reenrolmentRequired = launch.state {
                     NativeSharedSignInView(launch: launch)

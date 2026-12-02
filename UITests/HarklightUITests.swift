@@ -307,7 +307,7 @@ final class HarklightUITests: XCTestCase {
                     withVelocity: .slow, thenHoldForDuration: 0.1)
 
         XCTAssertTrue(unavailable.exists, "A sideways swipe never closes Chat. \(app.debugDescription)")
-        app.buttons["conversation-close"].tap()
+        tapOutside(app.popovers.firstMatch, in: app)
         XCTAssertTrue(unavailable.waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(requestHeading.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(requestHeading.label, selectedRequestLabel,
@@ -776,7 +776,10 @@ final class HarklightUITests: XCTestCase {
     }
 
     func testAnsweredRequestMovesToRepliedAndKeepsInboxSelected() throws {
-        let app = launchFreshApp(diagnostics: true)
+        let routeArguments = ["--harklight-test-notification-navigation",
+                              "--harklight-test-notification-chat",
+                              "--harklight-test-notification-item=facilities-01"]
+        let app = launchFreshApp(diagnostics: true, additionalArguments: routeArguments)
         let facilities = app.descendants(matching: .any)["request-row-facilities-01"]
         XCTAssertTrue(facilities.waitForExistence(timeout: 10), app.debugDescription)
         _ = submitFacilitiesAnswer(in: app, x: 240, y: 610)
@@ -814,6 +817,39 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(answeredCard.waitForExistence(timeout: 5),
                       "An accepted answer shows the selected Answered card in Replied.")
         attachScreenshot("Replied answered card", from: app)
+        let chat = app.buttons["Chat"]
+        XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
+        chat.tap()
+        let popover = app.popovers.firstMatch
+        XCTAssertTrue(popover.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(popover.buttons["conversation-close"].exists)
+        tapOutside(popover, in: app)
+        XCTAssertTrue(popover.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(answeredCard.exists)
+
+        let heading = app.buttons["request-heading"]
+        let answeredHeading = heading.label
+        workspaceBackButton(in: app).tap()
+        let notification = app.buttons["harklight-test-notification"]
+        let list = app.collectionViews.firstMatch
+        for _ in 0..<4 where !notification.isHittable { list.swipeUp() }
+        XCTAssertTrue(notification.isHittable, app.debugDescription)
+        notification.tap()
+        XCTAssertTrue(popover.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(answeredCard.exists)
+        XCTAssertEqual(heading.label, answeredHeading)
+        tapOutside(popover, in: app)
+        XCTAssertTrue(popover.waitForNonExistence(timeout: 5), app.debugDescription)
+
+        app.terminate()
+        app.launchArguments = ["--attention-fixture", "--harklight-samples",
+                               "--harklight-test-notification-at-launch"] + routeArguments
+        app.launch()
+        XCTAssertTrue(popover.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(answeredCard.exists)
+        XCTAssertEqual(heading.label, answeredHeading)
+        tapOutside(popover, in: app)
+        XCTAssertTrue(popover.waitForNonExistence(timeout: 5), app.debugDescription)
     }
 
     private func applyFixtureOutcome(_ scenario: String, in app: XCUIApplication) {

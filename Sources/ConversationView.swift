@@ -107,7 +107,10 @@ struct ConversationPanel: View {
     var testConversationSheetDidAppear: (() -> Void)? = nil
     var onDismissChat: (() -> Void)? = nil
     var discussionUnavailableReason: LocalizedStringResource? = nil
+    var showsSavedHistoryOnly = false
     @State private var inspectedFile: ConversationFile?
+    /// Chat's current height, which shrinks while the keyboard is up.
+    @State private var panelHeight: CGFloat = 0
     @State private var inspectedFileRevision: UInt64?
     @State private var previewURL: URL?
     @State private var openingFile = false
@@ -143,6 +146,7 @@ struct ConversationPanel: View {
     }
 
     private func dismissChat() {
+        guard !showsSavedHistoryOnly else { return }
         if let onDismissChat {
             onDismissChat()
         } else {
@@ -191,21 +195,24 @@ struct ConversationPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Close has its own row so it never covers a banner or its action.
-            HStack {
-                Spacer()
-                Button(role: .close) { dismissChat() }
-                    .accessibilityIdentifier("conversation-close")
+            if !showsSavedHistoryOnly, onDismissChat != nil {
+                // Close has its own row so it never covers a banner or its action.
+                HStack {
+                    Spacer()
+                    Button(role: .close) { dismissChat() }
+                        .accessibilityIdentifier("conversation-close")
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
             ErrorLogContextBanner(surface: .thread)
             if let thread {
                 let request = store.request(for: key)
                 let hasNotAcceptedCard = hasNotAcceptedCardForRetainedAnswer(thread: thread,
                                                                               request: request)
                 ConversationHistoryContent(store: store, key: key, revision: revision,
-                    thread: thread, pendingSubmissions: ConversationPendingSubmission.rows(in: thread),
+                    thread: thread, pendingSubmissions: showsSavedHistoryOnly
+                        ? [] : ConversationPendingSubmission.rows(in: thread),
                     request: request, sender: sender,
                     local: store.isLocalExample,
                     terminalLabel: thread.terminal.map {
@@ -225,7 +232,7 @@ struct ConversationPanel: View {
                 if let error = store.conversationError(for: key, revision: revision) {
                     Text(error).font(.caption).foregroundStyle(.hkSecondary).padding(.horizontal)
                 }
-                if !thread.isComposerOpen {
+                if !showsSavedHistoryOnly && !thread.isComposerOpen {
                     ConversationRetainedTextRecovery(store: store, key: key)
                     // A closed chat offers no composer, so its never-sent discussion
                     // stays readable here instead (chat messaging spec R4).
@@ -241,7 +248,7 @@ struct ConversationPanel: View {
                             .padding(verticalSizeClass == .compact ? 4 : 12)
                     }
                 }
-                if thread.isComposerOpen {
+                if !showsSavedHistoryOnly && thread.isComposerOpen {
                     if let message = store.conversationUnavailableMessage {
                         Text(message)
                             .font(.callout)
@@ -340,6 +347,9 @@ struct ConversationPanel: View {
                 NativeNotificationRouter.shared.conversationBecameHidden(key)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
+        .environment(\.chatComposerMaxHeight, ChatComposerSizing.maxHeight(forPanelHeight: panelHeight))
+        .accessibilityAction(.escape) { dismissChat() }
         .accessibilityAction(named: "Dismiss chat") { dismissChat() }
         .uiDiagnostics("conversation-ui-diagnostics", store.uiDiagnosticSummary(for: key, revision: revision))
         .sheet(item: $inspectedFile) { file in
@@ -918,20 +928,46 @@ final class ConversationComposerTextSession {
     var savedText = ""
     var stagedBinding: ConversationBinding?
     @ObservationIgnored var textSaveTask: Task<Void, Never>?
+    // Pause saves still writing, per draft. Until they finish, matching the
+    // last saved text proves nothing: a different in-flight text could land.
+    @ObservationIgnored private var pauseSavesInFlight: [ConversationBinding: Int] = [:]
 
+    /// The immediate save (send, leaving Chat, attachment changes). It always
+    /// writes while a pause save is in flight, which makes that save stale.
     @discardableResult
     func persist(in store: LivePresentationStore) -> Bool {
         guard let binding = stagedBinding else { return false }
-        guard stagedText != savedText else { return true }
+        guard stagedText != savedText || pauseSavesInFlight[binding, default: 0] > 0 else { return true }
         guard store.updateConversation(for: binding.request, revision: binding.revision,
                                        text: stagedText) else { return false }
         savedText = stagedText
         return true
     }
+
+    /// The save after a pause in typing. The write runs off the main actor;
+    /// an immediate `persist` during it wins and keeps its own result.
+    func persistAfterTypingPause(in store: LivePresentationStore) async {
+        guard let binding = stagedBinding else { return }
+        let text = stagedText
+        let previouslySaved = savedText
+        // Matching the last saved text proves nothing while another pause save
+        // of different text is still writing; this one must land after it.
+        guard text != previouslySaved || pauseSavesInFlight[binding, default: 0] > 0 else { return }
+        pauseSavesInFlight[binding, default: 0] += 1
+        defer {
+            pauseSavesInFlight[binding, default: 1] -= 1
+            if pauseSavesInFlight[binding] == 0 { pauseSavesInFlight.removeValue(forKey: binding) }
+        }
+        guard await store.saveConversationTextInBackground(for: binding.request,
+                                                           revision: binding.revision, text: text),
+              stagedBinding == binding, savedText == previouslySaved else { return }
+        savedText = text
+    }
 }
 
 @MainActor
 private struct ConversationComposerTextInput: View {
+    @Environment(\.chatComposerMaxHeight) private var composerMaxHeight
     let session: ConversationComposerTextSession
     let isEnabled: Bool
     let onTextChange: () -> Void
@@ -947,7 +983,7 @@ private struct ConversationComposerTextInput: View {
                 session.stagedText = text
                 onTextChange()
             }), isEnabled: isEnabled, onReturn: onReturn, onFocusChange: onFocusChange,
-                onPasteImages: onPasteImages)
+                onPasteImages: onPasteImages, maxHeight: composerMaxHeight)
                 .padding(.vertical, 11)
             if session.stagedText.isEmpty {
                 Text("Write a message…")
@@ -1278,7 +1314,7 @@ private struct ConversationComposer: View {
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled, textSession.stagedBinding == binding,
                   textSession.stagedText == expected else { return }
-            _ = persistStagedText()
+            await textSession.persistAfterTypingPause(in: store)
         }
     }
 

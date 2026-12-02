@@ -88,12 +88,10 @@ enum InboxItem: Identifiable {
         return false
     }
 
-    func usesNormalMessageList(inInboxSearch: Bool) -> Bool {
+    var usesNormalMessageList: Bool {
         guard case let .request(row) = self else { return true }
         guard !row.progressDismissed else { return false }
-        if row.isRetracted || row.isRepliedFYI || row.isSharedAnswerSettled { return true }
-        if row.fyiUsesInboxSearchForProgress { return inInboxSearch }
-        return row.progress == nil || row.fyiUsesRepliedForProgress
+        return row.isRetracted || row.progress == nil
     }
 
     @MainActor
@@ -335,13 +333,21 @@ enum InboxNormalListProjection {
                         search: String,
                         order: InboxOrder = .priority,
                         localReplies: [InboxViewListItem] = [],
+                        locallyReadThrough: (RequestKey) -> UInt64? = { _ in nil },
                         replyReceiptDate: (InboxViewListItem) -> Date? = { _ in nil }) -> [InboxNormalListDisplayEntry] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let sortsByPosted = order == .posted && tab == .inbox && query.isEmpty
+        func includesUnreadReply(_ item: InboxViewListItem) -> Bool {
+            guard tab == .inbox, (item.unseenCount ?? 0) > 0 else { return false }
+            guard let quotedSequence = item.conversationSequence,
+                  let readThrough = locallyReadThrough(item.key) else { return true }
+            return quotedSequence > readThrough
+        }
+        let unreadLocalReplies = localReplies.filter(includesUnreadReply)
         guard let serverItems else {
             let visibleMessages = InboxListProjection.filteredRows(rows, in: tab, search: search)
             let entries = InboxThreadListProjection.grouped(visibleMessages).map(InboxNormalListDisplayEntry.message)
-                + localReplies.map(InboxNormalListDisplayEntry.reply)
+                + unreadLocalReplies.map(InboxNormalListDisplayEntry.reply)
             return sortsByPosted ? postedEntries(entries, replyReceiptDate: replyReceiptDate) : entries
         }
 
@@ -395,8 +401,8 @@ enum InboxNormalListProjection {
         for item in serverItems {
             switch item.kind {
             case .message:
-                guard let row = rowsByKey[item.key], InboxItem.request(row).usesNormalMessageList(inInboxSearch: tab == .inbox && !query.isEmpty),
-                      (isFree && !row.isSharedAnswerSettled && !row.fyiUsesRepliedForProgress &&
+                guard let row = rowsByKey[item.key], InboxItem.request(row).usesNormalMessageList,
+                      (isFree && !row.isSharedAnswerSettled &&
                         !(row.isFYI && row.fyiGroupingEnabled)) ||
                         InboxItem.request(row).belongsToMessageTab(tab.messageTab),
                       query.isEmpty || InboxItem.request(row).matchesSearch(query) else {
@@ -407,10 +413,8 @@ enum InboxNormalListProjection {
                 pendingMessages.append(.request(row))
             case .reply:
                 flushMessages()
-                guard rowsByKey[item.key]?.progress == nil,
-                      rowsByKey[item.key]?.fyiUsesInboxSearchForProgress != true else { continue }
-                guard let unseenCount = item.unseenCount,
-                      isFree || (unseenCount == 0 ? tab == .replied : tab == .inbox),
+                guard rowsByKey[item.key]?.progress == nil else { continue }
+                guard includesUnreadReply(item),
                       matchesReplySearch(item, query: query, rowsByKey: rowsByKey) else { continue }
                 enterSection(item.freeSection)
                 result.append(.reply(item))
@@ -425,7 +429,7 @@ enum InboxNormalListProjection {
             result.append(contentsOf: examples.map { .message($0) })
         }
         let serverReplyKeys = Set(serverItems.filter { $0.kind == .reply }.map(\.key))
-        result.append(contentsOf: localReplies.compactMap { serverReplyKeys.contains($0.key) ? nil : .reply($0) })
+        result.append(contentsOf: unreadLocalReplies.compactMap { serverReplyKeys.contains($0.key) ? nil : .reply($0) })
         return sortsByPosted ? postedEntries(result, replyReceiptDate: replyReceiptDate) : result
     }
 
@@ -516,5 +520,49 @@ enum InboxNormalListProjection {
         }
         return item.key.senderID.rawValue.localizedCaseInsensitiveContains(query) ||
             item.key.messageID.rawValue.localizedCaseInsensitiveContains(query)
+    }
+}
+
+/// Membership changes retain the relative order of surviving rows. A failed
+/// optimistic removal takes its old slot before priority order is applied.
+enum InboxListMotion {
+    enum Stage<ID: Hashable>: Equatable {
+        case membership([ID])
+        case reorder([ID])
+    }
+
+    static func nextStage<ID: Hashable>(from previous: [ID], to next: [ID],
+                                       restoring positions: [ID: Int] = [:]) -> Stage<ID>? {
+        guard previous != next else { return nil }
+        let oldIDs = Set(previous)
+        let newIDs = Set(next)
+        guard oldIDs != newIDs else { return .reorder(next) }
+        let restored = next.filter { !oldIDs.contains($0) && positions[$0] != nil }
+            .sorted { positions[$0, default: 0] < positions[$1, default: 0] }
+        let restoredIDs = Set(restored)
+
+        // Place new rows near their priority neighbors without moving any of
+        // the survivors. Walking backwards finds each insertion's next anchor.
+        var anchor: ID?
+        var before: [ID: [ID]] = [:]
+        var trailing: [ID] = []
+        for id in next.reversed() {
+            if oldIDs.contains(id) {
+                anchor = id
+            } else if !restoredIDs.contains(id) {
+                if let anchor { before[anchor, default: []].append(id) }
+                else { trailing.append(id) }
+            }
+        }
+        var result: [ID] = []
+        for id in previous where newIDs.contains(id) {
+            result.append(contentsOf: before[id, default: []].reversed())
+            result.append(id)
+        }
+        result.append(contentsOf: trailing.reversed())
+        for id in restored {
+            result.insert(id, at: min(positions[id, default: 0], result.count))
+        }
+        return .membership(result)
     }
 }

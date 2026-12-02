@@ -291,6 +291,7 @@ public struct PresentedRequest: Equatable, Sendable {
     public let key: RequestKey
     /// Optional sender-authored display text. It never supplies request identity.
     public let senderDisplayName: ExactText?
+    public let isProcessNotice: Bool
     /// The exact sender-authored version represented by this projection.
     public let requestRevision: UInt64
     /// Durable order assigned by C at first acceptance; consumers preserve this order.
@@ -381,6 +382,7 @@ public struct PresentedRequest: Equatable, Sendable {
 
     public init(key: RequestKey,
                 senderDisplayName: ExactText? = nil,
+                isProcessNotice: Bool = false,
                 requestRevision: UInt64 = 1,
                 acceptanceOrder: UInt64,
                 title: ExactText?,
@@ -427,6 +429,7 @@ public struct PresentedRequest: Equatable, Sendable {
                 customAnswerScreenNotShown: Bool = false, choiceNotes: Bool = false) {
         self.key = key
         self.senderDisplayName = senderDisplayName
+        self.isProcessNotice = isProcessNotice
         self.requestRevision = requestRevision
         self.acceptanceOrder = acceptanceOrder
         self.title = title
@@ -612,9 +615,11 @@ public final class AttentionDomainPort: @unchecked Sendable {
 
     @discardableResult
     public func updateConversationDraftText(_ text: ExactText, for binding: ConversationBinding,
-                                            context suppliedContext: PortContext) throws -> ConversationDraft {
+                                            context suppliedContext: PortContext,
+                                            notifyingObservers: Bool = true) throws -> ConversationDraft {
         try validate(suppliedContext)
-        return try store.updateConversationDraftText(text, for: binding, context: profileContext)
+        return try store.updateConversationDraftText(text, for: binding, context: profileContext,
+                                                     notifyingObservers: notifyingObservers)
     }
 
     @discardableResult
@@ -1415,6 +1420,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
 
         return PresentedRequest(key: request.key,
                                 senderDisplayName: request.senderDisplayName,
+                                isProcessNotice: request.isProcessNotice,
                                 requestRevision: requestRevision,
                                 acceptanceOrder: acceptanceOrder,
                                 title: request.originalPayload.uniqueValue(named: "title")?.stringValue,
