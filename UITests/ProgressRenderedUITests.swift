@@ -33,7 +33,7 @@ final class ProgressRenderedUITests: XCTestCase {
             row.tap()
             let detail = app.scrollViews["progress.detail"]
             XCTAssertTrue(detail.waitForExistence(timeout: 5), app.debugDescription)
-            XCTAssertTrue(detail.staticTexts["Prepare the studio handoff, FYI"].exists)
+            XCTAssertTrue(detail.staticTexts["Prepare the studio handoff, Progress"].exists)
             XCTAssertTrue(app.staticTexts["Packaging"].exists || app.staticTexts["packaging"].exists)
             XCTAssertFalse(app.buttons["Seen"].exists)
             XCTAssertFalse(app.buttons["Reply"].exists)
@@ -82,7 +82,7 @@ final class ProgressRenderedUITests: XCTestCase {
     func testProgressChatFillsShortScreensAndCapsTheComposer() {
         let app = openChatProjection(0, diagnostics: true)
         let window = app.windows.firstMatch
-        let probe = app.descendants(matching: .any)["chat-layout-diagnostics"].firstMatch
+        let probe = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "layout=")).firstMatch
         XCTAssertTrue(probe.waitForExistence(timeout: 5), app.debugDescription)
         let fullScreen = probe.label.contains("layout=full-screen")
         let expected = probe.label.contains("sizeClass=compact") && window.frame.height < 740
@@ -103,7 +103,9 @@ final class ProgressRenderedUITests: XCTestCase {
             capture("progress-chat-popover", app)
             return
         }
-        XCTAssertGreaterThan(composer.frame.width, window.frame.width * 0.6, app.debugDescription)
+        let fullScreenHistory = app.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertEqual(fullScreenHistory.frame.width, window.frame.width, accuracy: 1,
+                       "Full-screen Chat spans the window, including its attachment and Send controls.")
 
         composer.tap()
         let keyboard = app.keyboards.firstMatch
@@ -145,11 +147,54 @@ final class ProgressRenderedUITests: XCTestCase {
         let saved = app.buttons["Saved conversation"].firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 5), app.debugDescription)
         saved.tap()
-        let history = app.scrollViews["conversation-history-scroll"].firstMatch
-        XCTAssertTrue(history.staticTexts["Saved monitor conversation"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["conversation-turn-reply-2"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.textViews["sample-chat-composer"].exists)
         XCTAssertFalse(app.buttons["sample-chat-send"].exists)
         capture("progress-process-saved-history", app)
+    }
+
+    func testSavedProgressHistoryRemainsReadableAtLargestAccessibilitySize() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--progress-rendered", "--progress-chat-projection",
+                               "-UIPreferredContentSizeCategoryName",
+                               "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        defer { app.terminate() }
+        let row = app.descendants(matching: .any)["progress-row-progress-2"].firstMatch
+        let list = app.collectionViews.firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 10), app.debugDescription)
+        for _ in 0..<12 where !row.isHittable { list.swipeUp() }
+        XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+        row.tap()
+        let saved = app.buttons["Saved conversation"].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 5), app.debugDescription)
+        for _ in 0..<12 where !saved.isHittable { app.swipeUp() }
+        saved.tap()
+        let text = app.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ AND label == %@",
+            "conversation-turn-reply-2", "Saved monitor conversation")).firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 5), app.debugDescription)
+        let detail = app.scrollViews["progress.detail"].firstMatch
+        func bodyIsVisible() -> Bool {
+            let frame = text.frame
+            let window = app.windows.firstMatch.frame
+            let navigationBottom = app.navigationBars.firstMatch.frame.maxY
+            return frame.width > 0 && frame.height > 0 &&
+                frame.minY >= navigationBottom && frame.maxY <= window.maxY &&
+                frame.minX >= window.minX && frame.maxX <= window.maxX
+        }
+        for _ in 0..<16 where !bodyIsVisible() {
+            let start = detail.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.6))
+            let dy: CGFloat = text.frame.minY < app.navigationBars.firstMatch.frame.maxY ? 0.8 : 0.4
+            let end = detail.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: dy))
+            start.press(forDuration: 0.05, thenDragTo: end)
+        }
+        XCTAssertTrue(bodyIsVisible(),
+                      "The entire retained body must be visible below navigation at the largest text size. \(app.debugDescription)")
+        XCTAssertFalse(app.textViews["sample-chat-composer"].exists)
+        XCTAssertFalse(app.buttons["sample-chat-send"].exists)
+        capture("saved-progress-accessibility5", app)
     }
 
     private func openChatProjection(_ index: Int, diagnostics: Bool = false) -> XCUIApplication {

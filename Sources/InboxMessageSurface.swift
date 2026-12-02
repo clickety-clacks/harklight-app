@@ -254,7 +254,7 @@ struct MessageChoiceLabel: View {
     private var isSendingHere: Bool { selected && submission.isSending(submissionKind) }
     private var isFailedHere: Bool { showsFailure && selected && submission.isFailed(submissionKind) }
 
-    private var markSize: CGFloat { HarklightDesignSystem.shape(.choiceMarkSize) }
+    @ScaledMetric(relativeTo: .body) private var markSize = HarklightDesignSystem.shape(.choiceMarkSize)
     private var markStroke: CGFloat { HarklightDesignSystem.shape(.choiceMarkStroke) }
 
     @ViewBuilder

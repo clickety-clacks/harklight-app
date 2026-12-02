@@ -299,7 +299,7 @@ struct InboxMailboxPicker: View {
             }
         }
         .pickerStyle(.segmented)
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityIdentifier(iconOnly ? "inbox-mailbox-picker-icons" : "inbox-mailbox-picker")
     }
 }
@@ -2760,7 +2760,17 @@ struct InboxList: View {
     /// can keep its old visible range and draw none of the matching rows, so a
     /// filter change starts the list again at its first row.
     private struct WarningScrollTarget: Hashable {
-        let index: Int
+        let message: String
+        let occurrence: Int
+    }
+
+    private var warningRows: [WarningScrollTarget] {
+        var counts: [String: Int] = [:]
+        return warnings.map { message in
+            let occurrence = counts[message, default: 0]
+            counts[message] = occurrence + 1
+            return WarningScrollTarget(message: message, occurrence: occurrence)
+        }
     }
 
     private func showFirstRow(using proxy: ScrollViewProxy, in tab: InboxWorkspaceTab) {
@@ -2845,16 +2855,12 @@ struct InboxList: View {
 
     private func requestOlderPage() {
         guard !requestedInGesture, !isFetchingOlderPage,
-              let fetchOlderInboxPage else { return }
+              fetchOlderInboxPage != nil else { return }
         requestedInGesture = true
         // Animate the loading row in and out: an unanimated content-size change
         // while the list is displaced past its extents clamps the offset and
         // reads as a snap instead of the native elastic settle.
         withAnimation { isFetchingOlderPage = true }
-        Task {
-            _ = await fetchOlderInboxPage()
-            withAnimation { isFetchingOlderPage = false }
-        }
     }
 
     private func inboxScrollMetrics(from geometry: ScrollGeometry) -> InboxScrollMetrics {
@@ -3246,12 +3252,12 @@ struct InboxList: View {
                     .listRowBackground(rowSurface)
             }
             if tab == .inbox { ErrorLogInboxBannerRows() }
-            ForEach(warnings.indices, id: \.self) { index in
-                Text(warnings[index])
+            ForEach(warningRows, id: \.self) { warning in
+                Text(warning.message)
                     .font(.footnote)
                     .foregroundStyle(.hkSecondary)
                     .accessibilityIdentifier("inbox-warning-message")
-                    .id(WarningScrollTarget(index: index))
+                    .id(warning)
             }
             if tab == .inbox, let route = notificationNavigation, route.isPending {
                 let rowState = notificationPendingPresentation.flatMap {
@@ -3396,7 +3402,7 @@ struct InboxList: View {
             if restoreLastViewed {
                 restoreLastViewed(using: proxy, in: tab)
             } else if search.isEmpty, !warnings.isEmpty {
-                proxy.scrollTo(WarningScrollTarget(index: warnings.startIndex), anchor: .top)
+                proxy.scrollTo(WarningScrollTarget(message: warnings[0], occurrence: 0), anchor: .top)
             } else {
                 showFirstRow(using: proxy, in: tab)
             }
@@ -3463,6 +3469,13 @@ struct InboxList: View {
         .onScrollPhaseChange { oldPhase, newPhase in
             updateScrollPhase(from: oldPhase, to: newPhase)
         }
+        .task(id: isFetchingOlderPage) {
+            guard isFetchingOlderPage, let fetchOlderInboxPage else { return }
+            _ = await fetchOlderInboxPage()
+            guard !Task.isCancelled else { return }
+            withAnimation { isFetchingOlderPage = false }
+        }
+        .onDisappear { isFetchingOlderPage = false }
         .simultaneousGesture(DragGesture(minimumDistance: 10)
             .onChanged { value in
                 guard value.translation.height < -12 else { return }
@@ -3622,7 +3635,7 @@ struct InboxSubmissionProgressMark: View {
                     .accessibilityIdentifier("inbox-not-sent")
             } else {
                 Image(systemName: "exclamationmark.circle")
-                    .font(.system(size: HarklightDesignSystem.shape(.rowSubmissionFailureSymbolSize), weight: .semibold))
+                    .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowSubmissionFailureSymbolSize), weight: .semibold, relativeTo: .caption)
                     .foregroundStyle(palette.coral)
                     .accessibilityLabel("Did not send")
                     .accessibilityIdentifier("inbox-not-sent")
@@ -3635,9 +3648,11 @@ private struct InboxRowMark: View {
     let answered: Bool
     let palette: HarklightDesignSource.Appearance
 
+    @ScaledMetric(relativeTo: .caption) private var accessoryScale: CGFloat = 1
+
     var body: some View {
-        let glyphSize = HarklightDesignSystem.shape(.rowActionGlyphSize)
-        let tileSize = HarklightDesignSystem.shape(.rowActionTileSize)
+        let glyphSize = HarklightDesignSystem.shape(.rowActionGlyphSize) * accessoryScale
+        let tileSize = HarklightDesignSystem.shape(.rowActionTileSize) * accessoryScale
         let glyphScale = glyphSize / 24
         Path { path in
             if answered {
@@ -3668,6 +3683,8 @@ struct InboxRowContent: View {
     let row: InboxRequestRow
     var selected = false
     var messageTab: InboxMessageTab? = nil
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption) private var accessoryScale: CGFloat = 1
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: HarklightDesignSource.Appearance {
@@ -3686,7 +3703,7 @@ struct InboxRowContent: View {
 
     /// The title's own column starts after the type symbol, so lines under
     /// the title line up with the title text.
-    private var symbolColumn: CGFloat { HarklightDesignSystem.shape(messageTab == nil ? .rowLegacyTypeColumnWidth : .rowTypeColumnWidth) }
+    private var symbolColumn: CGFloat { HarklightDesignSystem.shape(messageTab == nil ? .rowLegacyTypeColumnWidth : .rowTypeColumnWidth) * accessoryScale }
     private var symbolSpacing: CGFloat { HarklightDesignSystem.shape(messageTab == nil ? .rowLegacyTypeColumnGap : .rowTypeColumnGap) }
 
     @ViewBuilder
@@ -3718,21 +3735,21 @@ struct InboxRowContent: View {
 
     @ViewBuilder
     private var titleTrailingStatus: some View {
-        let statusSize = HarklightDesignSystem.shape(.rowStatusFrameSize)
+        let statusSize = HarklightDesignSystem.shape(.rowStatusFrameSize) * accessoryScale
         if let progress = row.submissionProgress {
             InboxSubmissionProgressMark(progress: progress)
         }
         // Only a chat with an unread turn is marked; a read chat shows nothing.
         if row.chatUnread == true {
             Image(systemName: "bubble.left.fill")
-                .font(.system(size: HarklightDesignSystem.shape(.rowStatusSymbolSize), weight: .semibold))
+                .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowStatusSymbolSize), weight: .semibold, relativeTo: .caption)
                 .frame(width: statusSize, height: statusSize)
                 .foregroundStyle(palette.amber)
                 .accessibilityLabel("Unread conversation")
         }
         if row.localSeenSelected || row.informationalSeenStatus == .confirmed {
             Image(systemName: "checkmark")
-                .font(.system(size: HarklightDesignSystem.shape(.rowStatusSymbolSize), weight: .semibold))
+                .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowStatusSymbolSize), weight: .semibold, relativeTo: .caption)
                 .frame(width: statusSize, height: statusSize)
                 .foregroundStyle(palette.teal)
                 .accessibilityLabel("Seen")
@@ -3742,15 +3759,18 @@ struct InboxRowContent: View {
     @ViewBuilder
     private var priorityAndDueLine: some View {
         if priorityMarkerLevel != nil || row.duePhrase != nil {
-            HStack(alignment: .top, spacing: HarklightDesignSystem.shape(.rowPriorityDueGap)) {
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: HarklightDesignSystem.shape(.rowPriorityDueGap)))
+                : AnyLayout(HStackLayout(alignment: .top, spacing: HarklightDesignSystem.shape(.rowPriorityDueGap)))
+            layout {
                 if let level = priorityMarkerLevel {
                     HStack(alignment: .firstTextBaseline, spacing: HarklightDesignSystem.shape(.rowPriorityFlagGap)) {
                         Image(systemName: "flag.fill")
-                            .font(.system(size: HarklightDesignSystem.shape(.rowPriorityFlagSize), weight: .semibold))
+                            .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowPriorityFlagSize), weight: .semibold, relativeTo: .caption)
                             .accessibilityHidden(true)
                         Text(level.title)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .harklightType(.priorityLine)
                     .foregroundStyle(palette.text)
@@ -3759,24 +3779,24 @@ struct InboxRowContent: View {
                     .accessibilityIdentifier("inbox-priority-\(level.rawValue)")
                     .layoutPriority(1)
                 }
-                Spacer(minLength: 0)
+                if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 if let duePhrase = row.duePhrase {
                     ViewThatFits(in: .horizontal) {
                         HStack(alignment: .firstTextBaseline, spacing: HarklightDesignSystem.shape(.rowDueTimeGap)) {
                             Text(duePhrase.dayLine)
-                                .lineLimit(1)
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                             Text(duePhrase.timeLine)
-                                .lineLimit(1)
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                         }
                         // Keep this candidate at natural width so compact rows use the stacked fallback.
                         .fixedSize(horizontal: true, vertical: false)
                         VStack(alignment: .trailing, spacing: 0) {
                             Text(duePhrase.dayLine)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                                .fixedSize(horizontal: false, vertical: true)
                             Text(duePhrase.timeLine)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     .harklightType(.rowTime)
@@ -3793,23 +3813,30 @@ struct InboxRowContent: View {
         VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.rowStackSpacing)) {
             HStack(spacing: HarklightDesignSystem.shape(.rowBylineGap)) {
                 Text(row.displayInitials)
-                    .font(.system(size: HarklightDesignSystem.shape(.rowInitialsTextSize), weight: .regular))
+                    .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowInitialsTextSize), weight: .regular, relativeTo: .caption)
                     .foregroundStyle(palette.label)
-                    .frame(width: HarklightDesignSystem.shape(.rowInitials),
-                           height: HarklightDesignSystem.shape(.rowInitials))
+                    .frame(width: HarklightDesignSystem.shape(.rowInitials) * accessoryScale,
+                           height: HarklightDesignSystem.shape(.rowInitials) * accessoryScale)
                     .background(palette.field, in: Circle())
                     .overlay(Circle().strokeBorder(palette.line, lineWidth: 1))
                     .accessibilityHidden(true)
-                Text(verbatim: row.senderLabel)
-                    .harklightType(messageTab == nil ? .rowSender : .rowByline)
-                    .foregroundStyle(palette.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: HarklightDesignSystem.shape(.rowTimeMinimumGap))
-                if let createdAt = row.createdAt {
-                    Text(InboxFriendlyDate.label(for: createdAt))
-                        .harklightType(.rowTime)
-                        .monospacedDigit()
-                        .foregroundStyle(palette.label)
+                let bylineLayout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    : AnyLayout(HStackLayout(spacing: HarklightDesignSystem.shape(.rowBylineGap)))
+                bylineLayout {
+                    Text(verbatim: row.senderLabel)
+                        .harklightType(messageTab == nil ? .rowSender : .rowByline)
+                        .foregroundStyle(palette.secondary)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                    if !dynamicTypeSize.isAccessibilitySize {
+                        Spacer(minLength: HarklightDesignSystem.shape(.rowTimeMinimumGap))
+                    }
+                    if let createdAt = row.createdAt {
+                        Text(InboxFriendlyDate.label(for: createdAt))
+                            .harklightType(.rowTime)
+                            .monospacedDigit()
+                            .foregroundStyle(palette.label)
+                    }
                 }
             }
 
@@ -3821,7 +3848,7 @@ struct InboxRowContent: View {
                             .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + HarklightDesignSystem.shape(.rowTypeBaselineOffset) }
                     } else {
                         Image(systemName: iconRole.token.sfSymbol)
-                            .font(.system(size: HarklightDesignSystem.shape(.rowTypeSymbolSize), weight: .regular))
+                            .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowTypeSymbolSize), weight: .regular, relativeTo: .caption)
                             .foregroundStyle(palette.typeColor(messageType))
                             .frame(width: messageTab == nil ? nil : symbolColumn)
                             .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + HarklightDesignSystem.shape(.rowTypeBaselineOffset) }
@@ -3846,7 +3873,7 @@ struct InboxRowContent: View {
                             .harklightType(.rowBody, scalesWithMessageText: true)
                             .foregroundStyle(palette.secondary)
                             .tint(palette.secondary)
-                            .lineLimit(2)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                             .truncationMode(.tail)
                     }
                     if let reason = row.orderingReason {
@@ -4050,6 +4077,7 @@ private struct ReplyItemNormalRowContent: View {
     let date: Date?
     let selected: Bool
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: HarklightDesignSource.Appearance {
@@ -4079,7 +4107,7 @@ private struct ReplyItemNormalRowContent: View {
                 Text(MessageMarkdown.attributed(
                     parentTitle,
                     prefixedBy: String(localized: "Reply · \(senderLabel) · ")))
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                     .truncationMode(.tail)
             }
             .harklightType(.rowSender, scalesWithMessageText: true)
@@ -4096,7 +4124,7 @@ private struct ReplyItemNormalRowContent: View {
                         .harklightType(.rowBody, scalesWithMessageText: true)
                         .foregroundStyle(palette.text)
                         .tint(palette.text)
-                        .lineLimit(3)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
                         .truncationMode(.tail)
                 } else {
                     ProgressView()
@@ -4110,25 +4138,25 @@ private struct ReplyItemNormalRowContent: View {
                     Text(InboxFriendlyDate.label(for: date))
                         .harklightType(.rowTime)
                         .foregroundStyle(palette.label)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let unseenCount = reference.unseenCount, unseenCount > 1 {
                     Text(String(localized: "\(unseenCount) new"))
                         .harklightType(.rowTime)
                         .foregroundStyle(palette.label)
-                        .lineLimit(1)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                         .accessibilityIdentifier("normal-reply-item-unseen-count")
                 }
                 Spacer(minLength: 4)
                 if let priorityLabel {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Image(systemName: "flag.fill")
-                            .font(.system(size: 12, weight: .semibold))
+                            .harklightScaledSystemFont(size: 12, weight: .semibold, relativeTo: .caption)
                             .accessibilityHidden(true)
                         Text(priorityLabel)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .harklightType(.priorityLine)
                     .foregroundStyle(palette.text)
@@ -4387,6 +4415,7 @@ struct FYIInboxRow: View {
     let summary: String?
     var showsUnseenBadge = true
     let open: () -> Void
+    @ScaledMetric(relativeTo: .caption) private var disclosureSize = HarklightDesignSystem.shape(.fyiDigestDisclosureSize)
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -4461,7 +4490,7 @@ struct FYIInboxRow: View {
             if let level = importance.priority {
                 HStack(alignment: .firstTextBaseline, spacing: HarklightDesignSystem.shape(.rowPriorityFlagGap)) {
                     Image(systemName: "flag.fill")
-                        .font(.system(size: HarklightDesignSystem.shape(.rowPriorityFlagSize), weight: .semibold))
+                        .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowPriorityFlagSize), weight: .semibold, relativeTo: .caption)
                         .accessibilityHidden(true)
                     Text(level.title)
                 }
@@ -4483,9 +4512,8 @@ struct FYIInboxRow: View {
     }
 
     private func disclosure(_ colors: HarklightDesignSource.FYIDigest) -> some View {
-        let disclosureSize = HarklightDesignSystem.shape(.fyiDigestDisclosureSize)
         return Image(systemName: "chevron.right")
-            .font(.system(size: HarklightDesignSystem.shape(.fyiDigestDisclosureSymbolSize), weight: .medium))
+            .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.fyiDigestDisclosureSymbolSize), weight: .medium, relativeTo: .caption)
             .frame(width: disclosureSize, height: disclosureSize)
             .background(Color(harklightToken: colors.disclosureBackground), in: Circle())
             .overlay(Circle().strokeBorder(Color(harklightToken: colors.disclosureBorder), lineWidth: HarklightDesignSystem.shape(.lineWidth)))

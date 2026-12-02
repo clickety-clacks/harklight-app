@@ -277,3 +277,25 @@ extension HarklightDesignSystem {
         HarklightTypography.resolve(style, dynamicTypeSize: dynamicTypeSize).swiftUIFont
     }
 }
+
+/// Keeps each design size at the default setting while following Dynamic Type.
+private struct ScaledSystemFontModifier: ViewModifier {
+    @ScaledMetric private var size: CGFloat
+    let weight: Font.Weight
+
+    init(size: CGFloat, weight: Font.Weight, relativeTo: Font.TextStyle) {
+        _size = ScaledMetric(wrappedValue: size, relativeTo: relativeTo)
+        self.weight = weight
+    }
+
+    func body(content: Content) -> some View {
+        content.font(.system(size: size, weight: weight))
+    }
+}
+
+extension View {
+    func harklightScaledSystemFont(size: CGFloat, weight: Font.Weight = .regular,
+                                   relativeTo: Font.TextStyle = .body) -> some View {
+        modifier(ScaledSystemFontModifier(size: size, weight: weight, relativeTo: relativeTo))
+    }
+}

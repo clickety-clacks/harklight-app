@@ -115,6 +115,7 @@ struct ConversationPanel: View {
     @State private var inspectedFileRevision: UInt64?
     @State private var previewURL: URL?
     @State private var openingFile = false
+    @State private var fileOpenRequest: UUID?
     @State private var fileError: String?
     /// Where Chat's visible content starts, below any bar over it, in global
     /// coordinates. A side panel can reach the window top under the message's
@@ -364,17 +365,7 @@ struct ConversationPanel: View {
                         Button(openingFile ? "Opening…" : (store.isReadOnly ? "Open saved file" : "Open file")) {
                             openingFile = true
                             fileError = nil
-                            Task {
-                                defer { openingFile = false }
-                                do {
-                                    previewURL = try await store.prepareConversationPreview(file, for: key,
-                                        revision: inspectedFileRevision ?? revision)
-                                }
-                                catch ConversationError.fileMediaTypeMismatch {
-                                    fileError = "\(file.name.rawValue) could not be opened. The downloaded file type did not match the attachment."
-                                }
-                                catch { fileError = "\(file.name.rawValue) could not be opened (\(error)). Its saved metadata and draft are retained." }
-                            }
+                            fileOpenRequest = UUID()
                         }.disabled(openingFile || (store.isReadOnly && !store.hasCachedConversationPreview(file)))
                         if store.isReadOnly && !store.hasCachedConversationPreview(file) {
                             Text("This file is not saved locally on this phone. The archive will not download it.")
@@ -386,6 +377,24 @@ struct ConversationPanel: View {
                         .font(.caption).foregroundStyle(.hkSecondary)
                 }
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { inspectedFile = nil } } }
+                .task(id: fileOpenRequest) {
+                    guard fileOpenRequest != nil else { return }
+                    do {
+                        let url = try await store.prepareConversationPreview(file, for: key,
+                            revision: inspectedFileRevision ?? revision)
+                        guard !Task.isCancelled else { return }
+                        previewURL = url
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        if case ConversationError.fileMediaTypeMismatch = error {
+                            fileError = "\(file.name.rawValue) could not be opened. The downloaded file type did not match the attachment."
+                        } else {
+                            fileError = "\(file.name.rawValue) could not be opened (\(error)). Its saved metadata and draft are retained."
+                        }
+                    }
+                    openingFile = false
+                }
+                .onDisappear { fileOpenRequest = nil; openingFile = false }
                 .quickLookPreview($previewURL)
             }
             .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
@@ -1679,7 +1688,7 @@ private struct ConversationSentChatStatus: View {
     private func deliveredLabel(_ text: Text) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "checkmark")
-                .font(.system(size: 10, weight: .semibold))
+                .harklightScaledSystemFont(size: 10, weight: .semibold, relativeTo: .caption)
                 .accessibilityHidden(true)
             text
         }

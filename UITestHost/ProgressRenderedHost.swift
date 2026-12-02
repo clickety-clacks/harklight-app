@@ -16,7 +16,7 @@ struct ProgressRenderedHost: View {
             let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
             let defaults = UserDefaults(suiteName: "progress-ui-\(UUID().uuidString)")!
             var messages: [StoredRequest] = []
-            var projection = ServerModelV2()
+            var projection = ServerModelV2Store(fileURL: nil)
             for index in 0..<(projectsChat ? 3 : 7) {
                 let date = "2026-11-09T10:0\(6-index):00Z"
                 let percent = !projectsChat && index == 1 ? 100 : 45
@@ -45,7 +45,7 @@ struct ProgressRenderedHost: View {
                                                  progress: nil, context: context))
             }
             if projectsChat {
-                try domain.restoreCachedServerState(ServerModelV2Projection.cachedState(projection, identity: identity),
+                try domain.restoreCachedServerState(ServerModelV2Projection.cachedState(projection.snapshot, identity: identity),
                                                     context: context)
                 let availability = NativeConversationAvailability()
                 availability.confirm(for: context, conversationsUnavailable: false)
@@ -64,12 +64,12 @@ struct ProgressRenderedHost: View {
     }
 
     private static func addChatProjection(index: Int, title: String, progress: [String: Any],
-                                          to projection: inout ServerModelV2) throws {
+                                          to projection: inout ServerModelV2Store) throws {
         let id = "progress-\(index)"
         let process = index != 0
         let savedReply = index != 1
         let message: [String: Any] = [
-            "title": title, "message_type": "fyi", "progress": progress,
+            "title": title, "message_type": "progress", "progress": progress,
             "sender_kind": process ? "process" : "agent",
             "display_name": process ? "Studio monitor" : "Studio agent",
         ]
@@ -79,11 +79,14 @@ struct ProgressRenderedHost: View {
             "chat": ["available": !process, "started": savedReply],
             "rank": ["key": id, "section": "current"],
         ]
-        _ = projection.putForTesting(try APIItem(json: JSONValue.parse(JSONSerialization.data(withJSONObject: item))))
+        try projection.apply([.init(rev: UInt64(index + 1), kind: "item",
+            data: JSONSerialization.data(withJSONObject: item))], cursor: UInt64(index + 1))
         if savedReply {
             let text = process ? "Saved monitor conversation" : "Studio agent conversation"
             let entry = #"{"entry_id":"reply-\#(index)","item_id":"\#(id)","rev":2,"position":2,"kind":"reply","author":"origin","request_revision":1,"text":"\#(text)"}"#
-            _ = projection.putForTesting(try APIEntry(json: JSONValue.parse(Data(entry.utf8))))
+            // An opened message reads an entries page; unread feed entries are not retained.
+            let page = #"{"rev":2,"entries":["# + entry + #"],"older":false}"#
+            try projection.apply(APIEntriesPage(json: JSONValue.parse(Data(page.utf8))), of: ExactText(id))
         }
     }
 
@@ -91,7 +94,7 @@ struct ProgressRenderedHost: View {
                                 context: ProfileContext) throws -> StoredRequest {
         var payload: [String: Any] = [
             "title": title, "body": "Generated local content for Progress acceptance.",
-            "message_type": "fyi",
+            "message_type": progress == nil ? "fyi" : "progress",
             "answer_ui": ["schema": "attention-client.actions/1", "actions": [
                 ["id": "seen", "label": "Seen", "kind": "value", "value": ["acknowledgment": "seen"]]]]
         ]

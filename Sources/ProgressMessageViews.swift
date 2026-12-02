@@ -162,6 +162,7 @@ struct ProgressMessageDetail: View {
             store.canSendDiscussion(for: request.key)
     }
 
+    @ScaledMetric(relativeTo: .body) private var savedConversationHeight: CGFloat = 320
     @Environment(\.colorScheme) private var colorScheme
 
     private var retrySeen: (() -> Void)? { onRetrySeen ?? onSeen }
@@ -198,7 +199,7 @@ struct ProgressMessageDetail: View {
                     DisclosureGroup("Saved conversation", isExpanded: $savedHistoryExpanded) {
                         ConversationPanel(store: store, key: request.key, sender: sender, title: title,
                                           initialScrollTurnID: chatScrollTargetTurnID, showsSavedHistoryOnly: true)
-                            .frame(height: 320)
+                            .frame(minHeight: savedConversationHeight)
                     }
                     .accessibilityIdentifier("progress-saved-history")
                 }

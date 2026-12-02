@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import XCTest
 @testable import Harklight
 import AttentionDomain
@@ -6,6 +7,39 @@ import HarklightNativeRelay
 import SwiftUI
 
 final class InboxVisualRulesTests: XCTestCase {
+    @MainActor
+    func testInboxRowGrowsAtLargestAccessibilitySize() throws {
+        var row = InboxRequestRow(
+            key: RequestKey(accountScope: ExactText("snapshot"), senderID: ExactText("sender"),
+                            messageID: ExactText("accessible-row")),
+            title: "Please review the delivery plan", sender: "Product updates", status: "")
+        row.bodyText = "The delivery plan is ready for your review. Please confirm the next step."
+        row.inboxPriority = .now
+        row.duePhrase = .init(dayLine: "Due tomorrow", timeLine: "at 9:30 AM",
+                              accessibilityLabel: "Due tomorrow at 9:30 AM")
+        row.createdAt = Date(timeIntervalSince1970: 1796230387)
+        for width in [393.0, 768.0] {
+            func render(_ size: DynamicTypeSize) throws -> UIImage {
+                let renderer = ImageRenderer(content: InboxRowContent(row: row, messageTab: .inbox)
+                    .environment(\.dynamicTypeSize, size)
+                    .environment(\.colorScheme, .light)
+                    .padding(16)
+                    .frame(width: width)
+                    .background(.white))
+                renderer.scale = 2
+                return try XCTUnwrap(renderer.uiImage)
+            }
+            let standard = try render(.large)
+            let accessible = try render(.accessibility5)
+            XCTAssertGreaterThan(accessible.size.height, standard.size.height,
+                                 "The row must grow with the largest accessibility text size.")
+            let attachment = XCTAttachment(image: accessible)
+            attachment.name = "inbox-accessibility5-\(Int(width))"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
     func testServerMembershipChangesFinishBeforePriorityReorder() {
         let previous = ["first", "removed", "last"]
         let desired = ["inserted", "last", "first"]
