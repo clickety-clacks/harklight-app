@@ -34,6 +34,40 @@ final class NativeNotificationRoutingTests: XCTestCase {
         XCTAssertEqual(router.intent?.locator?.target, "chat")
     }
 
+    func testDismissingBannerLeavesExistingNavigationAndTapPayloadUntouched() throws {
+        let defaults = try isolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: defaultsSuiteName) }
+        let router = NativeNotificationRouter(defaults: defaults)
+        let locator = notificationLocator(target: "chat")
+        router.receive(locator: locator)
+        router.pendingV2Tap = .null
+        let navigation = router.intent
+        let serial = defaults.string(forKey: "harklight.notification.navigation.serial")
+        router.receiveForegroundNotification(.null, locator: locator, title: "Reply", body: "Ready")
+        let indicator = try XCTUnwrap(router.foregroundChatIndicator)
+
+        router.dismissForegroundChatIndicator(id: indicator.id)
+
+        XCTAssertNil(router.foregroundChatIndicator)
+        XCTAssertEqual(router.intent, navigation)
+        XCTAssertEqual(router.pendingV2Tap, .null)
+        XCTAssertEqual(defaults.string(forKey: "harklight.notification.navigation.serial"), serial)
+    }
+
+    func testDismissingAnOlderBannerDoesNotHideANewerReply() throws {
+        let defaults = try isolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: defaultsSuiteName) }
+        let router = NativeNotificationRouter(defaults: defaults)
+        let locator = notificationLocator(target: "chat")
+        router.receiveForegroundNotification(.null, locator: locator, title: "Earlier", body: "Reply")
+        let earlier = try XCTUnwrap(router.foregroundChatIndicator)
+        router.receiveForegroundNotification(.null, locator: locator, title: "Latest", body: "Reply")
+        let latest = try XCTUnwrap(router.foregroundChatIndicator)
+        router.dismissForegroundChatIndicator(id: earlier.id)
+        XCTAssertEqual(router.foregroundChatIndicator?.id, latest.id)
+        XCTAssertNil(router.intent)
+    }
+
     func testSharedPeerReplyUsesTheExistingChatNotificationDestination() throws {
         let defaults = try isolatedDefaults()
         defer { defaults.removePersistentDomain(forName: defaultsSuiteName) }
