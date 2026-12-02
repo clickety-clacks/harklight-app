@@ -88,12 +88,10 @@ enum InboxItem: Identifiable {
         return false
     }
 
-    func usesNormalMessageList(inInboxSearch: Bool) -> Bool {
+    var usesNormalMessageList: Bool {
         guard case let .request(row) = self else { return true }
         guard !row.progressDismissed else { return false }
-        if row.isRetracted || row.isRepliedFYI || row.isSharedAnswerSettled { return true }
-        if row.fyiUsesInboxSearchForProgress { return inInboxSearch }
-        return row.progress == nil || row.fyiUsesRepliedForProgress
+        return row.isRetracted || row.progress == nil
     }
 
     @MainActor
@@ -395,8 +393,8 @@ enum InboxNormalListProjection {
         for item in serverItems {
             switch item.kind {
             case .message:
-                guard let row = rowsByKey[item.key], InboxItem.request(row).usesNormalMessageList(inInboxSearch: tab == .inbox && !query.isEmpty),
-                      (isFree && !row.isSharedAnswerSettled && !row.fyiUsesRepliedForProgress &&
+                guard let row = rowsByKey[item.key], InboxItem.request(row).usesNormalMessageList,
+                      (isFree && !row.isSharedAnswerSettled &&
                         !(row.isFYI && row.fyiGroupingEnabled)) ||
                         InboxItem.request(row).belongsToMessageTab(tab.messageTab),
                       query.isEmpty || InboxItem.request(row).matchesSearch(query) else {
@@ -407,8 +405,7 @@ enum InboxNormalListProjection {
                 pendingMessages.append(.request(row))
             case .reply:
                 flushMessages()
-                guard rowsByKey[item.key]?.progress == nil,
-                      rowsByKey[item.key]?.fyiUsesInboxSearchForProgress != true else { continue }
+                guard rowsByKey[item.key]?.progress == nil else { continue }
                 guard let unseenCount = item.unseenCount,
                       isFree || (unseenCount == 0 ? tab == .replied : tab == .inbox),
                       matchesReplySearch(item, query: query, rowsByKey: rowsByKey) else { continue }

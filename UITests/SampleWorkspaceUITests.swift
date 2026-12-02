@@ -795,10 +795,8 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        openFYIListIfNeeded(app)
-        let list = app.collectionViews["fyi-list"]
-        let progress = fyiHeading("Progress with a Seen response", in: list)
-        XCTAssertTrue(progress.waitForExistence(timeout: 5))
+        let progress = showProgressFYIRow(in: app)
+        XCTAssertFalse(app.buttons["inbox-fyi"].exists, "Progress alone does not create a FYI digest.")
         progress.tap()
         XCTAssertTrue(app.scrollViews["progress.detail"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["40%"].exists)
@@ -807,17 +805,13 @@ final class SampleWorkspaceUITests: XCTestCase {
         capture("Opened running Progress still offers Seen", app)
     }
 
-    func testFinishedProgressSeenButtonShowsPendingAndRemovesTheFYIRow() {
+    func testFinishedProgressSeenButtonShowsPendingWithoutOfferingAnotherSwipe() {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-finished-progress",
                                "--harklight-test-fyi-plain-seen"]
         app.launch()
         defer { app.terminate() }
-        openFYIListIfNeeded(app)
-
-        let list = app.collectionViews["fyi-list"]
-        let row = fyiHeading("Progress with a Seen response", in: list)
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        let row = showProgressFYIRow(in: app)
         row.tap()
         let seen = app.buttons["request-seen-action"]
         XCTAssertTrue(seen.waitForExistence(timeout: 5))
@@ -831,12 +825,10 @@ final class SampleWorkspaceUITests: XCTestCase {
         seen.tap()
         XCTAssertTrue(app.staticTexts["Seen pending confirmation"].waitForExistence(timeout: 5))
         XCTAssertFalse(seen.exists)
-        app.navigationBars.buttons["FYIs"].tap()
-        XCTAssertTrue(list.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Waiting for confirmation"].exists)
-        XCTAssertFalse(app.buttons["Mark All Seen"].isEnabled)
-        capture("Progress FYI hidden while Seen is pending", app)
+        _ = showProgressFYIRow(in: app)
+        row.swipeLeft()
+        XCTAssertFalse(app.buttons["Seen"].exists)
+        capture("Finished Progress stays in Inbox while Seen is pending", app)
     }
 
     func testProgressItemIDFromInboxAndNotificationNavigation() {
@@ -903,7 +895,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         capture("Empty FYIs and disabled Mark All Seen", app)
     }
 
-    func testEndedFYIProgressOpensOrdinaryDetailFromInboxSearch() {
+    func testEndedFYIProgressOpensReadableDetailFromReplied() {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-ended-progress",
                                "--harklight-test-fyi-plain-seen"]
@@ -911,13 +903,9 @@ final class SampleWorkspaceUITests: XCTestCase {
         defer { app.terminate() }
 
         XCTAssertFalse(app.descendants(matching: .any)["inbox-fyi"].firstMatch.exists)
-        let field = workspaceSearchField(in: app)
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.tap()
-        field.typeText("Progress with a Seen response")
-        let result = fyiHeading("Progress with a Seen response", in: app)
-        XCTAssertTrue(result.waitForExistence(timeout: 5))
-        result.tap()
+        XCTAssertFalse(progressFYIRow(in: app).exists)
+        workspaceTab("Replied", in: app).tap()
+        showProgressFYIRow(in: app).tap()
         let heading = app.buttons["request-heading"]
         XCTAssertTrue(heading.waitForExistence(timeout: 5))
         XCTAssertTrue(heading.label.contains("Progress with a Seen response"))
@@ -948,6 +936,8 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(fyiHeading("Community garden", in: list).waitForExistence(timeout: 5))
         XCTAssertFalse(fyiHeading("Museum hours", in: list).exists)
         XCTAssertFalse(app.buttons["Mark All Seen"].exists)
+        XCTAssertFalse(app.buttons["fyi-actions-legacy/fyi-garden"].exists,
+                       "A Seen FYI with no available action has no action affordance.")
         capture("Replied FYIs", app)
         if isPad {
             fyiHeading("Community garden", in: list).tap()
@@ -1126,6 +1116,150 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertFalse(app.buttons["request-heading"].exists)
     }
 
+    func testFYISwipeAndActionMenuWorkInUnfoldedDuoLayout() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else {
+            throw XCTSkip("The unfolded-Duo layout is a phone layout.")
+        }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-duo-portrait-layout",
+                               "--harklight-ui-diagnostics", "--harklight-test-overlay"]
+        app.launch()
+        defer { app.terminate() }
+
+        let split = app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
+        XCTAssertTrue(split.waitForExistence(timeout: 5), app.debugDescription)
+        guard split.value as? String != "presentation=compact" else {
+            throw XCTSkip("Needs a regular-width phone to stand in for an unfolded Duo.")
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["inbox-mailbox-picker-icons"].firstMatch
+            .waitForExistence(timeout: 5))
+        let sidebar = app.buttons["Show Sidebar"]
+        if sidebar.isHittable { sidebar.tap() }
+        openFYIListIfNeeded(app)
+
+        let actions = app.buttons["fyi-actions-legacy/fyi-garden"]
+        XCTAssertTrue(actions.waitForExistence(timeout: 5))
+        let body = fyiGardenBody(in: app)
+        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        body.swipeLeft()
+        XCTAssertTrue(app.buttons["Seen"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Mark All Seen"].isEnabled, "The gesture alone leaves the FYI unseen.")
+    }
+
+    func testPendingRunningProgressOffersRetryFromSwipeWithoutAnotherSeen() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-running-progress",
+                               "--harklight-test-fyi-plain-seen"]
+        app.launch()
+        defer { app.terminate() }
+        let progress = showProgressFYIRow(in: app)
+        progress.swipeLeft()
+        let seen = app.buttons["Seen"].firstMatch
+        XCTAssertTrue(seen.waitForExistence(timeout: 5))
+        seen.tap()
+
+        XCTAssertTrue(progress.waitForExistence(timeout: 5))
+        progress.swipeRight()
+        XCTAssertTrue(app.buttons["fyi-swipe-retry-seen"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Seen"].exists)
+    }
+
+    func testFYIDigestAndMarkAllSeenExcludeProgress() throws {
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        try assertFYIDigestAndMarkAllSeenExcludeProgress()
+    }
+
+    func testFYIDigestAndMarkAllSeenExcludeProgressInUnfoldedDuoLayout() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else {
+            throw XCTSkip("The unfolded-Duo layout is a phone layout.")
+        }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        try assertFYIDigestAndMarkAllSeenExcludeProgress(unfoldedDuo: true)
+    }
+
+    private func assertFYIDigestAndMarkAllSeenExcludeProgress(unfoldedDuo: Bool = false) throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-running-progress"]
+        if unfoldedDuo {
+            app.launchArguments += ["--harklight-test-duo-portrait-layout", "--harklight-ui-diagnostics",
+                                    "--harklight-test-overlay"]
+        }
+        app.launch()
+        defer { app.terminate() }
+
+        if unfoldedDuo {
+            let split = app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
+            XCTAssertTrue(split.waitForExistence(timeout: 5), app.debugDescription)
+            guard split.value as? String != "presentation=compact" else {
+                throw XCTSkip("Needs a regular-width phone to stand in for an unfolded Duo.")
+            }
+            let sidebar = app.buttons["Show Sidebar"]
+            if sidebar.isHittable { sidebar.tap() }
+        }
+        let progress = showProgressFYIRow(in: app)
+        let digest = app.buttons["inbox-fyi"]
+        XCTAssertTrue(digest.waitForExistence(timeout: 5))
+        XCTAssertTrue(digest.label.contains("2 unseen") || app.staticTexts["2 unseen"].exists)
+        XCTAssertFalse(digest.label.contains("Progress with a Seen response"))
+        digest.swipeLeft()
+        XCTAssertFalse(app.buttons["Seen"].exists, "The digest opens the list on tap and has no swipe actions.")
+        progress.swipeLeft()
+        let seen = app.buttons["Seen"].firstMatch
+        XCTAssertTrue(seen.waitForExistence(timeout: 5), "The digest does not intercept the row below.")
+        digest.tap()
+        if !app.buttons["fyi-sort"].exists { digest.tap() }
+        XCTAssertTrue(app.buttons["fyi-sort"].waitForExistence(timeout: 5))
+
+        let list = app.collectionViews["fyi-list"]
+        XCTAssertTrue(fyiHeading("Museum hours", in: list).waitForExistence(timeout: 5))
+        XCTAssertFalse(fyiHeading("Progress with a Seen response", in: list).exists)
+        app.buttons["Mark All Seen"].tap()
+        XCTAssertTrue(app.staticTexts["Waiting for confirmation"].waitForExistence(timeout: 5))
+        showProgressFYIRow(in: app).tap()
+        XCTAssertTrue(app.buttons["request-seen-action"].waitForExistence(timeout: 5),
+                      "Mark All Seen leaves Progress unseen.")
+    }
+
+    private func progressFYIRow(in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["progress-row-progress-fyi"].firstMatch
+    }
+
+    @discardableResult
+    private func showProgressFYIRow(in app: XCUIApplication) -> XCUIElement {
+        let row = progressFYIRow(in: app)
+        if !row.isHittable {
+            let back = workspaceBackButton(in: app)
+            if back.isHittable { back.tap() }
+        }
+        XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+        return row
+    }
+
+    func testOtherFYIRowStillSwipesAfterSeenSubmission() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-fyi-list"]
+        app.launch()
+        defer { app.terminate() }
+        openFYIListIfNeeded(app)
+
+        let list = app.collectionViews["fyi-list"]
+        let garden = fyiHeading("Community garden", in: list)
+        XCTAssertTrue(garden.waitForExistence(timeout: 5))
+        garden.swipeLeft()
+        let seen = app.buttons["Seen"].firstMatch
+        XCTAssertTrue(seen.waitForExistence(timeout: 5))
+        seen.tap()
+
+        let museum = fyiHeading("Museum hours", in: list)
+        XCTAssertTrue(museum.waitForExistence(timeout: 5))
+        museum.swipeLeft()
+        XCTAssertTrue(seen.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["fyi-actions-i-204"].exists)
+    }
+
     private func fyiGardenBody(in app: XCUIApplication) -> XCUIElement {
         app.collectionViews["fyi-list"].textViews.matching(NSPredicate(
             format: "label BEGINSWITH %@", "The community garden reopened")).firstMatch
@@ -1171,7 +1305,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Mark All Seen"].exists)
     }
 
-    func testProgressKindsAnnounceMetadataFromInboxAndFYIs() {
+    func testProgressKindsAnnounceMetadataOnlyInProgress() {
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
         for kind in ["Blocker", "Success"] {
@@ -1190,19 +1324,12 @@ final class SampleWorkspaceUITests: XCTestCase {
             progressRow.tap()
             assertTypedProgressDetail(in: app, kind: kind)
 
+            capture("Typed Progress detail \(kind)", app)
             if !isPad { workspaceBackButton(in: app).tap() }
             openFYIListIfNeeded(app)
             let list = app.collectionViews["fyi-list"]
-            let heading = fyiHeading("Progress with a Seen response", in: list)
-            XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription)
-            XCTAssertEqual(heading.label, "Progress with a Seen response, FYI, \(kind)")
-            heading.tap()
-            assertTypedProgressDetail(in: app, kind: kind)
-            capture("Typed Progress detail \(kind)", app)
-
-            let seen = app.buttons["request-seen-action"]
-            seen.tap()
-            XCTAssertTrue(app.staticTexts["Seen pending confirmation"].waitForExistence(timeout: 5))
+            XCTAssertTrue(fyiHeading("Museum hours", in: list).waitForExistence(timeout: 5))
+            XCTAssertFalse(fyiHeading("Progress with a Seen response", in: list).exists)
             app.terminate()
         }
     }
