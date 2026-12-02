@@ -1,0 +1,528 @@
+import AttentionDomain
+import HarklightNativeRelay
+import Observation
+import SwiftUI
+import UIKit
+
+struct MessageIDByline<Identity: View>: View {
+    let identity: Identity
+    let itemID: ExactText
+    @State private var confirmation: UUID?
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                identity.fixedSize(horizontal: true, vertical: false)
+                pill.fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                identity
+                pill
+            }
+        }
+        .task(id: confirmation) {
+            guard confirmation != nil else { return }
+            do {
+                try await Task.sleep(for: .seconds(2))
+            } catch {
+                return
+            }
+            confirmation = nil
+        }
+    }
+
+    private var pill: some View {
+        Button {
+            UIPasteboard.general.string = itemID.rawValue
+            confirmation = UUID()
+            AccessibilityNotification.Announcement(String(localized: "Copied")).post()
+        } label: {
+            pillLabel
+                .padding(.horizontal, HarklightDesignSystem.shape(.messageIDPillHorizontalPadding))
+                .padding(.vertical, HarklightDesignSystem.shape(.messageIDPillVerticalPadding))
+                .background(.quaternary, in: RoundedRectangle(
+                    cornerRadius: HarklightDesignSystem.shape(.messageIDPillRadius), style: .circular))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Copy message ID")
+        .accessibilityValue(confirmation == nil ? Text(verbatim: itemID.rawValue) : Text("Copied"))
+        .accessibilityIdentifier("copy-message-id")
+    }
+
+    private var pillLabel: some View {
+        ZStack {
+            Text(verbatim: itemID.rawValue).opacity(confirmation == nil ? 1 : 0)
+            if confirmation != nil { Text("Copied") }
+        }
+        .harklightType(.messageIDPill)
+        .foregroundStyle(.secondary)
+    }
+}
+
+struct RequestDetailMetadata: View {
+    let isAlarm: Bool
+    let inboxPriority: InboxMessagePriority?
+    let inboxScore: Double?
+    let deadline: Date?
+    let stake: String?
+    let supersedesMessageIDs: [ExactText]
+    let supersedesTarget: (ExactText) -> RelatedMessageTarget?
+    let secondaryTextColor: Color
+
+    var body: some View {
+        Group {
+            if let priorityLabel = InboxPriorityDisplay.forEntry(score: inboxScore, priority: inboxPriority, isAlarm: isAlarm) {
+                Label {
+                    Text(priorityLabel.title)
+                } icon: {
+                    Image(systemName: "flag.fill")
+                }
+                    .font(.caption.weight(.semibold))
+                    .accessibilityLabel(Text(priorityLabel.title))
+                    .accessibilityIdentifier("request-priority")
+            }
+            if let deadline {
+                Label("Deadline · \(deadline.formatted(date: .omitted, time: .shortened))",
+                      systemImage: "calendar")
+                    .font(.subheadline)
+                    .accessibilityIdentifier("request-deadline")
+            }
+            if let stake {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("What’s at stake")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(secondaryTextColor)
+                    Text(MessageMarkdown.attributed(stake))
+                        .harklightType(.messageBody, scalesWithMessageText: true, standardFont: .body)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .accessibilityIdentifier("request-stake")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if !supersedesMessageIDs.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Supersedes")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(secondaryTextColor)
+                    ForEach(supersedesMessageIDs, id: \.self) { messageID in
+                        if let target = supersedesTarget(messageID) {
+                            NavigationLink(value: target) {
+                                Text(messageID.rawValue)
+                                    .font(.subheadline)
+                                    .textSelection(.enabled)
+                            }
+                            .accessibilityIdentifier("request-supersedes-" + messageID.rawValue)
+                        } else {
+                            Text(messageID.rawValue)
+                                .font(.subheadline)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}
+
+struct RequestDetailLifecycleContent: View {
+    let isCurrent: Bool
+    let lifecycleText: String?
+    let replyText: String?
+    let seenStatus: InformationalSeenStatus?
+    let localOperationStatus: String?
+    let showsDefaultAnswer: Bool
+    let defaultAnswerWords: String?
+    let textColor: Color
+    let secondaryTextColor: Color
+
+    var body: some View {
+        Group {
+            if isCurrent {
+                if let lifecycleText {
+                    Text(lifecycleText)
+                        .font(.caption).foregroundStyle(secondaryTextColor)
+                        .accessibilityIdentifier("request-lifecycle-status")
+                }
+                if let replyText {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Reply")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(secondaryTextColor)
+                        Text(replyText)
+                            .font(.subheadline)
+                            .foregroundStyle(textColor)
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("request-account-answer")
+                    }
+                }
+                if let seenStatus {
+                    Image(systemName: LiveRequestDetail.informationalSeenSymbol(seenStatus))
+                        .font(.caption).foregroundStyle(secondaryTextColor)
+                        .accessibilityLabel(Text(LiveRequestDetail.informationalSeenText(seenStatus)))
+                        .accessibilityIdentifier("informational-seen-status")
+                }
+            } else {
+                Label("Cached history · status not refreshed", systemImage: "clock.arrow.circlepath")
+                    .font(.caption).foregroundStyle(secondaryTextColor)
+                    .accessibilityIdentifier("inbox-status-unrefreshed")
+                if let localOperationStatus {
+                    Text(localOperationStatus).font(.caption).foregroundStyle(secondaryTextColor)
+                }
+            }
+            if showsDefaultAnswer {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("Answered by default", systemImage: "clock")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(secondaryTextColor)
+                        .accessibilityIdentifier("request-default-answer-status")
+                    if let defaultAnswerWords, !defaultAnswerWords.isEmpty {
+                        Text(defaultAnswerWords)
+                            .font(.subheadline)
+                            .foregroundStyle(textColor)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("request-default-answer")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Keep the presenting navigation stack from starting an interactive pop
+/// while Chat owns the interaction. Restore its recognizers on dismissal.
+@MainActor
+struct DetailChatPopoverButton<Panel: View>: View {
+    @Binding var isPresented: Bool
+    let hasUnreadReply: Bool
+    /// On a short compact screen (a folded Duo) a popover leaves room for only
+    /// a few lines above the keyboard, so Chat adapts to a full-height sheet
+    /// there and closes with the standard swipe down. See ChatPresentationLayout.
+    var fillsScreen = false
+    let open: () -> Void
+    @ViewBuilder let panel: () -> Panel
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let color = HarklightDesignSystem.palette(for: colorScheme).text
+        Button(action: open) {
+            Label("Chat", systemImage: "bubble.left")
+                .labelStyle(.iconOnly)
+                .foregroundStyle(color)
+        }
+        .tint(color)
+        .badge(hasUnreadReply ? 1 : 0)
+        .accessibilityLabel("Chat")
+        .accessibilityHint(hasUnreadReply ? "Unread conversation" : "")
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            panel()
+                .harklightSheetSurface()
+                .frame(idealWidth: 420, idealHeight: 640)
+                .presentationCompactAdaptation(fillsScreen ? .sheet : .popover)
+                .presentationDetents([.large])
+                .presentationDragIndicator(fillsScreen ? .visible : .hidden)
+                .navigationTransition(.automatic)
+                .interactiveDismissDisabled(!fillsScreen)
+                .background {
+                    if !fillsScreen {
+                        ChatPopoverTransition { isPresented = false }
+                            .frame(width: 0, height: 0)
+                            .allowsHitTesting(false)
+                    }
+                }
+        }
+    }
+}
+
+extension View {
+    func guardsChatPopoverNavigation(whilePresented presented: Bool) -> some View {
+        background {
+            if presented {
+                ChatPopoverNavigationGestures()
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+private struct ChatPopoverNavigationGestures: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) {
+        controller.restoreGestures()
+    }
+
+    final class Controller: UIViewController {
+        private var suspendedGestures: [UIGestureRecognizer] = []
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            if parent == nil {
+                restoreGestures()
+            } else {
+                suspendGestures()
+            }
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            suspendGestures()
+        }
+
+        private func suspendGestures() {
+            guard let navigationController else { return }
+            let gestures = [
+                navigationController.interactivePopGestureRecognizer,
+                navigationController.interactiveContentPopGestureRecognizer
+            ].compactMap { $0 }
+            for gesture in gestures where gesture.isEnabled {
+                suspendedGestures.append(gesture)
+                gesture.isEnabled = false
+            }
+        }
+
+        func restoreGestures() {
+            for gesture in suspendedGestures {
+                gesture.isEnabled = true
+            }
+            suspendedGestures.removeAll()
+        }
+    }
+}
+
+/// Chooses how Chat presents. Size classes can't tell a folded Duo from an
+/// ordinary iPhone: both are compact width and regular height in portrait. So
+/// on compact width, a scene shorter than `minimumPopoverHeight` points gets a
+/// full-height sheet; anything taller keeps the anchored popover. Regular
+/// width (iPad, unfolded Duo) always keeps the popover.
+enum ChatPresentationLayout {
+    /// Tall enough for the popover to show the latest messages and the
+    /// composer above the keyboard. Ordinary iPhones are 812 points or taller.
+    static let minimumPopoverHeight: CGFloat = 740
+
+    static func fillsScreen(sceneSize: CGSize, horizontalSizeClass: UserInterfaceSizeClass?) -> Bool {
+        guard horizontalSizeClass == .compact, sceneSize.height > 0 else { return false }
+        return sceneSize.height < minimumPopoverHeight
+    }
+}
+
+/// Report when the detail has finished appearing, so route-driven Chat can
+/// present its toolbar-anchored popover only after the navigation push ends.
+struct DetailSettleProbe: UIViewControllerRepresentable {
+    /// Receives the window size, so layout choices never rely on an
+    /// unmeasured scene.
+    let settled: (CGSize) -> Void
+    let unsettled: () -> Void
+
+    func makeUIViewController(context: Context) -> Controller {
+        Controller(settled: settled, unsettled: unsettled)
+    }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.settled = settled
+        controller.unsettled = unsettled
+    }
+
+    final class Controller: UIViewController {
+        var settled: (CGSize) -> Void
+        var unsettled: () -> Void
+
+        init(settled: @escaping (CGSize) -> Void, unsettled: @escaping () -> Void) {
+            self.settled = settled
+            self.unsettled = unsettled
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        /// Between viewDidAppear and viewWillDisappear: the push (or the
+        /// uncover) has finished and the toolbar is on screen.
+        private var appeared = false
+        private var reported = false
+        /// Bumped on every disappearance so stale continuations do nothing.
+        private var generation = 0
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            appeared = true
+            scheduleSettleCheck()
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            appeared = false
+            reported = false
+            generation &+= 1
+            unsettled()
+        }
+
+        /// Checks again on the next main-queue turn, after the current
+        /// transition callback or layout pass has returned.
+        private func scheduleSettleCheck() {
+            let expected = generation
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.generation == expected else { return }
+                self.reportWhenSettled()
+            }
+        }
+
+        private func reportWhenSettled() {
+            guard appeared, !reported, viewIfLoaded?.window != nil else { return }
+            if let coordinator = transitionCoordinator ?? parent?.transitionCoordinator {
+                let queued = coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                    self?.scheduleSettleCheck()
+                }
+                // UIKit declines when the transition is already ending; try
+                // again once it has.
+                if !queued { scheduleSettleCheck() }
+                return
+            }
+            reported = true
+            // One more turn so the toolbar finishes hosting its items before
+            // anything anchors to them.
+            let expected = generation
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.generation == expected, self.appeared,
+                      let window = self.viewIfLoaded?.window else { return }
+                self.settled(window.bounds.size)
+            }
+        }
+    }
+}
+
+/// Keep the native popover, with a tap-only backdrop and no interactive
+/// zoom dismissal. UIKit's default dismissal also responds to edge drags.
+/// One deliberate tap outside Chat closes it, and the keyboard with it, even
+/// while the keyboard is up. Drags, scrolls and taps inside never do.
+private struct ChatPopoverTransition: UIViewControllerRepresentable {
+    let dismiss: () -> Void
+
+    func makeUIViewController(context: Context) -> Controller { Controller(dismiss: dismiss) }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.dismiss = dismiss
+    }
+
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) {
+        controller.removeBackdrop()
+    }
+
+    final class Controller: UIViewController, UIGestureRecognizerDelegate {
+        var dismiss: () -> Void
+        private let backdrop = UIView()
+        /// Watches the presenting window, so a tap in the narrow space left
+        /// outside Chat while the keyboard is up still counts as outside.
+        private lazy var windowTap: UITapGestureRecognizer = {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(didTapOutside))
+            tap.cancelsTouchesInView = false
+            tap.delaysTouchesBegan = false
+            tap.delaysTouchesEnded = false
+            tap.delegate = self
+            return tap
+        }()
+        private weak var popoverView: UIView?
+
+        init(dismiss: @escaping () -> Void) {
+            self.dismiss = dismiss
+            super.init(nibName: nil, bundle: nil)
+            backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            backdrop.accessibilityElementsHidden = true
+            backdrop.addGestureRecognizer(UITapGestureRecognizer(
+                target: self, action: #selector(didTapOutside)))
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            popoverHost?.preferredTransition = .crossDissolve
+            if parent == nil { removeBackdrop() }
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            popoverHost?.preferredTransition = .crossDissolve
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            installBackdrop()
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            installBackdrop()
+        }
+
+        private var popoverHost: UIViewController? {
+            var ancestor = parent
+            while let controller = ancestor {
+                if controller.modalPresentationStyle == .popover || controller.popoverPresentationController != nil {
+                    return controller
+                }
+                ancestor = controller.parent
+            }
+            return nil
+        }
+
+        private func installBackdrop() {
+            guard let presentation = popoverHost?.popoverPresentationController,
+                  let container = presentation.containerView,
+                  let presentedView = presentation.presentedView,
+                  presentedView.isDescendant(of: container) else { return }
+            var popover = presentedView
+            while let parent = popover.superview, parent !== container { popover = parent }
+            guard popover.superview === container else { return }
+            popoverView = popover
+            if let window = container.window, windowTap.view !== window {
+                windowTap.view?.removeGestureRecognizer(windowTap)
+                window.addGestureRecognizer(windowTap)
+            }
+            guard backdrop.superview !== container else { return }
+            backdrop.frame = container.bounds
+            container.insertSubview(backdrop, belowSubview: popover)
+        }
+
+        func removeBackdrop() {
+            backdrop.removeFromSuperview()
+            windowTap.view?.removeGestureRecognizer(windowTap)
+        }
+
+        @objc private func didTapOutside(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended, popoverHost?.presentedViewController == nil,
+                  isOutsidePopover(recognizer) else { return }
+            // Keep the draft: the composer saves as it edits, so ending editing
+            // only lowers the keyboard.
+            recognizer.view?.window?.endEditing(true)
+            dismiss()
+        }
+
+        private func isOutsidePopover(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let popover = popoverView, popover.window != nil else { return false }
+            return !popover.bounds.contains(recognizer.location(in: popover))
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldReceive touch: UITouch) -> Bool {
+            guard let popover = popoverView, popover.window != nil,
+                  touch.window === popover.window else { return false }
+            // While Chat shows something of its own on top (a file preview,
+            // the camera, a share sheet), taps belong to that, not to "outside".
+            // The recognizer resumes once it is dismissed.
+            guard popoverHost?.presentedViewController == nil else { return false }
+            return !popover.bounds.contains(touch.location(in: popover))
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            true
+        }
+    }
+}
