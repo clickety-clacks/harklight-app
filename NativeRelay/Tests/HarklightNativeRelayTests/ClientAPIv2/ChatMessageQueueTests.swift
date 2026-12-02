@@ -314,58 +314,100 @@ final class ChatMessageQueueTests: XCTestCase {
         }
     }
 
-    /// Work restored into the outbox before a relaunch has never been sent. The
-    /// new connection holds it until a fresh read confirms the item takes Chat,
-    /// while a write that was already sent once keeps its same-key resend.
-    func testRestoredFreshOutboxReplyWaitsForConfirmedEligibility() async throws {
+    /// Work restored into the outbox before a relaunch has never been sent. A
+    /// relaunched connection restores it from disk and drains it only after a
+    /// fresh read confirms the item takes Chat; a refusing item gets no write.
+    func testRestoredFreshOutboxReplyDrainsOnlyAfterConfirmedEligibility() async throws {
+        let accepting = V2Fixture.item("i", rev: 1, rankKey: "a")
+        let process = V2Fixture.item("i", rev: 2, rankKey: "a",
+            message: #"{"title":"Notice","body":"b","sender_kind":"process"}"#,
+            chat: #"{"available":false,"started":false}"#)
+        for (name, relaunchItem, expectsWrite) in [("refusing", process, false), ("accepting", accepting, true)] {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let (repository, context, binding) = try repository(v2: true)
+            try type("staged before relaunch", repository, binding, context)
+            let message = try repository.queueChatMessage(binding, context: context)
+            let operation = try XCTUnwrap(message.operationID)
+            let server = FakeClientAPIServer()
+            server.inboxItems = [accepting]
+            server.replyEntry = { revision in
+                #"{"entry_id":"accepted","item_id":"i","rev":\#(revision),"position":1,"kind":"reply","author":"person","request_revision":1,"text":"staged before relaunch","files":[]}"#
+            }
+            // Before the relaunch: staged in the saved outbox, never sent.
+            do {
+                let first = try ClientAPIv2Connection(transport: server, repository: repository,
+                    context: context, directory: directory, errors: RecordingErrorLogV2(), foregroundOnlyWrites: true,
+                    outboxWaitBeforeRetry: { _, _ in try await Task.sleep(for: .seconds(3600)) })
+                try await first.submitQueuedReply(message)
+                let staged = await first.outbox.pending
+                XCTAssertEqual(staged.map(\.id), [operation], name)
+                XCTAssertFalse(staged.contains(where: ClientAPIv2Connection.isReconciling), name)
+            }
+            func replyWrites() -> [APIRequest] {
+                server.received.filter { $0.method != .get && $0.path == "/v2/items/i/replies" }
+            }
+            XCTAssertTrue(replyWrites().isEmpty, name)
+
+            // After the relaunch the item is \(name); the restored entry drains
+            // only if a fresh read confirms Chat.
+            server.inboxItems = [relaunchItem]
+            let relaunched = try ClientAPIv2Connection(transport: server, repository: repository,
+                context: context, directory: directory, errors: RecordingErrorLogV2(), foregroundOnlyWrites: true,
+                outboxWaitBeforeRetry: { _, _ in try await Task.sleep(for: .seconds(3600)) })
+            let restored = await relaunched.outbox.pending
+            XCTAssertEqual(restored.map(\.id), [operation], "\(name): restored from disk")
+            let run = Task { await relaunched.runForeground() }
+            let deadline = ContinuousClock.now + .seconds(2)
+            while replyWrites().isEmpty, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            run.cancel()
+            await run.value
+            if expectsWrite {
+                XCTAssertEqual(replyWrites().count, 1, name)
+                XCTAssertEqual(replyWrites().first?.idempotencyKey, operation, name)
+            } else {
+                XCTAssertTrue(replyWrites().isEmpty, "\(name): no Chat write to a refusing item")
+            }
+            XCTAssertTrue(server.received.contains { $0.method == .get && $0.path == "/v2/items/i" },
+                          "\(name): the item is read before deciding")
+        }
+    }
+
+    /// The outbox gate itself: unconfirmed and refusing items hold fresh
+    /// replies; a read that omits availability doesn't confirm; real
+    /// reconciliation (unknown outcome) still resends.
+    func testFreshReplyGateNeedsExplicitAvailabilityAndExemptsReconciliation() async throws {
         let (repository, context, binding) = try repository(v2: true)
-        try type("staged before relaunch", repository, binding, context)
+        try type("gate", repository, binding, context)
         let message = try repository.queueChatMessage(binding, context: context)
         let server = FakeClientAPIServer()
         server.inboxItems = [V2Fixture.item("i", rev: 1, rankKey: "a")]
-        let first = try ClientAPIv2Connection(transport: server, repository: repository,
+        let connection = try ClientAPIv2Connection(transport: server, repository: repository,
             context: context, directory: nil, errors: RecordingErrorLogV2(), foregroundOnlyWrites: true,
             outboxWaitBeforeRetry: { _, _ in try await Task.sleep(for: .seconds(3600)) })
-        try await first.submitQueuedReply(message)
-        let staged = try XCTUnwrap(await first.outbox.pending.first)
-        XCTAssertFalse(ClientAPIv2Connection.isReconciling(staged))
-        XCTAssertTrue(first.replyMayLeave(staged), "Confirmed this session.")
+        try await connection.submitQueuedReply(message)
+        let pending = await connection.outbox.pending
+        let staged = try XCTUnwrap(pending.first)
+        XCTAssertTrue(connection.replyMayLeave(staged))
 
-        // After a relaunch nothing is confirmed yet, so the staged reply waits.
-        let relaunched = try ClientAPIv2Connection(transport: server, repository: repository,
-            context: context, directory: nil, errors: RecordingErrorLogV2(), foregroundOnlyWrites: true,
-            outboxWaitBeforeRetry: { _, _ in try await Task.sleep(for: .seconds(3600)) })
-        XCTAssertFalse(relaunched.replyMayLeave(staged))
-        // The item became a one-way notice meanwhile: confirmation refuses it.
-        server.inboxItems = [V2Fixture.item("i", rev: 2, rankKey: "a",
-            message: #"{"title":"Notice","body":"b","sender_kind":"process"}"#,
-            chat: #"{"available":false,"started":false}"#)]
-        let refused = try await relaunched.confirmChatEligibility(ExactText("i"))
-        XCTAssertEqual(refused, .refuses)
-        XCTAssertFalse(relaunched.replyMayLeave(staged))
-        // A detail read that still omits availability isn't confirmation.
-        server.inboxItems = [V2Fixture.item("i", rev: 3, rankKey: "a", chat: #"{"started":false}"#)]
-        let incomplete = try await relaunched.confirmChatEligibility(ExactText("i"))
+        server.inboxItems = [V2Fixture.item("i", rev: 2, rankKey: "a", chat: #"{"started":false}"#)]
+        let incomplete = try await connection.confirmChatEligibility(ExactText("i"))
         XCTAssertEqual(incomplete, .unknown)
-        XCTAssertFalse(relaunched.replyMayLeave(staged))
-        // A write already sent once (unknown outcome) keeps its same-key resend.
+        XCTAssertFalse(connection.replyMayLeave(staged), "An incomplete read doesn't confirm.")
+
         var reconciling = staged
         reconciling.outcomeUnknown = true
-        XCTAssertTrue(ClientAPIv2Connection.isReconciling(reconciling))
-        XCTAssertTrue(relaunched.replyMayLeave(reconciling))
-        // An item the server no longer has is refused, not guessed.
+        XCTAssertTrue(connection.replyMayLeave(reconciling), "Same-key reconciliation still resends.")
+
         server.inboxItems = []
         do {
-            _ = try await relaunched.confirmChatEligibility(ExactText("i"))
+            _ = try await connection.confirmChatEligibility(ExactText("i"))
             XCTFail("A missing item must not confirm.")
         } catch {}
-        XCTAssertFalse(relaunched.replyMayLeave(staged))
-        // Back to accepting: the same entry may leave.
-        server.inboxItems = [V2Fixture.item("i", rev: 4, rankKey: "a")]
-        let accepted = try await relaunched.confirmChatEligibility(ExactText("i"))
-        XCTAssertEqual(accepted, .accepts)
-        XCTAssertTrue(relaunched.replyMayLeave(staged))
-        XCTAssertFalse(server.received.contains { $0.path.hasSuffix("/replies") })
+        XCTAssertFalse(connection.replyMayLeave(staged))
     }
 
     func testOneMessagesOutcomeLeavesTheOthersAlone() throws {
