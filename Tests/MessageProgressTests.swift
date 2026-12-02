@@ -9,7 +9,7 @@ final class MessageProgressTests: XCTestCase {
     func testMarkerIncludesNullAndMalformedButNotRequestsOrOrdinaryFYI() throws {
         XCTAssertEqual(MessageProgress.read(from: try message("null")), .unavailable)
         XCTAssertEqual(MessageProgress.read(from: try message("\"bad\"")), .unavailable)
-        XCTAssertNil(MessageProgress.read(from: try message("null", type: "request")))
+        XCTAssertEqual(MessageProgress.read(from: try message("null", type: "request")), .unavailable)
         XCTAssertNil(MessageProgress.read(from: try JSONValue.parse(Data(#"{"message_type":"fyi"}"#.utf8))))
     }
 

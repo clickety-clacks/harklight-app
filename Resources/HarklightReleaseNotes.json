@@ -514,7 +514,7 @@
           "id": "explicit-fyi-seen",
           "symbol": "checkmark",
           "title": "Mark FYIs Seen when you’re ready",
-          "detail": "Reading an FYI leaves it unseen until you choose Seen. Progress you mark Seen stays in Inbox FYIs while it’s running and moves to Replied when it finishes."
+          "detail": "Reading an FYI leaves it unseen until you choose Seen. Progress has its own section, separate from the FYI digest and Mark All Seen. Progress you mark Seen stays in Inbox while it’s running and moves to Replied when it finishes."
         },
         {
           "id": "unread-chat-bubble",

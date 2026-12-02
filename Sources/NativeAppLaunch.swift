@@ -3123,7 +3123,7 @@ final class LivePresentationStore {
             declaredMessageKind: request.messageKind,
             progress: progress,
             hasProgressMarker: request.messageProgress != nil,
-            canMarkSeen: request.messageProgress == nil && canAnswerSeen,
+            canMarkSeen: (request.messageProgress == nil || !request.isFYIRequest) && canAnswerSeen,
             canNoComment: progress == nil && canNoComment(request, isRetracted: retracted),
             noCommentUnavailable: request.noCommentUnavailable,
             hasUserAction: receiptStatus == .pendingOrAccepted ||
@@ -3162,10 +3162,6 @@ final class LivePresentationStore {
                 request.informationalSeenStatus != .confirmed
             row.fyiHasEnded = retracted || request.isResolved ||
                 request.informationalSeenStatus == .resolvedWithoutSeen
-            row.fyiUsesRepliedForProgress = !isReadOnly && progress != nil &&
-                !retracted && serverReportedFinalResponse && row.belongsToReplied
-            row.fyiUsesInboxSearchForProgress = !isReadOnly && row.hasProgressMarker &&
-                row.fyiHasEnded && !row.belongsToReplied
         }
         row.progressDismissed = row.isProgressFYI && request.fyiInboxEntry?.progressDismissed == true
         row.canDismissProgress = row.isProgressFYI && !row.progressDismissed && !retracted &&
@@ -3901,7 +3897,7 @@ final class LivePresentationStore {
            let shared = conversation(for: key)?.shared, shared.answerPolicy == nil {
             return markFYISeen(key, requestRevision: request.requestRevision)
         }
-        if explicitCompatibilityAction == ExactText("seen"), request.messageProgress != nil {
+        if explicitCompatibilityAction == ExactText("seen"), request.isFYIRequest, request.messageProgress != nil {
             return markProgressFYISeen(key, requestRevision: request.requestRevision)
         }
         let bufferKey = DraftBufferKey(request: key, revision: request.requestRevision)

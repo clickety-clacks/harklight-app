@@ -718,32 +718,29 @@ struct LiveContentView: View {
                 requestDetail: { key, context in
                     if let request = store.request(for: key) {
                         let row = store.inboxRow(for: key)
-                        if store.progressInboxEnabled, let progress = request.messageProgress,
-                           row?.fyiUsesRepliedForProgress != true, row?.fyiUsesInboxSearchForProgress != true {
-                            if request.isResolved || row?.isRetracted == true {
-                                ContentUnavailableView("Progress unavailable", systemImage: "checkmark.circle")
-                            } else {
-                                ProgressMessageDetail(title: request.title?.rawValue ?? "Message",
-                                    sender: request.senderDisplayName?.rawValue ?? key.senderID.rawValue,
-                                    bodyText: request.body?.rawValue, progress: progress,
-                                    messageType: context.messageType,
-                                    metadata: .init(declaredType: request.messageType, kind: request.messageKind,
-                                                    hasSeenDescriptor: request.informationalSeenStatus != nil),
-                                    createdAt: request.createdAt,
-                                    itemID: store.isLocalExample ? nil : key.messageID,
-                                    seenPending: row?.isFYISeenPending == true,
-                                    onSeen: row?.canMarkFYISeen == true
-                                        ? { store.markProgressFYISeen(key, requestRevision: request.requestRevision) }
-                                        : nil,
-                                    onDismiss: row?.canDismissProgress == true
-                                        ? { store.dismissProgressFromUser(key, revision: request.requestRevision) } : nil)
-                            }
+                        if store.progressInboxEnabled, row?.isProgressFYI == true,
+                           let progress = request.messageProgress,
+                           !request.isResolved, row?.isRetracted != true {
+                            ProgressMessageDetail(title: request.title?.rawValue ?? "Message",
+                                sender: request.senderDisplayName?.rawValue ?? key.senderID.rawValue,
+                                bodyText: request.body?.rawValue, progress: progress,
+                                messageType: context.messageType,
+                                metadata: .init(declaredType: request.messageType, kind: request.messageKind,
+                                                hasSeenDescriptor: request.informationalSeenStatus != nil),
+                                createdAt: request.createdAt,
+                                itemID: store.isLocalExample ? nil : key.messageID,
+                                seenPending: row?.isFYISeenPending == true,
+                                onSeen: row?.canMarkFYISeen == true
+                                    ? { store.markProgressFYISeen(key, requestRevision: request.requestRevision) }
+                                    : nil,
+                                onDismiss: row?.canDismissProgress == true
+                                    ? { store.dismissProgressFromUser(key, revision: request.requestRevision) } : nil)
                         } else {
-                        LiveRequestDetail(request: request, store: store, context: context,
-                            fixtureStore: fixtureStore,
-                            testNotificationRouter: testNotificationRouter,
-                            testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
-                            testConversationSheetDidAppear: testConversationSheetDidAppear)
+                            LiveRequestDetail(request: request, store: store, context: context,
+                                fixtureStore: fixtureStore,
+                                testNotificationRouter: testNotificationRouter,
+                                testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
+                                testConversationSheetDidAppear: testConversationSheetDidAppear)
                         }
                     } else {
                         ContentUnavailableView("Request unavailable", systemImage: "questionmark.folder")

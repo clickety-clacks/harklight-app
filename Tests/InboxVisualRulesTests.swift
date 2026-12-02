@@ -140,6 +140,39 @@ final class InboxVisualRulesTests: XCTestCase {
         XCTAssertEqual(InboxOrder.priority.sortedFYIs([item]).map(\.key), [item.key])
     }
 
+    func testFYIRowActionsDistinguishUnavailableSeenFromRetryAndDismissal() {
+        var item = fyiRow("item")
+        func actions(replied: Bool = false, live: Bool = true) -> [FYIRowAction] {
+            item.fyiRowActions(isLive: live, isReplied: replied)
+        }
+
+        XCTAssertEqual(actions(), [], "Missing Seen data does not expose an action.")
+        item.canSetFYISeenFlag = true
+        XCTAssertEqual(actions(), [.seen])
+        XCTAssertEqual(actions(live: false), [], "An archive cannot send.")
+        XCTAssertEqual(actions(replied: true), [], "Replied cannot offer a second Seen.")
+
+        item.fyiSeenFlagPending = true
+        XCTAssertEqual(actions(), [], "A pending write cannot be duplicated.")
+        item.canRetryFYISeen = true
+        XCTAssertEqual(actions(), [.retrySeen])
+        item.canDismissProgress = true
+        XCTAssertEqual(actions(), [.dismissProgress, .retrySeen])
+        item.fyiServerSeen = true
+        XCTAssertEqual(actions(), [.dismissProgress], "Confirmed running Progress can still be dismissed.")
+        XCTAssertEqual(actions(replied: true), [.dismissProgress])
+        item.progressDismissed = true
+        XCTAssertEqual(actions(), [])
+
+        item = fyiRow("ended")
+        item.canSetFYISeenFlag = true
+        item.fyiHasEnded = true
+        XCTAssertEqual(actions(), [])
+        item.fyiHasEnded = false
+        item.isRetracted = true
+        XCTAssertEqual(actions(), [])
+    }
+
     func testExplicitFYIWithoutResponseUsesOrdinaryNativeSeen() {
         var item = fyiRow("item")
         item.canSetFYISeenFlag = true
@@ -556,7 +589,8 @@ final class InboxVisualRulesTests: XCTestCase {
         XCTAssertFalse(seen.hidesDuringInboxSubmission)
         XCTAssertFalse(seen.isRepliedFYI)
         XCTAssertFalse(seen.canMarkFYISeen)
-        XCTAssertEqual(FYIDigest.highlights(store.inboxRows).map(\.key), [original.key])
+        XCTAssertTrue(FYIDigest.highlights(store.inboxRows).isEmpty)
+        XCTAssertEqual(ProgressInboxProjection.rows([.request(seen)], search: "").map(\.key), [original.key])
 
         try store.applyFYIProgressTestSnapshot(percent: 100, seen: true, revision: 6)
         let finished = try XCTUnwrap(store.inboxRow(for: original.key))
@@ -564,8 +598,8 @@ final class InboxVisualRulesTests: XCTestCase {
         XCTAssertFalse(finished.isActiveFYI)
         XCTAssertTrue(finished.isRepliedFYI)
         XCTAssertNil(finished.fyiSeenAction)
-        XCTAssertEqual(InboxListProjection.filteredRows([.request(finished)],
-            in: .replied, search: "Progress").count, 1)
+        XCTAssertEqual(ProgressInboxProjection.rows([.request(finished)], search: "Progress",
+                                                    in: .replied).map(\.key), [original.key])
         XCTAssertTrue(ProgressInboxProjection.rows([.request(finished)], search: "").isEmpty)
         XCTAssertTrue(FYIDigest.highlights(store.inboxRows).isEmpty)
         try store.applyFYIProgressTestSnapshot(percent: 70, seen: false, revision: 7)
@@ -644,20 +678,19 @@ final class InboxVisualRulesTests: XCTestCase {
     }
 
     @MainActor
-    func testEndedUnansweredProgressIsReachableInInboxSearch() throws {
+    func testEndedUnansweredProgressIsReachableInReplied() throws {
         let store = try NativeAppLaunch.makeFYITestStore(includeProgress: true, progressPercent: 40,
             progressTerminal: #"{"state":"expired","at_ms":1700000003000}"#)
         let items = store.inboxRows.map(InboxItem.request)
         let progress = try XCTUnwrap(store.inboxRows.first { $0.isProgressFYI })
+        XCTAssertTrue(ProgressInboxProjection.rows(items, search: "Progress with a Seen response").isEmpty)
+        XCTAssertEqual(ProgressInboxProjection.rows(items, search: "Progress with a Seen response",
+                                                    in: .replied).map(\.key), [progress.key])
         for list in [nil, store.presentation.inboxViewListItems] {
-            let entries = InboxNormalListProjection.entries(rows: items, serverItems: list,
-                in: .inbox, search: "Progress with a Seen response")
-            XCTAssertEqual(entries.count, 1)
-            XCTAssertTrue(InboxNormalListProjection.entries(rows: items, serverItems: list,
-                in: .inbox, search: "").allSatisfy { entry in
-                    guard case let .message(message) = entry else { return true }
-                    return !message.members.contains { $0.id == .request(progress.key) }
-                })
+            for tab in [InboxWorkspaceTab.inbox, .replied] {
+                XCTAssertTrue(InboxNormalListProjection.entries(rows: items, serverItems: list,
+                    in: tab, search: "Progress with a Seen response").isEmpty)
+            }
         }
         XCTAssertFalse(store.inboxRows.contains { $0.isProgressFYI && $0.isActiveFYI })
         XCTAssertFalse(FYIDigest.highlights(store.inboxRows).contains { $0.key.messageID == ExactText("progress-fyi") })
@@ -766,8 +799,19 @@ final class InboxVisualRulesTests: XCTestCase {
                 XCTAssertTrue(row.isRetracted)
                 store.navigateMessage(from: nil, to: key)
             }
-            if item.progress && !keepsSeenGroup {
-                XCTAssertTrue(row.fyiUsesInboxSearchForProgress)
+            if item.progress {
+                XCTAssertFalse(row.isDigestFYI)
+                switch item.state {
+                case "retracted":
+                    XCTAssertNil(row.progressTab)
+                    XCTAssertTrue(InboxItem.request(row).usesNormalMessageList)
+                case "superseded":
+                    XCTAssertTrue(ProgressInboxProjection.rows([.request(row)], search: "").isEmpty)
+                    XCTAssertEqual(ProgressInboxProjection.rows([.request(row)],
+                        search: "Synthetic terminal bulletin").map(\.key), [key])
+                default:
+                    XCTAssertEqual(row.progressTab, .replied)
+                }
             }
         }
         XCTAssertTrue(try store.fyiTestSnapshot().pendingMessageOpens.isEmpty)
@@ -888,10 +932,12 @@ final class InboxVisualRulesTests: XCTestCase {
         let rows = store.inboxRows
         let progress = try XCTUnwrap(rows.first { $0.isProgressFYI })
         XCTAssertFalse(progress.isActiveFYI)
-        XCTAssertFalse(progress.fyiUsesInboxSearchForProgress)
-        let entries = InboxNormalListProjection.entries(rows: rows.map(InboxItem.request),
-            serverItems: store.presentation.inboxViewListItems, in: .replied, search: "Progress")
-        XCTAssertEqual(entries.count, 1)
+        XCTAssertTrue(FYIDigest.rows(rows, in: .replied, activeFYIsOnly: true).isEmpty)
+        XCTAssertEqual(ProgressInboxProjection.rows(rows.map(InboxItem.request), search: "Progress",
+                                                    in: .replied).map(\.key), [progress.key])
+        let notification = InboxNotificationDestination(route: NativeInboxNavigation(serial: 1,
+            request: progress.key), rows: rows.map(InboxItem.request), usesFreeOrder: true)
+        XCTAssertEqual(notification.workspaceTab, .replied)
     }
 
     @MainActor

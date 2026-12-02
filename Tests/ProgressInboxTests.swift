@@ -10,7 +10,11 @@ final class ProgressInboxTests: XCTestCase {
         var row = InboxRequestRow(key: RequestKey(accountScope: ExactText("account"),
             senderID: ExactText("sender"), messageID: ExactText(id)),
             title: id, sender: "Studio", status: "Pending")
+        row.declaredMessageType = .fyi
+        row.canSetFYISeenFlag = true
         if marked {
+            row.hasProgressMarker = true
+            row.fyiProgressIsFinished = percent == 100
             let raw = """
             {"message_type":"fyi","progress":{"updated_at":"\(time)",
              "percent":\(percent),"stage":"coding","segments":[{"stage":"coding","width":\(percent)}]}}
@@ -110,35 +114,49 @@ final class ProgressInboxTests: XCTestCase {
         XCTAssertFalse(item.isUnseenFYI)
     }
 
-    func testDismissedFinishedSeenProgressLeavesRepliedFYIsAndSearch() throws {
+    func testDismissedFinishedSeenProgressLeavesRepliedAndSearch() throws {
         var item = try row("finished", percent: 100)
         item.declaredMessageType = .fyi
         item.hasProgressMarker = true
         item.fyiProgressIsFinished = true
         item.informationalSeenStatus = .confirmed
-        XCTAssertTrue(item.isRepliedFYI)
+        XCTAssertEqual(ProgressInboxProjection.rows([.request(item)], search: "finished", in: .replied).count, 1)
         item.progressDismissed = true
         XCTAssertFalse(item.isActiveFYI)
         XCTAssertFalse(item.isRepliedFYI)
-        XCTAssertFalse(InboxItem.request(item).usesNormalMessageList(inInboxSearch: true))
-        XCTAssertTrue(InboxListProjection.filteredRows([.request(item)], in: .replied, search: "finished").isEmpty)
+        XCTAssertFalse(InboxItem.request(item).usesNormalMessageList)
+        XCTAssertTrue(ProgressInboxProjection.rows([.request(item)], search: "finished", in: .replied).isEmpty)
     }
 
-    func testCompleteStaysButTerminalAndRetractedProgressLeave() throws {
+    func testFinishedUnseenStaysInInboxWhileTerminalProgressMovesToReplied() throws {
         let complete = try row("complete", percent: 100)
         var closed = try row("closed")
         closed.isResolved = true
         var retracted = try row("retracted")
         retracted.isRetracted = true
-        let rows = ProgressInboxProjection.rows([complete, closed, retracted].map(InboxItem.request), search: "")
-        XCTAssertEqual(rows.map(\.key), [complete.key])
+        let items = [complete, closed, retracted].map(InboxItem.request)
+        XCTAssertEqual(ProgressInboxProjection.rows(items, search: "").map(\.key), [complete.key])
+        XCTAssertEqual(ProgressInboxProjection.rows(items, search: "", in: .replied).map(\.key), [closed.key])
+        let ordinary = InboxNormalListProjection.entries(rows: items, serverItems: nil, in: .inbox, search: "")
+        XCTAssertEqual(InboxNormalListProjection.inboxSections(ordinary).retracted.map(\.id),
+                       [.request(retracted.key)])
     }
 
     func testProgressNeverCountsOrLeaksIntoOrdinaryListsIncludingServerOrder() throws {
         let ordinary = try row("ordinary", marked: false)
         let complete = try row("complete", percent: 100)
         let malformed = try row("malformed", time: "bad")
-        let requests = [ordinary, complete, malformed]
+        var runningSeen = try row("running-seen")
+        runningSeen.fyiServerSeen = true
+        var repliedProgress = complete
+        repliedProgress.fyiServerSeen = true
+        var sharedProgress = try row("shared")
+        sharedProgress.sharedUnreadChatCount = 1
+        let requests = [ordinary, complete, malformed, runningSeen, sharedProgress]
+        XCTAssertEqual(FYIDigest.rows(requests, in: .inbox, activeFYIsOnly: true).map(\.key), [ordinary.key])
+        XCTAssertEqual(FYIDigest.rows(requests, in: .inbox, activeFYIsOnly: false).map(\.key), [ordinary.key])
+        XCTAssertTrue(FYIDigest.rows([repliedProgress], in: .replied, activeFYIsOnly: true).isEmpty)
+        XCTAssertEqual(FYIDigest.highlights(requests).map(\.key), [ordinary.key])
         let items = requests.map(InboxItem.request)
         XCTAssertEqual(InboxBadge.count(requests: requests, samples: SampleLibrary(),
                                        showsLocalExamples: false), 1)
@@ -151,8 +169,9 @@ final class ProgressInboxTests: XCTestCase {
                 guard case let .message(message) = entry else { return [] }
                 return message.members.map(\.id)
             }
-            XCTAssertFalse(keys.contains(.request(complete.key)))
-            XCTAssertFalse(keys.contains(.request(malformed.key)))
+            for progress in [complete, malformed, runningSeen, sharedProgress] {
+                XCTAssertFalse(keys.contains(.request(progress.key)))
+            }
         }
     }
 
