@@ -26,6 +26,14 @@ struct HarklightConversationUITestHost: App {
             do {
                 let fixture = try SampleFixtureDomain()
                 try fixture.populate()
+                if arguments.contains("--harklight-test-inline-chat-sender") {
+                    let message = SampleCatalog.messages.first { $0.id == "sample-information-0" }!
+                    let key = fixture.key(for: message)
+                    let payload = try JSONValue.parse(Data(#"{"title":"Named sender chat","display_name":"Example coordinator"}"#.utf8))
+                    try fixture.domain.registerFixtureRequests([StoredRequest(key: key, originalPayload: payload)],
+                                                              context: fixture.context)
+                    try fixture.viewModel.refreshFromDurableStore()
+                }
                 _conversationFixture = State(initialValue: fixture)
                 _prototypeFixture = State(initialValue: nil)
             } catch {
@@ -117,6 +125,12 @@ struct HarklightConversationUITestHost: App {
         didPrepareNotificationFixture = true
 
         let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("--harklight-test-inline-chat-sender"), let conversationFixture {
+            let message = SampleCatalog.messages.first { $0.id == "sample-information-0" }!
+            testNotificationNavigation = NativeInboxNavigation(
+                serial: 1, request: conversationFixture.key(for: message), opensChat: false)
+            return
+        }
         if arguments.contains("--harklight-test-foreground-chat-indicator-over-chat") {
             guard let conversationFixture,
                   let message = SampleCatalog.messages.first(where: { $0.id == "sample-information-2" }) else {
