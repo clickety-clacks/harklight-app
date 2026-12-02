@@ -129,8 +129,13 @@ struct ProgressMessageDetail: View {
     let metadata: MessageMetadataPresentation
     var createdAt: Date?
     var itemID: ExactText?
-    var seenPending = false
+    var seenMark: SubmissionStatusMark.State?
     var onSeen: (() -> Void)? = nil
+    var onRetrySeen: (() -> Void)? = nil
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var retrySeen: (() -> Void)? { onRetrySeen ?? onSeen }
 
     var body: some View {
         ScrollView {
@@ -152,9 +157,6 @@ struct ProgressMessageDetail: View {
                         .harklightType(.messageBody, scalesWithMessageText: true)
                         .foregroundStyle(.hkSecondary)
                 }
-                if seenPending {
-                    Text("Seen pending confirmation").font(.caption)
-                }
                 if let bodyText, !bodyText.isEmpty {
                     Text(bodyText)
                         .harklightType(.messageBody, scalesWithMessageText: true)
@@ -168,10 +170,25 @@ struct ProgressMessageDetail: View {
         .background(.hkBackground)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let onSeen {
+            if seenMark != nil || onSeen != nil {
                 ToolbarItem(placement: .primaryAction) {
-                    Button("Seen", systemImage: "eye", action: onSeen)
-                        .accessibilityIdentifier("request-seen-action")
+                    Button {
+                        if let seenMark {
+                            if seenMark == .failed { retrySeen?() }
+                        } else {
+                            onSeen?()
+                        }
+                    } label: {
+                        if let seenMark {
+                            SubmissionStatusMark(state: seenMark, tint: HarklightDesignSystem.palette(for: colorScheme).text)
+                        } else {
+                            Label("Seen", systemImage: "eye")
+                        }
+                    }
+                    .disabled(seenMark != nil && (seenMark != .failed || retrySeen == nil))
+                    .accessibilityLabel(seenMark == .failed && retrySeen != nil ? "Retry Seen" : "Seen")
+                    .accessibilityValue(seenMark.map { Text($0.label) } ?? Text("Available"))
+                    .accessibilityIdentifier("request-seen-action")
                 }
             }
         }

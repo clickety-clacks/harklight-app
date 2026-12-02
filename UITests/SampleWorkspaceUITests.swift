@@ -505,11 +505,13 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertEqual(pill.value as? String, "Copied")
         XCTAssertTrue(seen.exists, "Copying the ID leaves Seen available.")
         seen.tap()
-        XCTAssertTrue(app.staticTexts["Seen pending confirmation"].waitForExistence(timeout: 5))
-        XCTAssertFalse(seen.exists)
+        XCTAssertTrue(seen.waitForExistence(timeout: 5))
+        XCTAssertEqual(seen.value as? String, "Sending")
+        XCTAssertFalse(seen.isEnabled)
+        XCTAssertFalse(app.staticTexts["Seen pending confirmation"].exists)
         app.navigationBars.buttons["FYIs"].tap()
         let pending = list.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == %@", "Seen pending confirmation")).firstMatch
+            .matching(NSPredicate(format: "identifier == %@ AND label == %@", "submission-status-mark", "Sending")).firstMatch
         XCTAssertTrue(pending.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.staticTexts["Waiting for confirmation"].exists)
         XCTAssertFalse(app.buttons["Mark All Seen"].isEnabled)
@@ -881,7 +883,8 @@ final class SampleWorkspaceUITests: XCTestCase {
 
             let seen = app.buttons["request-seen-action"]
             seen.tap()
-            XCTAssertTrue(app.staticTexts["Seen pending confirmation"].waitForExistence(timeout: 5))
+            XCTAssertEqual(seen.value as? String, "Sending")
+            XCTAssertFalse(app.staticTexts["Seen pending confirmation"].exists)
             app.terminate()
         }
     }

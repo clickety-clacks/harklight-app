@@ -574,7 +574,7 @@
           "id": "answer-status-marks",
           "symbol": "checkmark.circle",
           "title": "See when your answer goes through",
-          "detail": "Your chosen answer shows a sending indicator, a check when confirmed, or a warning if it could not be sent, including choices with notes. Tap the question mark to see what happened and whether your draft was kept."
+          "detail": "Your chosen answer shows a sending indicator, a check when confirmed, or a warning if it could not be sent, including choices with notes and Seen on progress messages. Tap the question mark to see what happened and whether your draft was kept."
         }
       ]
     }

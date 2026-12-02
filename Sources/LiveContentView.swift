@@ -451,6 +451,7 @@ private struct LiveChoiceButton<Label: View>: View {
     var body: some View {
         button(perform: retry ?? action)
             .disabled(readOnly && retry == nil)
+            .accessibilityHint(retry != nil ? "Retries the same answer." : "")
     }
 
     @ViewBuilder
@@ -736,9 +737,12 @@ struct LiveContentView: View {
                                                     hasSeenDescriptor: request.informationalSeenStatus != nil),
                                     createdAt: request.createdAt,
                                     itemID: store.isLocalExample ? nil : key.messageID,
-                                    seenPending: row?.isFYISeenPending == true,
+                                    seenMark: row?.seenSubmissionMark,
                                     onSeen: row?.canMarkFYISeen == true
                                         ? { store.markProgressFYISeen(key, requestRevision: request.requestRevision) }
+                                        : nil,
+                                    onRetrySeen: row?.canRetryFYISeen == true
+                                        ? { _ = store.retryFYISeen(key, requestRevision: request.requestRevision) }
                                         : nil)
                             }
                         } else {
@@ -4563,8 +4567,6 @@ private struct LiveCompatibilityActions: View {
                         .accessibilityValue(Text(isSelected && submission.isSending(.answer) ? "Sending"
                                                 : isSelected && submission.isFailed(.answer) ? "Did not send"
                                                 : isSelected ? "Selected" : "Not selected"))
-                        .accessibilityHint(isSelected && submission.retryAction(.answer) != nil
-                                           ? "Retries the same answer." : "")
                         .accessibilityIdentifier("request-choice-\(action.id.rawValue)")
                         if choiceNotesMode, Self.isChoice(action), isSelected,
                            !(readOnly && replyText.isEmpty) {

@@ -798,6 +798,13 @@ struct InboxRequestRow: Identifiable {
         informationalSeenStatus == .pending || (fyiOpenedFlagPending && fyiServerSeen != true)
     }
 
+    var seenSubmissionMark: SubmissionStatusMark.State? {
+        if hasFailedResponse || fyiOpenedFlagFailed { return .failed }
+        if isFYISeenPending { return .sending }
+        if informationalSeenStatus == .confirmed || fyiServerSeen == true { return .sent }
+        return nil
+    }
+
     var isWaitingForFYISeen: Bool { isFYISeenPending && (!hasFailedResponse || canRetryFYISeen) }
 
     var isSettledFYI: Bool { isFYI && !isActiveFYI }
@@ -4003,9 +4010,9 @@ private struct FYIList: View {
                                           onPlainTap: { open(item.key) })
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if activeFYIsOnly ? item.isWaitingForFYISeen : item.isFYISeenPending {
+            if let mark = item.seenSubmissionMark {
                 HStack {
-                    Text("Seen pending confirmation")
+                    SubmissionStatusMark(state: mark, tint: foregroundColor)
                     if item.canRetryFYISeen {
                         Button("Retry") { retrySeen(item) }
                             .buttonStyle(.borderless)
@@ -4013,9 +4020,9 @@ private struct FYIList: View {
                     }
                 }
                 .font(.caption)
-            } else if activeFYIsOnly, !isReplied, item.hasFailedResponse || item.fyiOpenedFlagFailed, !item.fyiHasEnded {
-                Text("Seen could not be confirmed.").font(.caption)
-            } else if item.hasDeliveryWarning, let status = item.localStatus {
+                .accessibilityIdentifier("fyi-seen-submission")
+            }
+            if item.hasDeliveryWarning, let status = item.localStatus {
                 Text(status).font(.caption)
             }
         }
