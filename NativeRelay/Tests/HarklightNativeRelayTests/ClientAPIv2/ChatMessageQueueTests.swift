@@ -341,12 +341,29 @@ final class ChatMessageQueueTests: XCTestCase {
             message: #"{"title":"Notice","body":"b","sender_kind":"process"}"#,
             chat: #"{"available":false,"started":false}"#)]
         let refused = try await relaunched.confirmChatEligibility(ExactText("i"))
-        XCTAssertFalse(refused)
+        XCTAssertEqual(refused, .refuses)
+        XCTAssertFalse(relaunched.replyMayLeave(staged))
+        // A detail read that still omits availability isn't confirmation.
+        server.inboxItems = [V2Fixture.item("i", rev: 3, rankKey: "a", chat: #"{"started":false}"#)]
+        let incomplete = try await relaunched.confirmChatEligibility(ExactText("i"))
+        XCTAssertEqual(incomplete, .unknown)
+        XCTAssertFalse(relaunched.replyMayLeave(staged))
+        // A write already sent once (unknown outcome) keeps its same-key resend.
+        var reconciling = staged
+        reconciling.outcomeUnknown = true
+        XCTAssertTrue(ClientAPIv2Connection.isReconciling(reconciling))
+        XCTAssertTrue(relaunched.replyMayLeave(reconciling))
+        // An item the server no longer has is refused, not guessed.
+        server.inboxItems = []
+        do {
+            _ = try await relaunched.confirmChatEligibility(ExactText("i"))
+            XCTFail("A missing item must not confirm.")
+        } catch {}
         XCTAssertFalse(relaunched.replyMayLeave(staged))
         // Back to accepting: the same entry may leave.
-        server.inboxItems = [V2Fixture.item("i", rev: 3, rankKey: "a")]
+        server.inboxItems = [V2Fixture.item("i", rev: 4, rankKey: "a")]
         let accepted = try await relaunched.confirmChatEligibility(ExactText("i"))
-        XCTAssertTrue(accepted)
+        XCTAssertEqual(accepted, .accepts)
         XCTAssertTrue(relaunched.replyMayLeave(staged))
         XCTAssertFalse(server.received.contains { $0.path.hasSuffix("/replies") })
     }

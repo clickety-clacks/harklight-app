@@ -195,7 +195,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         let id = ExactText(itemID)
         return lock.withLock {
             guard confirmedChatItems.contains(id), let item = model.snapshot.items[id] else { return false }
-            return Self.acceptsChat(item)
+            return Self.acceptsChat(item) && item.chat.available != false
         }
     }
 
@@ -205,15 +205,26 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         entry.outcomeUnknown || entry.attempts > 0
     }
 
+    enum ChatEligibility: Equatable { case accepts, refuses, unknown }
+
+    /// New Chat waits for this: a fresh server read that says the item takes
+    /// Chat. A read that still omits availability leaves the item unknown.
+    struct ChatEligibilityUnconfirmed: Error {}
+
     /// Reads the item from the server and records whether it takes Chat. A
     /// failed read throws, leaving queued work queued.
-    func confirmChatEligibility(_ itemID: ExactText) async throws -> Bool {
+    func confirmChatEligibility(_ itemID: ExactText) async throws -> ChatEligibility {
         let item = try await fetchCurrentItem(itemID)
-        let accepts = item.map(Self.acceptsChat) ?? false
-        lock.withLock {
-            if accepts { confirmedChatItems.insert(itemID) } else { confirmedChatItems.remove(itemID) }
+        let eligibility: ChatEligibility
+        if let item, Self.acceptsChat(item) {
+            eligibility = item.chat.available == true ? .accepts : .unknown
+        } else {
+            eligibility = .refuses
         }
-        return accepts
+        lock.withLock {
+            if eligibility == .accepts { confirmedChatItems.insert(itemID) } else { confirmedChatItems.remove(itemID) }
+        }
+        return eligibility
     }
 
     static func acceptsChat(_ item: APIItem) -> Bool {
@@ -810,7 +821,12 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         // resend so the server can reconcile it.
         let saved = await (outbox.pending + outbox.failedWrites).first { $0.id == operation }
         if saved.map(Self.isReconciling) != true {
-            guard try await confirmChatEligibility(itemID) else { throw ConversationError.closed }
+            switch try await confirmChatEligibility(itemID) {
+            case .accepts: break
+            case .refuses: throw ConversationError.closed
+            // Not a refusal: keep the message queued and try again later.
+            case .unknown: throw ChatEligibilityUnconfirmed()
+            }
         }
         let handles: [UploadHandle]
         if message.files.isEmpty {
