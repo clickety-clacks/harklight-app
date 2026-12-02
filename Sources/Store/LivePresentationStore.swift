@@ -230,9 +230,19 @@ final class LivePresentationStore {
     private var pendingConversationTextByBinding: [ConversationBinding: String] = [:]
     @ObservationIgnored private var conversationImportGenerations: [ConversationBinding: UInt64] = [:]
     private var conversationImportNotices: [ConversationBinding: String] = [:]
-    private var conversationEditErrorBinding: ConversationBinding?
-    private(set) var conversationError: String? {
-        didSet { conversationEditErrorBinding = nil }
+    private struct ConversationLocalError {
+        let text: String
+        let editBinding: ConversationBinding?
+    }
+    private var conversationErrors: [RequestKey: ConversationLocalError] = [:]
+
+    private func setConversationError(_ text: String?, for key: RequestKey,
+                                      editBinding: ConversationBinding? = nil) {
+        if let text {
+            conversationErrors[key] = ConversationLocalError(text: text, editBinding: editBinding)
+        } else if conversationErrors[key] != nil {
+            conversationErrors.removeValue(forKey: key)
+        }
     }
 
     private struct DiscussionSubmissionNotice {
@@ -244,7 +254,7 @@ final class LivePresentationStore {
     private var discussionSubmissionNotices: [ConversationBinding: DiscussionSubmissionNotice] = [:]
 
     func conversationError(for key: RequestKey, revision: UInt64) -> String? {
-        if let conversationError { return conversationError }
+        if let error = conversationErrors[key] { return error.text }
         let binding = ConversationBinding(request: key, revision: revision)
         if let notice = conversationImportNotices[binding],
            !permitsDelivery || NativeRelayLifecycle.shared.isActive(for: profileContext) { return notice }
@@ -1072,9 +1082,9 @@ final class LivePresentationStore {
             try attentionStore.retainConversationText(nil, for: binding, context: profileContext)
             pendingConversationTextByBinding.removeValue(forKey: binding)
             try refreshFromDurableStore()
-            conversationError = nil
+            setConversationError(nil, for: key)
         } catch {
-            conversationError = "Your unsent text could not be dismissed. It remains available in this chat."
+            setConversationError("Your unsent text could not be dismissed. It remains available in this chat.", for: key)
             diagnose(.localStore, .draftSave, .failed, error: error, request: key, revision: revision)
         }
     }
@@ -1118,12 +1128,12 @@ final class LivePresentationStore {
                 conversationThreads[key] = thread
                 pendingConversationTextByBinding.removeValue(forKey: writeBinding)
                 discussionSubmissionNotices.removeValue(forKey: writeBinding)
-                conversationError = nil
+                setConversationError(nil, for: key)
                 return true
             }
             discussionSubmissionNotices.removeValue(forKey: writeBinding)
             try refreshFromDurableStore()
-            conversationError = nil
+            setConversationError(nil, for: key)
             return true
         } catch {
             if let text {
@@ -1131,13 +1141,13 @@ final class LivePresentationStore {
                 pendingConversationTextByBinding[binding] = text
                 do {
                     try attentionStore.retainConversationText(ExactText(text), for: binding, context: profileContext)
-                    conversationError = "Your unsent text is saved in this chat for copying. The earlier draft is unchanged."
+                    setConversationError("Your unsent text is saved in this chat for copying. The earlier draft is unchanged.", for: key)
                 } catch {
-                    conversationError = "Your latest discussion edit could not be saved. It remains in this session; the earlier saved draft is unchanged."
+                    setConversationError("Your latest discussion edit could not be saved. It remains in this session; the earlier saved draft is unchanged.", for: key)
                     diagnose(.localStore, .draftSave, .failed, error: error, request: key, revision: revision)
                 }
             } else if appendingFile == nil {
-                conversationError = "Your discussion edit could not be saved. The earlier saved draft is unchanged."
+                setConversationError("Your discussion edit could not be saved. The earlier saved draft is unchanged.", for: key)
             }
             diagnose(.localStore, .draftSave, .failed, error: error,
                      request: key, revision: revision)
@@ -1195,7 +1205,7 @@ final class LivePresentationStore {
             if discussionSubmissionNotices[binding] != nil {
                 discussionSubmissionNotices.removeValue(forKey: binding)
             }
-            if conversationError != nil { conversationError = nil }
+            setConversationError(nil, for: key)
             return true
         case .superseded:
             return false
@@ -1297,7 +1307,7 @@ final class LivePresentationStore {
                     try attentionStore.queueChatMessage(binding, context: profileContext)
                 }
                 endConversationImports(for: key, revision: revision)
-                if conversationEditErrorBinding == binding { conversationError = nil }
+                if conversationErrors[key]?.editBinding == binding { setConversationError(nil, for: key) }
                 try refreshFromDurableStore()
                 onQueued?()
                 chatMessageQueued?(message)
@@ -1310,10 +1320,10 @@ final class LivePresentationStore {
             endConversationImports(for: key, revision: revision)
             try refreshFromDurableStore()
             onQueued?()
-            conversationError = nil
+            setConversationError(nil, for: key)
             onResult?(true)
         } catch {
-            conversationError = "Not delivered: the discussion could not be submitted. Your draft is retained."
+            setConversationError("Not delivered: the discussion could not be submitted. Your draft is retained.", for: key)
             diagnose(.conversation, .discussionSubmission, .failed, error: error,
                      operationID: discussionOperationID(for: key, revision: revision),
                      request: key, revision: revision, receiptState: .unknown)
@@ -1340,7 +1350,7 @@ final class LivePresentationStore {
             try refreshFromDurableStore()
             chatMessageQueued?(message)
         } catch {
-            conversationError = "Your message could not be sent again. It is still saved."
+            setConversationError("Your message could not be sent again. It is still saved.", for: key)
             diagnose(.conversation, .discussionSubmission, .failed, error: error, operationID: operation, request: key)
             do { try refreshFromDurableStore() }
             catch { diagnose(.localStore, .projectionRefresh, .failed, error: error, request: key) }
@@ -1361,10 +1371,10 @@ final class LivePresentationStore {
             }
             let context = profileContext
             Task { await NativeRelayLifecycle.shared.v2QueuedReplyWasEdited(operation, expected: context) }
-            conversationError = nil
+            setConversationError(nil, for: key)
             try refreshFromDurableStore()
         } catch {
-            conversationError = "Your message could not be opened for editing. It is still saved."
+            setConversationError("Your message could not be opened for editing. It is still saved.", for: key)
             diagnose(.localStore, .draftSave, .failed, error: error, request: key)
             do { try refreshFromDurableStore() }
             catch { diagnose(.localStore, .projectionRefresh, .failed, error: error, request: key) }
@@ -1376,14 +1386,12 @@ final class LivePresentationStore {
         do {
             try await NativeRelayLifecycle.shared.cancelV2QueuedAttachmentReply(operation, for: key,
                                                                                 expected: profileContext)
-            conversationError = nil
+            setConversationError(nil, for: key)
             try refreshFromDurableStore()
         } catch ConversationError.pendingSubmission {
-            conversationError = "The attachments have been uploaded and the message is already being sent."
-            conversationEditErrorBinding = nil
+            setConversationError("The attachments have been uploaded and the message is already being sent.", for: key)
         } catch {
-            conversationError = "Your message could not be moved back into the composer."
-            conversationEditErrorBinding = nil
+            setConversationError("Your message could not be moved back into the composer.", for: key)
             diagnose(.conversation, .discussionSubmission, .failed, error: error, operationID: operation, request: key)
         }
     }
@@ -1412,11 +1420,11 @@ final class LivePresentationStore {
                notice.context == profileContext, notice.operation == operation {
                 discussionSubmissionNotices.removeValue(forKey: draft.binding)
             }
-            if conversationEditErrorBinding == draft.binding { conversationError = nil }
+            if conversationErrors[key]?.editBinding == draft.binding { setConversationError(nil, for: key) }
             try refreshFromDurableStore()
         } catch {
-            conversationError = "Your message could not be opened for editing. It is still saved."
-            conversationEditErrorBinding = ConversationBinding(request: key, revision: revision)
+            setConversationError("Your message could not be opened for editing. It is still saved.", for: key,
+                                 editBinding: ConversationBinding(request: key, revision: revision))
             diagnose(.localStore, .draftSave, .failed, error: error, request: key, revision: revision)
             do { try refreshFromDurableStore() }
             catch { diagnose(.localStore, .projectionRefresh, .failed, error: error, request: key) }

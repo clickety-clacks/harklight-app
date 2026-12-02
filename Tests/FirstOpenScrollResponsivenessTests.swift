@@ -344,7 +344,7 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
         XCTAssertEqual(try domain.conversationSnapshot(context: context).threads[request]?.drafts[1]?.text,
                        ExactText("Hello there"), "The newest text is the saved draft.")
         XCTAssertEqual(store.conversationDraft(for: request, revision: 1).text, ExactText("Hello there"))
-        XCTAssertNil(store.conversationError)
+        XCTAssertNil(store.conversationError(for: request, revision: 1))
     }
 
     // Saved "A", a pause save of "AB" still writing, undo back to "A", Send:
@@ -546,7 +546,7 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
         XCTAssertTrue(firstSaved)
         XCTAssertEqual(store.conversationDraft(for: request, revision: 1).text, ExactText("Sent once"))
         store.sendDiscussion(for: request, revision: 1)
-        XCTAssertNil(store.conversationError)
+        XCTAssertNil(store.conversationError(for: request, revision: 1))
         XCTAssertNotEqual(store.conversationDraft(for: request, revision: 1).text, ExactText("Sent once"),
                           "The sent text does not come back to the composer.")
         let sent = store.conversationThreads[request]?.turns.filter { $0.text == ExactText("Sent once") }.count
