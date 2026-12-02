@@ -21,6 +21,13 @@ public enum MessageProgress: Equatable, Sendable {
     }
 }
 
+/// The phases with distinct colours in the Progress bar. Other stages are status text.
+public enum ProgressPhase: String, Sendable {
+    case specWriting = "spec_writing"
+    case coding
+    case review
+}
+
 public struct ProgressSnapshot: Equatable, Sendable {
     public let updatedAt: Date
     public let percent: Double
@@ -28,12 +35,7 @@ public struct ProgressSnapshot: Equatable, Sendable {
     public let note: String?
     public let visits: [ProgressVisit]
 
-    public var legend: [String] {
-        var seen = Set<ExactText>()
-        return visits.map(\.stage)
-            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            .filter { seen.insert(ExactText($0)).inserted }
-    }
+    public let legend: [String]
 
     fileprivate init?(_ raw: JSONValue) {
         guard progressNoteIsValid(raw.uniqueValue(named: "note")),
@@ -49,6 +51,13 @@ public struct ProgressSnapshot: Equatable, Sendable {
         self.percent = percent
         self.stage = stage
         self.note = raw.uniqueValue(named: "note")?.stringValue?.rawValue
+        var seen = Set<ProgressPhase>()
+        let phases = visits.compactMap { visit -> ProgressPhase? in
+            guard visit.width > 0, let phase = ProgressPhase(rawValue: visit.stage),
+                  seen.insert(phase).inserted else { return nil }
+            return phase
+        }
+        self.legend = phases.count > 1 ? phases.map(\.rawValue) : []
         self.visits = visits
         self.updatedAt = updatedAt
     }

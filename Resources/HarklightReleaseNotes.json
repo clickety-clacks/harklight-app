@@ -683,6 +683,12 @@
           "symbol": "clock",
           "title": "See when a Chat message was sent",
           "detail": "Chat shows the sender and a friendly date together on one line, using the same format as an open message."
+        },
+        {
+          "id": "progress-phase-colour-key",
+          "symbol": "chart.bar.fill",
+          "title": "A clearer Progress colour key",
+          "detail": "Progress shows a colour key only for multiple coloured phases. Status updates stay beside the percentage without adding old status lines to the key."
         }
       ]
     }
