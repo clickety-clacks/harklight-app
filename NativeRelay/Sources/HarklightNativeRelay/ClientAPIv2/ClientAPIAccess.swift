@@ -18,6 +18,7 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
     private var generation = 0
     private var nextMeCheck = 0
     private var latestMeCheck = 0
+    private var progressKind = false
     private var model: ServerModelV2Store?
     private var errors: any ErrorLogging = NoopErrorLog()
 
@@ -61,16 +62,20 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
 
     func pause() { update(.paused) }
     func revoke() { update(.revoked) }
-    func applyMeAccountState(_ value: String?, check: MeCheck) -> Bool {
-        switch value {
-        case "active": return update(.available, meCheck: check)
-        case "paused": return update(.paused, meCheck: check)
-        default: return update(nil, meCheck: check)
+    var progressKindEnabled: Bool { lock.withLock { progressKind } }
+
+    func applyMe(_ me: APIMe, check: MeCheck) -> Bool {
+        let next: ClientAPIAccessState? = switch me.accountState {
+        case "active": .available
+        case "paused": .paused
+        default: nil
         }
+        return update(next, meCheck: check, progressKindEnabled: me.features["progress_kind"] == true)
     }
 
     @discardableResult
-    private func update(_ next: ClientAPIAccessState?, meCheck: MeCheck? = nil) -> Bool {
+    private func update(_ next: ClientAPIAccessState?, meCheck: MeCheck? = nil,
+                        progressKindEnabled: Bool? = nil) -> Bool {
         let result: (accepted: Bool, changed: Bool, saveError: (any Error)?, errors: any ErrorLogging) = lock.withLock {
             guard !closed, current != .revoked else { return (false, false, nil, errors) }
             if let meCheck {
@@ -78,6 +83,7 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
                     return (false, false, nil, errors)
                 }
                 latestMeCheck = meCheck.number
+                if let progressKindEnabled { progressKind = progressKindEnabled }
             }
             guard let next, current != next else { return (true, false, nil, errors) }
             current = next
@@ -125,6 +131,8 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
     private func scoped(_ request: APIRequest) -> APIRequest {
         var request = request
         request.sharedMessages = sharedScope.enabled
+        // The discovery request must remain readable after a Server downgrade.
+        request.progressKind = request.path != "/v2/me" && progressKindEnabled
         return request
     }
 
@@ -171,26 +179,20 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
         do { try check() }
         catch { return AsyncThrowingStream { $0.finish(throwing: error) } }
         let scope = sharedScope
-        if scope.enabled {
-            guard let continuation = scope.continuation else {
-                return AsyncThrowingStream { $0.finish(throwing: Self.missingContinuation) }
-            }
-            return transport.changeFeed(after: after, continuation: continuation)
+        guard !scope.enabled || scope.continuation != nil else {
+            return AsyncThrowingStream { $0.finish(throwing: Self.missingContinuation) }
         }
-        return transport.changeFeed(after: after)
+        return transport.changeFeed(after: after, continuation: scope.enabled ? scope.continuation : nil,
+                                    progressKind: progressKindEnabled)
     }
 
     public func changeBatch(after: Rev) async throws -> FeedBatch {
         try check()
         do {
             let scope = sharedScope
-            let batch: FeedBatch
-            if scope.enabled {
-                guard let continuation = scope.continuation else { throw Self.missingContinuation }
-                batch = try await transport.changeBatch(after: after, continuation: continuation)
-            } else {
-                batch = try await transport.changeBatch(after: after)
-            }
+            guard !scope.enabled || scope.continuation != nil else { throw Self.missingContinuation }
+            let batch = try await transport.changeBatch(after: after,
+                continuation: scope.enabled ? scope.continuation : nil, progressKind: progressKindEnabled)
             try check()
             return batch
         } catch {

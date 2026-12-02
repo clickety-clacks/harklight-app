@@ -84,7 +84,7 @@ enum InboxItem: Identifiable {
     }
 
     var isProgress: Bool {
-        if case let .request(row) = self { return row.progress != nil }
+        if case let .request(row) = self { return row.isProgress }
         return false
     }
 
@@ -111,11 +111,6 @@ enum InboxItem: Identifiable {
         case let .example(_, response): response.inboxRow
         }
         return row?.informationalSeenStatus == .pending && row?.hasFailedResponse == false
-    }
-
-    var hasProgressMarker: Bool {
-        if case let .request(row) = self { return row.hasProgressMarker || row.progress != nil }
-        return false
     }
 
     var resolvedMessageType: HarklightMessageType {

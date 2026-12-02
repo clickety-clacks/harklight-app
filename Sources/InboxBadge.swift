@@ -13,7 +13,7 @@ enum InboxBadge {
         let items = showsLocalExamples ? samples.inboxItems(appendingTo: requests)
             : requests.map(InboxItem.request)
         return items.count { item in
-            guard !item.isRetracted, !item.hasProgressMarker else { return false }
+            guard !item.isRetracted, !item.isProgress else { return false }
             if case let .request(row) = item {
                 if (row.sharedUnreadChatCount ?? 0) > 0 { return true }
                 if row.sharedRequestCanAnswer == false { return false }

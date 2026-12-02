@@ -330,6 +330,8 @@ public struct PresentedRequest: Equatable, Sendable {
     public let messageKind: MessageKindValue?
     /// Progress from this admitted revision; malformed marked FYIs stay marked.
     public let messageProgress: MessageProgress?
+    public let usesProgressControls: Bool
+    public let supportsProgressDismissal: Bool
     /// The server's account-wide terminal outcome, when supported.
     public let accountAnswerOutcome: AccountAnswerOutcome?
     /// The first value action matching a default outcome in the current revision.
@@ -447,9 +449,16 @@ public struct PresentedRequest: Equatable, Sendable {
         self.intentReceipt = intentReceipt
         self.projection = projection
         self.informationalSeenStatus = informationalSeenStatus
-        self.messageType = messageType
+        let normalizedType = MessageTypeValue.resolve(messageType, hasProgress: messageProgress != nil)
+        self.messageType = normalizedType
         self.messageKind = messageKind
-        self.messageProgress = messageProgress
+        self.messageProgress = normalizedType == .progress ? (messageProgress ?? .unavailable) : nil
+        // Read old revisions as Progress without granting Progress actions to
+        // unrelated requests that happened to carry a stray progress member.
+        let progressWireType = messageType == .fyi || messageType == .progress
+        self.usesProgressControls = normalizedType == .progress &&
+            (progressWireType || (messageType == nil && informationalSeenStatus != nil))
+        self.supportsProgressDismissal = normalizedType == .progress && progressWireType
         self.accountAnswerOutcome = accountAnswerOutcome
         self.defaultAnswerAction = defaultAnswerAction
         self.attentionTier = attentionTier

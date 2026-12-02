@@ -318,9 +318,11 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         }
         try Task.checkCancellation()
         let me = try APIMe(json: JSONValue.parse(response.body))
-        let update: (editingEnabled: Bool, resumed: Bool, scopeChanged: Bool)? = try lock.withLock {
+        let update: (editingEnabled: Bool, resumed: Bool, scopeChanged: Bool, progressKindChanged: Bool)? = try lock.withLock {
             let wasPaused = access.state == .paused
-            guard access.applyMeAccountState(me.accountState, check: check) else { return nil }
+            let previousProgressKind = access.progressKindEnabled
+            guard access.applyMe(me, check: check) else { return nil }
+            let progressKindChanged = previousProgressKind != access.progressKindEnabled
             let sharedServerID = me.pushPrincipal?.personID == context.identity.personID
                 ? me.sharedMessagesServerID : nil
             let scopeChanged = try model.configureSharedMessages(serverID: sharedServerID)
@@ -354,13 +356,13 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             let available = access.state == .available
             let editingEnabled = available && me.features["priority_level_editing"] == true
             priorityLevelsEnabledFromServer = editingEnabled
-            return (editingEnabled, wasPaused && available, scopeChanged)
+            return (editingEnabled, wasPaused && available, scopeChanged, progressKindChanged)
         }
         guard let update else { return me }
-        if update.scopeChanged {
+        if update.scopeChanged || update.progressKindChanged {
             await sync.projectionScopeChanged()
-            publishModel(allowUnbaselined: true)
         }
+        if update.scopeChanged { publishModel(allowUnbaselined: true) }
         if update.resumed, access.state == .available { await outbox.resumeAfterReenrolment() }
         onMe(me)
         if access.state == .available, me.features["priority_level_editing"] != true,

@@ -243,21 +243,26 @@ public struct PendingMessageOpen: Equatable, Codable, Identifiable, Sendable {
         guard let old = checkedMessage, let oldFiles = checkedFiles,
               let currentFiles = thread.currentItemFiles, oldFiles == currentFiles else { return false }
         let current = thread.currentQuestionPayload
-        guard let oldProgress = old.uniqueValue(named: "progress"),
-              let currentProgress = current.uniqueValue(named: "progress"),
-              oldProgress != currentProgress,
-              let oldContent = Self.withoutProgress(old), oldContent == Self.withoutProgress(current) else { return false }
+        guard let oldContent = Self.withoutProgress(old),
+              oldContent == Self.withoutProgress(current) else { return false }
         checkedRevision = thread.currentRevision
         checkedMessage = current
         return true
     }
 
     private static func withoutProgress(_ message: JSONValue) -> [ExactText: JSONValue]? {
-        guard let members = message.objectMembers, message.hasUniqueObjectKeys else { return nil }
-        return Dictionary(uniqueKeysWithValues: members.compactMap { member in
+        guard let members = message.objectMembers, message.hasUniqueObjectKeys,
+              message.uniqueValue(named: "progress") != nil,
+              MessageTypeValue.resolve(MessageTypeValue.declared(in: message), hasProgress: true) == .progress
+        else { return nil }
+        // Old and negotiated Server views may encode the same Progress with
+        // different types. That representation does not invalidate a Seen.
+        var content: [ExactText: JSONValue] = Dictionary(uniqueKeysWithValues: members.compactMap { member in
             guard member.key != ExactText("progress"), member.key != ExactText("created_at") else { return nil }
             return (member.key, member.value)
         })
+        content[ExactText("message_type")] = .string(ExactText(MessageTypeValue.progress.rawValue))
+        return content
     }
 
     public var id: UUID { operationID }
@@ -334,11 +339,20 @@ public enum InboxMessagePriority: String, Equatable, Codable, Sendable {
     case now
 }
 
-/// A sender-stated message purpose. This is projected only from the exact
-/// top-level `message_type` member; answer controls do not imply a type.
+/// The message purpose. The presentation model also recognizes stored
+/// Progress messages from older senders that included a progress member.
 public enum MessageTypeValue: String, Equatable, Sendable {
     case fyi
     case request
+    case progress
+
+    static func declared(in message: JSONValue) -> Self? {
+        message.uniqueValue(named: "message_type")?.stringValue.flatMap { Self(rawValue: $0.rawValue) }
+    }
+
+    static func resolve(_ declared: Self?, hasProgress: Bool) -> Self? {
+        hasProgress && declared != .request ? .progress : declared
+    }
 }
 
 /// A sender-stated message kind, independent of its answer controls and priority.
@@ -631,10 +645,7 @@ public struct StoredRequest: Equatable, Codable, Sendable {
     /// Explicit top-level type metadata. Missing, duplicate, or unrecognized
     /// values remain untyped; the answer descriptor is never inspected here.
     public var messageType: MessageTypeValue? {
-        guard let rawValue = originalPayload.uniqueValue(named: "message_type")?.stringValue?.rawValue else {
-            return nil
-        }
-        return MessageTypeValue(rawValue: rawValue)
+        MessageTypeValue.declared(in: originalPayload)
     }
 
     /// Explicit top-level kind metadata. Missing, duplicate, or unrecognized

@@ -174,6 +174,8 @@ final class MessageMetadataPresentationTests: XCTestCase {
             (.fyi, nil, .fyi, ["FYI"]),
             (.fyi, .blocker, .fyiBlocker, ["FYI", "Blocker"]),
             (.fyi, .success, .fyiSuccess, ["FYI", "Success"]),
+            (.progress, nil, .progress, ["Progress"]),
+            (.progress, .blocker, .progress, ["Progress", "Blocker"]),
         ]
         for (type, kind, role, words) in fixtures {
             let metadata = MessageMetadataPresentation(declaredType: type, kind: kind)

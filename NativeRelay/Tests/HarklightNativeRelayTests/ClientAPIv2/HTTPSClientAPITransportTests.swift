@@ -137,6 +137,55 @@ final class HTTPSClientAPITransportTests: XCTestCase {
         XCTAssertNil(model.heldCursor)
     }
 
+    func testProgressKindRequiresDiscoveryAndComposesWithSharedOnBothFeedTransports() async throws {
+        let api = transport { request in
+            if request.url?.path == "/v2/me" {
+                let alreadyRead = StubURLProtocol.seen.filter { $0.url?.path == "/v2/me" }.count
+                let body = alreadyRead == 1 ? #"{"features":{"progress_kind":true}}"# : #"{"features":{}}"#
+                return .init(status: 200, chunks: [Data(body.utf8)])
+            }
+            if request.value(forHTTPHeaderField: "Accept") == "text/event-stream" {
+                return .init(status: 410, chunks: [Data(#"{"error":"cursor_expired"}"#.utf8)])
+            }
+            return .init(status: 200, chunks: [Data(#"{"rev":41,"changes":[]}"#.utf8)])
+        }
+        let model = ServerModelV2Store(fileURL: nil)
+        let access = ClientAPIAccess(transport: api)
+        access.restorePause(from: model, savedMePaused: false, errors: NoopErrorLog())
+
+        func discover() async throws {
+            let check = access.beginMeCheck()
+            let response = try await access.send(.get("/v2/me"))
+            let me = try APIMe(json: JSONValue.parse(response.body))
+            XCTAssertTrue(access.applyMe(me, check: check))
+        }
+
+        _ = try await access.send(.get("/v2/inbox"))
+        try await discover()
+        _ = try await access.send(.get("/v2/inbox"))
+        _ = try model.configureSharedMessages(serverID: ExactText("server"))
+        try model.rebaseline(items: [], counts: APICounts(unresolved: 0),
+                             position: 40, continuation: ExactText("feed_scope"))
+        _ = try await access.changeBatch(after: 40)
+        do {
+            for try await _ in access.changeFeed(after: 40) {
+                XCTFail("The refused feed must not deliver events.")
+            }
+            XCTFail("Expected cursor expiry.")
+        } catch let error as APIError {
+            XCTAssertEqual(error.token, .cursorExpired)
+        }
+
+        try await discover()
+        _ = try await access.send(.get("/v2/inbox"))
+        let requests = StubURLProtocol.lock.withLock { StubURLProtocol.seen }
+        XCTAssertEqual(requests.map { $0.value(forHTTPHeaderField: "Harklight-Features") },
+                       [nil, nil, "progress_kind", "shared_messages,progress_kind",
+                        "shared_messages,progress_kind", "shared_messages", "shared_messages"])
+        XCTAssertEqual(requests[3].value(forHTTPHeaderField: "Harklight-Continuation"), "feed_scope")
+        XCTAssertEqual(requests[4].value(forHTTPHeaderField: "Harklight-Continuation"), "feed_scope")
+    }
+
     func testSharedDiscoveryCanReadMeAfterTheServerWithdrawsOptIn() async throws {
         let api = transport { request in
             if request.value(forHTTPHeaderField: "Harklight-Features") != nil {

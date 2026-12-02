@@ -114,7 +114,9 @@ extension HarklightMessageType {
         case (.request, _): self = .request
         case (.fyi, .blocker): self = .warning
         case (.fyi, .success): self = .done
-        case (.fyi, nil): self = .info
+        case (.fyi, nil), (.progress, nil): self = .info
+        case (.progress, .blocker): self = .warning
+        case (.progress, .success): self = .done
         }
     }
 }
@@ -727,12 +729,12 @@ struct InboxRowSubmissionProgress: Equatable {
     let state: State
 }
 
-enum FYISeenAction: Equatable {
+enum MessageSeenAction: Equatable {
     case seenFlag
     case answer
 }
 
-enum FYIRowAction: Hashable {
+enum InboxRowAction: Hashable {
     case seen
     case retrySeen
     case dismissProgress
@@ -755,8 +757,6 @@ struct InboxRequestRow: Identifiable {
     var declaredMessageType: MessageTypeValue? = nil
     var declaredMessageKind: MessageKindValue? = nil
     var progress: MessageProgress? = nil
-    // Server classification survives the optional Progress presentation.
-    var hasProgressMarker = false
     var progressDismissed = false
     var canDismissProgress = false
     var canMarkSeen = false
@@ -795,17 +795,17 @@ struct InboxRequestRow: Identifiable {
     var defaultAnswerStatus: String? = nil
     var serverPostedAt: Date? = nil
     var postedAt: Date? { serverPostedAt ?? createdAt }
-    var fyiServerSeen: Bool? = nil
+    var serverSeen: Bool? = nil
     var usesSharedSeenFlag = false
-    var fyiHasEnded = false
-    var fyiSeenFlagPending = false
-    var fyiSeenFlagFailed = false
+    var seenHasEnded = false
+    var seenFlagPending = false
+    var seenFlagFailed = false
     var fyiGroupingEnabled = true
     var fyiAnsweredOtherwise = false
-    var fyiIsSuperseded = false
-    var canRetryFYISeen = false
-    var fyiProgressIsFinished = false
-    var canAnswerProgressFYISeen = false
+    var isSuperseded = false
+    var canRetrySeen = false
+    var progressIsFinished = false
+    var canAnswerProgressSeen = false
     var fyiPriority: InboxMessagePriority? = nil
     var fyiPriorityScore: Double? = nil
     var id: RequestKey { key }
@@ -815,91 +815,101 @@ struct InboxRequestRow: Identifiable {
             (declaredMessageType == nil && informationalSeenStatus != nil)
     }
 
-    var isProgressFYI: Bool { hasProgressMarker && isFYI }
-
-    var isDigestFYI: Bool { isFYI && !hasProgressMarker && progress == nil }
+    var isProgress: Bool { declaredMessageType == .progress }
 
     var progressTab: InboxMessageTab? {
-        guard progress != nil, !progressDismissed, !isRetracted else { return nil }
-        if fyiIsSuperseded { return .inbox }
-        let finishedAndSeen = fyiProgressIsFinished &&
-            (fyiServerSeen == true || informationalSeenStatus == .confirmed)
-        return isResolved || fyiHasEnded || finishedAndSeen || isSharedAnswerSettled ? .replied : .inbox
+        guard isProgress, progress != nil, !progressDismissed, !isRetracted else { return nil }
+        if isSuperseded { return .inbox }
+        let finishedAndSeen = progressIsFinished &&
+            (serverSeen == true || informationalSeenStatus == .confirmed)
+        return isResolved || seenHasEnded || finishedAndSeen || isSharedAnswerSettled ? .replied : .inbox
     }
 
-    var isUnseenFYI: Bool {
+    var isUnseenFYI: Bool { isFYI && isUnseen }
+    var isUnseenProgress: Bool { isProgress && serverSeen != true && isUnseen }
+
+    private var isUnseen: Bool {
         guard !isRetracted, !localSeenSelected else { return false }
-        if hasProgressMarker, fyiServerSeen == true { return false }
         if let informationalSeenStatus {
             return informationalSeenStatus == .available || informationalSeenStatus == .pending
         }
-        return fyiServerSeen != true
-    }
-
-    private var isRunningProgressFYI: Bool {
-        isProgressFYI && !fyiHasEnded && !fyiProgressIsFinished
+        return serverSeen != true
     }
 
     var isActiveFYI: Bool {
-        isFYI && !progressDismissed && !fyiHasEnded && !isRepliedFYI &&
-            (isRunningProgressFYI || isFYISeenPending || isUnseenFYI)
+        isFYI && !seenHasEnded && !isRepliedFYI && (isSeenPending || isUnseenFYI)
     }
 
     var isRepliedFYI: Bool {
-        guard !progressDismissed, fyiGroupingEnabled, isFYI, !isRetracted,
-              !fyiIsSuperseded, !fyiAnsweredOtherwise, !isRunningProgressFYI else { return false }
+        guard isFYI, fyiGroupingEnabled, !isRetracted, !isSuperseded, !fyiAnsweredOtherwise else {
+            return false
+        }
         if informationalSeenStatus == .confirmed { return true }
-        return !isFYISeenPending && fyiServerSeen == true &&
-            (hasProgressMarker || informationalSeenStatus == nil)
+        return !isSeenPending && serverSeen == true && informationalSeenStatus == nil
     }
 
     func isBundledFYI(in tab: InboxMessageTab) -> Bool {
-        guard isDigestFYI else { return false }
+        guard isFYI else { return false }
         switch tab {
-        case .inbox: return isActiveFYI || isRepliedFYI || (fyiHasEnded && belongsToReplied)
+        case .inbox: return isActiveFYI || isRepliedFYI || (seenHasEnded && belongsToReplied)
         case .replied: return isRepliedFYI
         }
     }
 
-    var isFYISeenPending: Bool {
-        informationalSeenStatus == .pending || (fyiSeenFlagPending && fyiServerSeen != true)
+    var isSeenPending: Bool {
+        informationalSeenStatus == .pending || (seenFlagPending && serverSeen != true)
     }
 
     var seenSubmissionMark: SubmissionStatusMark.State? {
-        if hasFailedResponse || fyiSeenFlagFailed { return .failed }
-        if isFYISeenPending { return .sending }
-        if informationalSeenStatus == .confirmed || fyiServerSeen == true { return .sent }
+        if hasFailedResponse || seenFlagFailed { return .failed }
+        if isSeenPending { return .sending }
+        if informationalSeenStatus == .confirmed || serverSeen == true { return .sent }
         return nil
     }
 
-    var isWaitingForFYISeen: Bool { isFYISeenPending && (!hasFailedResponse || canRetryFYISeen) }
+    var isWaitingForSeen: Bool { isSeenPending && (!hasFailedResponse || canRetrySeen) }
 
     var isSettledFYI: Bool { isFYI && !isActiveFYI }
 
-    var usesFYISeenFlag: Bool {
-        usesSharedSeenFlag || informationalSeenStatus == nil || isRunningProgressFYI
+    var usesSeenFlag: Bool {
+        usesSharedSeenFlag || informationalSeenStatus == nil ||
+            (isProgress && !seenHasEnded && !progressIsFinished)
     }
 
-    var fyiSeenAction: FYISeenAction? {
-        guard !fyiHasEnded, isUnseenFYI, !isFYISeenPending else { return nil }
-        if usesFYISeenFlag { return canSetFYISeenFlag ? .seenFlag : nil }
-        if isProgressFYI { return canAnswerProgressFYISeen ? .answer : nil }
-        return canMarkSeen ? .answer : nil
+    var fyiSeenAction: MessageSeenAction? {
+        guard isFYI else { return nil }
+        return explicitSeenAction(isUnseen: isUnseen, canAnswer: canMarkSeen)
+    }
+
+    var progressSeenAction: MessageSeenAction? {
+        explicitSeenAction(isUnseen: isUnseenProgress, canAnswer: canAnswerProgressSeen)
+    }
+
+    private func explicitSeenAction(isUnseen: Bool, canAnswer: Bool) -> MessageSeenAction? {
+        guard !seenHasEnded, isUnseen, !isSeenPending else { return nil }
+        if usesSeenFlag { return canSetSeenFlag ? .seenFlag : nil }
+        return canAnswer ? .answer : nil
     }
 
     var canMarkFYISeen: Bool { fyiSeenAction != nil }
-    var canSetFYISeenFlag = false
+    var canSetSeenFlag = false
 
+    func fyiRowActions(isLive: Bool, isReplied: Bool) -> [InboxRowAction] {
+        guard isLive, isFYI, !isRetracted else { return [] }
+        return seenRowActions(fyiSeenAction, isReplied: isReplied)
+    }
 
-    func fyiRowActions(isLive: Bool, isReplied: Bool) -> [FYIRowAction] {
-        guard isLive, isFYI, !isRetracted, !progressDismissed else { return [] }
-        var actions: [FYIRowAction] = []
-        if canDismissProgress { actions.append(.dismissProgress) }
-        if !isReplied, !fyiHasEnded {
-            if canMarkFYISeen { actions.append(.seen) }
-            if isWaitingForFYISeen, canRetryFYISeen { actions.append(.retrySeen) }
-        }
-        return actions
+    func progressRowActions(isLive: Bool, isReplied: Bool) -> [InboxRowAction] {
+        guard isLive, isProgress, !isRetracted, !progressDismissed else { return [] }
+        let dismiss: [InboxRowAction] = canDismissProgress ? [.dismissProgress] : []
+        return dismiss + seenRowActions(progressSeenAction, isReplied: isReplied)
+    }
+
+    private func seenRowActions(_ action: MessageSeenAction?, isReplied: Bool) -> [InboxRowAction] {
+        guard !isReplied, !seenHasEnded else { return [] }
+        if action != nil { return [.seen] }
+        if isWaitingForSeen, canRetrySeen { return [.retrySeen] }
+        return []
     }
 
     var visibleStatus: String {
@@ -1144,7 +1154,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         let visibleRows = rows.filter { item in
             guard query.isEmpty, case let .request(row) = item, !row.isRetracted else { return true }
             return activeFYIsOnly ? !row.isBundledFYI(in: tab.messageTab) :
-                (tab != .inbox || !row.isDigestFYI)
+                (tab != .inbox || !row.isFYI)
         }
         let entries = InboxNormalListProjection.entries(rows: visibleRows,
             serverItems: conversationStore?.presentation.inboxViewListItems,
@@ -1355,7 +1365,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
 
     private func retryFYISeen(_ row: InboxRequestRow) {
         guard let store = conversationStore else { return }
-        fyiSeenActionError = store.retryFYISeen(row.key, requestRevision: row.requestRevision)
+        fyiSeenActionError = store.retrySeen(row.key, requestRevision: row.requestRevision)
             ? nil : "This FYI changed. Review its latest status before retrying."
     }
 
@@ -1471,7 +1481,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         guard let row = currentItem(for: item) else { return false }
         if case let .request(request) = row {
             if let progressTab = request.progressTab {
-                return !request.fyiIsSuperseded && tab.messageTab == progressTab
+                return !request.isSuperseded && tab.messageTab == progressTab
             }
             if request.isActiveFYI { return tab == .inbox }
             if request.isRepliedFYI { return tab == .replied }
@@ -1565,10 +1575,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                             activeFYIsOnly: activeFYIsOnly,
                             isReplied: tab == .replied, actionError: tab == .inbox ? fyiSeenActionError : nil,
                             clearActionError: { fyiSeenActionError = nil },
-                            markSeen: markFYISeen, retrySeen: retryFYISeen,
-                            dismissProgress: { row in
-                                conversationStore?.dismissProgressFromUser(row.key, revision: row.requestRevision)
-                            }) { key in
+                            markSeen: markFYISeen, retrySeen: retryFYISeen) { key in
                         guard fyis(for: tab).contains(where: { $0.key == key && !$0.isRetracted }) else { return }
                         relatedMessageNavigationPath.append(.fyi(key))
                     }
@@ -1599,7 +1606,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             if inlineChat, !pushedChatFallsBackToMessage, case let .request(key)? = item,
                !dismissedInlineChatRequests.contains(key), let conversationStore,
                let request = conversationStore.request(for: key), !request.isProcessNotice,
-               !conversationStore.progressInboxEnabled || request.messageProgress == nil {
+               !conversationStore.progressInboxEnabled || !request.usesProgressControls {
                 Group {
                     Rectangle().fill(.hkLine).frame(width: 1).ignoresSafeArea()
                     ConversationPanel(store: conversationStore, key: key,
@@ -2548,7 +2555,7 @@ struct InboxList: View {
 
     private func isBundledFYI(_ item: InboxItem) -> Bool {
         guard search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              case let .request(row) = item, row.isDigestFYI, !row.isRetracted else { return false }
+              case let .request(row) = item, row.isFYI, !row.isRetracted else { return false }
         if activeFYIsOnly { return row.isBundledFYI(in: tab.messageTab) }
         return tab == .inbox && fyiInboxRow != nil
     }
@@ -3105,10 +3112,10 @@ struct InboxList: View {
     }
 
     private func progressActions(for row: InboxRequestRow, in tab: InboxWorkspaceTab) -> some View {
-        FYIRowActionButtons(
-            actions: row.fyiRowActions(isLive: conversationStore?.isReadOnly == false, isReplied: tab == .replied),
-            markSeen: { _ = conversationStore?.markProgressFYISeen(row.key, requestRevision: row.requestRevision) },
-            retrySeen: { _ = conversationStore?.retryFYISeen(row.key, requestRevision: row.requestRevision) },
+        InboxRowActionButtons(
+            actions: row.progressRowActions(isLive: conversationStore?.isReadOnly == false, isReplied: tab == .replied),
+            markSeen: { _ = conversationStore?.markProgressSeen(row.key, requestRevision: row.requestRevision) },
+            retrySeen: { _ = conversationStore?.retrySeen(row.key, requestRevision: row.requestRevision) },
             dismiss: { conversationStore?.dismissProgressFromUser(row.key, revision: row.requestRevision) })
     }
 
@@ -3139,7 +3146,7 @@ struct InboxList: View {
             + normalRows + retractionRows
         let pending = Set(rows.compactMap { item -> RequestKey? in
             guard case let .request(row) = item,
-                  row.hidesDuringInboxSubmission || row.hasFailedResponse || row.fyiSeenFlagFailed else { return nil }
+                  row.hidesDuringInboxSubmission || row.hasFailedResponse || row.seenFlagFailed else { return nil }
             return row.key
         })
         AnimatedInboxRows(rows: desired, rollbackKeys: pending, requestKeys: \.requestKeys) {
@@ -4099,7 +4106,7 @@ enum InboxOrder: String, CaseIterable, Identifiable {
     var id: Self { self }
 
     func sortedFYIs(_ items: [InboxRequestRow]) -> [InboxRequestRow] {
-        items.sorted { left, right in
+        items.filter(\.isFYI).sorted { left, right in
             if self == .priority, left.fyiRankScore != right.fyiRankScore {
                 return left.fyiRankScore > right.fyiRankScore
             }
@@ -4163,13 +4170,13 @@ final class FYIDigest {
 
     static func rows(_ items: [InboxRequestRow], in tab: InboxMessageTab,
                      activeFYIsOnly: Bool) -> [InboxRequestRow] {
-        let ordinaryFYIs = items.filter(\.isDigestFYI)
+        let ordinaryFYIs = items.filter(\.isFYI)
         guard activeFYIsOnly else { return tab == .inbox ? ordinaryFYIs : [] }
         return ordinaryFYIs.filter(tab == .inbox ? \.isActiveFYI : \.isRepliedFYI)
     }
 
     static func highlights(_ items: [InboxRequestRow]) -> [Highlight] {
-        let ranked = InboxOrder.priority.sortedFYIs(items.filter { $0.isDigestFYI && $0.isActiveFYI })
+        let ranked = InboxOrder.priority.sortedFYIs(items.filter(\.isActiveFYI))
         let highPriority = ranked.filter { $0.fyiRankScore >= 0.7 }
         return (highPriority.isEmpty ? ranked : highPriority).prefix(4).map {
             Highlight(key: $0.key,
@@ -4483,14 +4490,13 @@ private struct FYIList: View {
     let clearActionError: () -> Void
     let markSeen: (InboxRequestRow) -> Void
     let retrySeen: (InboxRequestRow) -> Void
-    let dismissProgress: (InboxRequestRow) -> Void
     let open: (RequestKey) -> Void
     @State private var order = InboxOrder.priority
     @Environment(\.colorScheme) private var colorScheme
 
     private var allUnseenFYIsAreWaiting: Bool {
         let unseen = items.filter(\.isUnseenFYI)
-        return !unseen.isEmpty && unseen.allSatisfy(\.isWaitingForFYISeen)
+        return !unseen.isEmpty && unseen.allSatisfy(\.isWaitingForSeen)
     }
 
     private var markAllDisabledReason: LocalizedStringKey? {
@@ -4506,7 +4512,7 @@ private struct FYIList: View {
         let palette = HarklightDesignSystem.palette(for: colorScheme)
         let disabledReason = markAllDisabledReason
         let pending = Set(items.lazy.filter {
-            $0.hidesDuringInboxSubmission || $0.hasFailedResponse || $0.fyiSeenFlagFailed
+            $0.hidesDuringInboxSubmission || $0.hasFailedResponse || $0.seenFlagFailed
         }.map(\.id))
         AnimatedInboxRows(rows: order.sortedFYIs(visibleItems), rollbackKeys: pending,
                           requestKeys: { [$0.id] }) { shown, shrinking in
@@ -4581,7 +4587,7 @@ private struct FYIList: View {
             if let mark = item.seenSubmissionMark {
                 HStack {
                     SubmissionStatusMark(state: mark, tint: foregroundColor)
-                    if item.canRetryFYISeen {
+                    if item.canRetrySeen {
                         Button("Retry") { retrySeen(item) }
                             .buttonStyle(.borderless)
                             .accessibilityLabel("Retry Seen")
@@ -4607,22 +4613,22 @@ private struct FYIList: View {
         .swipeActions(edge: .trailing, allowsFullSwipe: false) { fyiActions(actions, for: item) }
     }
 
-    private func fyiActions(_ actions: [FYIRowAction], for item: InboxRequestRow) -> some View {
-        FYIRowActionButtons(actions: actions, markSeen: {
+    private func fyiActions(_ actions: [InboxRowAction], for item: InboxRequestRow) -> some View {
+        InboxRowActionButtons(actions: actions, markSeen: {
             clearActionError()
             markSeen(item)
         }, retrySeen: {
             clearActionError()
             retrySeen(item)
-        }, dismiss: { dismissProgress(item) })
+        })
     }
 }
 
-private struct FYIRowActionButtons: View {
-    let actions: [FYIRowAction]
+private struct InboxRowActionButtons: View {
+    let actions: [InboxRowAction]
     let markSeen: () -> Void
     let retrySeen: () -> Void
-    let dismiss: () -> Void
+    var dismiss: (() -> Void)? = nil
 
     var body: some View {
         ForEach(actions, id: \.self) { action in
@@ -4634,8 +4640,10 @@ private struct FYIRowActionButtons: View {
                 Button(action: retrySeen) { Label("Retry Seen", systemImage: "arrow.clockwise") }
                     .accessibilityIdentifier("fyi-swipe-retry-seen")
             case .dismissProgress:
-                Button(action: dismiss) { Label("Dismiss", systemImage: "xmark") }
-                    .accessibilityIdentifier("progress-dismiss")
+                if let dismiss {
+                    Button(action: dismiss) { Label("Dismiss", systemImage: "xmark") }
+                        .accessibilityIdentifier("progress-dismiss")
+                }
             }
         }
     }

@@ -22,7 +22,7 @@ enum HarklightMessageType: String, CaseIterable, Sendable {
 enum MessageIconRole: String, CaseIterable, Sendable {
     case request, requestBlocker, requestSuccess
     case fyi, fyiBlocker, fyiSuccess
-    case answered, error
+    case progress, answered, error
 
     var token: HarklightDesignSource.MessageIcons.Pair {
         guard let icon = HarklightDesignSystem.source.messageIcons.roles[rawValue] else {

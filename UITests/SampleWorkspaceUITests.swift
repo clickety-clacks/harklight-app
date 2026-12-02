@@ -1329,7 +1329,7 @@ final class SampleWorkspaceUITests: XCTestCase {
                 app.terminate()
                 continue
             }
-            XCTAssertTrue(progressRow.label.contains("FYI, \(kind)"), progressRow.label)
+            XCTAssertTrue(progressRow.label.contains("Progress, \(kind)"), progressRow.label)
             progressRow.tap()
             assertTypedProgressDetail(in: app, kind: kind)
 
@@ -1352,7 +1352,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         let heading = detail.staticTexts.matching(
             NSPredicate(format: "label BEGINSWITH %@", "Progress with a Seen response")).firstMatch
         XCTAssertTrue(heading.waitForExistence(timeout: 5), file: file, line: line)
-        XCTAssertEqual(heading.label, "Progress with a Seen response, FYI, \(kind)", file: file, line: line)
+        XCTAssertEqual(heading.label, "Progress with a Seen response, Progress, \(kind)", file: file, line: line)
         let bar = detail.descendants(matching: .any).matching(
             NSPredicate(format: "label == %@ AND value == %@", "Progress", "100 percent")).firstMatch
         XCTAssertTrue(bar.exists, file: file, line: line)
