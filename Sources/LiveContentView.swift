@@ -714,6 +714,7 @@ struct LiveContentView: View {
         } else {
             HarklightInbox(
                 requests: store.inboxRows,
+                requestsBuild: store.inboxRowsBuild,
                 showsBasicOrderMarker: store.presentation.showsBasicOrderMarker,
                 samples: samples, selectRequest: { store.selectRequest($0) },
                 markSeenRequest: { key, revision in markSeen(key, requestRevision: revision) },

@@ -205,4 +205,30 @@ final class InboxBadgeCountTests: XCTestCase {
         XCTAssertEqual(inTokyo, InboxDuePhrase.presentation(for: due))
         XCTAssertNotEqual(inTokyo.timeLine, inUTC.timeLine, "The due time is shown in the new zone.")
     }
+
+    // Views key card order and list projections by the rows build. Switching
+    // saved accounts replaces the store under the same view, so two stores
+    // with the same messages count and settings must never share a build.
+    func testInboxRowsBuildsAreUniqueAcrossStores() throws {
+        func store(_ person: String, message: String) throws -> LivePresentationStore {
+            let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+                personID: ExactText(person), deviceID: ExactText("device"))
+            let context = ProfileContext(identity: identity, transportMode: .relay)
+            let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+            let key = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"),
+                                 messageID: ExactText(message))
+            try domain.apply(RelayEvent(sequence: 1, body: .delivery(StoredRequest(key: key,
+                originalPayload: try JSONValue.parse(Data(#"{"title":"Message"}"#.utf8))), .message)),
+                context: context)
+            return try LivePresentationStore(store: domain, context: context)
+        }
+        let first = try store("account-one", message: "one")
+        let second = try store("account-two", message: "two")
+        _ = first.inboxRows
+        let firstBuild = first.inboxRowsBuild
+        _ = second.inboxRows
+        XCTAssertNotEqual(second.inboxRowsBuild, firstBuild,
+                          "Each store's first build has its own number.")
+        XCTAssertEqual(first.inboxRowsBuild, firstBuild, "Reading the rows again keeps the build.")
+    }
 }

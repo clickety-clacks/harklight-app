@@ -550,7 +550,7 @@
           "id": "typing-stays-responsive",
           "symbol": "keyboard",
           "title": "Typing stays responsive",
-          "detail": "Saving what you type in Chat or a reply no longer pauses the keyboard, typing in Chat no longer redraws your whole Inbox, and Inbox updates with many messages take less work."
+          "detail": "Saving what you type in Chat or a reply no longer pauses the keyboard, typing in Chat no longer redraws your whole Inbox, and Inbox updates and moving between messages take less work with many messages."
         },
         {
           "id": "chat-close-button",
