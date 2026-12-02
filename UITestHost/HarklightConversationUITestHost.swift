@@ -133,8 +133,10 @@ struct HarklightConversationUITestHost: App {
         let locator = NativeNotificationLocator(v2Request: key, bindingID: ExactText("local-fixture-binding"),
             deviceID: ExactText("local-fixture-device"), serverID: "local-fixture-server", target: "chat")
         let router = NativeNotificationRouter.shared
-        guard router.receiveForegroundNotification(.null, locator: locator, title: "Agent reply",
-                                                   body: "A new chat reply is ready."),
+        let longText = ProcessInfo.processInfo.arguments.contains("--harklight-test-long-notification")
+        let title = longText ? "The library review is ready, with an updated agenda and notes for the next planning session" : "Agent reply"
+        let body = longText ? String(repeating: "The library review includes the revised timeline, a summary of the changes, and the questions we still need to discuss. You can read the details and reply when you have time; no immediate action is needed. ", count: 4) : "A new chat reply is ready."
+        guard router.receiveForegroundNotification(.null, locator: locator, title: title, body: body),
               router.foregroundChatIndicator != nil else {
             preconditionFailure("The local chat fixture notification was not recognized as a chat target.")
         }

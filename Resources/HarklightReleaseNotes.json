@@ -505,6 +505,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "dismiss-chat-notifications",
+          "symbol": "xmark.circle",
+          "title": "Close a Chat notification without opening it",
+          "detail": "Use the close button or swipe a short in-app Chat banner up to dismiss it. Long notifications scroll while the close button stays available. Dismissing doesn’t mark the message Seen and keeps you where you are; tapping the banner still opens Chat."
+        },
+        {
           "id": "inbox-settings-button-restored",
           "symbol": "gearshape",
           "title": "Settings is back in the Inbox",

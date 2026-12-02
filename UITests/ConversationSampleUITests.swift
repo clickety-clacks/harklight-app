@@ -708,34 +708,45 @@ final class ConversationSampleUITests: XCTestCase {
         if UIDevice.current.userInterfaceIdiom == .phone { layouts.append((.landscapeLeft, true)) }
         for (orientation, duoPortrait) in layouts {
             for largeText in [false, true] {
-                XCUIDevice.shared.orientation = orientation
-                let app = foregroundBannerApp(largeText: largeText, duoPortrait: duoPortrait)
-                app.launch()
-                let banner = app.buttons["foreground-chat-notification"].firstMatch
-                let close = app.buttons["foreground-chat-notification-dismiss"].firstMatch
-                XCTAssertTrue(banner.waitForExistence(timeout: 10), app.debugDescription)
-                XCTAssertTrue(close.isHittable, app.debugDescription)
-                XCTAssertEqual(close.label, "Dismiss notification")
-                XCTAssertGreaterThanOrEqual(close.frame.width, 44)
-                XCTAssertGreaterThanOrEqual(close.frame.height, 44)
-                let state = app.staticTexts["foreground-notification-state"].firstMatch
-                XCTAssertTrue(state.waitForExistence(timeout: 5), app.debugDescription)
-                let before = state.label
-                XCTAssertTrue(before.contains("seen=available"), before)
-                XCTAssertTrue(before.contains("navigation=nil"), before)
-                let window = app.windows.firstMatch.frame
-                XCTAssertTrue(window.contains(close.frame), app.debugDescription)
-                XCTAssertTrue(window.contains(banner.frame), app.debugDescription)
-                for bar in app.navigationBars.allElementsBoundByIndex {
-                    XCTAssertLessThanOrEqual(banner.frame.intersection(bar.frame).height, 1,
-                                             "Dismiss must not overlap a navigation toolbar.")
+                for longText in [false, true] {
+                    XCUIDevice.shared.orientation = orientation
+                    let app = foregroundBannerApp(largeText: largeText, duoPortrait: duoPortrait, longText: longText)
+                    app.launch()
+                    let banner = app.buttons["foreground-chat-notification"].firstMatch
+                    let close = app.buttons["foreground-chat-notification-dismiss"].firstMatch
+                    XCTAssertTrue(banner.waitForExistence(timeout: 10), app.debugDescription)
+                    XCTAssertTrue(close.isHittable, app.debugDescription)
+                    XCTAssertEqual(close.label, "Dismiss notification")
+                    XCTAssertGreaterThanOrEqual(close.frame.width, 44)
+                    XCTAssertGreaterThanOrEqual(close.frame.height, 44)
+                    let state = app.staticTexts["foreground-notification-state"].firstMatch
+                    XCTAssertTrue(state.waitForExistence(timeout: 5), app.debugDescription)
+                    let before = state.label
+                    XCTAssertTrue(before.contains("seen=available"), before)
+                    XCTAssertTrue(before.contains("navigation=nil"), before)
+                    let window = app.windows.firstMatch.frame
+                    XCTAssertTrue(window.contains(close.frame), app.debugDescription)
+                    let surface = app.descendants(matching: .any)["foreground-chat-notification-banner"].firstMatch
+                    XCTAssertTrue(window.contains(surface.frame), app.debugDescription)
+                    XCTAssertLessThanOrEqual(surface.frame.height, window.height / 2 + 1)
+                    for bar in app.navigationBars.allElementsBoundByIndex {
+                        XCTAssertLessThanOrEqual(surface.frame.intersection(bar.frame).height, 1,
+                                                 "Dismiss must not overlap a navigation toolbar.")
+                    }
+                    let overflow = app.scrollViews["foreground-chat-notification-scroll"].firstMatch
+                    if longText && largeText {
+                        XCTAssertTrue(overflow.exists, app.debugDescription)
+                        overflow.swipeUp()
+                        XCTAssertTrue(banner.exists, "Scrolling a long notification must not dismiss it.")
+                        XCTAssertTrue(close.isHittable, app.debugDescription)
+                    }
+                    capture("foreground-banner-\(longText ? "long" : "short")-\(duoPortrait ? "duo-portrait-proxy" : orientation.isPortrait ? "portrait" : "landscape")-\(largeText ? "accessibility5" : "standard")", app)
+                    close.tap()
+                    XCTAssertTrue(banner.waitForNonExistence(timeout: 5), app.debugDescription)
+                    XCTAssertEqual(state.label, before, "Closing a notification changes neither Seen nor navigation.")
+                    XCTAssertFalse(app.scrollViews["conversation-history-scroll"].exists)
+                    app.terminate()
                 }
-                capture("foreground-banner-\(duoPortrait ? "duo-portrait-proxy" : orientation.isPortrait ? "portrait" : "landscape")-\(largeText ? "accessibility5" : "standard")", app)
-                close.tap()
-                XCTAssertTrue(banner.waitForNonExistence(timeout: 5), app.debugDescription)
-                XCTAssertEqual(state.label, before, "Closing a notification changes neither Seen nor navigation.")
-                XCTAssertFalse(app.scrollViews["conversation-history-scroll"].exists)
-                app.terminate()
             }
         }
     }
@@ -755,12 +766,13 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertFalse(app.scrollViews["conversation-history-scroll"].exists)
     }
 
-    private func foregroundBannerApp(largeText: Bool, duoPortrait: Bool = false) -> XCUIApplication {
+    private func foregroundBannerApp(largeText: Bool, duoPortrait: Bool = false, longText: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-samples", "--harklight-test-foreground-chat-indicator",
             "--harklight-ui-diagnostics", "-UIPreferredContentSizeCategoryName", largeText
                 ? "UICTContentSizeCategoryAccessibilityXXXL" : "UICTContentSizeCategoryL"]
         if duoPortrait { app.launchArguments.append("--harklight-test-duo-portrait-layout") }
+        if longText { app.launchArguments.append("--harklight-test-long-notification") }
         return app
     }
 
