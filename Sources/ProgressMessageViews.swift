@@ -135,6 +135,9 @@ struct ProgressMessageDetail: View {
     var testConversationSheetDidAppear: (() -> Void)? = nil
 
     @State private var chatPresented = false
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    /// Full scene size, including safe areas, for choosing how Chat presents.
+    @State private var sceneSize: CGSize = .zero
     /// The detail's push has finished and its toolbar is in the window.
     @State private var detailSettled = false
     /// A route asked for Chat before the detail settled.
@@ -230,10 +233,24 @@ struct ProgressMessageDetail: View {
                 cancelChatOpenAwaitingSettle()
             }
         }
+        .onGeometryChange(for: CGSize.self) { proxy in
+            CGSize(width: proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing,
+                   height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom)
+        } action: { size in
+            sceneSize = size
+        }
+        .uiDiagnostics("chat-layout-diagnostics",
+                       "layout=\(chatFillsScreen ? "full-screen" : "popover") "
+                       + "sizeClass=\(horizontalSizeClass == .compact ? "compact" : "regular") "
+                       + "scene=\(Int(sceneSize.width))x\(Int(sceneSize.height))")
         .background {
             // Chat anchors to its toolbar button; a route opens it only after
-            // the push has finished, as on other message details.
-            DetailSettleProbe(settled: { _ in detailDidSettle() }, unsettled: { detailSettled = false })
+            // the push has finished, as on other message details. The window
+            // size seeds the layout choice if the scene isn't measured yet.
+            DetailSettleProbe(settled: { size in
+                if sceneSize == .zero { sceneSize = size }
+                detailDidSettle()
+            }, unsettled: { detailSettled = false })
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
         }
@@ -268,8 +285,15 @@ struct ProgressMessageDetail: View {
         context.notificationChatRouteDidOpen?()
     }
 
+    /// Same rule as other message details: a short compact screen (a folded
+    /// Duo) gets the full-height sheet; see ChatPresentationLayout.
+    private var chatFillsScreen: Bool {
+        ChatPresentationLayout.fillsScreen(sceneSize: sceneSize, horizontalSizeClass: horizontalSizeClass)
+    }
+
     private var chatButton: some View {
-        DetailChatPopoverButton(isPresented: $chatPresented, hasUnreadReply: store.hasUnreadAgentReply(request.key)) {
+        DetailChatPopoverButton(isPresented: $chatPresented, hasUnreadReply: store.hasUnreadAgentReply(request.key),
+                                fillsScreen: chatFillsScreen) {
             if !store.isLocalExample {
                 // Opening Chat counts as touching the content; Seen stays explicit.
                 NativePushedViewCoordinator.shared.contentWasTouched(request.key)
