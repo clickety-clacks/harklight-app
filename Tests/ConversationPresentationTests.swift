@@ -1597,15 +1597,18 @@ extension ConversationPresentationTests {
             ("sessionless", "", #","available":false"#, "", false, false),
             ("incomplete", "", "", "", false, false),
         ]
-        var model = ServerModelV2()
-        for scenario in scenarios {
+        // A saved reply is what a read of the item's entries returns; an unread
+        // item's feed entries aren't kept, so load the page as the app would.
+        let model = ServerModelV2Store(fileURL: nil)
+        for (index, scenario) in scenarios.enumerated() {
             let itemJSON = #"{"item_id":"\#(scenario.id)","rev":1,"sender":"same-opaque-sender","request_revision":1,"message":{"title":"Notice"\#(scenario.senderKind)},"files":[],"seen":false,"chat":{"started":true\#(scenario.availability)},"rank":{"key":"\#(scenario.id)","section":"current"}\#(scenario.shared)}"#
-            let item = try APIItem(json: JSONValue.parse(Data(itemJSON.utf8)))
-            _ = model.putForTesting(item)
+            try model.apply([.init(rev: UInt64(index + 1), kind: "item", data: Data(itemJSON.utf8))],
+                            cursor: UInt64(index + 1))
         }
-        let entryJSON = #"{"entry_id":"saved","item_id":"process","rev":2,"position":2,"kind":"reply","author":"origin","request_revision":1,"text":"Retained reply"}"#
-        _ = model.putForTesting(try APIEntry(json: JSONValue.parse(Data(entryJSON.utf8))))
-        try domain.restoreCachedServerState(ServerModelV2Projection.cachedState(model, identity: identity),
+        let entryJSON = #"{"entry_id":"saved","item_id":"process","rev":20,"position":2,"kind":"reply","author":"origin","request_revision":1,"text":"Retained reply"}"#
+        let pageJSON = #"{"rev":20,"entries":["# + entryJSON + #"],"older":false}"#
+        try model.apply(APIEntriesPage(json: JSONValue.parse(Data(pageJSON.utf8))), of: ExactText("process"))
+        try domain.restoreCachedServerState(ServerModelV2Projection.cachedState(model.snapshot, identity: identity),
                                             context: context)
         let presentation = try LivePresentationStore(store: domain, context: context)
         for scenario in scenarios {
