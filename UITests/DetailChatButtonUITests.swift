@@ -418,7 +418,11 @@ final class DetailChatButtonUITests: XCTestCase {
         }
         XCTAssertFalse(app.popovers.firstMatch.exists,
                        "A short compact screen shows Chat full height, not a popover. \(app.debugDescription)")
-        XCTAssertGreaterThan(composer.frame.width, size.width * 0.6, app.debugDescription)
+        // Full screen spans the screen width. (The composer itself shares its
+        // row with the attachment and Send buttons, so on a 375-point screen
+        // it's narrower than 60%.)
+        XCTAssertEqual(app.scrollViews["conversation-history-scroll"].firstMatch.frame.width, size.width, accuracy: 1,
+                       "Full-screen Chat spans the screen width. \(app.debugDescription)")
 
         composer.tap()
         let draft = "Typed on a short screen."
@@ -445,12 +449,8 @@ final class DetailChatButtonUITests: XCTestCase {
                      withVelocity: .slow, thenHoldForDuration: 0.1)
         XCTAssertTrue(composer.exists, app.debugDescription)
 
-        // The standard swipe down from the top of the sheet closes it, keeping the draft.
-        if keyboard.exists { history.swipeDown() }
-        let top = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.0))
-            .withOffset(CGVector(dx: 0, dy: window.frame.height * 0.12))
-        top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: window.frame.height * 0.7)),
-                  withVelocity: .fast, thenHoldForDuration: 0)
+        // The standard swipe down from the sheet's grabber closes it, keeping the draft.
+        swipeChatSheetDown(in: app)
         XCTAssertTrue(composer.waitForNonExistence(timeout: 5),
                       "Swiping the sheet down closes Chat. \(app.debugDescription)")
         XCTAssertTrue(chatButton.isHittable, app.debugDescription)
@@ -600,10 +600,7 @@ final class DetailChatButtonUITests: XCTestCase {
             if app.popovers.firstMatch.exists {
                 tapOutside(app.popovers.firstMatch, in: app)
             } else {
-                let top = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.0))
-                    .withOffset(CGVector(dx: 0, dy: window.frame.height * 0.12))
-                top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: window.frame.height * 0.7)),
-                          withVelocity: .fast, thenHoldForDuration: 0)
+                swipeChatSheetDown(in: app)
             }
             XCTAssertTrue(composer.waitForNonExistence(timeout: 5), "Chat closes in \(name). \(app.debugDescription)")
             XCTAssertTrue(chatButton.waitForExistence(timeout: 5), app.debugDescription)
@@ -613,6 +610,24 @@ final class DetailChatButtonUITests: XCTestCase {
                            "A fresh open in \(name) uses the layout's presentation. \(layout.label)")
             XCTAssertEqual(composer.value as? String, draft, "The draft survives reopening in \(name).")
         }
+    }
+
+    /// Swipes a full-screen Chat sheet down from the system grabber's center,
+    /// in screen coordinates. A drag that starts inside the history scrolls it
+    /// (the history sits at the newest message), and the presenting window is
+    /// scaled while the sheet is up, so window-relative points drift.
+    private func swipeChatSheetDown(in app: XCUIApplication) {
+        // The system grabber the sheet shows (drag indicator visible).
+        let grabber = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label == %@ OR identifier == %@", "Sheet Grabber", "Sheet Grabber")).firstMatch
+        XCTAssertTrue(grabber.waitForExistence(timeout: 5), "The full-screen sheet shows its grabber. \(app.debugDescription)")
+        let start = grabber.frame
+        let screen = app.frame.size
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: start.midX, dy: start.midY))
+            .press(forDuration: 0.05,
+                   thenDragTo: origin.withOffset(CGVector(dx: start.midX, dy: screen.height * 0.92)),
+                   withVelocity: .fast, thenHoldForDuration: 0)
     }
 
     /// Popover-only checks don't apply where Chat fills the screen (a short

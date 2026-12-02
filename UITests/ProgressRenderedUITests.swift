@@ -120,12 +120,8 @@ final class ProgressRenderedUITests: XCTestCase {
         XCTAssertLessThan(composer.frame.height, history.frame.height, "History keeps more room. \(app.debugDescription)")
         capture("progress-chat-full-screen-keyboard-up", app)
 
-        // Standard swipe down from the top closes it; reopening keeps the draft.
-        if keyboard.exists { history.swipeDown() }
-        let top = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.0))
-            .withOffset(CGVector(dx: 0, dy: window.frame.height * 0.12))
-        top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: window.frame.height * 0.7)),
-                  withVelocity: .fast, thenHoldForDuration: 0)
+        // The standard swipe down from the sheet's grabber closes it; reopening keeps the draft.
+        swipeChatSheetDown(in: app)
         XCTAssertTrue(composer.waitForNonExistence(timeout: 5), "Swiping down closes Chat. \(app.debugDescription)")
         XCTAssertTrue(app.buttons["progress-detail-dismiss"].exists || app.scrollViews["progress.detail"].exists)
         chat.tap()
@@ -195,6 +191,24 @@ final class ProgressRenderedUITests: XCTestCase {
         XCTAssertFalse(app.textViews["sample-chat-composer"].exists)
         XCTAssertFalse(app.buttons["sample-chat-send"].exists)
         capture("saved-progress-accessibility5", app)
+    }
+
+    /// Swipes a full-screen Chat sheet down from the system grabber's center,
+    /// in screen coordinates. A drag that starts inside the history scrolls it
+    /// (the history sits at the newest message), and the presenting window is
+    /// scaled while the sheet is up, so window-relative points drift.
+    private func swipeChatSheetDown(in app: XCUIApplication) {
+        // The system grabber the sheet shows (drag indicator visible).
+        let grabber = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label == %@ OR identifier == %@", "Sheet Grabber", "Sheet Grabber")).firstMatch
+        XCTAssertTrue(grabber.waitForExistence(timeout: 5), "The full-screen sheet shows its grabber. \(app.debugDescription)")
+        let start = grabber.frame
+        let screen = app.frame.size
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: start.midX, dy: start.midY))
+            .press(forDuration: 0.05,
+                   thenDragTo: origin.withOffset(CGVector(dx: start.midX, dy: screen.height * 0.92)),
+                   withVelocity: .fast, thenHoldForDuration: 0)
     }
 
     private func openChatProjection(_ index: Int, diagnostics: Bool = false) -> XCUIApplication {
