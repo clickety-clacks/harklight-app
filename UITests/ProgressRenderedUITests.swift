@@ -33,7 +33,7 @@ final class ProgressRenderedUITests: XCTestCase {
             row.tap()
             let detail = app.scrollViews["progress.detail"]
             XCTAssertTrue(detail.waitForExistence(timeout: 5), app.debugDescription)
-            XCTAssertTrue(detail.staticTexts["Prepare the studio handoff, FYI"].exists)
+            XCTAssertTrue(detail.staticTexts["Prepare the studio handoff, Progress"].exists)
             XCTAssertTrue(app.staticTexts["Packaging"].exists || app.staticTexts["packaging"].exists)
             XCTAssertFalse(app.buttons["Seen"].exists)
             XCTAssertFalse(app.buttons["Reply"].exists)
@@ -82,7 +82,7 @@ final class ProgressRenderedUITests: XCTestCase {
     func testProgressChatFillsShortScreensAndCapsTheComposer() {
         let app = openChatProjection(0, diagnostics: true)
         let window = app.windows.firstMatch
-        let probe = app.descendants(matching: .any)["chat-layout-diagnostics"].firstMatch
+        let probe = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "layout=")).firstMatch
         XCTAssertTrue(probe.waitForExistence(timeout: 5), app.debugDescription)
         let fullScreen = probe.label.contains("layout=full-screen")
         let expected = probe.label.contains("sizeClass=compact") && window.frame.height < 740
