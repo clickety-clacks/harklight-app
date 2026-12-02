@@ -4389,6 +4389,7 @@ struct FYIInboxRow: View {
     let summary: String?
     var showsUnseenBadge = true
     let open: () -> Void
+    @ScaledMetric(relativeTo: .caption) private var disclosureSize = HarklightDesignSystem.shape(.fyiDigestDisclosureSize)
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -4463,7 +4464,7 @@ struct FYIInboxRow: View {
             if let level = importance.priority {
                 HStack(alignment: .firstTextBaseline, spacing: HarklightDesignSystem.shape(.rowPriorityFlagGap)) {
                     Image(systemName: "flag.fill")
-                        .font(.system(size: HarklightDesignSystem.shape(.rowPriorityFlagSize), weight: .semibold))
+                        .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowPriorityFlagSize), weight: .semibold, relativeTo: .caption)
                         .accessibilityHidden(true)
                     Text(level.title)
                 }
@@ -4485,9 +4486,8 @@ struct FYIInboxRow: View {
     }
 
     private func disclosure(_ colors: HarklightDesignSource.FYIDigest) -> some View {
-        let disclosureSize = HarklightDesignSystem.shape(.fyiDigestDisclosureSize)
         return Image(systemName: "chevron.right")
-            .font(.system(size: HarklightDesignSystem.shape(.fyiDigestDisclosureSymbolSize), weight: .medium))
+            .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.fyiDigestDisclosureSymbolSize), weight: .medium, relativeTo: .caption)
             .frame(width: disclosureSize, height: disclosureSize)
             .background(Color(harklightToken: colors.disclosureBackground), in: Circle())
             .overlay(Circle().strokeBorder(Color(harklightToken: colors.disclosureBorder), lineWidth: HarklightDesignSystem.shape(.lineWidth)))
