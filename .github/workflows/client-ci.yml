@@ -27,12 +27,15 @@ on:
 
 # Superseded runs are cancelled. Manual and nightly runs each have a group of
 # their own, so a push to main and a manual or nightly run neither cancel nor
-# block each other. A label other than run-macos-ci gets its own group, so it
-# cannot cancel a run in progress for the same pull request.
+# block each other. Manual runs are grouped per branch, so manual runs on
+# different branches don't cancel each other. A label other than run-macos-ci
+# gets its own group, so it cannot cancel a run in progress for the same pull
+# request.
 concurrency:
   group: >-
     ${{ github.workflow }}-${{
-      (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.event_name ||
+      (github.event_name == 'workflow_dispatch' && format('workflow_dispatch-{0}', github.ref)) ||
+      (github.event_name == 'schedule' && github.event_name) ||
       (github.event.action == 'labeled' && github.event.label.name != 'run-macos-ci' && github.run_id) ||
       github.ref }}
   cancel-in-progress: true
