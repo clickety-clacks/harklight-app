@@ -75,6 +75,62 @@ final class ProgressRenderedUITests: XCTestCase {
         capture("progress-agent-chat", app)
     }
 
+    /// Chat from a Progress detail follows the same size rule as other
+    /// details: on a short compact screen (folded Duo, small iPhone) it fills
+    /// the screen, caps the composer, and closes with a swipe down keeping the
+    /// draft; elsewhere it stays a popover.
+    func testProgressChatFillsShortScreensAndCapsTheComposer() {
+        let app = openChatProjection(0, diagnostics: true)
+        let window = app.windows.firstMatch
+        let probe = app.descendants(matching: .any)["chat-layout-diagnostics"].firstMatch
+        XCTAssertTrue(probe.waitForExistence(timeout: 5), app.debugDescription)
+        let fullScreen = probe.label.contains("layout=full-screen")
+        let expected = probe.label.contains("sizeClass=compact") && window.frame.height < 740
+        let note = XCTAttachment(string: "window \(Int(window.frame.width))x\(Int(window.frame.height)); \(probe.label)")
+        note.name = "progress-chat-layout"
+        note.lifetime = .keepAlways
+        add(note)
+        XCTAssertEqual(fullScreen, expected, "Progress Chat follows the size rule. \(probe.label)")
+
+        let chat = app.buttons["Chat"]
+        XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
+        chat.tap()
+        let composer = app.textViews["sample-chat-composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(app.popovers.firstMatch.exists, !fullScreen,
+                       "Popover only when the layout keeps it. \(app.debugDescription)")
+        guard fullScreen else {
+            capture("progress-chat-popover", app)
+            return
+        }
+        XCTAssertGreaterThan(composer.frame.width, window.frame.width * 0.6, app.debugDescription)
+
+        composer.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), app.debugDescription)
+        let draft = (1...8).map { "Line \($0) of a long Progress draft." }.joined(separator: " ")
+        composer.typeText(draft)
+        let capped = composer.frame.height
+        composer.typeText(" More.")
+        XCTAssertEqual(composer.frame.height, capped, accuracy: 1, "The composer stops growing at its cap.")
+        XCTAssertLessThanOrEqual(composer.frame.maxY, keyboard.frame.minY + 1, app.debugDescription)
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertLessThan(composer.frame.height, history.frame.height, "History keeps more room. \(app.debugDescription)")
+        capture("progress-chat-full-screen-keyboard-up", app)
+
+        // Standard swipe down from the top closes it; reopening keeps the draft.
+        if keyboard.exists { history.swipeDown() }
+        let top = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.0))
+            .withOffset(CGVector(dx: 0, dy: window.frame.height * 0.12))
+        top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: window.frame.height * 0.7)),
+                  withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(composer.waitForNonExistence(timeout: 5), "Swiping down closes Chat. \(app.debugDescription)")
+        XCTAssertTrue(app.buttons["progress-detail-dismiss"].exists || app.scrollViews["progress.detail"].exists)
+        chat.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(composer.value as? String, draft + " More.", "Reopening Chat keeps the draft.")
+    }
+
     func testEmptyProcessProgressShowsNoChatOrHistoryAction() {
         let app = openChatProjection(1)
         XCTAssertFalse(app.buttons["Chat"].exists)
@@ -96,10 +152,11 @@ final class ProgressRenderedUITests: XCTestCase {
         capture("progress-process-saved-history", app)
     }
 
-    private func openChatProjection(_ index: Int) -> XCUIApplication {
+    private func openChatProjection(_ index: Int, diagnostics: Bool = false) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchArguments = ["--progress-rendered", "--progress-chat-projection"]
+            + (diagnostics ? ["--harklight-ui-diagnostics"] : [])
         app.launch()
         let row = app.descendants(matching: .any)["progress-row-progress-\(index)"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
