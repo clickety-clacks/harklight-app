@@ -175,4 +175,34 @@ final class InboxBadgeCountTests: XCTestCase {
         XCTAssertEqual(InboxBadge.count(requests: store.inboxRows, samples: SampleLibrary(),
                                         showsLocalExamples: false), 2)
     }
+
+    // Due phrases show local time. After the time zone changes, the next read
+    // shows the due time in the new zone, even though no message changed.
+    func testSharedInboxRowsFollowATimeZoneChange() throws {
+        let original = NSTimeZone.default
+        defer { NSTimeZone.default = original }
+        NSTimeZone.default = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+            personID: ExactText("due-zone"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let key = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"),
+                             messageID: ExactText("due"))
+        let due = 1_793_300_000_000
+        try domain.apply(RelayEvent(sequence: 1, body: .delivery(StoredRequest(key: key,
+            originalPayload: try JSONValue.parse(Data(#"{"title":"Due message"}"#.utf8))), .message)),
+            context: context)
+        try domain.setInboxView(InboxView(revision: ExactText("view"), algorithm: ExactText("jev-set"),
+            basis: ExactText("fallback"), entries: [InboxViewEntry(key: key, priority: .normal,
+                dueAtMilliseconds: due)]), context: context)
+        let store = try LivePresentationStore(store: domain, context: context)
+        let inUTC = try XCTUnwrap(store.inboxRows.first?.duePhrase)
+        XCTAssertEqual(inUTC, InboxDuePhrase.presentation(for: due))
+
+        NSTimeZone.default = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+
+        let inTokyo = try XCTUnwrap(store.inboxRows.first?.duePhrase)
+        XCTAssertEqual(inTokyo, InboxDuePhrase.presentation(for: due))
+        XCTAssertNotEqual(inTokyo.timeLine, inUTC.timeLine, "The due time is shown in the new zone.")
+    }
 }

@@ -2098,6 +2098,14 @@ final class LivePresentationStore {
         let rows: [InboxRequestRow]
         let canDismissProgress: Bool
         let validUntil: Date
+        let duePhraseFormat: DuePhraseFormat
+    }
+    /// Due phrases are formatted with the current calendar (including its
+    /// time zone) and locale; rows built under other settings are rebuilt.
+    private struct DuePhraseFormat: Equatable {
+        let calendar: Calendar
+        let locale: Locale
+        static var current: Self { Self(calendar: .current, locale: .current) }
     }
     @ObservationIgnored private var inboxRowsCache: InboxRowsCache?
     @ObservationIgnored private var inboxRowsCacheGeneration: UInt64 = 0
@@ -3159,14 +3167,16 @@ final class LivePresentationStore {
     /// Every Inbox and Replied row. The list and the app badge both read this
     /// on each update, so the rows are built once and shared until something
     /// they depend on changes: an observed input (tracked while building), the
-    /// relay's untracked progress-dismissal availability, or the clock passing
-    /// a due time or midnight that a row's due phrase depends on.
+    /// relay's untracked progress-dismissal availability, the clock passing a
+    /// due time or midnight, or the calendar, time zone or locale changing,
+    /// which a row's due phrase depends on.
     var inboxRows: [InboxRequestRow] {
         _ = inboxRowsVersion
         let canDismissProgress = NativeRelayLifecycle.shared.canDismissProgress(expected: profileContext)
         let now = Date()
+        let duePhraseFormat = DuePhraseFormat.current
         if let cached = inboxRowsCache, cached.canDismissProgress == canDismissProgress,
-           now < cached.validUntil {
+           now < cached.validUntil, cached.duePhraseFormat == duePhraseFormat {
             return cached.rows
         }
         inboxRowsCacheGeneration &+= 1
@@ -3182,7 +3192,8 @@ final class LivePresentationStore {
             }
         }
         inboxRowsCache = InboxRowsCache(rows: built.rows, canDismissProgress: canDismissProgress,
-                                        validUntil: Self.inboxRowsValidUntil(now: now, dueTimes: built.dueTimes))
+                                        validUntil: Self.inboxRowsValidUntil(now: now, dueTimes: built.dueTimes),
+                                        duePhraseFormat: duePhraseFormat)
         return built.rows
     }
 
