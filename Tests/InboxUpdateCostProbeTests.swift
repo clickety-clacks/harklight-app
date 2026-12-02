@@ -33,7 +33,21 @@ final class InboxUpdateCostProbeTests: XCTestCase {
             _ = store.inboxRows
             oneChange.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
         }
-        print(String(format: "ROW_REUSE_PROBE rows=%d fullBuild=%.2fms oneNewMessageRebuild=%.2fms",
-                     store.inboxRows.count, fullBuild, oneChange.sorted()[3]))
+        // Cost of comparing every presented request after a refresh that
+        // changed one message (the reuse check's main work).
+        let before = store.presentation.requests
+        try deliver()
+        try store.refreshFromDurableStore()
+        let after = store.presentation.requests
+        let byKey = Dictionary(uniqueKeysWithValues: before.map { ($0.key, $0) })
+        start = DispatchTime.now().uptimeNanoseconds
+        var equal = 0
+        for request in after where byKey[request.key] == request { equal += 1 }
+        let compare = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+        start = DispatchTime.now().uptimeNanoseconds
+        _ = store.presentation.requests.filter { _ in true }
+        let iterate = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+        print(String(format: "ROW_REUSE_PROBE rows=%d fullBuild=%.2fms oneNewMessageRebuild=%.2fms requestCompare=%.2fms (equal %d) iterate=%.2fms",
+                     store.inboxRows.count, fullBuild, oneChange.sorted()[3], compare, equal, iterate))
     }
 }
