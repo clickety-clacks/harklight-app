@@ -1068,6 +1068,9 @@ enum InboxSenderDisplay {
 @MainActor
 struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     let requests: [InboxRequestRow]
+    /// The store build that produced `requests` (`inboxRowsBuild`), when the
+    /// rows come from a store. It keys work derived from the rows.
+    var requestsBuild: UInt64? = nil
     var showsBasicOrderMarker = false
     let samples: SampleLibrary
     let selectRequest: (RequestKey) -> Void
@@ -1101,6 +1104,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     @State private var settings = false
     @AppStorage(MessageTextSize.preferenceKey) private var messageTextSize = MessageTextSize.standard
     @State private var fyiDigest = FYIDigest()
+    // A plain reference: keeping a result must not invalidate the view.
+    @State private var cardNavigationMemo = CardNavigationMemo()
     @State private var fyiSeenActionError: String?
     @AppStorage("harklight.fyi-list-account") private var restoredFYIAccount: Data?
     @AppStorage("harklight.fyi-list-replied") private var restoredFYIWasReplied = false
@@ -1168,8 +1173,26 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         return cardNavigationIDs(for: workspaceTab, query: query, order: order)
     }
 
+    /// Card order for next/previous. It is derived from every row, and the
+    /// body asks for it several times per evaluation, so results are kept
+    /// until the rows or the list settings change.
     private func cardNavigationIDs(for tab: InboxWorkspaceTab, query: String,
                                    order: InboxOrder = .priority) -> [InboxSelection] {
+        guard let requestsBuild, !showsLocalExamples else {
+            return computeCardNavigationIDs(for: tab, query: query, order: order)
+        }
+        let key = CardNavigationMemo.Key(rowsBuild: requestsBuild, activeFYIsOnly: activeFYIsOnly,
+            tab: tab, query: query, order: order,
+            serverItems: conversationStore?.presentation.inboxViewListItems,
+            freeOrderVersion: conversationStore?.presentation.inboxFreeOrderVersion)
+        if let kept = cardNavigationMemo.ids(for: key) { return kept }
+        let ids = computeCardNavigationIDs(for: tab, query: query, order: order)
+        cardNavigationMemo.keep(ids, for: key)
+        return ids
+    }
+
+    private func computeCardNavigationIDs(for tab: InboxWorkspaceTab, query: String,
+                                          order: InboxOrder) -> [InboxSelection] {
         let visibleRows = rows.filter { item in
             guard query.isEmpty, case let .request(row) = item, !row.isRetracted else { return true }
             return activeFYIsOnly ? !row.isBundledFYI(in: tab.messageTab) :
@@ -2396,7 +2419,6 @@ struct InboxList: View {
     /// view the sidebar column itself always reports a compact width.
     var isRegularSidebar = false
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var canRequestOlderPageOnDrag = false
     @State private var isUserScrolling = false
     @State private var requestedInGesture = false
@@ -4115,6 +4137,34 @@ private struct ReplyItemNormalRowContent: View {
         .inboxRowSurface(priority: priority, openType: selected ? .request : nil)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(String(localized: "Chat reply from \(senderLabel) about \(MessageMarkdown.visibleText(parentTitle))"))
+    }
+}
+
+/// Card-navigation results for the few recent (rows build, tab, search,
+/// order) combinations a list shows. Not observed: reading or keeping a
+/// result never re-renders anything.
+final class CardNavigationMemo {
+    struct Key: Equatable {
+        let rowsBuild: UInt64
+        let activeFYIsOnly: Bool
+        let tab: InboxWorkspaceTab
+        let query: String
+        let order: InboxOrder
+        let serverItems: [InboxViewListItem]?
+        let freeOrderVersion: Int?
+    }
+
+    private var kept: [(key: Key, ids: [InboxSelection])] = []
+
+    func ids(for key: Key) -> [InboxSelection]? {
+        kept.first(where: { $0.key == key })?.ids
+    }
+
+    func keep(_ ids: [InboxSelection], for key: Key) {
+        // Older builds can never be asked for again.
+        kept.removeAll { $0.key.rowsBuild != key.rowsBuild }
+        if kept.count >= 6 { kept.removeFirst() }
+        kept.append((key, ids))
     }
 }
 

@@ -3191,6 +3191,11 @@ final class LivePresentationStore {
         return built.rows
     }
 
+    /// Identifies the current build of `inboxRows`: it changes whenever the
+    /// rows are rebuilt. Read it right after `inboxRows` so views can key
+    /// work derived from those rows without comparing them.
+    var inboxRowsBuild: UInt64 { inboxRowsCacheGeneration }
+
     private func invalidateInboxRows(_ generation: UInt64) {
         guard generation == inboxRowsCacheGeneration, inboxRowsCache != nil else { return }
         inboxRowsCache = nil
