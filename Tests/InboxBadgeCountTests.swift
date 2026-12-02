@@ -305,7 +305,16 @@ final class InboxBadgeCountTests: XCTestCase {
         try store.refreshFromDurableStore()
 
         XCTAssertEqual(store.inboxRows.first?.chatUnread, true, "The row shows the new reply.")
-        XCTAssertNotEqual(store.inboxRowsBuild, build, "The thread change rebuilt the shared rows.")
+        XCTAssertNotEqual(store.inboxRowsBuild, build, "The reply rebuilt the shared rows.")
+
+        // Saving Chat text changes only the thread, not the presentation.
+        let revision = store.presentation.revision
+        let replyBuild = store.inboxRowsBuild
+        XCTAssertTrue(store.updateConversation(for: key, revision: 1, text: "Draft"))
+        XCTAssertEqual(store.presentation.revision, revision, "Only the thread changed.")
+        _ = store.inboxRows
+        XCTAssertNotEqual(store.inboxRowsBuild, replyBuild,
+                          "A thread-only change invalidates the shared rows by itself.")
     }
 
     // A view that reads only one row is told to update when the store
