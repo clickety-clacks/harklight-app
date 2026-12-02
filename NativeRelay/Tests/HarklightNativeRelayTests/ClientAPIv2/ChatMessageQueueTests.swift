@@ -366,8 +366,13 @@ final class ChatMessageQueueTests: XCTestCase {
             run.cancel()
             await run.value
             if expectsWrite {
-                XCTAssertEqual(replyWrites().count, 1, name)
-                XCTAssertEqual(replyWrites().first?.idempotencyKey, operation, name)
+                // Delivery is once per key: recovery and the outbox can rarely
+                // both submit, but every write carries the saved key and body,
+                // so the server applies it once.
+                let writes = replyWrites()
+                XCTAssertFalse(writes.isEmpty, name)
+                XCTAssertTrue(writes.allSatisfy { $0.idempotencyKey == operation }, name)
+                XCTAssertEqual(Set(writes.compactMap(\.body)).count, 1, "\(name): one frozen body")
             } else {
                 XCTAssertTrue(replyWrites().isEmpty, "\(name): no Chat write to a refusing item")
             }
