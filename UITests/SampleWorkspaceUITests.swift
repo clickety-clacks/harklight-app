@@ -440,7 +440,9 @@ final class SampleWorkspaceUITests: XCTestCase {
         clearSearch(in: app)
         workspaceTab("Replied", in: app).tap()
         XCTAssertFalse(sort.exists)
-        assertDates()
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        assertInboxDate(1_700_000_000_000, in: message)
+        XCTAssertFalse(reply.exists)
     }
 
     func testInboxSortScrollsToASelectedThreadMemberWhenItRegroups() throws {

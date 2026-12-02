@@ -333,13 +333,21 @@ enum InboxNormalListProjection {
                         search: String,
                         order: InboxOrder = .priority,
                         localReplies: [InboxViewListItem] = [],
+                        locallyReadThrough: (RequestKey) -> UInt64? = { _ in nil },
                         replyReceiptDate: (InboxViewListItem) -> Date? = { _ in nil }) -> [InboxNormalListDisplayEntry] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let sortsByPosted = order == .posted && tab == .inbox && query.isEmpty
+        func includesUnreadReply(_ item: InboxViewListItem) -> Bool {
+            guard tab == .inbox, (item.unseenCount ?? 0) > 0 else { return false }
+            guard let quotedSequence = item.conversationSequence,
+                  let readThrough = locallyReadThrough(item.key) else { return true }
+            return quotedSequence > readThrough
+        }
+        let unreadLocalReplies = localReplies.filter(includesUnreadReply)
         guard let serverItems else {
             let visibleMessages = InboxListProjection.filteredRows(rows, in: tab, search: search)
             let entries = InboxThreadListProjection.grouped(visibleMessages).map(InboxNormalListDisplayEntry.message)
-                + localReplies.map(InboxNormalListDisplayEntry.reply)
+                + unreadLocalReplies.map(InboxNormalListDisplayEntry.reply)
             return sortsByPosted ? postedEntries(entries, replyReceiptDate: replyReceiptDate) : entries
         }
 
@@ -406,8 +414,7 @@ enum InboxNormalListProjection {
             case .reply:
                 flushMessages()
                 guard rowsByKey[item.key]?.progress == nil else { continue }
-                guard let unseenCount = item.unseenCount,
-                      isFree || (unseenCount == 0 ? tab == .replied : tab == .inbox),
+                guard includesUnreadReply(item),
                       matchesReplySearch(item, query: query, rowsByKey: rowsByKey) else { continue }
                 enterSection(item.freeSection)
                 result.append(.reply(item))
@@ -422,7 +429,7 @@ enum InboxNormalListProjection {
             result.append(contentsOf: examples.map { .message($0) })
         }
         let serverReplyKeys = Set(serverItems.filter { $0.kind == .reply }.map(\.key))
-        result.append(contentsOf: localReplies.compactMap { serverReplyKeys.contains($0.key) ? nil : .reply($0) })
+        result.append(contentsOf: unreadLocalReplies.compactMap { serverReplyKeys.contains($0.key) ? nil : .reply($0) })
         return sortsByPosted ? postedEntries(result, replyReceiptDate: replyReceiptDate) : result
     }
 

@@ -1028,21 +1028,26 @@ final class HarklightTests: XCTestCase {
                             messageID: ExactText("parent")),
             title: "Answered parent", sender: "Assistant", status: "Answered",
             hasUserAction: true, hasInboxViewEntry: true)
-        let replyRef = InboxViewListItem(kind: .reply, key: parent.key,
+        let seen = InboxViewListItem(kind: .reply, key: parent.key,
             conversationSequence: 9, openAtConversationSequence: 9,
             unseenCount: 0, score: 0.8, scoreKind: .historical)
+        let unseen = InboxViewListItem(kind: .reply, key: parent.key,
+            conversationSequence: 10, openAtConversationSequence: 10,
+            unseenCount: 1, score: 0.8, scoreKind: .current)
         let rows: [InboxItem] = [.request(parent)]
 
         let allSeen = InboxNormalListProjection.entries(
-            rows: rows, serverItems: [replyRef], in: .replied, search: "")
-        XCTAssertEqual(allSeen.map(\.id), [.reply(parent.key)],
-                       "The reply group remains in the seen tab independently of parent lifecycle.")
+            rows: rows, serverItems: [seen], in: .replied, search: "")
+        XCTAssertTrue(allSeen.isEmpty, "Seen replies stay in their message's Chat.")
+        let unreadWithAnsweredParent = InboxNormalListProjection.entries(
+            rows: rows, serverItems: [unseen], in: .inbox, search: "")
+        XCTAssertEqual(unreadWithAnsweredParent.map(\.id), [.reply(parent.key)])
         let replyWithoutLoadedParent = InboxNormalListProjection.entries(
-            rows: [], serverItems: [replyRef], in: .replied, search: "")
+            rows: [], serverItems: [unseen], in: .inbox, search: "")
         XCTAssertEqual(replyWithoutLoadedParent.map(\.id), [.reply(parent.key)],
                        "A reply group remains a row when its parent message is outside the loaded page.")
         let searchedReplyWithoutLoadedParent = InboxNormalListProjection.entries(
-            rows: [], serverItems: [replyRef], in: .replied, search: "sender")
+            rows: [], serverItems: [unseen], in: .inbox, search: "sender")
         XCTAssertEqual(searchedReplyWithoutLoadedParent.map(\.id), [.reply(parent.key)],
                        "An unloaded reply parent can still be found by its stable sender identity.")
         let legacyRows = InboxNormalListProjection.entries(

@@ -2510,6 +2510,9 @@ struct InboxList: View {
             search: search,
             order: normalOrder,
             localReplies: localReplies.map(\.reference),
+            locallyReadThrough: { key in
+                conversationStore?.conversation(for: key)?.accountReadThroughConversationSequence
+            },
             replyReceiptDate: { reference in
                 normalReplyProjection(for: reference)?.receivedAt ??
                     dates[reference.key]
