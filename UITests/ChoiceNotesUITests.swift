@@ -87,6 +87,11 @@ final class ChoiceNotesUITests: XCTestCase {
         let row = app.descendants(matching: .any)["request-row-choices-01"]
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
         row.tap()
+        let selected = app.buttons["request-choice-approve"]
+        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+        XCTAssertEqual(selected.value as? String, "Sending")
+        XCTAssertFalse(app.staticTexts["Sending"].exists)
+        capture("choice-with-note-sending")
 
         var menu = app.buttons["fixture-outcome-menu"]
         XCTAssertTrue(menu.waitForExistence(timeout: 5), app.debugDescription)

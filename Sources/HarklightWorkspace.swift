@@ -865,6 +865,13 @@ struct InboxRequestRow: Identifiable {
         informationalSeenStatus == .pending || (fyiSeenFlagPending && fyiServerSeen != true)
     }
 
+    var seenSubmissionMark: SubmissionStatusMark.State? {
+        if hasFailedResponse || fyiSeenFlagFailed { return .failed }
+        if isFYISeenPending { return .sending }
+        if informationalSeenStatus == .confirmed || fyiServerSeen == true { return .sent }
+        return nil
+    }
+
     var isWaitingForFYISeen: Bool { isFYISeenPending && (!hasFailedResponse || canRetryFYISeen) }
 
     var isSettledFYI: Bool { isFYI && !isActiveFYI }
@@ -3211,7 +3218,8 @@ struct InboxList: View {
                     ForEach(shownProgressRows) { row in
                         NavigationLink(value: InboxSelection.request(row.key)) {
                             ProgressMessageRow(title: row.title, progress: row.progress!,
-                                               messageType: row.resolvedMessageType, metadata: row.messageMetadata)
+                                               messageType: row.resolvedMessageType, metadata: row.messageMetadata,
+                                               seenMark: row.seenSubmissionMark)
                                 .padding(.horizontal, HarklightDesignSystem.shape(.rowHorizontalPadding))
                                 .overlay(alignment: .bottom) {
                                     Rectangle().fill(designPalette.line).frame(height: 1)
@@ -3221,6 +3229,7 @@ struct InboxList: View {
                         .navigationLinkIndicatorVisibility(.hidden)
                         .tag(InboxSelection.request(row.key))
                         .id(InboxListRowScrollTarget(tab: tab, selection: .request(row.key)))
+                        .accessibilityValue(row.seenSubmissionMark.map { Text($0.label) } ?? Text(""))
                         .accessibilityIdentifier("progress-row-\(row.key.messageID.rawValue)")
                         .swipeActions(edge: .leading, allowsFullSwipe: false) {
                             progressActions(for: row, in: tab)
@@ -4479,12 +4488,17 @@ private struct FYIList: View {
     @State private var order = InboxOrder.priority
     @Environment(\.colorScheme) private var colorScheme
 
+    private var allUnseenFYIsAreWaiting: Bool {
+        let unseen = items.filter(\.isUnseenFYI)
+        return !unseen.isEmpty && unseen.allSatisfy(\.isWaitingForFYISeen)
+    }
+
     private var markAllDisabledReason: LocalizedStringKey? {
         guard !items.contains(where: \.canMarkFYISeen) else { return nil }
         guard activeFYIsOnly, !isReplied else { return nil }
         let unseen = items.filter(\.isUnseenFYI)
         if unseen.isEmpty { return "All FYIs are seen" }
-        if unseen.allSatisfy(\.isWaitingForFYISeen) { return "Waiting for confirmation" }
+        if allUnseenFYIsAreWaiting { return "Waiting for confirmation" }
         return "Seen is unavailable for these FYIs"
     }
 
@@ -4509,7 +4523,7 @@ private struct FYIList: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if actionError != nil || (!items.isEmpty && disabledReason != nil) {
+            if actionError != nil || (!items.isEmpty && disabledReason != nil && !allUnseenFYIsAreWaiting) {
                 (actionError.map { Text($0) } ?? Text(disabledReason ?? ""))
                     .font(.caption)
                     .foregroundStyle(.hkSecondary)
@@ -4564,9 +4578,9 @@ private struct FYIList: View {
                                           onPlainTap: { open(item.key) })
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if activeFYIsOnly ? item.isWaitingForFYISeen : item.isFYISeenPending {
+            if let mark = item.seenSubmissionMark {
                 HStack {
-                    Text("Seen pending confirmation")
+                    SubmissionStatusMark(state: mark, tint: foregroundColor)
                     if item.canRetryFYISeen {
                         Button("Retry") { retrySeen(item) }
                             .buttonStyle(.borderless)
@@ -4574,9 +4588,9 @@ private struct FYIList: View {
                     }
                 }
                 .font(.caption)
-            } else if activeFYIsOnly, !isReplied, item.hasFailedResponse || item.fyiSeenFlagFailed, !item.fyiHasEnded {
-                Text("Seen could not be confirmed.").font(.caption)
-            } else if item.hasDeliveryWarning, let status = item.localStatus {
+                .accessibilityIdentifier("fyi-seen-submission")
+            }
+            if item.hasDeliveryWarning, let status = item.localStatus {
                 Text(status).font(.caption)
             }
         }

@@ -950,10 +950,12 @@ final class InboxVisualRulesTests: XCTestCase {
 
         let failed = try XCTUnwrap(store.inboxRow(for: row.key))
         XCTAssertTrue(failed.hasFailedResponse)
+        XCTAssertEqual(failed.seenSubmissionMark, .failed)
         XCTAssertEqual(failed.fyiSeenAction, .answer)
         XCTAssertTrue(store.markProgressFYISeen(row.key, requestRevision: row.requestRevision))
         let pending = try XCTUnwrap(store.inboxRow(for: row.key))
         XCTAssertTrue(pending.isFYISeenPending)
+        XCTAssertEqual(pending.seenSubmissionMark, .sending)
         XCTAssertNotEqual(store.request(for: row.key)?.intentReceipt?.opID, original.operationID)
     }
 

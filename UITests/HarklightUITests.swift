@@ -434,9 +434,13 @@ final class HarklightUITests: XCTestCase {
                        "The attempted local answer is not presented as the unknown accepted answer.")
         XCTAssertFalse(app.staticTexts["request-lifecycle-status"].exists,
                        "The content area omits the redundant Answered status line.")
-        XCTAssertEqual(app.staticTexts["request-receipt-evidence"].label,
-                       "Submission unconfirmed · saved draft retained",
-                       "An unconfirmed send is shown without claiming server acceptance.")
+        let deliveryDetails = app.buttons["request-unconfirmed-answer"]
+        XCTAssertTrue(deliveryDetails.exists, "An unconfirmed send offers delivery details.")
+        XCTAssertFalse(app.staticTexts["Submission unconfirmed · saved draft retained"].exists)
+        deliveryDetails.tap()
+        let deliveryAlert = app.alerts["Response delivery"]
+        XCTAssertTrue(deliveryAlert.staticTexts["Submission unconfirmed · saved draft retained"].exists)
+        deliveryAlert.buttons["Done"].tap()
         XCTAssertFalse(app.descendants(matching: .any)["Established submitted location"].exists,
                        "An unconfirmed closure must keep the neutral sender scene.")
 

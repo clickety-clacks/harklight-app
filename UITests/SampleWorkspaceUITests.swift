@@ -825,9 +825,12 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertEqual(pill.value as? String, "Copied")
         XCTAssertTrue(seen.exists, "Copying the ID leaves Seen available.")
         seen.tap()
-        XCTAssertTrue(app.staticTexts["Seen pending confirmation"].waitForExistence(timeout: 5))
-        XCTAssertFalse(seen.exists)
-        _ = showProgressFYIRow(in: app)
+        XCTAssertTrue(seen.waitForExistence(timeout: 5))
+        XCTAssertEqual(seen.value as? String, "Sending")
+        XCTAssertFalse(seen.isEnabled)
+        XCTAssertFalse(app.staticTexts["Seen pending confirmation"].exists)
+        let pending = showProgressFYIRow(in: app)
+        XCTAssertEqual(pending.value as? String, "Sending")
         row.swipeLeft()
         XCTAssertFalse(app.buttons["Seen"].exists)
         capture("Finished Progress stays in Inbox while Seen is pending", app)
@@ -1218,8 +1221,12 @@ final class SampleWorkspaceUITests: XCTestCase {
         let list = app.collectionViews["fyi-list"]
         XCTAssertTrue(fyiHeading("Museum hours", in: list).waitForExistence(timeout: 5))
         XCTAssertFalse(fyiHeading("Progress with a Seen response", in: list).exists)
-        app.buttons["Mark All Seen"].tap()
-        XCTAssertTrue(app.staticTexts["Waiting for confirmation"].waitForExistence(timeout: 5))
+        let markAllSeen = app.buttons["Mark All Seen"]
+        markAllSeen.tap()
+        let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"),
+                                                  object: markAllSeen)
+        XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed)
+        XCTAssertFalse(app.staticTexts["Waiting for confirmation"].exists)
         showProgressFYIRow(in: app).tap()
         XCTAssertTrue(app.buttons["request-seen-action"].waitForExistence(timeout: 5),
                       "Mark All Seen leaves Progress unseen.")

@@ -406,7 +406,7 @@ final class PrototypeStore {
                     }
                 }
             }
-            terminal = FixtureTerminal(state: .answered,
+            terminal = FixtureTerminal(state: submission.isNoComment ? .noComment : .answered,
                                        evidenceLabel: "simulated success for this original operation",
                                        authorizedAnswer: submission.answer,
                                        ownOutcome: .accepted,

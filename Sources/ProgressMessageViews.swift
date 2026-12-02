@@ -92,9 +92,17 @@ struct ProgressMessageRow: View {
     let messageType: HarklightMessageType
     let metadata: MessageMetadataPresentation
 
+    var seenMark: SubmissionStatusMark.State? = nil
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ProgressMessageTitle(title: title, style: .rowTitle, messageType: messageType, metadata: metadata)
+            HStack {
+                ProgressMessageTitle(title: title, style: .rowTitle, messageType: messageType, metadata: metadata)
+                if let seenMark {
+                    SubmissionStatusMark(state: seenMark, tint: HarklightDesignSystem.palette(for: colorScheme).text)
+                }
+            }
             if let snapshot = progress.snapshot {
                 ProgressSegmentedBar(snapshot: snapshot)
                 HStack(alignment: .firstTextBaseline) {
@@ -127,8 +135,9 @@ struct ProgressMessageDetail: View {
     let store: LivePresentationStore
     let context: InboxCardContext
     var itemID: ExactText?
-    var seenPending = false
+    var seenMark: SubmissionStatusMark.State?
     var onSeen: (() -> Void)? = nil
+    var onRetrySeen: (() -> Void)? = nil
     var onDismiss: (() -> Void)? = nil
     var testNotificationRouter: NativeNotificationRouter? = nil
     var testOpenForegroundChatIndicator: (() -> Void)? = nil
@@ -153,6 +162,10 @@ struct ProgressMessageDetail: View {
             store.canSendDiscussion(for: request.key)
     }
 
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var retrySeen: (() -> Void)? { onRetrySeen ?? onSeen }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -174,9 +187,6 @@ struct ProgressMessageDetail: View {
                     Text("Progress unavailable")
                         .harklightType(.messageBody, scalesWithMessageText: true)
                         .foregroundStyle(.hkSecondary)
-                }
-                if seenPending {
-                    Text("Seen pending confirmation").font(.caption)
                 }
                 if let bodyText = request.body?.rawValue, !bodyText.isEmpty {
                     Text(bodyText)
@@ -210,10 +220,25 @@ struct ProgressMessageDetail: View {
                 ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) { chatButton }
             }
-            if let onSeen {
+            if seenMark != nil || onSeen != nil {
                 ToolbarItem(placement: .primaryAction) {
-                    Button("Seen", systemImage: "eye", action: onSeen)
-                        .accessibilityIdentifier("request-seen-action")
+                    Button {
+                        if let seenMark {
+                            if seenMark == .failed { retrySeen?() }
+                        } else {
+                            onSeen?()
+                        }
+                    } label: {
+                        if let seenMark {
+                            SubmissionStatusMark(state: seenMark, tint: HarklightDesignSystem.palette(for: colorScheme).text)
+                        } else {
+                            Label("Seen", systemImage: "eye")
+                        }
+                    }
+                    .disabled(seenMark != nil && (seenMark != .failed || retrySeen == nil))
+                    .accessibilityLabel(seenMark == .failed && retrySeen != nil ? "Retry Seen" : "Seen")
+                    .accessibilityValue(seenMark.map { Text($0.label) } ?? Text("Available"))
+                    .accessibilityIdentifier("request-seen-action")
                 }
             }
         }

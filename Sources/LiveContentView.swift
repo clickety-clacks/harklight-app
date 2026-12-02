@@ -214,6 +214,7 @@ private struct AnswerConfirmationCard: View {
     var answerIdentifier: String? = nil
     /// The person's note under the chosen answer.
     var note: String? = nil
+    var showsSentMark = false
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.harklightMessageType) private var messageType
@@ -241,10 +242,16 @@ private struct AnswerConfirmationCard: View {
         VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.answeredCardStackSpacing)) {
             HStack(alignment: .firstTextBaseline, spacing: symbolSpacing) {
                 if let symbolName {
-                    Image(systemName: symbolName)
-                        .font(.system(size: HarklightDesignSystem.shape(.answeredCardSymbolSize), weight: .semibold))
-                        .foregroundStyle(messageColors.beam)
-                        .frame(width: symbolWidth)
+                    Group {
+                        if showsSentMark {
+                            SubmissionStatusMark(state: .sent, tint: messageColors.beam, sentSymbol: symbolName)
+                        } else {
+                            Image(systemName: symbolName)
+                                .foregroundStyle(messageColors.beam)
+                        }
+                    }
+                    .font(.system(size: HarklightDesignSystem.shape(.answeredCardSymbolSize), weight: .semibold))
+                    .frame(width: symbolWidth)
                 }
                 if let title {
                     Text(title)
@@ -444,6 +451,7 @@ private struct LiveChoiceButton<Label: View>: View {
     var body: some View {
         button(perform: retry ?? action)
             .disabled(readOnly && retry == nil)
+            .accessibilityHint(retry != nil ? "Retries the same answer." : "")
     }
 
     @ViewBuilder
@@ -545,10 +553,8 @@ private struct ReplyChoiceCard: View {
             }
             if failedHere {
                 HStack(spacing: HarklightDesignSystem.shape(.replyFailureGap)) {
-                    Image(systemName: "exclamationmark.circle")
+                    SubmissionStatusMark(state: .failed, tint: messageColors.beam)
                         .font(.system(size: HarklightDesignSystem.shape(.replyFailureSymbolSize), weight: .regular))
-                        .foregroundStyle(HarklightDesignSystem.palette(for: colorScheme).coral)
-                        .accessibilityLabel("Did not send")
                     Spacer(minLength: 0)
                     if submission.canEdit(.answer), let edit = submission.edit {
                         Button("Edit", action: edit)
@@ -724,9 +730,12 @@ struct LiveContentView: View {
                             ProgressMessageDetail(request: request, progress: progress, store: store,
                                 context: context,
                                 itemID: store.isLocalExample ? nil : key.messageID,
-                                seenPending: row?.isFYISeenPending == true,
+                                seenMark: row?.seenSubmissionMark,
                                 onSeen: row?.canMarkFYISeen == true
                                     ? { store.markProgressFYISeen(key, requestRevision: request.requestRevision) }
+                                    : nil,
+                                onRetrySeen: row?.canRetryFYISeen == true
+                                    ? { _ = store.retryFYISeen(key, requestRevision: request.requestRevision) }
                                     : nil,
                                 onDismiss: row?.canDismissProgress == true
                                     ? { store.dismissProgressFromUser(key, revision: request.requestRevision) } : nil,
@@ -1734,9 +1743,9 @@ private struct RequestDetailLifecycleContent: View {
                     }
                 }
                 if let seenStatus {
-                    Label(LiveRequestDetail.informationalSeenText(seenStatus),
-                          systemImage: LiveRequestDetail.informationalSeenSymbol(seenStatus))
+                    Image(systemName: LiveRequestDetail.informationalSeenSymbol(seenStatus))
                         .font(.caption).foregroundStyle(secondaryTextColor)
+                        .accessibilityLabel(Text(LiveRequestDetail.informationalSeenText(seenStatus)))
                         .accessibilityIdentifier("informational-seen-status")
                 }
             } else {
@@ -2147,6 +2156,7 @@ struct LiveRequestDetail: View {
     }
 
     @State private var detailState: DetailPresentationState
+    @State private var showsUnconfirmedAnswerDetails = false
 
     private var chatPresented: Bool {
         get { detailState.chatPresented }
@@ -2487,19 +2497,11 @@ struct LiveRequestDetail: View {
     private var finishSeenButton: some View {
         Button(action: finishSeenAction) {
             if seenActionIsComplete {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark")
-                    Text("Seen")
-                }
-                    .padding(.horizontal, 6)
+                SubmissionStatusMark(state: .sent, tint: detailColors.text)
             } else if submissionDisplay.isFailed(.seen) {
-                // A failed Seen reports pending; it shows the failure, not a spinner.
-                Image(systemName: "exclamationmark.circle")
-                    .foregroundStyle(HarklightDesignSystem.palette(for: colorScheme).coral)
+                SubmissionStatusMark(state: .failed, tint: detailColors.text)
             } else if seenActionIsPending || submissionDisplay.isSending(.seen) {
-                // The check spins while Seen is sending.
-                ProgressView()
-                    .tint(HarklightDesignSystem.palette(for: colorScheme).text)
+                SubmissionStatusMark(state: .sending, tint: detailColors.text)
             } else {
                 Image(systemName: "checkmark")
                     .foregroundStyle(seenToolbarTint == nil
@@ -2513,9 +2515,11 @@ struct LiveRequestDetail: View {
                   (sendControlsDisabled || !canFinishSeenAction || seenActionIsComplete))
         .accessibilityLabel(seenActionIsComplete ? "Seen"
                             : seenActionIsPending ? "Seen pending confirmation" : "Mark as seen")
-        .accessibilityValue(Text(localExample?.localSeenSelected == true
-                                 ? "Completed"
+        .accessibilityValue(Text(seenActionIsComplete ? "Sent"
+                                 : submissionDisplay.isFailed(.seen) ? "Did not send"
+                                 : seenActionIsPending || submissionDisplay.isSending(.seen) ? "Sending"
                                  : seenActionPresentation.accessibilityValue))
+        .accessibilityHint(submissionDisplay.retryAction(.seen) != nil ? "Retries the same Seen response." : "")
         .accessibilityIdentifier("request-finish-seen")
         // A fresh native glass host avoids retaining the pressed button's
         // oversized background when confirmation expands the label.
@@ -2646,9 +2650,12 @@ struct LiveRequestDetail: View {
         context.dismissToList?()
     }
 
+    private var hasUnconfirmedAnswer: Bool {
+        request.intentReceipt?.localState == .terminalUnconfirmed ||
+            (request.receiptFacts?.ownOutcome == .unconfirmed && request.intentReceipt != nil)
+    }
+
     private var answerStatusText: String? {
-        if let receipt = request.intentReceipt,
-           store.isSendingAnswer(receipt.intentID) { return "Sending" }
         return Self.answerStatusText(lifecycleStatus: request.lifecycleStatus,
                                      ownOutcome: request.receiptFacts?.ownOutcome,
                                      answeredFromThisDevice: request.intentReceipt != nil,
@@ -2676,10 +2683,6 @@ struct LiveRequestDetail: View {
         if localState == .terminalUnconfirmed ||
             (ownOutcome == .unconfirmed && answeredFromThisDevice) {
             return "Submission unconfirmed · saved draft retained"
-        }
-        if (localState.map { if case .accepted = $0 { true } else { false } } == true ||
-            ownOutcome == .accepted) && lifecycleStatus != .answered && lifecycleStatus != .noComment {
-            return "Answer accepted"
         }
         if ownOutcome == .refused {
             return "The sender retracted this request before your answer was accepted. The answer was not accepted."
@@ -2714,6 +2717,7 @@ struct LiveRequestDetail: View {
     }
 
     private var noCommentSelected: Bool {
+        if submissionDisplay.isSending(.noComment) || submissionDisplay.isFailed(.noComment) { return true }
         if let localReplySession { return localReplySession.noCommentSelected }
         return localExample?.noCommentSelected
             ?? request.submittedAnswer?.noCommentSelected
@@ -2853,19 +2857,24 @@ struct LiveRequestDetail: View {
 
     private var answerConfirmation: AnswerConfirmationCard? {
         if showsAnsweredConfirmation {
+            let confirmsAnswer = isDurablyAccepted(.answer) ||
+                request.receiptFacts?.ownOutcome == .accepted || request.accountAnswerOutcome != nil
+            let symbol = confirmsAnswer || request.isDefaultAnswered
+                ? MessageIconRole.answered.token.sfSymbol : "questionmark.circle"
             return AnswerConfirmationCard(
                 title: Self.answeredConfirmationTitle(isDefaultAnswered: request.isDefaultAnswered),
                 answer: confirmedAnswerText,
                 identifier: "request-answered",
                 accessibilityValue: "Completed",
-                symbolName: MessageIconRole.answered.token.sfSymbol,
+                symbolName: symbol,
                 answerIdentifier: request.isDefaultAnswered
                     ? "request-default-answer" : "request-account-answer",
-                note: AnswerConfirmationText.note(accountAnswerOutcome: request.accountAnswerOutcome))
+                note: AnswerConfirmationText.note(accountAnswerOutcome: request.accountAnswerOutcome),
+                showsSentMark: !request.isDefaultAnswered && confirmsAnswer)
         } else if showsNoCommentConfirmation {
             return AnswerConfirmationCard(title: "No comment", answer: nil,
                 identifier: "request-no-comment-status",
-                accessibilityValue: "Completed", symbolName: "checkmark")
+                accessibilityValue: "Completed", symbolName: "checkmark", showsSentMark: true)
         }
         // Sending and failed sends show in the control that sent them
         // (submissionPhase), not as separate Pending or Not accepted cards.
@@ -2892,7 +2901,7 @@ struct LiveRequestDetail: View {
     }
 
     private var lifecycleSeenStatus: InformationalSeenStatus? {
-        guard request.inboxStateIsCurrent, let status = request.informationalSeenStatus,
+        guard isSupersedesReadOnly, request.inboxStateIsCurrent, let status = request.informationalSeenStatus,
               (status != .available || isSupersedesReadOnly),
               !(seenActionIsComplete && !isSupersedesReadOnly) else { return nil }
         return status
@@ -3113,10 +3122,26 @@ struct LiveRequestDetail: View {
                         .accessibilityIdentifier("request-action-unavailable")
                 }
                 if let statusText = answerStatusText {
-                    Text(statusText)
-                        .font(.subheadline)
-                        .foregroundStyle(detailColors.secondary)
-                        .accessibilityIdentifier("request-receipt-evidence")
+                    if hasUnconfirmedAnswer {
+                        Button {
+                            showsUnconfirmedAnswerDetails = true
+                        } label: {
+                            Image(systemName: "questionmark.circle")
+                        }
+                        .accessibilityLabel("View delivery details")
+                        .accessibilityValue(Text(statusText))
+                        .accessibilityIdentifier("request-unconfirmed-answer")
+                        .alert("Response delivery", isPresented: $showsUnconfirmedAnswerDetails) {
+                            Button("Done", role: .cancel) {}
+                        } message: {
+                            Text(statusText)
+                        }
+                    } else {
+                        Text(statusText)
+                            .font(.subheadline)
+                            .foregroundStyle(detailColors.secondary)
+                            .accessibilityIdentifier("request-receipt-evidence")
+                    }
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 18)
@@ -3543,9 +3568,8 @@ struct LiveRequestDetail: View {
         } label: {
             if submissionIsSendingAnswer {
                 // The send itself spins until the server answers.
-                ProgressView()
-                    .tint(HarklightDesignSystem.palette(for: colorScheme).onInverse)
-                    .accessibilityLabel("Sending")
+                SubmissionStatusMark(state: .sending,
+                                     tint: HarklightDesignSystem.palette(for: colorScheme).onInverse)
             } else {
                 Label(submitLabel, systemImage: "checkmark")
                     .labelStyle(.iconOnly)
@@ -3557,6 +3581,7 @@ struct LiveRequestDetail: View {
         .disabled(submissionIsSendingAnswer || (isEditingLocalReply
                   ? !canSubmitCurrentAnswer
                   : (fixtureStore.map { !$0.canSend(for: request.key) } ?? !canSubmitCurrentAnswer)))
+        .accessibilityLabel(submissionIsSendingAnswer ? Text("Sending") : Text(submitLabel))
         .accessibilityIdentifier("request-finish")
     }
 
@@ -4499,7 +4524,9 @@ private struct LiveProjectedInputView: View {
                 }
             }
             .accessibilityAddTraits(selected ? .isSelected : [])
-            .accessibilityValue(selected ? "Selected" : "Not selected")
+            .accessibilityValue(selected && submission.isSending(.answer) ? "Sending"
+                                : selected && submission.isFailed(.answer) ? "Did not send"
+                                : selected ? "Selected" : "Not selected")
         }
     }
 
@@ -4526,7 +4553,7 @@ private struct InformationalSeenControl: View {
     private var sendingSeenButton: some View {
         Button {} label: {
             HStack(spacing: 8) {
-                ProgressView().controlSize(.small).tint(textColor)
+                SubmissionStatusMark(state: .sending, tint: textColor)
                 Text("Seen")
             }
             .font(.body.weight(.semibold))
@@ -4548,7 +4575,7 @@ private struct InformationalSeenControl: View {
         } else if locallyCompleted || seenActionPresentation.isCompleted {
             AnswerConfirmationCard(title: "Seen", answer: nil,
                 identifier: "request-seen-confirmation",
-                accessibilityValue: "Completed", symbolName: "checkmark")
+                accessibilityValue: "Completed", symbolName: "checkmark", showsSentMark: true)
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 switch status {
@@ -4558,10 +4585,9 @@ private struct InformationalSeenControl: View {
                     // It did not go through: the button itself offers Retry.
                     Button(action: submission.retryAction(.seen) ?? onSeen) {
                         Label {
-                            Text("Retry Seen")
+                            Text("Seen")
                         } icon: {
-                            Image(systemName: "exclamationmark.circle")
-                                .foregroundStyle(HarklightDesignSystem.palette(for: colorScheme).coral)
+                            SubmissionStatusMark(state: .failed, tint: textColor)
                         }
                         .font(.body.weight(.semibold))
                         .foregroundStyle(textColor)
@@ -4572,6 +4598,8 @@ private struct InformationalSeenControl: View {
                     .controlSize(.large)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(submission.retryAction(.seen) == nil && sendDisabled)
+                    .accessibilityLabel("Retry Seen")
+                    .accessibilityValue("Did not send")
                     .accessibilityIdentifier("request-seen-action")
                 case .available:
                     Button(action: onSeen) {
@@ -4593,9 +4621,10 @@ private struct InformationalSeenControl: View {
                 case .confirmed:
                     AnswerConfirmationCard(title: "Seen", answer: nil,
                         identifier: "request-seen-confirmation",
-                        accessibilityValue: "Completed", symbolName: "checkmark")
+                        accessibilityValue: "Completed", symbolName: "checkmark", showsSentMark: true)
                 case .resolvedWithoutSeen:
-                    Label("Resolved without Seen confirmation", systemImage: "checkmark.circle")
+                    Image(systemName: "checkmark.circle")
+                        .accessibilityLabel("Resolved without Seen confirmation")
                 }
             }
         }
@@ -4672,9 +4701,20 @@ private struct LiveCompatibilityActions: View {
     var onLocalReplyInteraction: () -> Void = {}
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.harklightMessageType) private var messageType
+    @Environment(\.harklightSubmissionDisplay) private var submission
 
     private var detailColors: HarklightMessageColors {
         HarklightDesignSystem.palette(for: colorScheme).message(messageType)
+    }
+
+    private var submittedCompatibilityDraft: CompatibilityDraft? {
+        if submission.isSending(.answer) {
+            return request.submittedAnswer?.compatibility
+        }
+        if submission.isFailed(.answer) {
+            return request.failedAnswer?.compatibility
+        }
+        return nil
     }
 
     private var selected: ExactText? {
@@ -4682,6 +4722,7 @@ private struct LiveCompatibilityActions: View {
             return request.defaultAnswerAction?.inputID == nil
                 ? request.defaultAnswerAction?.actionID : nil
         }
+        if let submittedCompatibilityDraft { return submittedCompatibilityDraft.selectedActionID }
         if let localReplyDraftSession {
             return localReplyDraftSession.draft.compatibility.selectedActionID
         }
@@ -4782,16 +4823,16 @@ private struct LiveCompatibilityActions: View {
         } else if seenActionIsComplete {
             AnswerConfirmationCard(title: "Seen", answer: nil,
                 identifier: "request-seen-confirmation",
-                accessibilityValue: "Completed", symbolName: "checkmark")
+                accessibilityValue: "Completed", symbolName: "checkmark", showsSentMark: true)
         } else {
             VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.choiceListSpacing)) {
                 ForEach(actions, id: \.id) { action in
                     let option = localExample?.message.options.first { $0.id == action.id.rawValue }
                     let isSelected = selected == action.id
-                    let compatibilityDraft: CompatibilityDraft? = readOnly
-                        ? (request.submittedAnswer ?? request.draft).compatibility :
-                        (localReplyDraftSession?.draft.compatibility ??
-                         store.draft(for: request.key, revision: request.requestRevision)?.compatibility)
+                    let compatibilityDraft = submittedCompatibilityDraft ??
+                        (readOnly ? (request.submittedAnswer ?? request.draft).compatibility
+                         : (localReplyDraftSession?.draft.compatibility ??
+                            store.draft(for: request.key, revision: request.requestRevision)?.compatibility))
                     let replyText = compatibilityDraft?.textByActionID[action.id]?.rawValue ?? ""
                     if action.kind == .text && (isSelected || !replyText.isEmpty) {
                         compatibilityChoice(action, selected: isSelected, detail: option?.detail ?? "",
@@ -4805,7 +4846,10 @@ private struct LiveCompatibilityActions: View {
                                     suggested: option.map { if case .suggested = $0.role { true } else { false } } ?? false)
                         }
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        .accessibilityValue(isSelected ? "Selected" : "Not selected")
+                        .accessibilityValue(Text(isSelected && submission.isSending(.answer) ? "Sending"
+                                                : isSelected && submission.isFailed(.answer) ? "Did not send"
+                                                : isSelected ? "Selected" : "Not selected"))
+                        .accessibilityIdentifier("request-choice-\(action.id.rawValue)")
                         if choiceNotesMode, Self.isChoice(action), isSelected,
                            !(readOnly && replyText.isEmpty) {
                             ChoiceNoteField(
@@ -4877,7 +4921,9 @@ private struct NoCommentChoiceRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityValue(selected ? "Selected" : "Not selected")
+        .accessibilityValue(selected && submission.isSending(.noComment) ? "Sending"
+                            : selected && submission.isFailed(.noComment) ? "Did not send"
+                            : selected ? "Selected" : "Not selected")
         .accessibilityHint(unavailable
             ? (canOpenFailureDetails
                 ? "No comment was not accepted. Open the warning icon to view delivery details."

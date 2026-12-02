@@ -260,15 +260,10 @@ struct MessageChoiceLabel: View {
     @ViewBuilder
     private var mark: some View {
         if isSendingHere {
-            ProgressView()
-                .controlSize(.small)
-                .tint(appearance.usesSystemSurface ? nil : messageColors.beam)
-                .accessibilityLabel("Sending")
+            SubmissionStatusMark(state: .sending, tint: messageColors.beam)
         } else if isFailedHere {
-            Image(systemName: "exclamationmark.circle")
+            SubmissionStatusMark(state: .failed, tint: messageColors.beam)
                 .font(.system(size: markSize, weight: .regular))
-                .foregroundStyle(HarklightDesignSystem.palette(for: colorScheme).coral)
-                .accessibilityLabel("Did not send")
         } else if multiple {
             ZStack {
                 RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.choiceCheckboxRadius))
