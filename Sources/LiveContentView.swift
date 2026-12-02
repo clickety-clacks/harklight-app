@@ -2278,11 +2278,11 @@ struct LiveRequestDetail: View {
                                         store: LivePresentationStore,
                                         context: InboxCardContext) -> Bool {
         guard !context.isSupersedesTarget,
-              !store.isReadOnly, !store.isRetracted(request.key),
+              !store.isReadOnly, !Self.storePresentationSnapshot(request: request, store: store).isRetracted,
               request.lifecycleStatus == .open,
               request.intentReceipt == nil else { return false }
         if request.informationalSeenStatus == nil,
-           store.conversation(for: request.key)?.shared?.canAnswer == false { return false }
+           store.observedConversation(for: request.key)?.shared?.canAnswer == false { return false }
         switch request.projection {
         case .sender:
             return true
@@ -2298,7 +2298,7 @@ struct LiveRequestDetail: View {
 
     private static func storePresentationSnapshot(request: PresentedRequest,
                                                   store: LivePresentationStore) -> StorePresentationSnapshot {
-        let thread = store.conversation(for: request.key)
+        let thread = store.observedConversation(for: request.key)
         let retractionOutcome: UInt64? = {
             guard let outcome = request.intentReceipt?.relayOutcome,
                   case let .refusedByRetraction(retractedAtMilliseconds) = outcome else { return nil }
@@ -2403,7 +2403,7 @@ struct LiveRequestDetail: View {
         if isSupersedesReadOnly { return true }
         if let localExample {
             return store.isReadOnly || request.lifecycleStatus != .open ||
-                request.intentReceipt != nil || store.isRetracted(request.key) || localExample.finished
+                request.intentReceipt != nil || storePresentationSnapshot.isRetracted || localExample.finished
         }
         if isEditingLocalReply {
             return localReplySession?.canSubmitFromSnapshot != true
@@ -2743,7 +2743,7 @@ struct LiveRequestDetail: View {
         if let fixtureStore { return fixtureStore.canSendNoCommentLocally(for: request.key) }
         if unlocksAfterDefinitiveFailure { return store.canSendToCurrentServer }
         guard !store.isReadOnly, store.canSendToCurrentServer,
-              !store.isRetracted(request.key), request.lifecycleStatus == .open,
+              !storePresentationSnapshot.isRetracted, request.lifecycleStatus == .open,
               request.intentReceipt == nil else { return false }
         return true
     }
@@ -2786,7 +2786,7 @@ struct LiveRequestDetail: View {
     /// a new one. A lost send stays locked apart from its Retry.
     var unlocksAfterDefinitiveFailure: Bool {
         guard localExample == nil, !context.isSupersedesTarget, !store.isReadOnly,
-              !store.isRetracted(request.key), store.canSubmitAnswer(for: request.key),
+              !storePresentationSnapshot.isRetracted, store.observedConversation(for: request.key)?.shared?.canAnswer != false,
               request.lifecycleStatus == .open || request.lifecycleStatus == .pending,
               case .failed(_, editable: true)? = submissionPhase?.phase,
               submissionPhase?.kind != .seen else { return false }
@@ -2924,7 +2924,7 @@ struct LiveRequestDetail: View {
                         .accessibilityIdentifier("automated-notice-sender-kind")
                 }
                 if request.isProcessNotice,
-                   store.conversation(for: request.key)?.hasSavedDiscussion == true {
+                   store.observedConversation(for: request.key)?.hasSavedDiscussion == true {
                     DisclosureGroup("Saved conversation", isExpanded: $detailState.savedHistoryExpanded) {
                         ConversationPanel(store: store, key: request.key,
                             sender: detailSenderLabel, title: request.title?.rawValue ?? "",
@@ -3223,7 +3223,7 @@ struct LiveRequestDetail: View {
             inlineChat: context.inlineChat,
             chatTargetFallsBackToMessage: context.chatTargetFallsBackToMessage,
             notificationChatRouteSerial: context.notificationChatRouteSerial,
-            request: request, conversationThread: store.conversation(for: request.key),
+            request: request, conversationThread: store.observedConversation(for: request.key),
             focusedReplyActionID: focusedReplyActionID,
             failedResponseWarning: failedResponseWarning,
             skippedMessageWarning: skippedMessageWarning,

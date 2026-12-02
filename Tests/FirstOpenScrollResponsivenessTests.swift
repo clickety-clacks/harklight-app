@@ -623,13 +623,13 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
         let binding = ConversationBinding(request: other, revision: 1)
         let session = ExactText("session")
         let missing = InvalidationFlag()
-        withObservationTracking { _ = store.conversation(for: other) } onChange: { missing.set() }
-        XCTAssertNil(store.conversation(for: other))
+        withObservationTracking { _ = store.observedConversation(for: other) } onChange: { missing.set() }
+        XCTAssertNil(store.observedConversation(for: other))
         try domain.applyConversation(ConversationEvent(sequence: 2, binding: binding,
             fact: .request(sessionHandle: session, payload: payload)), context: context)
         try store.refreshFromDurableStore()
         XCTAssertTrue(missing.value, "A first Chat arrival must update an already open message.")
-        XCTAssertNotNil(store.conversation(for: other))
+        XCTAssertNotNil(store.observedConversation(for: other))
 
         var broadInvalidations = 0
         var selectedInvalidations = 0
@@ -637,7 +637,7 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
             let broad = InvalidationFlag()
             let narrow = InvalidationFlag()
             withObservationTracking { _ = store.conversationThreads } onChange: { broad.set() }
-            withObservationTracking { _ = store.conversation(for: selected) } onChange: { narrow.set() }
+            withObservationTracking { _ = store.observedConversation(for: selected) } onChange: { narrow.set() }
             let turn = ConversationTurn(id: ExactText("reply-\(sequence)"), binding: binding,
                 author: .origin, sessionHandle: session, text: ExactText("Another reply"), kind: .reply)
             try domain.applyConversation(ConversationEvent(sequence: UInt64(sequence), binding: binding,
@@ -651,7 +651,7 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
         print("Chat observation invalidations for 32 unrelated replies: whole collection=\(broadInvalidations), selected thread=\(selectedInvalidations)")
 
         let changed = InvalidationFlag()
-        withObservationTracking { _ = store.conversation(for: selected) } onChange: { changed.set() }
+        withObservationTracking { _ = store.observedConversation(for: selected) } onChange: { changed.set() }
         let selectedBinding = ConversationBinding(request: selected, revision: 1)
         let reply = ConversationTurn(id: ExactText("selected-reply"), binding: selectedBinding,
             author: .origin, sessionHandle: session, text: ExactText("Selected reply"), kind: .reply)
@@ -659,16 +659,16 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
             fact: .turn(reply)), context: context)
         try store.refreshFromDurableStore()
         XCTAssertTrue(changed.value)
-        XCTAssertEqual(store.conversation(for: selected)?.latestAgentReply?.id, reply.id)
+        XCTAssertEqual(store.observedConversation(for: selected)?.latestAgentReply?.id, reply.id)
 
         let removed = InvalidationFlag()
-        withObservationTracking { _ = store.conversation(for: selected) } onChange: { removed.set() }
+        withObservationTracking { _ = store.observedConversation(for: selected) } onChange: { removed.set() }
         try domain.restoreCachedServerState(CachedAttentionServerState(identity: context.identity,
             requests: [:], remoteStates: [:], cursor: 1, conversationCursor: 35,
             conversations: [:], inboxView: nil, currentRequestKeys: []), context: context)
         try store.refreshFromDurableStore()
         XCTAssertTrue(removed.value, "Replacing the server cache must clear a removed thread.")
-        XCTAssertNil(store.conversation(for: selected))
+        XCTAssertNil(store.observedConversation(for: selected))
     }
 
     private func makeChatDomain(person: String) throws

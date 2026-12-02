@@ -2414,7 +2414,7 @@ final class LivePresentationStore {
         conversationThreads[key]?.acceptedUpdates.isEmpty == false
     }
     func isRetracted(_ key: RequestKey) -> Bool {
-        if conversation(for: key)?.isRetracted == true { return true }
+        if conversationThreads[key]?.isRetracted == true { return true }
         if request(for: key)?.ownAnswerWasRefusedByRetraction == true { return true }
         if let outcome = request(for: key)?.intentReceipt?.relayOutcome,
            case .refusedByRetraction = outcome { return true }
@@ -2491,6 +2491,11 @@ final class LivePresentationStore {
     }
 
     func conversation(for key: RequestKey) -> ConversationThread? {
+        conversationThreads[key]
+    }
+
+    /// View-facing lookup; model projections keep using the whole-store lookup.
+    func observedConversation(for key: RequestKey) -> ConversationThread? {
         if let observation = conversationObservations[key] { return observation.thread }
         let observation = ConversationObservation(thread: conversationThreadValues[key])
         conversationObservations[key] = observation
