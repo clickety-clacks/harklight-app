@@ -873,6 +873,12 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             // Not a refusal: keep the message queued and try again later.
             case .unknown: throw ChatEligibilityUnconfirmed()
             }
+            // The outbox may have confirmed the same item and sent the staged
+            // entry while this read was in flight. Submitting again would send
+            // a second write under the same key, so leave it to the outbox.
+            if saved != nil, await !(outbox.pending + outbox.failedWrites).contains(where: { $0.id == operation }) {
+                return
+            }
         }
         let handles: [UploadHandle]
         if message.files.isEmpty {
