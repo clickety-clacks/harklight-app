@@ -1,0 +1,1586 @@
+import AttentionDomain
+import HarklightNativeRelay
+import Observation
+import SwiftUI
+import UIKit
+
+struct LiveRequestDetail: View {
+    private struct StorePresentationSnapshot: Equatable {
+        let conversationRevision: UInt64?
+        let hasAcceptedUpdate: Bool
+        let isRetracted: Bool
+        let retractionLabel: String
+        let conversationIndicator: Bool?
+        let shared: APISharedItem?
+        let sharedAnswerStatusText: String?
+    }
+
+    let request: PresentedRequest
+    let store: LivePresentationStore
+    var context: InboxCardContext = .standalone
+    var localExample: SampleResponse? = nil
+    var fixtureStore: PrototypeStore? = nil
+    var noCommentUnavailableOverride: Bool? = nil
+    var testNotificationRouter: NativeNotificationRouter? = nil
+    var testOpenForegroundChatIndicator: (() -> Void)? = nil
+    var testConversationSheetDidAppear: (() -> Void)? = nil
+    private var showsNoCommentUnavailable: Bool {
+        noCommentUnavailableOverride ?? request.noCommentUnavailable
+    }
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @ScaledMetric(relativeTo: .body) private var savedConversationHeight: CGFloat = 320
+    @Environment(\.colorScheme) private var colorScheme
+    private struct DetailPresentationState {
+        var chatPresented: Bool = false
+        /// The detail's push has finished and its toolbar is in the window.
+        var detailSettled: Bool = false
+        /// A route asked for Chat before the detail settled.
+        var chatOpenAwaitingSettle: Bool = false
+        var savedHistoryExpanded = false
+        /// Full scene size, including safe areas, for choosing how Chat presents.
+        var sceneSize: CGSize = .zero
+        var pendingChatScrollTarget: ExactText? = nil
+        var enlargedPicture: SampleOption? = nil
+        var fixtureOutcomePresented: Bool = false
+        var requestDetailsPresented: Bool = false
+        var warningDialog: WarningDialogKind? = nil
+        var activeReplyEditor: ReplyEditorTarget? = nil
+        var replyDraftSession: ReplyEditorDraftSession? = nil
+        var localReplyEditingActive: Bool = false
+        var storePresentationSnapshot: StorePresentationSnapshot
+    }
+
+    @State private var detailState: DetailPresentationState
+    @State private var showsUnconfirmedAnswerDetails = false
+
+    private var chatPresented: Bool {
+        get { detailState.chatPresented }
+        nonmutating set { detailState.chatPresented = newValue }
+    }
+    private var pendingChatScrollTarget: ExactText? {
+        get { detailState.pendingChatScrollTarget }
+        nonmutating set { detailState.pendingChatScrollTarget = newValue }
+    }
+    private var enlargedPicture: SampleOption? {
+        get { detailState.enlargedPicture }
+        nonmutating set { detailState.enlargedPicture = newValue }
+    }
+    private var fixtureOutcomePresented: Bool {
+        get { detailState.fixtureOutcomePresented }
+        nonmutating set { detailState.fixtureOutcomePresented = newValue }
+    }
+    private var requestDetailsPresented: Bool {
+        get { detailState.requestDetailsPresented }
+        nonmutating set { detailState.requestDetailsPresented = newValue }
+    }
+    private var warningDialog: WarningDialogKind? {
+        get { detailState.warningDialog }
+        nonmutating set { detailState.warningDialog = newValue }
+    }
+    private var activeReplyEditor: ReplyEditorTarget? {
+        get { detailState.activeReplyEditor }
+        nonmutating set { detailState.activeReplyEditor = newValue }
+    }
+    private var replyDraftSession: ReplyEditorDraftSession? {
+        get { detailState.replyDraftSession }
+        nonmutating set { detailState.replyDraftSession = newValue }
+    }
+    private var localReplyEditingActive: Bool {
+        get { detailState.localReplyEditingActive }
+        nonmutating set { detailState.localReplyEditingActive = newValue }
+    }
+    private var storePresentationSnapshot: StorePresentationSnapshot {
+        get { detailState.storePresentationSnapshot }
+        nonmutating set { detailState.storePresentationSnapshot = newValue }
+    }
+    @FocusState private var focusedReplyActionID: String?
+
+    private enum WarningDialogKind: String, Equatable, Identifiable {
+        case failedResponse
+        case skippedMessage
+
+        var id: String { rawValue }
+    }
+
+    init(request: PresentedRequest,
+         store: LivePresentationStore,
+         context: InboxCardContext = .standalone,
+         localExample: SampleResponse? = nil,
+         fixtureStore: PrototypeStore? = nil,
+         noCommentUnavailableOverride: Bool? = nil,
+         testNotificationRouter: NativeNotificationRouter? = nil,
+         testOpenForegroundChatIndicator: (() -> Void)? = nil,
+         testConversationSheetDidAppear: (() -> Void)? = nil) {
+        self.request = request
+        self.store = store
+        self.context = context
+        self.localExample = localExample
+        self.fixtureStore = fixtureStore
+        self.noCommentUnavailableOverride = noCommentUnavailableOverride
+        self.testNotificationRouter = testNotificationRouter
+        self.testOpenForegroundChatIndicator = testOpenForegroundChatIndicator
+        self.testConversationSheetDidAppear = testConversationSheetDidAppear
+        _detailState = State(initialValue: DetailPresentationState(
+            storePresentationSnapshot: Self.storePresentationSnapshot(request: request, store: store)))
+    }
+
+    private var detailColors: HarklightMessageColors {
+        HarklightDesignSystem.palette(for: colorScheme).message(context.messageType)
+    }
+
+    private var isSinglePanePresentation: Bool {
+        // Use the split view's current adaptive width, not a device or fold-state guess.
+        horizontalSizeClass == .compact
+    }
+
+    private var isSupersedesReadOnly: Bool {
+        context.isSupersedesTarget || request.lifecycleStatus == .superseded
+    }
+
+
+    private var failedResponseWarning: LivePresentationStore.FailedResponseWarning? {
+#if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        let longDetail = arguments.contains("--harklight-test-long-failure-detail")
+        if request.key.messageID.rawValue == "facilities-01",
+           longDetail || arguments.contains("--harklight-test-copy-dialog") {
+            let detail: LocalizedStringResource = if longDetail {
+                "\(Array(repeating: "The server reported that a field in the response was invalid.", count: 32).joined(separator: "\n\n"))"
+            } else {
+                "A generated response was rejected for this test."
+            }
+            return LivePresentationStore.FailedResponseWarning(
+                requestRevision: request.requestRevision,
+                failedOperationID: nil,
+                answerKind: .answer,
+                submittedInputs: [],
+                answerDraft: nil,
+                detail: detail,
+                retryOperationID: nil)
+        }
+#endif
+        guard localExample == nil, fixtureStore == nil,
+              request.informationalSeenStatus == nil else { return nil }
+        return store.failedResponseWarning(for: request.key, revision: request.requestRevision)
+    }
+
+    private var skippedMessageWarning: LivePresentationStore.SkippedMessageWarning? {
+        guard localExample == nil, fixtureStore == nil else { return nil }
+        return store.skippedMessageWarning(for: request.key)
+    }
+
+    private static func canEditSnapshot(request: PresentedRequest,
+                                        store: LivePresentationStore,
+                                        context: InboxCardContext) -> Bool {
+        guard !context.isSupersedesTarget,
+              !store.isReadOnly, !store.isRetracted(request.key, thread: store.observedConversation(for: request.key)),
+              request.lifecycleStatus == .open,
+              request.intentReceipt == nil else { return false }
+        if request.informationalSeenStatus == nil,
+           store.observedConversation(for: request.key)?.shared?.canAnswer == false { return false }
+        switch request.projection {
+        case .sender:
+            return true
+        case let .compatibility(actions):
+            if request.informationalSeenStatus != nil {
+                return request.informationalSeenStatus == .available && actions.count == 1
+            }
+            return !actions.isEmpty
+        case .unsupported:
+            return false
+        }
+    }
+
+    private static func storePresentationSnapshot(request: PresentedRequest,
+                                                  store: LivePresentationStore) -> StorePresentationSnapshot {
+        let thread = store.observedConversation(for: request.key)
+        let retractionOutcome: UInt64? = {
+            guard let outcome = request.intentReceipt?.relayOutcome,
+                  case let .refusedByRetraction(retractedAtMilliseconds) = outcome else { return nil }
+            return retractedAtMilliseconds
+        }()
+        let retractionTimestamp = thread?.retraction?.retractedAtMilliseconds
+            ?? thread?.reportedRetractedAtMilliseconds
+            ?? retractionOutcome
+        let label = retractionTimestamp.map {
+            "Retracted · " + Date(timeIntervalSince1970: Double($0) / 1_000)
+                .formatted(date: .abbreviated, time: .shortened)
+        } ?? "Retracted"
+        return StorePresentationSnapshot(
+            conversationRevision: thread?.currentRevision,
+            hasAcceptedUpdate: thread?.acceptedUpdates.isEmpty == false,
+            isRetracted: thread?.isRetracted == true || retractionOutcome != nil,
+            retractionLabel: label,
+            conversationIndicator: thread.map { $0.hasUnreadAgentReply },
+            shared: thread?.shared,
+            sharedAnswerStatusText: thread?.sharedAnswerStatusText)
+    }
+
+    private var localReplySession: ReplyEditorDraftSession? {
+        guard localExample == nil,
+              let session = replyDraftSession,
+              session.requestKey == request.key else { return nil }
+        return session
+    }
+
+    private var isEditingLocalReply: Bool {
+        guard let session = localReplySession, session.canSubmitFromSnapshot else { return false }
+        // The view's focus flag resets on navigation; the retained draft does not.
+        return localReplyEditingActive || session.hasLocalChanges
+    }
+
+    private func markLocalReplyInteraction() {
+        guard localReplySession?.canSubmitFromSnapshot == true else { return }
+        if !localReplyEditingActive { localReplyEditingActive = true }
+        // Changing a definitively failed answer replaces it: drop the failed
+        // operation so the failure marks leave and the next send is new.
+        if localReplySession?.hasLocalChanges == true {
+            store.releaseDefinitiveFailureBeforeChange(request.key)
+        }
+    }
+
+    private func openReplyEditor(_ target: ReplyEditorTarget) {
+        markLocalReplyInteraction()
+        activeReplyEditor = target
+        focusedReplyActionID = target.actionIdentifier
+    }
+
+    private func closeReplyEditor() {
+        focusedReplyActionID = nil
+        activeReplyEditor = nil
+    }
+
+    private func replyTextBinding(for target: ReplyEditorTarget) -> Binding<String> {
+        if let session = localReplySession {
+            return Binding(
+                get: {
+                    if let inputID = target.inputID {
+                        return session.draft.inputs[ExactText(inputID)]?
+                            .textByActionID[ExactText(target.actionID)]?.rawValue ?? ""
+                    }
+                    return session.draft.compatibility.textByActionID[ExactText(target.actionID)]?.rawValue ?? ""
+                },
+                set: { text in
+                    guard !controlsReadOnly else { return }
+                    NativePushedViewCoordinator.shared.noteReplyTextChanged()
+                    markLocalReplyInteraction()
+                    session.updateText(text, target: target)
+                })
+        }
+        return Binding(
+            get: {
+                let draft = (controlsReadOnly ? request.submittedAnswer : nil)
+                    ?? store.draft(for: request.key, revision: request.requestRevision)
+                    ?? request.draft
+                guard draft.hasEdits else {
+                    return ""
+                }
+                if let inputID = target.inputID {
+                    return draft.inputs[ExactText(inputID)]?
+                        .textByActionID[ExactText(target.actionID)]?.rawValue ?? ""
+                }
+                return draft.compatibility.textByActionID[ExactText(target.actionID)]?.rawValue ?? ""
+            },
+            set: { text in
+                guard !controlsReadOnly else { return }
+                NativePushedViewCoordinator.shared.noteReplyTextChanged()
+                if let inputID = target.inputID {
+                    store.stageText(text, input: ExactText(inputID), action: ExactText(target.actionID),
+                                    for: request.key, requestRevision: request.requestRevision)
+                } else {
+                    store.stageCompatibilityText(text, action: ExactText(target.actionID),
+                                                 for: request.key, requestRevision: request.requestRevision)
+                }
+            })
+    }
+
+    var controlsReadOnly: Bool {
+        if isSupersedesReadOnly { return true }
+        if let localExample {
+            return store.isReadOnly || request.lifecycleStatus != .open ||
+                request.intentReceipt != nil || store.isRetracted(request.key, thread: store.observedConversation(for: request.key)) || localExample.finished
+        }
+        if isEditingLocalReply {
+            return localReplySession?.canSubmitFromSnapshot != true
+        }
+        return !canEdit
+    }
+
+    /// Send actions follow the visible request's eligibility. Freshness is
+    /// carried by the request revision for answers and cannot block Seen while
+    /// the inbox is checking whether its snapshot is current.
+    private var sendControlsDisabled: Bool {
+        if localExample != nil { return controlsReadOnly }
+        return !canEdit
+    }
+
+    private var localSeenAction: ((ExactText) -> Void)? {
+        if let localExample {
+            return { _ in localExample.finishLocally() }
+        }
+        guard let fixtureStore else { return nil }
+        return { action in
+            guard fixtureStore.sendSelectedAnswer(for: request.key,
+                                                   explicitCompatibilityAction: action) else { return }
+            try? store.refreshFromDurableStore()
+        }
+    }
+
+    private var progressSeenAlreadySet: Bool {
+        store.progressSeenAlreadySet(for: request)
+    }
+
+    private var availableSeenAction: ExactText? {
+        guard request.informationalSeenStatus == .available, !progressSeenAlreadySet,
+              case let .compatibility(actions) = request.projection else { return nil }
+        return actions.first?.id
+    }
+
+    private var canFinishSeenAction: Bool {
+        guard request.informationalSeenStatus == .available else { return false }
+        if let localExample {
+            return localExample.canFinishLocally
+        }
+        return availableSeenAction != nil
+    }
+
+    private var seenActionPresentation: SeenActionPresentation {
+        SeenActionPresentation(status: request.informationalSeenStatus ?? .available)
+    }
+
+    private func finishSeenAction() {
+        // A failed Seen resends the same operation.
+        if let retry = submissionDisplay.retryAction(.seen) {
+            retry()
+            return
+        }
+        if let localExample {
+            guard localExample.canFinishLocally else { return }
+            localExample.finishLocally()
+        } else if let availableSeenAction {
+            finishSeenAction(availableSeenAction, returnToList: returnToListIfSinglePane)
+            return
+        } else {
+            return
+        }
+        returnToListIfSinglePane()
+    }
+
+    func finishSeenAction(_ action: ExactText, returnToList: () -> Void) {
+        guard submitSeenAction(action) else { return }
+        returnToList()
+    }
+
+    private var seenActionIsComplete: Bool {
+        localExample?.localSeenSelected == true || seenActionPresentation.isCompleted
+    }
+
+    private var seenActionIsPending: Bool {
+        seenActionPresentation.isPending
+    }
+
+    private var seenToolbarTint: Color? {
+        guard !seenActionIsComplete, !seenActionIsPending else { return nil }
+        return HarklightDesignSystem.palette(for: colorScheme).teal
+    }
+
+    private var finishSeenButton: some View {
+        Button(action: finishSeenAction) {
+            if seenActionIsComplete {
+                SubmissionStatusMark(state: .sent, tint: detailColors.text)
+            } else if submissionDisplay.isFailed(.seen) {
+                SubmissionStatusMark(state: .failed, tint: detailColors.text)
+            } else if seenActionIsPending || submissionDisplay.isSending(.seen) {
+                SubmissionStatusMark(state: .sending, tint: detailColors.text)
+            } else {
+                Image(systemName: "checkmark")
+                    .foregroundStyle(seenToolbarTint == nil
+                                     ? HarklightDesignSystem.palette(for: colorScheme).text
+                                     : HarklightDesignSystem.palette(for: colorScheme).onBeam)
+            }
+        }
+        .buttonStyle(.glassProminent)
+        .tint(seenToolbarTint ?? HarklightDesignSystem.palette(for: colorScheme).raised)
+        .disabled(submissionDisplay.retryAction(.seen) == nil &&
+                  (sendControlsDisabled || !canFinishSeenAction || seenActionIsComplete))
+        .accessibilityLabel(seenActionIsComplete ? "Seen"
+                            : seenActionIsPending ? "Seen pending confirmation" : "Mark as seen")
+        .accessibilityValue(Text(seenActionIsComplete ? "Sent"
+                                 : submissionDisplay.isFailed(.seen) ? "Did not send"
+                                 : seenActionIsPending || submissionDisplay.isSending(.seen) ? "Sending"
+                                 : seenActionPresentation.accessibilityValue))
+        .accessibilityHint(submissionDisplay.retryAction(.seen) != nil ? "Retries the same Seen response." : "")
+        .accessibilityIdentifier("request-finish-seen")
+        // A fresh native glass host avoids retaining the pressed button's
+        // oversized background when confirmation expands the label.
+        .id(seenActionIsComplete ? "seen-complete" : "seen-action")
+    }
+
+    private var answerIsComplete: Bool {
+        guard localExample == nil, request.informationalSeenStatus == nil,
+              !storePresentationSnapshot.isRetracted else { return false }
+        return Self.answerStatusIsComplete(lifecycleStatus: request.lifecycleStatus,
+                                           ownOutcome: request.receiptFacts?.ownOutcome,
+                                           answerNotDelivered: request.answerNotDelivered)
+    }
+
+    private var showsAnsweredConfirmation: Bool {
+        (answerIsComplete || isDurablyAccepted(.answer)) && !isSupersedesReadOnly
+    }
+
+    /// The server durably accepted this message's answer or No comment: that
+    /// is its confirmation, so the control becomes its card without waiting
+    /// for the final state. A later refusal changes the phase and reverts it.
+    func isDurablyAccepted(_ kind: SubmissionControlPhase.Kind) -> Bool {
+        guard localExample == nil, request.informationalSeenStatus == nil,
+              !storePresentationSnapshot.isRetracted,
+              submissionPhase?.kind == kind else { return false }
+        return submissionPhase?.phase == .confirmed
+    }
+
+    /// A custom answer form that has been answered or got No comment shows its
+    /// declared closing scene beneath the card: the state's own scene, or the
+    /// form's fallback resolved scene. The projection carries that scene once
+    /// the request has reached either state.
+    static func closingSceneProjection(_ projection: AdmittedRequestProjection,
+                                       lifecycleStatus: AppLifecycleStatus) -> AdmittedSenderProjection? {
+        guard lifecycleStatus == .answered || lifecycleStatus == .noComment,
+              case let .sender(sender) = projection else { return nil }
+        return sender
+    }
+
+    @ViewBuilder
+    private var closingScene: some View {
+        if let sender = Self.closingSceneProjection(request.projection,
+                                                    lifecycleStatus: request.lifecycleStatus) {
+            LiveProjectedSceneView(request: request, sender: sender, node: sender.scene,
+                                   store: store, readOnly: true, hideAnswerControls: true,
+                                   focusedReplyActionID: $focusedReplyActionID,
+                                   replyTextBinding: { replyTextBinding(for: $0) },
+                                   enlargePicture: { enlargedPicture = $0 })
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("request-closing-scene")
+        }
+    }
+
+    /// A confirmed answer shows only the check and the answer; a default
+    /// answer still says so, because that is a reason the person can't see.
+    static func answeredConfirmationTitle(isDefaultAnswered: Bool) -> LocalizedStringResource? {
+        isDefaultAnswered ? "Answered by default" : nil
+    }
+
+    private var showsNoCommentConfirmation: Bool {
+        Self.showsNoCommentConfirmation(lifecycleStatus: request.lifecycleStatus,
+                                       isSupersedesReadOnly: isSupersedesReadOnly) ||
+            (isDurablyAccepted(.noComment) && !isSupersedesReadOnly)
+    }
+
+    static func showsNoCommentConfirmation(lifecycleStatus: AppLifecycleStatus,
+                                           isSupersedesReadOnly: Bool) -> Bool {
+        lifecycleStatus == .noComment && !isSupersedesReadOnly
+    }
+
+    var showsPendingAnswerConfirmation: Bool {
+        !isSupersedesReadOnly && !storePresentationSnapshot.isRetracted &&
+            request.lifecycleStatus == .pending && request.intentReceipt != nil && !request.answerNotDelivered
+    }
+
+    private var showsNotAcceptedConfirmation: Bool {
+        Self.shouldShowNotAcceptedConfirmation(
+            isRetracted: storePresentationSnapshot.isRetracted,
+            isSupersedesReadOnly: isSupersedesReadOnly,
+            ownOutcome: request.receiptFacts?.ownOutcome,
+            relayOutcome: request.intentReceipt?.relayOutcome,
+            attemptedAnswerText: attemptedAnswerText,
+            ownAnswerWasRefusedByRetraction: request.ownAnswerWasRefusedByRetraction)
+    }
+
+    static func shouldShowNotAcceptedConfirmation(isRetracted: Bool,
+                                                  isSupersedesReadOnly: Bool,
+                                                  ownOutcome: OwnOutcome?,
+                                                  relayOutcome: RelayOutcome?,
+                                                  attemptedAnswerText: String?,
+                                                  ownAnswerWasRefusedByRetraction: Bool = false) -> Bool {
+        guard isRetracted, !isSupersedesReadOnly,
+              let attemptedAnswerText, !attemptedAnswerText.isEmpty else { return false }
+        if ownAnswerWasRefusedByRetraction { return true }
+        if ownOutcome == .refused { return true }
+        if let relayOutcome, case .refusedByRetraction = relayOutcome { return true }
+        return false
+    }
+
+    private var confirmedAnswerText: String? {
+        AnswerConfirmationText.formatted(
+            accountAnswerOutcome: request.accountAnswerOutcome,
+            submittedAnswer: request.receiptFacts?.ownOutcome == .accepted ? request.submittedAnswer : nil,
+            projection: request.projection,
+            defaultAnswerAction: request.defaultAnswerAction)
+    }
+
+    var pendingAnswerText: String? { attemptedAnswerText }
+
+    private var attemptedAnswerText: String? {
+        AnswerConfirmationText.formatted(accountAnswerOutcome: nil,
+            submittedAnswer: request.submittedAnswer,
+            projection: request.projection)
+    }
+
+    /// A send acknowledgement is not the final request state. Keep its saved
+    /// answer pending until the Server reports an answered terminal.
+    static func answerStatusIsComplete(lifecycleStatus: AppLifecycleStatus,
+                                       ownOutcome: OwnOutcome?,
+                                       answerNotDelivered: Bool) -> Bool {
+        guard !answerNotDelivered else { return false }
+        return lifecycleStatus == .answered
+    }
+
+    private func returnToListIfSinglePane() {
+        guard isSinglePanePresentation else { return }
+        context.dismissToList?()
+    }
+
+    private var hasUnconfirmedAnswer: Bool {
+        request.intentReceipt?.localState == .terminalUnconfirmed ||
+            (request.receiptFacts?.ownOutcome == .unconfirmed && request.intentReceipt != nil)
+    }
+
+    private var answerStatusText: String? {
+        return Self.answerStatusText(lifecycleStatus: request.lifecycleStatus,
+                                     ownOutcome: request.receiptFacts?.ownOutcome,
+                                     answeredFromThisDevice: request.intentReceipt != nil,
+                                     localState: request.intentReceipt?.localState,
+                                     answerNotDelivered: request.answerNotDelivered)
+    }
+
+    private var byWhenDate: Date? {
+        guard let milliseconds = request.byWhenMilliseconds else { return nil }
+        return Date(timeIntervalSince1970: Double(milliseconds) / 1_000)
+    }
+
+    /// Plain-language send status for the content area. Internal evidence
+    /// wording stays in the request details sheet.
+    static func answerStatusText(lifecycleStatus: AppLifecycleStatus,
+                                 ownOutcome: OwnOutcome?,
+                                 answeredFromThisDevice: Bool,
+                                 localState: LocalIntentState? = nil,
+                                 answerNotDelivered: Bool = false) -> String? {
+        if localState == .refusedClosed { return "This message was closed." }
+        if localState == .refusedNotFound { return "This request is no longer available" }
+        // A plain failure has no status line: the control that sent it shows
+        // the circled mark and Retry.
+        if answerNotDelivered || localState == .notDelivered { return nil }
+        if localState == .terminalUnconfirmed ||
+            (ownOutcome == .unconfirmed && answeredFromThisDevice) {
+            return "Submission unconfirmed · saved draft retained"
+        }
+        if ownOutcome == .refused {
+            return "The sender retracted this request before your answer was accepted. The answer was not accepted."
+        }
+        return nil
+    }
+
+    private var failedResponseWarningButton: some View {
+        Button {
+            warningDialog = .failedResponse
+        } label: {
+            Image(systemName: "exclamationmark.triangle.fill")
+        }
+        .labelStyle(.iconOnly)
+        .tint(HarklightColor(token: .coral))
+        .accessibilityLabel("Response not delivered")
+        .accessibilityHint("View the delivery details and retry the same response")
+        .accessibilityIdentifier("request-delivery-warning")
+    }
+
+    private var skippedMessageWarningButton: some View {
+        Button {
+            warningDialog = .skippedMessage
+        } label: {
+            Image(systemName: "exclamationmark.triangle.fill")
+        }
+        .labelStyle(.iconOnly)
+        .tint(HarklightColor(token: .coral))
+        .accessibilityLabel("Message could not be loaded and was skipped")
+        .accessibilityHint("View the safe diagnostic details")
+        .accessibilityIdentifier("request-message-load-warning")
+    }
+
+    private var noCommentSelected: Bool {
+        if submissionDisplay.isSending(.noComment) || submissionDisplay.isFailed(.noComment) { return true }
+        if let localReplySession { return localReplySession.noCommentSelected }
+        return localExample?.noCommentSelected
+            ?? request.submittedAnswer?.noCommentSelected
+            ?? request.draft.noCommentSelected
+    }
+
+    var canSubmitCurrentAnswer: Bool {
+        let locallyValid: Bool
+        if let session = localReplySession {
+            locallyValid = session.noCommentSelected
+                ? session.canSubmitFromSnapshot && request.informationalSeenStatus == nil
+                : session.canSubmitFromSnapshot
+        } else if noCommentSelected {
+            locallyValid = canOfferNoComment
+        } else {
+            locallyValid = canAnswer
+        }
+        guard locallyValid else { return false }
+        if localExample != nil || fixtureStore != nil { return true }
+        return store.canSendToCurrentServer
+    }
+
+    private var canOfferNoComment: Bool {
+        guard !isSupersedesReadOnly, request.informationalSeenStatus == nil else { return false }
+        if let localReplySession { return localReplySession.canSubmitFromSnapshot }
+        if let localExample { return localExample.canDeclineLocally }
+        if let fixtureStore { return fixtureStore.canSendNoCommentLocally(for: request.key) }
+        if unlocksAfterDefinitiveFailure { return store.canSendToCurrentServer }
+        guard !store.isReadOnly, store.canSendToCurrentServer,
+              !store.isRetracted(request.key, thread: store.observedConversation(for: request.key)), request.lifecycleStatus == .open,
+              request.intentReceipt == nil else { return false }
+        return true
+    }
+
+    private func selectNoCommentAction() {
+        closeReplyEditor()
+        if let session = localReplySession {
+            session.selectNoComment()
+            markLocalReplyInteraction()
+        } else {
+            store.selectNoComment(for: request.key, requestRevision: request.requestRevision)
+        }
+    }
+
+    private func submitSeenAction(_ action: ExactText) -> Bool {
+        if let localSeenAction {
+            localSeenAction(action)
+            return true
+        } else {
+            return store.submitFromUser(request.key, explicitCompatibilityAction: action,
+                                        requestRevision: request.requestRevision)
+        }
+    }
+
+    var canAnswer: Bool {
+        canEdit
+    }
+
+    /// Answer eligibility follows the visible request, not the cache's
+    /// transient freshness. Every submission carries request.requestRevision;
+    /// the server can decline that exact version if the message changed.
+    var canEdit: Bool {
+        if isEditingLocalReply { return true }
+        return Self.canEditSnapshot(request: request, store: store, context: context) ||
+            unlocksAfterDefinitiveFailure
+    }
+
+    /// After a definitive failure the controls open again: picking another
+    /// answer or sending drops the failed operation first, so the next send is
+    /// a new one. A lost send stays locked apart from its Retry.
+    var unlocksAfterDefinitiveFailure: Bool {
+        guard localExample == nil, !context.isSupersedesTarget, !store.isReadOnly,
+              !store.isRetracted(request.key, thread: store.observedConversation(for: request.key)),
+              store.observedConversation(for: request.key)?.shared?.canAnswer != false,
+              request.lifecycleStatus == .open || request.lifecycleStatus == .pending,
+              case .failed(_, editable: true)? = submissionPhase?.phase,
+              submissionPhase?.kind != .seen else { return false }
+        return true
+    }
+
+    /// The No comment row: offered for a new answer, and kept while a sent
+    /// No comment is in flight or failed so it can carry that state.
+    var showsNoCommentRow: Bool {
+        if canOfferNoComment { return true }
+        guard request.informationalSeenStatus == nil, !isSupersedesReadOnly,
+              submissionPhase?.kind == .noComment else { return false }
+        switch submissionPhase?.phase {
+        case .sending?, .failed?: return true
+        default: return false
+        }
+    }
+
+    private var submitLabel: String {
+        if noCommentSelected && showsNoCommentUnavailable { return "Retry No comment" }
+        if case let .sender(sender) = request.projection { return sender.submissionLabel.rawValue }
+        return "Send answer"
+    }
+
+    private var senderLabel: String {
+        if let localExample { return localExample.message.sender }
+        return InboxSenderDisplay.label(displayName: request.senderDisplayName?.rawValue,
+                                        senderID: request.key.senderID.rawValue)
+    }
+
+    private var detailSenderLabel: String {
+        if let localExample { return localExample.message.sender }
+        return InboxSenderDisplay.detailLabel(displayName: request.senderDisplayName?.rawValue,
+                                              senderID: request.key.senderID.rawValue)
+    }
+
+    private var senderInitials: String {
+        if let localExample { return localExample.message.initials }
+        return String(senderLabel.split(whereSeparator: { !$0.isLetter })
+            .prefix(2).compactMap(\.first)).uppercased()
+    }
+
+    /// The latest answer, No comment or Seen sent from this message, for the
+    /// control that sent it.
+    var submissionPhase: SubmissionControlPhase? {
+        SubmissionPhaseTestHook.phase(for: request.key) ?? store.submissionPhases[request.key]
+    }
+
+    var submissionDisplay: SubmissionDisplay {
+        SubmissionDisplay(phase: submissionPhase, retry: { [store, key = request.key] in
+            _ = store.retrySubmissionFromUser(key)
+        }, edit: { [store, key = request.key] in
+            _ = store.releaseFailedSubmissionForEdit(key)
+        })
+    }
+
+    private func submissionReasonLine(_ reason: String) -> some View {
+        Text(reason)
+            .harklightType(.newStatus)
+            .foregroundStyle(detailColors.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("request-submission-reason")
+    }
+
+    private var answerConfirmation: AnswerConfirmationCard? {
+        if showsAnsweredConfirmation {
+            let confirmsAnswer = isDurablyAccepted(.answer) ||
+                request.receiptFacts?.ownOutcome == .accepted || request.accountAnswerOutcome != nil
+            let symbol = confirmsAnswer || request.isDefaultAnswered
+                ? MessageIconRole.answered.token.sfSymbol : "questionmark.circle"
+            return AnswerConfirmationCard(
+                title: Self.answeredConfirmationTitle(isDefaultAnswered: request.isDefaultAnswered),
+                answer: confirmedAnswerText,
+                identifier: "request-answered",
+                accessibilityValue: "Completed",
+                symbolName: symbol,
+                answerIdentifier: request.isDefaultAnswered
+                    ? "request-default-answer" : "request-account-answer",
+                note: AnswerConfirmationText.note(accountAnswerOutcome: request.accountAnswerOutcome),
+                showsSentMark: !request.isDefaultAnswered && confirmsAnswer)
+        } else if showsNoCommentConfirmation {
+            return AnswerConfirmationCard(title: "No comment", answer: nil,
+                identifier: "request-no-comment-status",
+                accessibilityValue: "Completed", symbolName: "checkmark", showsSentMark: true)
+        }
+        // Sending and failed sends show in the control that sent them
+        // (submissionPhase), not as separate Pending or Not accepted cards.
+        return nil
+    }
+
+    private var lifecycleStatusText: String? {
+        guard request.inboxStateIsCurrent else { return nil }
+        if storePresentationSnapshot.isRetracted { return storePresentationSnapshot.retractionLabel }
+        if let answerStatus = storePresentationSnapshot.sharedAnswerStatusText { return answerStatus }
+        // Pending is shown by the control that is sending, not as a line.
+        if isSupersedesReadOnly || (request.lifecycleStatus != .open &&
+            request.lifecycleStatus != .answered && request.lifecycleStatus != .pending &&
+            !showsNoCommentConfirmation) {
+            return String(localized: LiveLifecycleTitle(request.lifecycleStatus).label)
+        }
+        return nil
+    }
+
+    private var lifecycleReplyText: String? {
+        guard request.inboxStateIsCurrent, !showsAnsweredConfirmation,
+              case let .reply(text)? = request.accountAnswerOutcome else { return nil }
+        return text.rawValue
+    }
+
+    private var lifecycleSeenStatus: InformationalSeenStatus? {
+        guard isSupersedesReadOnly, request.inboxStateIsCurrent, let status = request.informationalSeenStatus,
+              (status != .available || isSupersedesReadOnly),
+              !(seenActionIsComplete && !isSupersedesReadOnly) else { return nil }
+        return status
+    }
+
+    var body: some View {
+        MessageCardSurface(context: context,
+                           replyEditorIsOpen: activeReplyEditor != nil || focusedReplyActionID != nil,
+                           onDownwardContentSwipe: {
+                               focusedReplyActionID = nil
+                           }) {
+            VStack(alignment: .leading, spacing: 12) {
+                MessageHeading(sender: senderLabel, initials: senderInitials,
+                    title: request.title?.rawValue ?? "Message", createdAt: request.createdAt,
+                    messageType: context.messageType,
+                    metadata: MessageMetadataPresentation(declaredType: request.messageType, kind: request.messageKind,
+                                                          hasSeenDescriptor: request.informationalSeenStatus != nil),
+                    detail: .init(itemID: localExample == nil && !store.isLocalExample ? request.key.messageID : nil,
+                                  onOpenDetails: { requestDetailsPresented = true }))
+                if request.isProcessNotice {
+                    Text("Automated notice")
+                        .font(.subheadline)
+                        .foregroundStyle(detailColors.secondary)
+                        .accessibilityIdentifier("automated-notice-sender-kind")
+                }
+                if request.isProcessNotice,
+                   store.observedConversation(for: request.key)?.hasSavedDiscussion == true {
+                    DisclosureGroup("Saved conversation", isExpanded: $detailState.savedHistoryExpanded) {
+                        ConversationPanel(store: store, key: request.key,
+                            sender: detailSenderLabel, title: request.title?.rawValue ?? "",
+                            initialScrollTurnID: pendingChatScrollTarget,
+                            showsSavedHistoryOnly: true)
+                        .frame(minHeight: savedConversationHeight)
+                    }
+                    .accessibilityIdentifier("process-notice-saved-history")
+                }
+                RequestDetailMetadata(isAlarm: request.isAlarm, inboxPriority: request.inboxPriority,
+                    inboxScore: request.inboxScore,
+                    deadline: byWhenDate, stake: request.stakeText?.rawValue,
+                    supersedesMessageIDs: request.supersedesMessageIDs,
+                    supersedesTarget: { store.supersedesDestination($0, relativeTo: request.key) },
+                    secondaryTextColor: detailColors.secondary)
+                if let shared = storePresentationSnapshot.shared, !shared.members.isEmpty {
+                    DisclosureGroup("People and Seen") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(shared.members, id: \.person.id) { member in
+                                let seen = member.seenRevision == request.requestRevision
+                                LabeledContent {
+                                    Text(seen ? "Seen" : "Unseen")
+                                        .foregroundStyle(detailColors.secondary)
+                                } label: {
+                                    Text(verbatim: member.person.displayName.rawValue)
+                                }
+                            }
+                        }
+                        .font(.subheadline)
+                    }
+                    .accessibilityIdentifier("request-shared-members")
+                }
+                if let shared = storePresentationSnapshot.shared {
+                    let answers = SharedAnswerPresentation.rows(in: shared)
+                    if !answers.isEmpty {
+                        DisclosureGroup("Answers") {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ForEach(answers) { answer in
+                                    LabeledContent {
+                                        VStack(alignment: .trailing, spacing: 2) {
+                                            Text(verbatim: answer.answer).textSelection(.enabled)
+                                            if let note = answer.note {
+                                                Text(verbatim: note)
+                                                    .foregroundStyle(detailColors.secondary)
+                                                    .textSelection(.enabled)
+                                                    .accessibilityIdentifier("request-shared-answer-note")
+                                            }
+                                        }
+                                    } label: {
+                                        Text(verbatim: answer.name)
+                                    }
+                                }
+                            }
+                            .font(.subheadline)
+                        }
+                        .accessibilityIdentifier("request-shared-answers")
+                    }
+                }
+                if !request.supersededByMessageKeys.isEmpty {
+                    ReplacedByMessagesSection(
+                        replacementKeys: request.supersededByMessageKeys,
+                        messageLabel: store.relatedMessageLabel,
+                        secondaryTextColor: detailColors.secondary)
+                }
+                if let localExample {
+                    if localExample.message.revised || localExample.message.deadline != nil {
+                        LocalSampleContext(response: localExample)
+                    }
+                    if localExample.finished && !localExample.localSeenSelected {
+                        Label(localExample.noCommentSelected
+                              ? "No comment selected locally · nothing sent"
+                              : request.informationalSeenStatus == nil
+                                  ? "Answered locally · nothing sent"
+                                  : "Seen selected locally · nothing sent",
+                              systemImage: "checkmark.circle")
+                            .font(.subheadline).foregroundStyle(detailColors.secondary)
+                            .accessibilityIdentifier(localExample.noCommentSelected
+                                ? "request-local-no-comment-status"
+                                : "request-local-answer-status")
+                    }
+                }
+                HistoricalVersionAccess(key: request.key, store: store,
+                    currentRevision: storePresentationSnapshot.conversationRevision,
+                    hasAcceptedUpdate: storePresentationSnapshot.hasAcceptedUpdate,
+                    secondaryTextColor: detailColors.secondary,
+                    messageTextColor: detailColors.text,
+                    messageBackgroundColor: detailColors.tint)
+                if storePresentationSnapshot.isRetracted {
+                    Text("The sender retracted this request. Saved work and its original delivery status are retained; no further answer will be sent.")
+                        .font(.caption).foregroundStyle(detailColors.secondary)
+                }
+                if let body = request.body {
+                    SystemDetectedMessageBody(text: body.rawValue,
+                                               foregroundColor: detailColors.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if localExample?.message.kind == .review {
+                    SampleDiffView()
+                }
+                if let answerConfirmation {
+                    answerConfirmation
+                    if showsAnsweredConfirmation || showsNoCommentConfirmation { closingScene }
+                } else if case let .compatibility(actions) = request.projection,
+                          let seenStatus = request.informationalSeenStatus {
+                    if let reason = submissionDisplay.reasonLine {
+                        submissionReasonLine(reason)
+                    }
+                    InformationalSeenControl(status: seenStatus,
+                        locallyCompleted: localExample?.localSeenSelected == true,
+                        hidden: isSupersedesReadOnly || progressSeenAlreadySet,
+                        sendDisabled: sendControlsDisabled,
+                        textColor: detailColors.text,
+                        secondaryTextColor: detailColors.secondary,
+                        onSeen: {
+                            guard let action = actions.first else { return }
+                            finishSeenAction(action.id, returnToList: returnToListIfSinglePane)
+                        })
+                    .environment(\.harklightSubmissionDisplay, submissionDisplay)
+                } else {
+                    if let reason = submissionDisplay.reasonLine {
+                        submissionReasonLine(reason)
+                    }
+                    LiveRequestAnswerControls(
+                        request: request, store: store,
+                        controlsReadOnly: controlsReadOnly,
+                        isSupersedesReadOnly: isSupersedesReadOnly,
+                        sendControlsDisabled: sendControlsDisabled,
+                        localExample: localExample,
+                        canOfferNoComment: showsNoCommentRow,
+                        noCommentSelected: noCommentSelected,
+                        showsNoCommentUnavailable: showsNoCommentUnavailable,
+                        canOpenFailureDetails: failedResponseWarning != nil,
+                        secondaryTextColor: detailColors.secondary,
+                        focusedReplyActionID: $focusedReplyActionID,
+                        activeReplyEditor: activeReplyEditor,
+                        localReplySession: localReplySession,
+                        openReplyEditor: openReplyEditor,
+                        replyTextBinding: { replyTextBinding(for: $0) },
+                        closeReplyEditor: closeReplyEditor,
+                        markLocalReplyInteraction: markLocalReplyInteraction,
+                        selectNoCommentAction: selectNoCommentAction,
+                        onSeen: { action in
+                            finishSeenAction(action, returnToList: returnToListIfSinglePane)
+                        },
+                        enlargePicture: { enlargedPicture = $0 })
+                    .environment(\.harklightSubmissionDisplay, submissionDisplay)
+                    // While one answer is sending, the other controls step back.
+                    .disabled(submissionDisplay.isSendingAny)
+                }
+                RequestDetailLifecycleContent(
+                    isCurrent: request.inboxStateIsCurrent,
+                    lifecycleText: lifecycleStatusText,
+                    replyText: lifecycleReplyText,
+                    seenStatus: lifecycleSeenStatus,
+                    // Send states show in the controls themselves, never as a line here.
+                    localOperationStatus: nil,
+                    showsDefaultAnswer: request.isDefaultAnswered && !showsAnsweredConfirmation,
+                    defaultAnswerWords: request.defaultAnswerWords,
+                    textColor: detailColors.text,
+                    secondaryTextColor: detailColors.secondary)
+                // Retry lives in the control that failed; there is no separate
+                // Retry or Refresh status button under the answers.
+                if !isSupersedesReadOnly, let fixtureStore, request.lifecycleStatus == .pending {
+                    Button("Simulate fixture outcome", systemImage: "testtube.2") {
+                        fixtureOutcomePresented = true
+                    }
+                    .accessibilityIdentifier("fixture-outcome-menu")
+                    .confirmationDialog("Simulate fixture outcome",
+                                        isPresented: $detailState.fixtureOutcomePresented,
+                                        titleVisibility: .visible) {
+                        ForEach([DemoTerminalScenario.ownOperationAccepted,
+                                 .answerOutcomeUnconfirmed, .cleared]) { scenario in
+                            Button(scenario.simulationTitle) {
+                                guard fixtureStore.simulateTerminal(for: request.key,
+                                                                    scenario: scenario) else { return }
+                                try? store.refreshFromDurableStore()
+                            }
+                            .accessibilityIdentifier("fixture-outcome-" + scenario.id)
+                        }
+                    }
+                }
+                if let actionError = store.actionError {
+                    Label(actionError, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.hkCoral)
+                        .accessibilityIdentifier("request-action-error")
+                } else if localExample == nil, fixtureStore == nil,
+                          request.lifecycleStatus == .open,
+                          let reason = store.actionUnavailableReason(for: request.key) {
+                    Label(reason, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(detailColors.secondary)
+                        .accessibilityIdentifier("request-action-unavailable")
+                }
+                if let statusText = answerStatusText {
+                    if hasUnconfirmedAnswer {
+                        Button {
+                            showsUnconfirmedAnswerDetails = true
+                        } label: {
+                            Image(systemName: "questionmark.circle")
+                        }
+                        .accessibilityLabel("View delivery details")
+                        .accessibilityValue(Text(statusText))
+                        .accessibilityIdentifier("request-unconfirmed-answer")
+                        .alert("Response delivery", isPresented: $showsUnconfirmedAnswerDetails) {
+                            Button("Done", role: .cancel) {}
+                        } message: {
+                            Text(statusText)
+                        }
+                    } else {
+                        Text(statusText)
+                            .font(.subheadline)
+                            .foregroundStyle(detailColors.secondary)
+                            .accessibilityIdentifier("request-receipt-evidence")
+                    }
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(detailColors.text)
+            .tint(detailColors.text)
+        }
+        .toolbar {
+            if skippedMessageWarning != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    skippedMessageWarningButton
+                }
+            }
+            // Delivery details stay one tap away, beside the check rather than
+            // in its place: the check comes back after a failed send.
+            if failedResponseWarning != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    failedResponseWarningButton
+                }
+            }
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+            if !request.isProcessNotice {
+                ToolbarItem(placement: .bottomBar) {
+                    chatButton
+                }
+            }
+            // The action check stays in place once it cannot apply (completed,
+            // answered or superseded), shown greyed out rather than removed.
+            ToolbarItem(placement: .confirmationAction) {
+                if isSupersedesReadOnly {
+                    if request.informationalSeenStatus != nil {
+                        if !progressSeenAlreadySet { finishSeenButton.disabled(true) }
+                    } else {
+                        submitReplyButton.disabled(true)
+                    }
+                } else if request.informationalSeenStatus != nil {
+                    if !progressSeenAlreadySet { finishSeenButton }
+                } else if let localExample {
+                    Button {
+                        closeReplyEditor()
+                        localExample.finishLocally()
+                    } label: {
+                        Label("Finish locally", systemImage: "checkmark")
+                            .labelStyle(.iconOnly)
+                            .foregroundStyle(HarklightDesignSystem.palette(for: colorScheme).onInverse)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(HarklightDesignSystem.palette(for: colorScheme).inverse)
+                    .disabled(!localExample.canFinishLocally || localExample.finished ||
+                              localExample.localSeenSelected)
+                    .accessibilityIdentifier("sample-finish")
+                } else if isEditingLocalReply {
+                    submitReplyButton
+                } else if showsAnsweredConfirmation || showsNoCommentConfirmation ||
+                            showsNotAcceptedConfirmation {
+                    submitReplyButton.disabled(true)
+                } else {
+                    submitReplyButton
+                }
+            }
+        }
+        .modifier(DetailPresentationModifier(
+            enlargedPicture: $detailState.enlargedPicture,
+            requestDetailsPresented: $detailState.requestDetailsPresented,
+            warningDialog: $detailState.warningDialog,
+            chatPresented: $detailState.chatPresented,
+            pendingChatScrollTarget: $detailState.pendingChatScrollTarget,
+            requestKey: request.key, store: store,
+            failedResponseWarning: failedResponseWarning,
+            skippedMessageWarning: skippedMessageWarning,
+            testNotificationRouter: testNotificationRouter,
+            testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
+            requestDetailsSheet: { requestDetailsSheet },
+            conversationPanel: { conversationPanel }))
+        .onAppear { refreshUneditedReplySession() }
+        .task(id: request.isProcessNotice) {
+            if request.isProcessNotice { _ = await store.loadDiscussionOnOpen(request.key) }
+        }
+        .onChange(of: request.isProcessNotice) { _, isProcess in
+            if isProcess { chatPresented = false }
+        }
+        .modifier(DetailChangeEffects(
+            inlineChat: context.inlineChat,
+            chatTargetFallsBackToMessage: context.chatTargetFallsBackToMessage,
+            notificationChatRouteSerial: context.notificationChatRouteSerial,
+            request: request, conversationThread: store.observedConversation(for: request.key),
+            focusedReplyActionID: focusedReplyActionID,
+            failedResponseWarning: failedResponseWarning,
+            skippedMessageWarning: skippedMessageWarning,
+            chatPresented: $detailState.chatPresented, warningDialog: $detailState.warningDialog,
+            openNotificationChat: openNotificationChat,
+            cancelChatOpenAwaitingSettle: cancelChatOpenAwaitingSettle,
+            refreshRequestPresentation: refreshRequestPresentation,
+            activateReplyFocus: activateReplyFocus,
+            resetReplyForRequest: resetReplyForRequest))
+        .onGeometryChange(for: CGSize.self) { proxy in
+            CGSize(width: proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing,
+                   height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom)
+        } action: { size in
+            detailState.sceneSize = size
+        }
+        .uiDiagnostics("chat-layout-diagnostics",
+                       "layout=\(chatFillsScreen ? "full-screen" : "popover") "
+                       + "sizeClass=\(horizontalSizeClass == .compact ? "compact" : "regular") "
+                       + "scene=\(Int(detailState.sceneSize.width))x\(Int(detailState.sceneSize.height))")
+        .background {
+            DetailSettleProbe(
+                settled: { detailDidSettle(windowSize: $0) },
+                unsettled: { detailState.detailSettled = false })
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+        }
+        .guardsChatPopoverNavigation(whilePresented: chatPresented)
+        .preference(key: ReplyEditorFocusKey.self, value: focusedReplyActionID != nil)
+    }
+
+    private struct RequestDetailsSheet: View {
+        let sender: String
+        let messageID: String
+        let originalContentJSON: String
+        let answerJSON: String?
+        let receiptEvidence: String?
+        @Binding var isPresented: Bool
+
+        var body: some View {
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Sender: \(sender)")
+                        Text("Message: \(messageID)")
+                        Text(originalContentJSON)
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("request-original-content-json")
+                        if let answerJSON {
+                            Text("Original answer")
+                                .font(.headline)
+                            Text(answerJSON)
+                                .font(.caption.monospaced())
+                                .textSelection(.enabled)
+                                .accessibilityIdentifier("request-details-original-answer-json")
+                        }
+                        if let receiptEvidence {
+                            Text("Receipt evidence")
+                                .font(.headline)
+                            Text(receiptEvidence)
+                                .font(.caption)
+                                .textSelection(.enabled)
+                                .accessibilityIdentifier("request-details-receipt-evidence")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+                }
+                .navigationTitle("Request details")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { isPresented = false }
+                            .accessibilityIdentifier("request-details-done")
+                    }
+                }
+            }
+        }
+    }
+
+    private struct DetailPresentationModifier: ViewModifier {
+        @Binding var enlargedPicture: SampleOption?
+        @Binding var requestDetailsPresented: Bool
+        @Binding var warningDialog: WarningDialogKind?
+        @Binding var chatPresented: Bool
+        @Binding var pendingChatScrollTarget: ExactText?
+        let requestKey: RequestKey
+        let store: LivePresentationStore
+        let failedResponseWarning: LivePresentationStore.FailedResponseWarning?
+        let skippedMessageWarning: LivePresentationStore.SkippedMessageWarning?
+        let testNotificationRouter: NativeNotificationRouter?
+        let testOpenForegroundChatIndicator: (() -> Void)?
+        let requestDetailsSheet: () -> RequestDetailsSheet
+        let conversationPanel: () -> ConversationPanel
+
+        func body(content: Content) -> some View {
+            content
+            .sheet(item: $enlargedPicture) { picture in
+                SamplePictureViewer(initialPicture: picture)
+                    .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
+                                                     testOpen: testOpenForegroundChatIndicator)
+            }
+            .sheet(isPresented: $requestDetailsPresented) {
+                requestDetailsSheet()
+                    .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
+                                                     testOpen: testOpenForegroundChatIndicator)
+            }
+            .sheet(item: $warningDialog) { dialogKind in
+                Group {
+                    switch dialogKind {
+                    case .failedResponse:
+                        if let warning = failedResponseWarning {
+                            FailedResponseDialog(title: "Response delivery",
+                                summary: warning.summary,
+                                detail: .localized(warning.detail),
+                                canRetry: store.canRetryFailedResponse(for: requestKey),
+                                onRetry: { _ = store.retryFailedResponse(for: requestKey) },
+                                onCopy: { UIPasteboard.general.string = $0 })
+                        }
+                    case .skippedMessage:
+                        if let warning = skippedMessageWarning {
+                            FailedResponseDialog(title: "Message not loaded",
+                                summary: "The message could not be loaded and was skipped.",
+                                detail: .plain(store.skippedMessageDiagnosticText(for: warning) ??
+                                    "The safe diagnostic details are no longer retained."),
+                                accessibilityPrefix: "message-load-warning",
+                                canRetry: false,
+                                onRetry: nil,
+                                onCopy: { UIPasteboard.general.string = $0 })
+                        }
+                    }
+                }
+                .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
+                                                 testOpen: testOpenForegroundChatIndicator)
+            }
+        }
+    }
+
+    private struct DetailChangeEffects: ViewModifier {
+        let inlineChat: Bool
+        let chatTargetFallsBackToMessage: Bool
+        let notificationChatRouteSerial: UInt64?
+        let request: PresentedRequest
+        let conversationThread: ConversationThread?
+        let focusedReplyActionID: String?
+        let failedResponseWarning: LivePresentationStore.FailedResponseWarning?
+        let skippedMessageWarning: LivePresentationStore.SkippedMessageWarning?
+        @Binding var chatPresented: Bool
+        @Binding var warningDialog: WarningDialogKind?
+        let openNotificationChat: () -> Void
+        let cancelChatOpenAwaitingSettle: () -> Void
+        let refreshRequestPresentation: () -> Void
+        let activateReplyFocus: () -> Void
+        let resetReplyForRequest: () -> Void
+
+        func body(content: Content) -> some View {
+            content
+            .onChange(of: inlineChat) { _, inline in
+                if inline {
+                    chatPresented = false
+                    cancelChatOpenAwaitingSettle()
+                }
+            }
+            .onChange(of: chatTargetFallsBackToMessage) { _, fallsBack in
+                if fallsBack {
+                    chatPresented = false
+                    cancelChatOpenAwaitingSettle()
+                }
+            }
+            .onChange(of: notificationChatRouteSerial, initial: true) { _, serial in
+                guard serial != nil else { return }
+                openNotificationChat()
+            }
+            .onChange(of: request) { _, _ in
+                refreshRequestPresentation()
+            }
+            .onChange(of: focusedReplyActionID) { _, focused in
+                if focused != nil {
+                    activateReplyFocus()
+                }
+            }
+            .onChange(of: failedResponseWarning) { previous, current in
+                if previous != nil, current == nil, warningDialog == .failedResponse {
+                    warningDialog = nil
+                }
+            }
+            .onChange(of: skippedMessageWarning) { previous, current in
+                if previous != nil, current == nil, warningDialog == .skippedMessage {
+                    warningDialog = nil
+                }
+            }
+            .onChange(of: conversationThread) { _, _ in
+                refreshRequestPresentation()
+            }
+            .onChange(of: request.key) { _, _ in
+                resetReplyForRequest()
+            }
+        }
+    }
+
+    private func openNotificationChat() {
+        guard !request.isProcessNotice else {
+            if let target = context.chatScrollTargetTurnID {
+                pendingChatScrollTarget = target
+                detailState.savedHistoryExpanded = true
+            }
+            context.notificationChatRouteDidOpen?()
+            return
+        }
+        // Capture the scroll target before didOpen, which may clear the route.
+        pendingChatScrollTarget = context.chatScrollTargetTurnID
+        if context.inlineChat, context.reopenInlineChat != nil {
+            context.notificationChatRouteDidOpen?()
+        } else if chatPresented {
+            context.notificationChatRouteDidOpen?()
+        } else if detailState.detailSettled {
+            // The popover acknowledges the route once its content appears.
+            chatPresented = true
+        } else {
+            // The popover anchors to the Chat toolbar button. Presenting it
+            // while the detail is still being pushed makes UIKit present from
+            // a toolbar that is mid-transition, which aborts on iPhone. Wait
+            // until the push has finished.
+            // The route stays pending until Chat really opens, so a detail
+            // that never finishes appearing doesn't swallow it.
+            detailState.chatOpenAwaitingSettle = true
+        }
+    }
+
+    private func detailDidSettle(windowSize: CGSize) {
+        if detailState.sceneSize == .zero { detailState.sceneSize = windowSize }
+        detailState.detailSettled = true
+        guard detailState.chatOpenAwaitingSettle else { return }
+        detailState.chatOpenAwaitingSettle = false
+        if !context.inlineChat, !context.chatTargetFallsBackToMessage {
+            // The popover acknowledges the route once its content appears.
+            chatPresented = true
+        } else {
+            context.notificationChatRouteDidOpen?()
+        }
+    }
+
+    private func cancelChatOpenAwaitingSettle() {
+        guard detailState.chatOpenAwaitingSettle else { return }
+        detailState.chatOpenAwaitingSettle = false
+        context.notificationChatRouteDidOpen?()
+    }
+
+    private func refreshRequestPresentation() {
+        storePresentationSnapshot = Self.storePresentationSnapshot(request: request, store: store)
+        refreshUneditedReplySession()
+    }
+
+    private func activateReplyFocus() {
+        NativePushedViewCoordinator.shared.replyEditorFocusChanged(true, resetActivity: true)
+        activatePassivePushContent()
+    }
+
+    private func resetReplyForRequest() {
+        closeReplyEditor()
+        localReplyEditingActive = false
+        let canSubmit = localExample == nil &&
+            Self.canEditSnapshot(request: request, store: store, context: context)
+        if canSubmit {
+            replyDraftSession = store.replyEditorSession(for: request)
+        } else {
+            replyDraftSession = nil
+        }
+    }
+
+    private func refreshUneditedReplySession() {
+        guard !localReplyEditingActive else { return }
+        let canSubmit = localExample == nil &&
+            Self.canEditSnapshot(request: request, store: store, context: context)
+        if canSubmit {
+            if let session = localReplySession {
+                session.adoptUneditedRequest(request, canSubmit: true)
+            } else {
+                replyDraftSession = store.replyEditorSession(for: request)
+            }
+        } else {
+            if request.lifecycleStatus != .open || request.intentReceipt != nil {
+                store.discardReplyEditorSession(for: request.key)
+            }
+            replyDraftSession = nil
+        }
+    }
+
+    private var submitReplyButton: some View {
+        Button {
+            let submitted: Bool
+            if let fixtureStore {
+                let sent: Bool
+                if let session = localReplySession {
+                    if session.noCommentSelected {
+                        sent = fixtureStore.sendNoCommentLocally(for: request.key,
+                                                                 selectionIsLocal: true)
+                    } else {
+                        sent = fixtureStore.sendSelectedAnswer(for: request.key,
+                                                               answerDraft: session.draft)
+                    }
+                } else {
+                    sent = store.draft(for: request.key,
+                                       revision: request.requestRevision)?.noCommentSelected == true
+                        ? fixtureStore.sendNoCommentLocally(for: request.key)
+                        : fixtureStore.sendSelectedAnswer(for: request.key)
+                }
+                guard sent else { return }
+                submitted = true
+                try? store.refreshFromDurableStore()
+            } else if let session = localReplySession {
+                if session.noCommentSelected {
+                    submitted = store.submitNoCommentFromUser(request.key,
+                                                             requestRevision: session.requestRevision,
+                                                             selectionIsLocal: true)
+                } else {
+                    submitted = store.submitFromUser(request.key,
+                                                     answerDraft: session.draft,
+                                                     requestRevision: session.requestRevision)
+                }
+                guard submitted else {
+                    endLocalReplyIfRequestChanged(session)
+                    return
+                }
+            } else {
+                submitted = store.submitFromUser(request.key,
+                                                 requestRevision: request.requestRevision)
+                guard submitted else { return }
+            }
+            store.discardReplyEditorSession(for: request.key)
+            localReplyEditingActive = false
+            replyDraftSession = nil
+            closeReplyEditor()
+            returnToListIfSinglePane()
+        } label: {
+            if submissionIsSendingAnswer {
+                // The send itself spins until the server answers.
+                SubmissionStatusMark(state: .sending,
+                                     tint: HarklightDesignSystem.palette(for: colorScheme).onInverse)
+            } else {
+                Label(submitLabel, systemImage: "checkmark")
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(HarklightDesignSystem.palette(for: colorScheme).onInverse)
+            }
+        }
+        .buttonStyle(.glassProminent)
+        .tint(HarklightDesignSystem.palette(for: colorScheme).inverse)
+        .disabled(submissionIsSendingAnswer || (isEditingLocalReply
+                  ? !canSubmitCurrentAnswer
+                  : (fixtureStore.map { !$0.canSend(for: request.key) } ?? !canSubmitCurrentAnswer)))
+        .accessibilityLabel(submissionIsSendingAnswer ? Text("Sending") : Text(submitLabel))
+        .accessibilityIdentifier("request-finish")
+    }
+
+    private var submissionIsSendingAnswer: Bool {
+        submissionDisplay.isSending(.answer) || submissionDisplay.isSending(.noComment)
+    }
+
+    private func endLocalReplyIfRequestChanged(_ session: ReplyEditorDraftSession) {
+        guard let current = store.request(for: session.requestKey) else {
+            store.discardReplyEditorSession(for: session.requestKey)
+            localReplyEditingActive = false
+            replyDraftSession = nil
+            closeReplyEditor()
+            return
+        }
+        let isSameEligibleRequest = current.requestRevision == session.requestRevision &&
+            Self.canEditSnapshot(request: current, store: store, context: context) &&
+            (!session.noCommentSelected || current.informationalSeenStatus == nil)
+        guard !isSameEligibleRequest else { return }
+
+        localReplyEditingActive = false
+        let canEditCurrentRequest = localExample == nil &&
+            Self.canEditSnapshot(request: current, store: store, context: context)
+        if !canEditCurrentRequest {
+            store.discardReplyEditorSession(for: current.key)
+        }
+        replyDraftSession = canEditCurrentRequest
+            ? store.replyEditorSession(for: current)
+            : nil
+        closeReplyEditor()
+    }
+
+    private var chatButton: some View {
+        DetailChatPopoverButton(isPresented: $detailState.chatPresented,
+                                hasUnreadReply: conversationIndicator == true,
+                                fillsScreen: chatFillsScreen) {
+            if localExample == nil {
+                activatePassivePushContent()
+                NativePushedViewCoordinator.shared.recordOwnOpen()
+            }
+            localExample?.chatRead = true
+            if context.inlineChat, let reopenInlineChat = context.reopenInlineChat {
+                reopenInlineChat()
+            } else {
+                chatPresented = true
+            }
+        } panel: {
+            conversationPanel
+                .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
+                                                 testOpen: testOpenForegroundChatIndicator)
+                // A route is acknowledged only once Chat's content appears.
+                .onAppear { context.notificationChatRouteDidOpen?() }
+                .onDisappear { pendingChatScrollTarget = nil }
+        }
+    }
+
+    /// Whether Chat should take the whole screen instead of a popover.
+    private var chatFillsScreen: Bool {
+        ChatPresentationLayout.fillsScreen(sceneSize: detailState.sceneSize,
+                                           horizontalSizeClass: horizontalSizeClass)
+    }
+
+    private func activatePassivePushContent() {
+        guard localExample == nil else { return }
+        NativePushedViewCoordinator.shared.contentWasTouched(request.key)
+    }
+
+    private var requestDetailsSheet: RequestDetailsSheet {
+        RequestDetailsSheet(sender: detailSenderLabel, messageID: request.key.messageID.rawValue,
+            originalContentJSON: request.originalContentJSON,
+            answerJSON: request.intentReceipt?.exactAnswerJSON,
+            receiptEvidence: request.receiptFacts?.evidenceLabel,
+            isPresented: $detailState.requestDetailsPresented)
+    }
+
+    private var conversationIndicator: Bool? {
+        if let localExample {
+            return localExample.message.hasChat
+                ? localExample.message.chatUnread && !localExample.chatRead : nil
+        }
+        return storePresentationSnapshot.conversationIndicator
+    }
+
+    private var conversationPanel: ConversationPanel {
+        ConversationPanel(store: store, key: request.key,
+            sender: detailSenderLabel, title: request.title?.rawValue ?? "",
+            initialScrollTurnID: pendingChatScrollTarget,
+            testNotificationRouter: testNotificationRouter,
+            testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
+            testConversationSheetDidAppear: testConversationSheetDidAppear,
+            discussionUnavailableReason: isSupersedesReadOnly
+                ? ConversationPanelText.supersededReadOnlyReason
+                : nil)
+    }
+
+    static func informationalSeenText(_ status: InformationalSeenStatus) -> String {
+        switch status {
+        case .available: "Seen available"
+        case .pending: "Seen pending confirmation"
+        case .confirmed: "Seen"
+        case .resolvedWithoutSeen: "Resolved without Seen confirmation"
+        }
+    }
+
+    static func informationalSeenSymbol(_ status: InformationalSeenStatus) -> String {
+        switch status {
+        case .available: "info.circle"
+        case .pending: "clock"
+        case .confirmed: "checkmark.circle.fill"
+        case .resolvedWithoutSeen: "checkmark.circle"
+        }
+    }
+
+}

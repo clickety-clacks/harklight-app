@@ -562,7 +562,7 @@
           "id": "faster-screens-groundwork",
           "symbol": "hammer",
           "title": "Groundwork for a faster app",
-          "detail": "Behind the scenes, the message list is now built from smaller pieces, so later speed improvements are quicker to make."
+          "detail": "Behind the scenes, the message list and message screens are now built from smaller pieces, so later speed improvements are quicker to make."
         },
         {
           "id": "chat-close-button",
