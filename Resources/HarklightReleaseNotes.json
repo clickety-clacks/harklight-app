@@ -556,7 +556,7 @@
           "id": "chat-close-button",
           "symbol": "bubble.left",
           "title": "Chat opens as a popover again",
-          "detail": "Moving the cursor or selection handles in the composer no longer closes Chat. Opening Chat from the message list, a reply or a notification on iPhone no longer closes the app."
+          "detail": "Moving the cursor or selection handles in the composer no longer closes Chat. Opening Chat from the message list, a reply or a notification on iPhone no longer closes the app. On short screens, such as a folded iPhone Duo or an iPhone turned sideways, Chat fills the screen; swipe down to close it. A long draft scrolls inside the message box instead of squeezing the conversation."
         },
         {
           "id": "chat-clear-bottom",

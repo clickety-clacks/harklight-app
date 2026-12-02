@@ -109,6 +109,8 @@ struct ConversationPanel: View {
     var discussionUnavailableReason: LocalizedStringResource? = nil
     var showsSavedHistoryOnly = false
     @State private var inspectedFile: ConversationFile?
+    /// Chat's current height, which shrinks while the keyboard is up.
+    @State private var panelHeight: CGFloat = 0
     @State private var inspectedFileRevision: UInt64?
     @State private var previewURL: URL?
     @State private var openingFile = false
@@ -345,6 +347,8 @@ struct ConversationPanel: View {
                 NativeNotificationRouter.shared.conversationBecameHidden(key)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
+        .environment(\.chatComposerMaxHeight, ChatComposerSizing.maxHeight(forPanelHeight: panelHeight))
         .accessibilityAction(.escape) { dismissChat() }
         .accessibilityAction(named: "Dismiss chat") { dismissChat() }
         .uiDiagnostics("conversation-ui-diagnostics", store.uiDiagnosticSummary(for: key, revision: revision))
@@ -963,6 +967,7 @@ final class ConversationComposerTextSession {
 
 @MainActor
 private struct ConversationComposerTextInput: View {
+    @Environment(\.chatComposerMaxHeight) private var composerMaxHeight
     let session: ConversationComposerTextSession
     let isEnabled: Bool
     let onTextChange: () -> Void
@@ -978,7 +983,7 @@ private struct ConversationComposerTextInput: View {
                 session.stagedText = text
                 onTextChange()
             }), isEnabled: isEnabled, onReturn: onReturn, onFocusChange: onFocusChange,
-                onPasteImages: onPasteImages)
+                onPasteImages: onPasteImages, maxHeight: composerMaxHeight)
                 .padding(.vertical, 11)
             if session.stagedText.isEmpty {
                 Text("Write a message…")

@@ -233,7 +233,7 @@ struct ProgressMessageDetail: View {
         .background {
             // Chat anchors to its toolbar button; a route opens it only after
             // the push has finished, as on other message details.
-            DetailSettleProbe(settled: detailDidSettle, unsettled: { detailSettled = false })
+            DetailSettleProbe(settled: { _ in detailDidSettle() }, unsettled: { detailSettled = false })
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
         }

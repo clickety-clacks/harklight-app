@@ -1773,6 +1773,10 @@ private struct RequestDetailLifecycleContent: View {
 struct DetailChatPopoverButton<Panel: View>: View {
     @Binding var isPresented: Bool
     let hasUnreadReply: Bool
+    /// On a short compact screen (a folded Duo) a popover leaves room for only
+    /// a few lines above the keyboard, so Chat adapts to a full-height sheet
+    /// there and closes with the standard swipe down. See ChatPresentationLayout.
+    var fillsScreen = false
     let open: () -> Void
     @ViewBuilder let panel: () -> Panel
     @Environment(\.colorScheme) private var colorScheme
@@ -1792,13 +1796,17 @@ struct DetailChatPopoverButton<Panel: View>: View {
             panel()
                 .harklightSheetSurface()
                 .frame(idealWidth: 420, idealHeight: 640)
-                .presentationCompactAdaptation(.popover)
+                .presentationCompactAdaptation(fillsScreen ? .sheet : .popover)
+                .presentationDetents([.large])
+                .presentationDragIndicator(fillsScreen ? .visible : .hidden)
                 .navigationTransition(.automatic)
-                .interactiveDismissDisabled()
+                .interactiveDismissDisabled(!fillsScreen)
                 .background {
-                    ChatPopoverTransition { isPresented = false }
-                        .frame(width: 0, height: 0)
-                        .allowsHitTesting(false)
+                    if !fillsScreen {
+                        ChatPopoverTransition { isPresented = false }
+                            .frame(width: 0, height: 0)
+                            .allowsHitTesting(false)
+                    }
                 }
         }
     }
@@ -1863,10 +1871,28 @@ private struct ChatPopoverNavigationGestures: UIViewControllerRepresentable {
     }
 }
 
+/// Chooses how Chat presents. Size classes can't tell a folded Duo from an
+/// ordinary iPhone: both are compact width and regular height in portrait. So
+/// on compact width, a scene shorter than `minimumPopoverHeight` points gets a
+/// full-height sheet; anything taller keeps the anchored popover. Regular
+/// width (iPad, unfolded Duo) always keeps the popover.
+enum ChatPresentationLayout {
+    /// Tall enough for the popover to show the latest messages and the
+    /// composer above the keyboard. Ordinary iPhones are 812 points or taller.
+    static let minimumPopoverHeight: CGFloat = 740
+
+    static func fillsScreen(sceneSize: CGSize, horizontalSizeClass: UserInterfaceSizeClass?) -> Bool {
+        guard horizontalSizeClass == .compact, sceneSize.height > 0 else { return false }
+        return sceneSize.height < minimumPopoverHeight
+    }
+}
+
 /// Report when the detail has finished appearing, so route-driven Chat can
 /// present its toolbar-anchored popover only after the navigation push ends.
 struct DetailSettleProbe: UIViewControllerRepresentable {
-    let settled: () -> Void
+    /// Receives the window size, so layout choices never rely on an
+    /// unmeasured scene.
+    let settled: (CGSize) -> Void
     let unsettled: () -> Void
 
     func makeUIViewController(context: Context) -> Controller {
@@ -1879,10 +1905,10 @@ struct DetailSettleProbe: UIViewControllerRepresentable {
     }
 
     final class Controller: UIViewController {
-        var settled: () -> Void
+        var settled: (CGSize) -> Void
         var unsettled: () -> Void
 
-        init(settled: @escaping () -> Void, unsettled: @escaping () -> Void) {
+        init(settled: @escaping (CGSize) -> Void, unsettled: @escaping () -> Void) {
             self.settled = settled
             self.unsettled = unsettled
             super.init(nibName: nil, bundle: nil)
@@ -1938,8 +1964,8 @@ struct DetailSettleProbe: UIViewControllerRepresentable {
             let expected = generation
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == expected, self.appeared,
-                      self.viewIfLoaded?.window != nil else { return }
-                self.settled()
+                      let window = self.viewIfLoaded?.window else { return }
+                self.settled(window.bounds.size)
             }
         }
     }
@@ -2107,6 +2133,8 @@ struct LiveRequestDetail: View {
         /// A route asked for Chat before the detail settled.
         var chatOpenAwaitingSettle: Bool = false
         var savedHistoryExpanded = false
+        /// Full scene size, including safe areas, for choosing how Chat presents.
+        var sceneSize: CGSize = .zero
         var pendingChatScrollTarget: ExactText? = nil
         var enlargedPicture: SampleOption? = nil
         var fixtureOutcomePresented: Bool = false
@@ -3183,9 +3211,19 @@ struct LiveRequestDetail: View {
             refreshRequestPresentation: refreshRequestPresentation,
             activateReplyFocus: activateReplyFocus,
             resetReplyForRequest: resetReplyForRequest))
+        .onGeometryChange(for: CGSize.self) { proxy in
+            CGSize(width: proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing,
+                   height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom)
+        } action: { size in
+            detailState.sceneSize = size
+        }
+        .uiDiagnostics("chat-layout-diagnostics",
+                       "layout=\(chatFillsScreen ? "full-screen" : "popover") "
+                       + "sizeClass=\(horizontalSizeClass == .compact ? "compact" : "regular") "
+                       + "scene=\(Int(detailState.sceneSize.width))x\(Int(detailState.sceneSize.height))")
         .background {
             DetailSettleProbe(
-                settled: detailDidSettle,
+                settled: { detailDidSettle(windowSize: $0) },
                 unsettled: { detailState.detailSettled = false })
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
@@ -3393,7 +3431,8 @@ struct LiveRequestDetail: View {
         }
     }
 
-    private func detailDidSettle() {
+    private func detailDidSettle(windowSize: CGSize) {
+        if detailState.sceneSize == .zero { detailState.sceneSize = windowSize }
         detailState.detailSettled = true
         guard detailState.chatOpenAwaitingSettle else { return }
         detailState.chatOpenAwaitingSettle = false
@@ -3552,7 +3591,8 @@ struct LiveRequestDetail: View {
 
     private var chatButton: some View {
         DetailChatPopoverButton(isPresented: $detailState.chatPresented,
-                                hasUnreadReply: conversationIndicator == true) {
+                                hasUnreadReply: conversationIndicator == true,
+                                fillsScreen: chatFillsScreen) {
             if localExample == nil {
                 activatePassivePushContent()
                 NativePushedViewCoordinator.shared.recordOwnOpen()
@@ -3571,6 +3611,12 @@ struct LiveRequestDetail: View {
                 .onAppear { context.notificationChatRouteDidOpen?() }
                 .onDisappear { pendingChatScrollTarget = nil }
         }
+    }
+
+    /// Whether Chat should take the whole screen instead of a popover.
+    private var chatFillsScreen: Bool {
+        ChatPresentationLayout.fillsScreen(sceneSize: detailState.sceneSize,
+                                           horizontalSizeClass: horizontalSizeClass)
     }
 
     private func activatePassivePushContent() {
