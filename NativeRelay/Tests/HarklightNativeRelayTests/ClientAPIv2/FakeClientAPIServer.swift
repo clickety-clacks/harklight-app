@@ -137,6 +137,16 @@ final class FakeClientAPIServer: ClientAPITransport, @unchecked Sendable {
                 return APIResponse(status: 200, requestID: nextRequestID(), body: Data(meBody.utf8))
             }
             if request.path == "/v2/inbox", let holdInbox { await holdInbox.wait() }
+            // One item by id: the matching served item, as a write result.
+            if request.path.hasPrefix("/v2/items/"), !request.path.hasSuffix("/entries") {
+                let id = String(request.path.dropFirst("/v2/items/".count))
+                let item = lock.withLock { _inboxItems.first { $0.contains(#""item_id":"\#(id)""#) } }
+                guard let item else {
+                    throw APIError(status: 404, token: .notFound, retryable: false, requestID: nextRequestID())
+                }
+                return APIResponse(status: 200, requestID: nextRequestID(),
+                                   body: Data(#"{"rev":\#(head),"item":\#(item)}"#.utf8))
+            }
             if request.path.hasSuffix("/entries"), replyEntry != nil {
                 let failure = lock.withLock {
                     let first = _nextEntriesFailure

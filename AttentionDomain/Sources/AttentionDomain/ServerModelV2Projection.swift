@@ -127,7 +127,8 @@ public enum ServerModelV2Projection {
         thread.answerSpeaker = item.terminal?.speaker
         if item.shared != nil { thread.sharedUnreadReplies = item.chat.unreadReplies }
         // Round 13: an item sent without a session has no conversation.
-        if item.chat.available == false { thread.hasNoConversation = true }
+        if item.chat.available == false || item.isProcessNotice { thread.hasNoConversation = true }
+        if item.chat.available == nil { thread.v2ChatAvailabilityUnconfirmed = true }
         if item.terminal?.state == "retracted" {
             thread.reportedRetractedAtMilliseconds = item.terminal?.atMs
         }

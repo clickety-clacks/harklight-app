@@ -638,7 +638,10 @@ final class NativeAppLaunch {
                          notificationRouter.intent?.serial ?? 0) &+ 1
         let opensChat: Bool
         let chatTargetFallsBackToMessage: Bool
-        if deepLink.opensChat {
+        if deepLink.opensChat && presentation.request(for: key)?.isProcessNotice == true {
+            opensChat = false
+            chatTargetFallsBackToMessage = true
+        } else if deepLink.opensChat {
             switch presentation.conversationAvailabilityState {
             case .unavailable:
                 opensChat = false
@@ -1987,7 +1990,8 @@ final class LivePresentationStore {
         return canSendToCurrentServer && request(for: key)?.inboxStateIsCurrent == true
     }
     func canEditDiscussionDraft(for key: RequestKey) -> Bool {
-        guard !isReadOnly, let thread = conversationThreads[key] else { return false }
+        guard !isReadOnly, request(for: key)?.isProcessNotice != true,
+              let thread = conversationThreads[key] else { return false }
         return thread.isComposerOpen
     }
 
@@ -2019,6 +2023,7 @@ final class LivePresentationStore {
 
     func canSendDiscussion(for key: RequestKey) -> Bool {
         guard (canSendToCurrentServer || isLocalExample) && !isReadOnly,
+              request(for: key)?.isProcessNotice != true,
               let thread = conversationThreads[key],
               thread.isComposerOpen else { return false }
         return thread.drafts[thread.currentRevision]?.isPermanentlyRefused != true
@@ -2674,7 +2679,8 @@ final class LivePresentationStore {
     func sendDiscussion(for key: RequestKey, revision: UInt64,
                         onQueued: (() -> Void)? = nil,
                         onResult: ((Bool) -> Void)? = nil) {
-        guard !isReadOnly, conversationUnavailableMessage == nil else { return }
+        guard !isReadOnly, request(for: key)?.isProcessNotice != true,
+              conversationUnavailableMessage == nil else { return }
         do {
             guard canSendToCurrentServer || isLocalExample,
                   let thread = try attentionStore.conversationSnapshot(context: profileContext).threads[key] else {
