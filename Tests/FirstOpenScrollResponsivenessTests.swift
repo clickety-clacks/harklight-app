@@ -629,9 +629,17 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
         let snapshot = try port.observe(context: port.context)
         let before = live.liveAdoptionCount
 
+        // Hold the live update after its preparation, before it applies.
+        final class Gate { var isHeld = false; var release: CheckedContinuation<Void, Never>? }
+        let gate = Gate()
+        live.liveUpdateWillApply = {
+            gate.isHeld = true
+            await withCheckedContinuation { gate.release = $0 }
+        }
         let liveUpdate = Task { try await live.adoptForLiveUpdates(snapshot) }
-        await Task.yield()  // let it start and suspend in its off-main preparation
+        await waitUntil { gate.isHeld && gate.release != nil }
         try live.refreshFromDurableStore()  // adopts the same revision synchronously
+        gate.release?.resume()
         _ = try await liveUpdate.value
 
         XCTAssertEqual(live.liveAdoptionCount, before, "The revision is applied once, by the refresh.")

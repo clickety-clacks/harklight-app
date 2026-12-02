@@ -2110,6 +2110,8 @@ final class LivePresentationStore {
     #if DEBUG
     /// Live-update adoptions applied, for tests.
     @ObservationIgnored private(set) var liveAdoptionCount = 0
+    /// Lets tests hold a live update after its preparation, before it applies.
+    @ObservationIgnored var liveUpdateWillApply: (@MainActor () async -> Void)?
     #endif
     @ObservationIgnored private var locallyReconciledConversationReadRevisions = Set<UInt64>()
     @ObservationIgnored private var failedResponseWarningGeneration: UInt64 = 0
@@ -4920,6 +4922,9 @@ final class LivePresentationStore {
             }
             mainActorWorkNanoseconds += DispatchTime.now().uptimeNanoseconds - mainActorSegmentStartedAt
             let prepared = try await preparation.value
+            #if DEBUG
+            if let liveUpdateWillApply { await liveUpdateWillApply() }
+            #endif
             mainActorSegmentStartedAt = DispatchTime.now().uptimeNanoseconds
 
             // A synchronous refresh may have adopted this revision while it
