@@ -3240,8 +3240,9 @@ final class LivePresentationStore {
             (thread?.terminal == .answered || thread?.terminal == .noComment)
         let hasKnownDeliveryFailure = failedResponseWarning(for: request) != nil
         let hasDeliveryWarning = hasKnownDeliveryFailure || request.staleAnswerRevision != nil
-        let hasMessageLoadWarning = requestTag(for: request.key)
-            .map(skippedMessageRequestTags.contains) ?? false
+        // Hash the request only when some message was skipped (rare).
+        let hasMessageLoadWarning = !skippedMessageRequestTags.isEmpty &&
+            (requestTag(for: request.key).map(skippedMessageRequestTags.contains) ?? false)
         let hasAcceptedSenderRevision = hasAcceptedUpdate(for: request.key)
         let hasUnconfirmedOwnSubmission = request.intentReceipt != nil &&
             request.receiptFacts?.ownOutcome == .unconfirmed &&
@@ -3690,10 +3691,7 @@ final class LivePresentationStore {
     }
 
     private func requestTag(for request: RequestKey) -> String? {
-        NativeClientDiagnosticEvent(area: .conversation,
-                                    phase: .conversationReplay,
-                                    transition: .observed,
-                                    request: request).requestTag
+        NativeClientDiagnosticEvent.requestTag(for: request)
     }
 
     private func failedResponseWarning(for request: PresentedRequest) -> FailedResponseWarning? {

@@ -325,12 +325,19 @@ public struct NativeClientDiagnosticEvent: Codable, Equatable, Identifiable, Sen
         relayRequestType = try values.decodeIfPresent(NativeDiagnosticRelayRequestType.self, forKey: .relayRequestType)
     }
 
-    private static func requestTag(for request: RequestKey) -> String {
+    /// The request's diagnostic tag: lowercase hex SHA-256 of its key fields.
+    /// Callers that only need the tag use this instead of building an event.
+    public static func requestTag(for request: RequestKey) -> String {
         let value = [request.accountScope.rawValue, request.senderID.rawValue, request.messageID.rawValue]
             .joined(separator: "\u{0}")
-        return SHA256.hash(data: Data(value.utf8))
-            .map { String(format: "%02x", $0) }
-            .joined()
+        let hex = Array("0123456789abcdef".utf8)
+        var tag: [UInt8] = []
+        tag.reserveCapacity(64)
+        for byte in SHA256.hash(data: Data(value.utf8)) {
+            tag.append(hex[Int(byte >> 4)])
+            tag.append(hex[Int(byte & 0x0f)])
+        }
+        return String(decoding: tag, as: UTF8.self)
     }
 
     private static func safeRequestTag(_ value: String?) -> String? {
