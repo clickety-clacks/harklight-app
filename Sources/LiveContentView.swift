@@ -2278,7 +2278,7 @@ struct LiveRequestDetail: View {
                                         store: LivePresentationStore,
                                         context: InboxCardContext) -> Bool {
         guard !context.isSupersedesTarget,
-              !store.isReadOnly, !Self.storePresentationSnapshot(request: request, store: store).isRetracted,
+              !store.isReadOnly, !store.isRetracted(request.key, thread: store.observedConversation(for: request.key)),
               request.lifecycleStatus == .open,
               request.intentReceipt == nil else { return false }
         if request.informationalSeenStatus == nil,
@@ -2403,7 +2403,7 @@ struct LiveRequestDetail: View {
         if isSupersedesReadOnly { return true }
         if let localExample {
             return store.isReadOnly || request.lifecycleStatus != .open ||
-                request.intentReceipt != nil || storePresentationSnapshot.isRetracted || localExample.finished
+                request.intentReceipt != nil || store.isRetracted(request.key, thread: store.observedConversation(for: request.key)) || localExample.finished
         }
         if isEditingLocalReply {
             return localReplySession?.canSubmitFromSnapshot != true
@@ -2743,7 +2743,7 @@ struct LiveRequestDetail: View {
         if let fixtureStore { return fixtureStore.canSendNoCommentLocally(for: request.key) }
         if unlocksAfterDefinitiveFailure { return store.canSendToCurrentServer }
         guard !store.isReadOnly, store.canSendToCurrentServer,
-              !storePresentationSnapshot.isRetracted, request.lifecycleStatus == .open,
+              !store.isRetracted(request.key, thread: store.observedConversation(for: request.key)), request.lifecycleStatus == .open,
               request.intentReceipt == nil else { return false }
         return true
     }
@@ -2786,7 +2786,8 @@ struct LiveRequestDetail: View {
     /// a new one. A lost send stays locked apart from its Retry.
     var unlocksAfterDefinitiveFailure: Bool {
         guard localExample == nil, !context.isSupersedesTarget, !store.isReadOnly,
-              !storePresentationSnapshot.isRetracted, store.observedConversation(for: request.key)?.shared?.canAnswer != false,
+              !store.isRetracted(request.key, thread: store.observedConversation(for: request.key)),
+              store.observedConversation(for: request.key)?.shared?.canAnswer != false,
               request.lifecycleStatus == .open || request.lifecycleStatus == .pending,
               case .failed(_, editable: true)? = submissionPhase?.phase,
               submissionPhase?.kind != .seen else { return false }

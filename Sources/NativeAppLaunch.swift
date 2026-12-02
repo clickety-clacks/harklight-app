@@ -2414,7 +2414,11 @@ final class LivePresentationStore {
         conversationThreads[key]?.acceptedUpdates.isEmpty == false
     }
     func isRetracted(_ key: RequestKey) -> Bool {
-        if conversationThreads[key]?.isRetracted == true { return true }
+        isRetracted(key, thread: conversationThreads[key])
+    }
+
+    func isRetracted(_ key: RequestKey, thread: ConversationThread?) -> Bool {
+        if thread?.isRetracted == true { return true }
         if request(for: key)?.ownAnswerWasRefusedByRetraction == true { return true }
         if let outcome = request(for: key)?.intentReceipt?.relayOutcome,
            case .refusedByRetraction = outcome { return true }
