@@ -129,4 +129,5 @@ public struct ClientAPIPushHint: Equatable, Sendable {
     public let itemID: ExactText
     public let revision: Rev
     public let target: String?
+    public let entryID: ExactText?
 }

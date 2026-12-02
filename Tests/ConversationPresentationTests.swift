@@ -20,6 +20,94 @@ final class ConversationPresentationTests: XCTestCase {
         XCTAssertNil(ConversationHistoryAnchor.arrivalTarget(last: nil as ExactText?, showsTerminalStatus: true))
     }
 
+    func testDelayedReplyTargetResolvesOnlyTheMatchingConversationAndTurn() {
+        let request = RequestKey(accountScope: ExactText("account"), senderID: ExactText("sender"),
+                                 messageID: ExactText("conversation"))
+        let other = RequestKey(accountScope: ExactText("another-account"), senderID: request.senderID,
+                               messageID: request.messageID)
+        let target = ConversationScrollTarget(serial: 1, request: request, turnID: nil, replySequence: 8)
+        func reply(_ id: String, request: RequestKey, sequence: UInt64) -> ConversationTurn {
+            ConversationTurn(id: ExactText(id), binding: ConversationBinding(request: request, revision: 1),
+                author: .origin, sessionHandle: ExactText("example-session"), text: ExactText("Reply"),
+                kind: .reply, conversationSequence: sequence)
+        }
+
+        let earlier = reply("earlier", request: request, sequence: 7)
+        let differentAccount = reply("different-account", request: other, sequence: 8)
+        let exact = reply("target", request: request, sequence: 8)
+        let later = reply("later", request: request, sequence: 9)
+        XCTAssertNil(target.loadedTurn(in: [earlier, differentAccount, later]))
+        XCTAssertEqual(target.loadedTurn(in: [earlier, differentAccount, exact, later]), exact.id)
+    }
+
+    func testChatViewingPositionSurvivesReopenAndIsIsolatedByConversationAndAccount() throws {
+        let suite = "ChatViewingPositionTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        func position(authority: String = "relay.example", account: String = "account",
+                      sender: String = "sender", message: String = "conversation",
+                      defaults: UserDefaults) -> ConversationViewingPosition {
+            ConversationViewingPosition(authority: ExactText(authority),
+                request: RequestKey(accountScope: ExactText(account), senderID: ExactText(sender),
+                                    messageID: ExactText(message)), defaults: defaults)
+        }
+
+        let original = position(defaults: defaults)
+        original.save(ExactText("earlier-turn"))
+        let reopened = try XCTUnwrap(UserDefaults(suiteName: suite))
+        XCTAssertEqual(position(defaults: reopened).turnID, ExactText("earlier-turn"))
+        XCTAssertNil(position(message: "another-conversation", defaults: reopened).turnID)
+        XCTAssertNil(position(sender: "another-sender", defaults: reopened).turnID)
+        XCTAssertNil(position(account: "another-account", defaults: reopened).turnID)
+        XCTAssertNil(position(authority: "another-relay.example", defaults: reopened).turnID)
+    }
+
+    func testOpeningHistoryDoesNotReplaceManualOrTargetedChatPosition() {
+        let request = RequestKey(accountScope: ExactText("account"), senderID: ExactText("sender"),
+                                 messageID: ExactText("conversation"))
+        func turn(_ id: String) -> ConversationTurn {
+            ConversationTurn(id: ExactText(id), binding: ConversationBinding(request: request, revision: 1),
+                author: .origin, sessionHandle: ExactText("example-session"), text: ExactText(id), kind: .reply)
+        }
+        let manual = turn("manually visible")
+        let saved = turn("saved")
+        let target = turn("exact notification entry")
+        let newest = turn("newest hydrated")
+        let incoming = turn("arrived after hydration")
+        let cached = ConversationOpeningPosition.History(turns: [manual, target], loaded: false)
+        let hydrated = ConversationOpeningPosition.History(turns: [manual, target, saved, newest], loaded: true)
+        let later = ConversationOpeningPosition.History(turns: hydrated.turns + [incoming], loaded: true)
+        let route = ConversationScrollTarget(serial: 1, request: request, turnID: target.id, replySequence: nil)
+
+        var opening = ConversationOpeningPosition()
+        opening.begin(target: nil, saved: saved.id)
+        XCTAssertNil(opening.resolve(in: cached, fallback: saved.id))
+        opening.movedByUser()
+        XCTAssertNil(opening.historyChanged(from: cached, to: hydrated, fallback: saved.id),
+                     "Hydration must leave the manually visible turn in place.")
+        XCTAssertEqual(opening.historyChanged(from: hydrated, to: later, fallback: saved.id), .newest(incoming.id))
+
+        opening = ConversationOpeningPosition()
+        opening.begin(target: route, saved: saved.id)
+        XCTAssertEqual(opening.resolve(in: cached, fallback: saved.id), .target(target.id))
+        XCTAssertNil(opening.historyChanged(from: cached, to: hydrated, fallback: saved.id),
+                     "Hydration must leave the cached exact target in view.")
+        XCTAssertEqual(opening.historyChanged(from: hydrated, to: later, fallback: saved.id), .newest(incoming.id))
+
+        opening = ConversationOpeningPosition()
+        let earlier = ConversationOpeningPosition.History(turns: [manual], loaded: false)
+        opening.begin(target: route, saved: saved.id)
+        XCTAssertNil(opening.resolve(in: earlier, fallback: saved.id))
+        XCTAssertEqual(opening.historyChanged(from: earlier, to: hydrated, fallback: saved.id), .target(target.id))
+
+        opening = ConversationOpeningPosition()
+        opening.begin(target: route, saved: saved.id)
+        opening.movedByUser() // The jump button invokes the same explicit movement path.
+        XCTAssertNil(opening.historyChanged(from: earlier, to: hydrated, fallback: saved.id),
+                     "A pending exact target must yield to explicit scrolling.")
+    }
+
     func testSendButtonCarriesConnectionStateInsteadOfAStatusLine() {
         let listening = ConversationAvailabilityObservation(state: .listening)
         let notListening = ConversationAvailabilityObservation(state: .notListening(lastDetachedAt: nil))

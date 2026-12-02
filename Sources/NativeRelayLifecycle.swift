@@ -1035,6 +1035,12 @@ final class NativeRelayLifecycle {
         }
     }
 
+    func hasLoadedV2Entries(_ key: RequestKey, expected: ProfileContext) -> Bool {
+        guard let connection = v2Connection, context == expected,
+              key.accountScope == expected.identity.personID else { return false }
+        return connection.model.snapshot.loadedEntryItems.contains(key.messageID)
+    }
+
     func refreshV2ForPush(_ payload: JSONValue) async -> Bool {
         guard let connection = v2Connection, let hint = connection.matchPush(payload),
               await allowsV2PushRouting(connection), connection.matchPush(payload) == hint else { return false }
@@ -1099,7 +1105,8 @@ final class NativeRelayLifecycle {
             let request = ServerModelV2Projection.key(for: hint.itemID, sender: item.sender, identity: context.identity)
             return .item(NativeNotificationLocator(v2Request: request, bindingID: hint.bindingID,
                 deviceID: hint.deviceID, serverID: hint.serverID.rawValue,
-                target: item.isProcessNotice && hint.target == "chat" ? "message" : hint.target))
+                target: item.isProcessNotice && hint.target == "chat" ? "message" : hint.target,
+                entryID: item.isProcessNotice ? nil : hint.entryID))
         }
     }
 

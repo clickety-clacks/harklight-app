@@ -214,6 +214,19 @@ final class ClientAPIPushTests: XCTestCase {
 
         let reopened = try ClientAPIv2Connection(transport: transport, repository: repository,
             context: context, directory: directory, errors: errors, foregroundOnlyWrites: true)
+        try reopened.model.setPushRoutingEnabled(true)
+        func locator(_ payload: JSONValue) -> ClientAPIPushHint? {
+            if case let .located(hint)? = reopened.matchPush(payload) { return hint }
+            return nil
+        }
+        let exactEntry = ExactText("entry-42")
+        let chatTarget = try XCTUnwrap(locator(payload(binding: old, target: "chat", entryID: exactEntry)))
+        XCTAssertEqual(chatTarget.entryID, exactEntry)
+        XCTAssertEqual(chatTarget.revision, 10)
+        let olderPush = try XCTUnwrap(locator(payload(binding: old, target: "chat")))
+        XCTAssertNil(olderPush.entryID)
+        let messagePush = try XCTUnwrap(locator(payload(binding: old, target: "message", entryID: exactEntry)))
+        XCTAssertNil(messagePush.entryID)
         let baseRequests = await transport.requests.count
         for mismatch in [
             payload(server: "other-server", binding: old),
@@ -305,15 +318,19 @@ final class ClientAPIPushTests: XCTestCase {
     }
 
     private func payload(server: String = "server", person: String = "person", device: String = "device",
-                         binding: ExactText, revision: UInt64 = 10) -> JSONValue {
-        let locator = JSONValue.object([
+                         binding: ExactText, revision: UInt64 = 10,
+                         target: String? = nil, entryID: ExactText? = nil) -> JSONValue {
+        var fields = [
             JSONMember("v", .number(JSONNumber(lexeme: "2"))),
             JSONMember("person_id", .string(ExactText(person))),
             JSONMember("device_id", .string(ExactText(device))),
             JSONMember("binding_id", .string(binding)),
             JSONMember("item_id", .string(ExactText("item"))),
             JSONMember("rev", .number(JSONNumber(lexeme: String(revision))))
-        ])
+        ]
+        if let target { fields.append(JSONMember("target", .string(ExactText(target)))) }
+        if let entryID { fields.append(JSONMember("entry_id", .string(entryID))) }
+        let locator = JSONValue.object(fields)
         return .object([JSONMember("attention", .object([
             JSONMember("v", .number(JSONNumber(lexeme: "2"))),
             JSONMember("type", .string(ExactText("sync"))),

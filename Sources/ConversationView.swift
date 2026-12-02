@@ -10,6 +10,7 @@ import QuickLook
 private struct V2DiscussionOnOpen: ViewModifier {
     let store: LivePresentationStore
     let key: RequestKey
+    @Binding var loadedHistoryKey: RequestKey?
     @Environment(\.scenePhase) private var scenePhase
     @State private var retry = 0
     @State private var loadFailed = false
@@ -35,7 +36,11 @@ private struct V2DiscussionOnOpen: ViewModifier {
                 guard scenePhase == .active else { return }
                 loadFailed = false
                 let loaded = await store.loadDiscussionOnOpen(key)
-                if !Task.isCancelled { loadFailed = !loaded }
+                guard !Task.isCancelled else { return }
+                loadFailed = !loaded
+                if loaded, loadedHistoryKey != key, store.refreshCompletedDiscussionLoad(key) {
+                    loadedHistoryKey = key
+                }
             }
         } else {
             content
@@ -102,7 +107,7 @@ struct ConversationPanel: View {
     let sender: String
     let title: String
     /// Scrolls this turn into view when the panel opens from a reply item.
-    var initialScrollTurnID: ExactText? = nil
+    var initialScrollTarget: ConversationScrollTarget? = nil
     var testNotificationRouter: NativeNotificationRouter? = nil
     var testOpenForegroundChatIndicator: (() -> Void)? = nil
     var testConversationSheetDidAppear: (() -> Void)? = nil
@@ -121,6 +126,7 @@ struct ConversationPanel: View {
     /// coordinates. A side panel can reach the window top under the message's
     /// navigation bar, so the top-drag zone is measured from here too.
     @State private var visibleContentTop: CGFloat = 0
+    @State private var loadedHistoryKey: RequestKey?
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.messageTextSize) private var messageTextSize
@@ -221,7 +227,8 @@ struct ConversationPanel: View {
                         thread.isRetracted ? store.retractionLabel(key) : "Request \($0.rawValue)"
                     },
                     hasNotAcceptedCardForRetainedAnswer: hasNotAcceptedCard,
-                    initialScrollTurnID: initialScrollTurnID,
+                    initialScrollTarget: initialScrollTarget,
+                    historyLoaded: store.isLocalExample || store.isReadOnly || loadedHistoryKey == key,
                     dynamicTypeSize: dynamicTypeSize,
                     messageTextSize: messageTextSize,
                     inspect: { file, fileRevision in
@@ -230,7 +237,8 @@ struct ConversationPanel: View {
                         inspectedFileRevision = fileRevision
                     })
                     .equatable()
-                    .id(key)
+                    .id([store.notificationContext.identity.trustedRelayAuthority,
+                         key.accountScope, key.senderID, key.messageID])
                 if let error = store.conversationError(for: key, revision: revision) {
                     Text(error).font(.caption).foregroundStyle(.hkSecondary).padding(.horizontal)
                 }
@@ -323,7 +331,7 @@ struct ConversationPanel: View {
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.frame(in: .global).minY + proxy.safeAreaInsets.top
         } action: { visibleContentTop = $0 }
-        .modifier(V2DiscussionOnOpen(store: store, key: key))
+        .modifier(V2DiscussionOnOpen(store: store, key: key, loadedHistoryKey: $loadedHistoryKey))
         .onAppear {
             if scenePhase == .active { NativeNotificationRouter.shared.conversationBecameVisible(key) }
             reportEmptyChatFocusIfNeeded()
@@ -426,6 +434,112 @@ enum ConversationHistoryAnchor: Hashable {
     }
 }
 
+struct ConversationScrollTarget: Equatable {
+    let serial: UInt64
+    let request: RequestKey
+    let turnID: ExactText?
+    let replySequence: UInt64?
+
+    func loadedTurn(in turns: [ConversationTurn]) -> ExactText? {
+        if let turnID {
+            return turns.first { $0.binding.request == request && $0.id == turnID }?.id
+        }
+        guard let replySequence else { return nil }
+        return turns.first {
+            $0.binding.request == request && $0.conversationSequence == replySequence &&
+                $0.kind == .reply && $0.author == .origin
+        }?.id
+    }
+}
+
+struct ConversationOpeningPosition {
+    struct History: Equatable {
+        let turns: [ConversationTurn]
+        let loaded: Bool
+    }
+
+    enum Move: Equatable {
+        case target(ExactText)
+        case restore(ExactText)
+        case newest(ExactText)
+    }
+
+    private var initialized = false
+    private var pendingTarget: ConversationScrollTarget?
+    private var savedTurn: ExactText?
+    private var preserveThroughLoad = false
+
+    var hasPendingPosition: Bool { pendingTarget != nil || savedTurn != nil }
+
+    mutating func begin(target: ConversationScrollTarget?, saved: ExactText?) {
+        if let target {
+            pendingTarget = target
+            savedTurn = nil
+            preserveThroughLoad = true
+        } else if !initialized {
+            savedTurn = saved
+            preserveThroughLoad = saved != nil
+        }
+        initialized = true
+    }
+
+    mutating func movedByUser() {
+        pendingTarget = nil
+        savedTurn = nil
+        preserveThroughLoad = true
+    }
+
+    func permitsArrivalScroll(afterLoadedHistory: Bool) -> Bool {
+        !hasPendingPosition && (afterLoadedHistory || !preserveThroughLoad)
+    }
+
+    mutating func resolve(in history: History, fallback: ExactText?) -> Move? {
+        if let pendingTarget {
+            if let turn = pendingTarget.loadedTurn(in: history.turns) {
+                self.pendingTarget = nil
+                return .target(turn)
+            }
+            guard history.loaded else { return nil }
+            self.pendingTarget = nil
+            savedTurn = fallback
+        }
+        let turn = savedTurn.flatMap { saved in history.turns.first { $0.id == saved }?.id }
+        if turn != nil || history.loaded { savedTurn = nil }
+        return turn.map(Move.restore)
+    }
+
+    mutating func historyChanged(from previous: History, to current: History, fallback: ExactText?) -> Move? {
+        let permitsArrival = permitsArrivalScroll(afterLoadedHistory: previous.loaded)
+        if let move = resolve(in: current, fallback: fallback) { return move }
+        guard permitsArrival, previous.turns.count != current.turns.count, let newest = current.turns.last else {
+            return nil
+        }
+        return .newest(newest.id)
+    }
+}
+
+struct ConversationViewingPosition {
+    let authority: ExactText
+    let request: RequestKey
+    var defaults: UserDefaults = .standard
+
+    private var storageKey: String {
+        let scope = [authority, request.accountScope, request.senderID, request.messageID]
+            .map { Data($0.rawValue.utf8).base64EncodedString() }
+            .joined(separator: ".")
+        return "harklight.chat.viewingPosition.\(scope)"
+    }
+
+    var turnID: ExactText? {
+        defaults.string(forKey: storageKey).map(ExactText.init)
+    }
+
+    func save(_ turnID: ExactText) {
+        guard self.turnID != turnID else { return }
+        defaults.set(turnID.rawValue, forKey: storageKey)
+    }
+}
+
 @MainActor
 private struct ConversationHistoryContent: View, Equatable {
     let store: LivePresentationStore
@@ -438,17 +552,19 @@ private struct ConversationHistoryContent: View, Equatable {
     let local: Bool
     let terminalLabel: String?
     let hasNotAcceptedCardForRetainedAnswer: Bool
-    let initialScrollTurnID: ExactText?
+    let initialScrollTarget: ConversationScrollTarget?
+    let historyLoaded: Bool
     let dynamicTypeSize: DynamicTypeSize
     let messageTextSize: MessageTextSize
     let inspect: (ConversationFile, UInt64) -> Void
     @State private var visibleAgentReplyTurnIDs = Set<ExactText>()
     @State private var focusTurnTracker = NativeFocusVisibleTurnTracker()
     @State private var focusScrollSampling = NativeFocusScrollSampling()
-    @State private var scrollPosition = ScrollPosition()
+    @State private var scrollPosition = ScrollPosition(idType: ExactText.self)
     @State private var showsScrollToBottom = false
     @State private var timestampDay = Date.now
     @ScaledMetric(relativeTo: .body) private var jumpLabelSize: CGFloat = 30
+    @State private var openingPosition = ConversationOpeningPosition()
     @Environment(\.isFYIDetail) private var isFYIDetail
     @Environment(\.calendar) private var calendar
     @Environment(\.timeZone) private var timeZone
@@ -459,6 +575,11 @@ private struct ConversationHistoryContent: View, Equatable {
         var calendar = calendar
         calendar.timeZone = timeZone
         return calendar
+    }
+
+    private var viewingPosition: ConversationViewingPosition {
+        ConversationViewingPosition(authority: store.notificationContext.identity.trustedRelayAuthority,
+                                    request: key)
     }
 
     private enum BottomProximity {
@@ -504,7 +625,8 @@ private struct ConversationHistoryContent: View, Equatable {
         lhs.local == rhs.local &&
         lhs.terminalLabel == rhs.terminalLabel &&
         lhs.hasNotAcceptedCardForRetainedAnswer == rhs.hasNotAcceptedCardForRetainedAnswer &&
-        lhs.initialScrollTurnID == rhs.initialScrollTurnID &&
+        lhs.initialScrollTarget == rhs.initialScrollTarget &&
+        lhs.historyLoaded == rhs.historyLoaded &&
         lhs.dynamicTypeSize == rhs.dynamicTypeSize &&
         lhs.messageTextSize == rhs.messageTextSize
         // `inspect` writes through the same ConversationPanel @State slots;
@@ -515,6 +637,7 @@ private struct ConversationHistoryContent: View, Equatable {
         history.overlay(alignment: .bottomTrailing) {
             if showsScrollToBottom {
                 Button {
+                    openingPosition.movedByUser()
                     activatePassivePushContent()
                     withAnimation(.easeInOut(duration: 0.35)) {
                         scrollPosition.scrollTo(edge: .bottom)
@@ -560,6 +683,7 @@ private struct ConversationHistoryContent: View, Equatable {
         let turnIDs = Set(thread.turns.map(\.id))
         let timestamps = InboxFriendlyDate.DetailFormatter(now: timestampDay,
                                                            calendar: timestampCalendar, locale: locale)
+        let visibleHistory = ConversationOpeningPosition.History(turns: thread.turns, loaded: historyLoaded)
 
         return ScrollViewReader { proxy in
             ScrollView {
@@ -631,7 +755,9 @@ private struct ConversationHistoryContent: View, Equatable {
                             .accessibilityIdentifier("conversation-terminal-status")
                             .id(ConversationHistoryAnchor.terminalStatus)
                     }
-                }.padding(.horizontal)
+                }
+                .scrollTargetLayout()
+                .padding(.horizontal)
             }
             // Room under the sheet's grabber, inside the history so a drag from
             // its top still reaches the chat's dismissal gesture.
@@ -651,7 +777,7 @@ private struct ConversationHistoryContent: View, Equatable {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .scrollPosition($scrollPosition)
+            .scrollPosition($scrollPosition, anchor: .top)
             .onScrollGeometryChange(for: BottomProximity.self) { geometry in
                 BottomProximity(geometry)
             } action: { _, proximity in
@@ -686,7 +812,11 @@ private struct ConversationHistoryContent: View, Equatable {
                         senderID: key.senderID.rawValue,
                         messageID: key.messageID.rawValue)
                 }
-                if phase == .interacting { activatePassivePushContent() }
+                if phase == .interacting {
+                    openingPosition.movedByUser()
+                    activatePassivePushContent()
+                }
+                if phase == .idle { saveViewingPosition(in: turnIDs) }
             }
             .onChange(of: store.canUseCurrentServerState(for: key)) { _, canUseCurrentServerState in
                 guard canUseCurrentServerState else { return }
@@ -710,15 +840,25 @@ private struct ConversationHistoryContent: View, Equatable {
             .onAppear {
                 if thread.turns.isEmpty { reportVisibleChatTurn() }
             }
-            .onChange(of: thread.turns.count) { _, _ in
-                scrollForArrival(thread.turns.last?.id, proxy: proxy)
-            }
             .onChange(of: pendingSubmissions.map(\.id)) { _, ids in
+                guard openingPosition.permitsArrivalScroll(afterLoadedHistory: historyLoaded) else { return }
                 scrollForArrival(ids.last, proxy: proxy)
             }
-            .onChange(of: initialScrollTurnID, initial: true) { _, target in
-                guard let target, turnIDs.contains(target) else { return }
-                proxy.scrollTo(target, anchor: .center)
+            .onChange(of: initialScrollTarget, initial: true) { _, target in
+                let matchingTarget = target.flatMap { $0.request == key ? $0 : nil }
+                let saved = viewingPosition.turnID
+                openingPosition.begin(target: matchingTarget, saved: saved)
+                applyPosition(openingPosition.resolve(in: visibleHistory, fallback: saved), proxy: proxy)
+            }
+            .onChange(of: visibleHistory) { previous, current in
+                applyPosition(openingPosition.historyChanged(from: previous, to: current,
+                    fallback: viewingPosition.turnID), proxy: proxy)
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active { saveViewingPosition(in: turnIDs) }
+            }
+            .onDisappear {
+                saveViewingPosition(in: turnIDs)
             }
         }
     }
@@ -728,6 +868,23 @@ private struct ConversationHistoryContent: View, Equatable {
                                                                 showsTerminalStatus: terminalLabel != nil) {
             proxy.scrollTo(target, anchor: .bottom)
         }
+    }
+
+    private func applyPosition(_ move: ConversationOpeningPosition.Move?, proxy: ScrollViewProxy) {
+        switch move {
+        case .target(let turn): proxy.scrollTo(turn, anchor: .center)
+        case .restore(let turn): proxy.scrollTo(turn, anchor: .top)
+        case .newest(let turn): scrollForArrival(turn, proxy: proxy)
+        case nil: break
+        }
+    }
+
+    private func saveViewingPosition(in turnIDs: Set<ExactText>) {
+        guard !openingPosition.hasPendingPosition,
+              let visibleTurnID = scrollPosition.viewID(type: ExactText.self) ??
+                  (scrollPosition.edge == .bottom ? thread.turns.last?.id : nil),
+              turnIDs.contains(visibleTurnID) else { return }
+        viewingPosition.save(visibleTurnID)
     }
 
     @discardableResult
