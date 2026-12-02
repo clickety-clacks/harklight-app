@@ -21,11 +21,11 @@ private enum ProgressStageStyle {
     }
 
     static func color(_ stage: String) -> HarklightColor {
-        let token: HarklightColor.Token = switch stage {
-        case "spec_writing": .sky
-        case "coding": .teal
-        case "review": .amber
-        default: .secondary
+        let token: HarklightColor.Token = switch ProgressPhase(rawValue: stage) {
+        case .specWriting: .sky
+        case .coding: .teal
+        case .review: .amber
+        case nil: .secondary
         }
         return HarklightColor(token: token)
     }
@@ -359,17 +359,19 @@ struct ProgressMessageDetail: View {
             }
         }
         ProgressSegmentedBar(snapshot: snapshot, height: 22)
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), alignment: .leading)], alignment: .leading) {
-            ForEach(Array(snapshot.legend.enumerated()), id: \.offset) { _, stage in
-                HStack(spacing: 5) {
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(ProgressStageStyle.color(stage))
-                        .frame(width: 9, height: 9)
-                    Text(ProgressStageStyle.label(stage))
-                        .harklightType(.rowSender)
-                        .foregroundStyle(.hkSecondary)
+        if !snapshot.legend.isEmpty {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), alignment: .leading)], alignment: .leading) {
+                ForEach(snapshot.legend, id: \.self) { stage in
+                    HStack(spacing: 5) {
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(ProgressStageStyle.color(stage))
+                            .frame(width: 9, height: 9)
+                        Text(ProgressStageStyle.label(stage))
+                            .harklightType(.rowSender)
+                            .foregroundStyle(.hkSecondary)
+                    }
                 }
-            }
+        }
         }
         if let note = snapshot.note, !note.isEmpty {
             Text(note)
