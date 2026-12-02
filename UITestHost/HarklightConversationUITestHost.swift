@@ -70,6 +70,7 @@ struct HarklightConversationUITestHost: App {
                     ContentUnavailableView("Local test model unavailable", systemImage: "questionmark.folder")
                 }
             }
+            .uiDiagnostics("foreground-notification-state", foregroundNotificationState)
             .preferredColorScheme(testColorScheme)
             .foregroundChatNotificationLayer(includeAppLaunch: false,
                                              testRouter: .shared,
@@ -79,6 +80,17 @@ struct HarklightConversationUITestHost: App {
                 prepareTestChatIndicatorIfRequested()
             }
         }
+    }
+
+    private var foregroundNotificationState: String {
+        guard let conversationFixture,
+              let message = SampleCatalog.messages.first(where: { $0.id == "sample-information-0" }) else {
+            return "fixture=unavailable"
+        }
+        let key = conversationFixture.key(for: message)
+        let seen = conversationFixture.viewModel.request(for: key)?.informationalSeenStatus
+            .map { String(describing: $0) } ?? "none"
+        return "seen=\(seen) navigation=\(UIDiagnostics.describe(testNotificationNavigation?.request))"
     }
 
     private var testColorScheme: ColorScheme? {

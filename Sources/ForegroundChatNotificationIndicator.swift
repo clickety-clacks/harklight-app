@@ -2,47 +2,83 @@ import SwiftUI
 
 @MainActor
 struct ForegroundChatNotificationIndicatorView: View {
-    let indicator: NativeForegroundChatIndicator
+    let title: String
+    let message: String
     let open: () -> Void
+    let dismiss: () -> Void
 
     var body: some View {
-        Button(action: open) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "bubble.left.and.bubble.right.fill")
-                    .font(.headline)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(indicator.title.isEmpty ? "New chat reply" : indicator.title)
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if !indicator.body.isEmpty {
-                        Text(indicator.body)
-                            .font(.subheadline)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .lineLimit(2)
-                    }
-                }
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .padding(.top, 3)
+        HStack(alignment: .top, spacing: 8) {
+            Button(action: open) {
+                ForegroundChatNotificationContent(title: title, message: message)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
             }
-            .padding(12)
-            .foregroundStyle(.hkText)
-            .background(.hkPanel, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.hkLine, lineWidth: 1))
-            .contentShape(RoundedRectangle(cornerRadius: 16))
+            .accessibilityLabel("Chat reply. \(title). \(message)")
+            .accessibilityIdentifier("foreground-chat-notification")
+            Button(action: dismiss) {
+                Image(systemName: "xmark")
+                    .font(.body.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Dismiss notification")
+            .accessibilityIdentifier("foreground-chat-notification-dismiss")
         }
         .buttonStyle(.plain)
+        .padding(12)
+        .foregroundStyle(.hkText)
+        .background(.hkPanel, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.hkLine, lineWidth: 1))
+        .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { value in
+            if value.translation.height < -30,
+               abs(value.translation.height) > abs(value.translation.width) { dismiss() }
+        })
+        .accessibilityAction(.escape) { dismiss() }
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 4)
-        .accessibilityLabel("Chat reply. \(indicator.title). \(indicator.body)")
-        .accessibilityIdentifier("foreground-chat-notification")
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("foreground-chat-notification-banner")
     }
 }
 
-/// Places the one pending foreground chat indicator in the presentation that
-/// is currently visible. A root inset alone is covered by a sheet on iPhone,
-/// so every sheet root uses this same modifier as the app root.
+private struct ForegroundChatNotificationContent: View {
+    let title: String
+    let message: String
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            if !dynamicTypeSize.isAccessibilitySize {
+                Image(systemName: "bubble.left.and.bubble.right.fill")
+                    .font(.headline)
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title.isEmpty ? "New chat reply" : title)
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !message.isEmpty {
+                    Text(message)
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            if !dynamicTypeSize.isAccessibilitySize {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .padding(.top, 3)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+/// Places the banner above the current presentation, including its navigation
+/// bar. Every sheet root uses this same layer so a sheet cannot cover it.
 @MainActor
 struct ForegroundChatNotificationLayer: ViewModifier {
     @Environment(\.scenePhase) private var scenePhase
@@ -54,17 +90,19 @@ struct ForegroundChatNotificationLayer: ViewModifier {
 
     func body(content: Content) -> some View {
         let router = testRouter ?? (includeAppLaunch ? launch?.notificationRouter : nil)
-        content.safeAreaInset(edge: .top, spacing: 0) {
+        VStack(spacing: 0) {
             if scenePhase == .active,
                let indicator = router?.foregroundChatIndicator {
-                ForegroundChatNotificationIndicatorView(indicator: indicator) {
-                    if let testOpen {
-                        testOpen()
-                    } else if includeAppLaunch, let launch {
-                        Task { await launch.openForegroundChatIndicator(id: indicator.id) }
-                    }
-                }
+                ForegroundChatNotificationIndicatorView(title: indicator.title, message: indicator.body,
+                    open: {
+                        if let testOpen {
+                            testOpen()
+                        } else if includeAppLaunch, let launch {
+                            Task { await launch.openForegroundChatIndicator(id: indicator.id) }
+                        }
+                    }, dismiss: { router?.dismissForegroundChatIndicator(id: indicator.id) })
             }
+            content
         }
     }
 }

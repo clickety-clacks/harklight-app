@@ -165,6 +165,12 @@ final class NativeNotificationRouter {
         return true
     }
 
+    /// Hides only the transient banner. Seen and notification navigation are untouched.
+    func dismissForegroundChatIndicator(id: UUID) {
+        guard foregroundChatIndicator?.id == id else { return }
+        foregroundChatIndicator = nil
+    }
+
     func consumeForegroundChatIndicator(id: UUID) -> NativeForegroundChatIndicator? {
         guard let indicator = foregroundChatIndicator, indicator.id == id else { return nil }
         foregroundChatIndicator = nil
