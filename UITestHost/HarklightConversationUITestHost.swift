@@ -37,7 +37,9 @@ struct HarklightConversationUITestHost: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if ProcessInfo.processInfo.arguments.contains("--progress-rendered") {
+                if ProcessInfo.processInfo.arguments.contains("--harklight-test-revised-answer") {
+                    RevisedAnswerTestHost()
+                } else if ProcessInfo.processInfo.arguments.contains("--progress-rendered") {
                     ProgressRenderedHost()
                 } else if ProcessInfo.processInfo.arguments.contains("--message-icon-comparison") {
                     MessageIconComparisonCaptureHost()
@@ -174,5 +176,56 @@ struct HarklightConversationUITestHost: App {
         guard let route = testNotificationNavigation, route.serial == serial,
               route.opensChat, let request = route.request else { return }
         testNotificationNavigation = NativeInboxNavigation(serial: serial, request: request)
+    }
+}
+
+
+@MainActor
+private struct RevisedAnswerTestHost: View {
+    private let domain: ClientRepository
+    private let context: ProfileContext
+    private let store: LivePresentationStore
+    private let key: RequestKey
+    @State private var revised = false
+
+    init() {
+        do {
+            let context = ProfileContext(identity: ProfileIdentity(trustedRelayAuthority: ExactText("fixture.example"),
+                personID: ExactText("example"), deviceID: ExactText("device")), transportMode: .fixture)
+            let key = RequestKey(accountScope: context.identity.personID, senderID: ExactText("sender"), messageID: ExactText("revision"))
+            let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+            let payload = try Self.payload(label: "Reply")
+            try domain.registerFixtureRequests([StoredRequest(key: key, originalPayload: payload)], context: context)
+            try domain.applyConversation(ConversationEvent(sequence: 1, binding: ConversationBinding(request: key, revision: 1),
+                fact: .request(sessionHandle: ExactText("example-session"), payload: payload)), context: context)
+            self.context = context
+            self.domain = domain
+            self.key = key
+            store = try LivePresentationStore(localFixtureStore: domain, context: context)
+        } catch { preconditionFailure("Cannot prepare revised-answer fixture: \(error)") }
+    }
+
+    private static func payload(label: String) throws -> JSONValue {
+        try JSONValue.parse(Data("{\"title\":\"A question\",\"answer_ui\":{\"schema\":\"attention-client.actions/1\",\"actions\":[{\"id\":\"reply\",\"label\":\"\(label)\",\"kind\":\"text\"}]}}".utf8))
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack {
+                Button(revised ? "Sender revised" : "Revise question") {
+                    do {
+                        try domain.applyConversation(ConversationEvent(sequence: 2,
+                            binding: ConversationBinding(request: key, revision: 2),
+                            fact: .request(sessionHandle: ExactText("example-session"),
+                                           payload: try Self.payload(label: "New wording"))), context: context)
+                        try store.refreshFromDurableStore()
+                        revised = true
+                    } catch { preconditionFailure("Cannot revise question: \(error)") }
+                }.disabled(revised)
+                if let request = store.request(for: key) {
+                    LiveRequestDetail(request: request, store: store)
+                }
+            }
+        }
     }
 }

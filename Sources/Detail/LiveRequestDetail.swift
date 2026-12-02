@@ -919,6 +919,9 @@ struct LiveRequestDetail: View {
                 if localExample?.message.kind == .review {
                     SampleDiffView()
                 }
+                if let earlierText = localReplySession?.earlierDraftText {
+                    RevisedAnswerDraftNotice(text: earlierText)
+                }
                 if let answerConfirmation {
                     answerConfirmation
                     if showsAnsweredConfirmation || showsNoCommentConfirmation { closingScene }
@@ -1390,14 +1393,16 @@ struct LiveRequestDetail: View {
     }
 
     private func refreshUneditedReplySession() {
-        guard !localReplyEditingActive else { return }
+        let retained = localReplySession ?? (localExample == nil ? store.retainedReplyEditorSession(for: request.key) : nil)
+        let revisionChanged = retained.map { $0.requestRevision != request.requestRevision } ?? false
+        guard !localReplyEditingActive || revisionChanged else { return }
         let canSubmit = localExample == nil &&
             Self.canEditSnapshot(request: request, store: store, context: context)
-        if canSubmit {
-            if let session = localReplySession {
-                session.adoptUneditedRequest(request, canSubmit: true)
-            } else {
-                replyDraftSession = store.replyEditorSession(for: request)
+        if canSubmit || (revisionChanged && retained?.hasLocalChanges == true) || retained?.earlierDraftText != nil {
+            replyDraftSession = store.replyEditorSession(for: request, canSubmit: canSubmit)
+            if revisionChanged {
+                localReplyEditingActive = false
+                closeReplyEditor()
             }
         } else {
             if request.lifecycleStatus != .open || request.intentReceipt != nil {
@@ -1493,12 +1498,7 @@ struct LiveRequestDetail: View {
         localReplyEditingActive = false
         let canEditCurrentRequest = localExample == nil &&
             Self.canEditSnapshot(request: current, store: store, context: context)
-        if !canEditCurrentRequest {
-            store.discardReplyEditorSession(for: current.key)
-        }
-        replyDraftSession = canEditCurrentRequest
-            ? store.replyEditorSession(for: current)
-            : nil
+        replyDraftSession = store.replyEditorSession(for: current, canSubmit: canEditCurrentRequest)
         closeReplyEditor()
     }
 

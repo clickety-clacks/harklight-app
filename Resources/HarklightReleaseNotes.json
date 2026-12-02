@@ -737,12 +737,18 @@
           "symbol": "iphone",
           "title": "Open your Hosted account in the app",
           "detail": "When your server supports it, connect from a Hosted Setup link or QR code without typing. Reconnecting also recovers your unsent replies."
-          },
-          {
+        },
+        {
           "id": "push-registration-recovery",
           "symbol": "bell.badge",
           "title": "More reliable notifications",
           "detail": "Notification registration now recovers when your inbox loads at the same time, so notifications can reach your device."
+        },
+        {
+          "id": "answer-draft-revision",
+          "symbol": "doc.on.doc",
+          "title": "Keep your answer when a message changes",
+          "detail": "A revised message keeps your earlier draft visible and copyable. Unchanged fields retain your answer; review the revised form before pressing Send."
         }
       ]
     }
