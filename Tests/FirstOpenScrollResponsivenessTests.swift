@@ -1,6 +1,7 @@
 import AttentionDomain
 import CryptoKit
 import Foundation
+import HarklightNativeRelay
 import Observation
 import XCTest
 @testable import Harklight
