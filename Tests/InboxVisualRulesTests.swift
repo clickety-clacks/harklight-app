@@ -1121,6 +1121,33 @@ final class InboxVisualRulesTests: XCTestCase {
         }
     }
 
+    func testCachedRowDatesMatchOriginalAcrossLocalesCalendarsAndDayBoundaries() {
+        for locale in [Locale(identifier: "en_US"), Locale(identifier: "en_GB"), Locale(identifier: "fr_FR")] {
+            for zone in ["America/Los_Angeles", "Europe/London", "Asia/Tokyo"] {
+                var calendar = Calendar(identifier: .gregorian)
+                calendar.timeZone = TimeZone(identifier: zone)!
+                let now = Date(timeIntervalSince1970: 1796230387)
+                for offset in [-1, 0, 1, 2, 6, 7, 365] {
+                    let date = calendar.date(byAdding: .day, value: -offset, to: now)!
+                    let formatter = DateFormatter()
+                    formatter.locale = locale
+                    formatter.calendar = calendar
+                    formatter.timeZone = calendar.timeZone
+                    let expected: String
+                    switch offset {
+                    case 0: formatter.timeStyle = .short; expected = formatter.string(from: date)
+                    case 1: expected = String(localized: "Yesterday")
+                    case 2...6:
+                        formatter.setLocalizedDateFormatFromTemplate("EEEE")
+                        expected = formatter.string(from: date)
+                    default: formatter.dateStyle = .short; expected = formatter.string(from: date)
+                    }
+                    XCTAssertEqual(InboxFriendlyDate.label(for: date, now: now, calendar: calendar, locale: locale), expected)
+                }
+            }
+        }
+    }
+
     func testOpenMessageDateReadsDayThenTime() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!

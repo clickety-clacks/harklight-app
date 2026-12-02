@@ -68,15 +68,18 @@ enum MessageMarkdown {
     private final class Cache: @unchecked Sendable {
         private let values: NSCache<NSString, CachedValue> = {
             let values = NSCache<NSString, CachedValue>()
-            values.countLimit = 192
+            values.countLimit = 4096
+            values.totalCostLimit = 16 * 1024 * 1024
             return values
         }()
 
-        func value(for source: String) -> CachedValue {
-            let key = source as NSString
+        func value(for source: String, prefix: String = "") -> CachedValue {
+            let key = "\(prefix.utf8.count):\(prefix)\(source)" as NSString
             if let cached = values.object(forKey: key) { return cached }
-            let cached = MessageMarkdown.makeValue(source)
-            values.setObject(cached, forKey: key, cost: source.utf8.count)
+            let parsed = prefix.isEmpty ? MessageMarkdown.makeValue(source).attributed
+                : AttributedString(prefix) + value(for: source).attributed
+            let cached = CachedValue(attributed: parsed)
+            values.setObject(cached, forKey: key, cost: (source.utf8.count + prefix.utf8.count) * 4)
             return cached
         }
     }
@@ -92,9 +95,7 @@ enum MessageMarkdown {
     }
 
     static func attributed(_ source: String, prefixedBy prefix: String) -> AttributedString {
-        var result = AttributedString(prefix)
-        result += attributed(source)
-        return result
+        cache.value(for: source, prefix: prefix).attributed
     }
 
     /// Parses authored text first, then bounds the compact cell preview so

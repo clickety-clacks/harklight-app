@@ -1832,9 +1832,39 @@ private struct ConversationFileFacts: View {
     }
 }
 
+/// Content bytes identify a thumbnail even when an attachment is replaced in place.
+private actor ConversationThumbnailCache {
+    static let shared = ConversationThumbnailCache()
+    private let images: NSCache<NSData, UIImage> = {
+        let cache = NSCache<NSData, UIImage>()
+        cache.totalCostLimit = 16 * 1024 * 1024
+        return cache
+    }()
+
+    func image(for bytes: Data) async -> UIImage? {
+        if let image = images.object(forKey: bytes as NSData) { return image }
+        let image = await Task.detached(priority: .userInitiated) {
+            UIImage(data: bytes)?.preparingForDisplay()
+        }.value
+        if let image {
+            images.setObject(image, forKey: bytes as NSData,
+                             cost: Int(image.size.width * image.scale * image.size.height * image.scale * 4))
+        }
+        return image
+    }
+}
+
 private struct ConversationAttachmentThumbnail: View {
     let file: ConversationFile
     let local: Bool
+
+    @State private var thumbnail: UIImage?
+    @State private var loadedBytes: Data?
+
+    private var inlineBytes: Data? {
+        if case let .inline(bytes) = file.content { return bytes }
+        return nil
+    }
 
     private var fileLabel: String {
         let ext = (file.name.rawValue as NSString).pathExtension
@@ -1844,7 +1874,7 @@ private struct ConversationAttachmentThumbnail: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.small))
         Group {
-            if case let .inline(bytes) = file.content, let image = UIImage(data: bytes) {
+            if loadedBytes == inlineBytes, let image = thumbnail {
                 Image(uiImage: image).resizable().scaledToFill()
             } else if local && (file.name.rawValue.hasPrefix("Photo") || file.name.rawValue.hasPrefix("Camera")) {
                 SamplePicture(name: "harbor")
@@ -1853,6 +1883,13 @@ private struct ConversationAttachmentThumbnail: View {
                     .font(.caption)
                     .foregroundStyle(.hkSecondary)
             }
+        }
+        .task(id: inlineBytes) {
+            let bytes = inlineBytes
+            let image = if let bytes { await ConversationThumbnailCache.shared.image(for: bytes) } else { nil as UIImage? }
+            guard !Task.isCancelled else { return }
+            thumbnail = image
+            loadedBytes = bytes
         }
         .frame(width: 72, height: 48)
         .background(.hkField, in: shape)
