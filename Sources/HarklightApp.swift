@@ -54,19 +54,6 @@ struct HarklightApp: App {
             defaults: defaults))
     }
 
-    /// The account Inbox drives the icon badge even while an archive is open;
-    /// a whole-app local example badges its own inbox. No inbox means no badge.
-    private var inboxBadgeCount: Int {
-        if let store = launch.inboxPresentation {
-            return InboxBadge.count(requests: store.inboxRows, samples: samples,
-                                    showsLocalExamples: loadsSampleMessages && !store.isReadOnly)
-        }
-        if case let .fixture(fixture) = launch.state, let store = fixture.presentationStore {
-            return InboxBadge.count(requests: store.inboxRows, samples: samples,
-                                    showsLocalExamples: loadsSampleMessages && !store.isReadOnly)
-        }
-        return 0
-    }
 
     /// UI acceptance screenshots can exercise both values consumed by SwiftUI
     /// without changing the simulator's system accessibility setting.
@@ -175,8 +162,9 @@ struct HarklightApp: App {
                 await launch.restoreInstallation()
                 await launch.handleNotification()
             }
-            .task(id: inboxBadgeCount) {
-                await NativeIconBadge.system.apply(inboxBadgeCount)
+            .background {
+                InboxIconBadgeSync(launch: launch, samples: samples,
+                                   loadsSampleMessages: loadsSampleMessages)
             }
             .onChange(of: launch.notificationRouter.pendingV2Tap) { _, payload in
                 if payload != nil { Task { await launch.handleNotification() } }
@@ -216,6 +204,37 @@ struct HarklightApp: App {
     }
 
 
+}
+
+/// Keeps the app icon badge in step with the Inbox. It is its own view so
+/// that only it re-runs when the Inbox rows change, not the whole app body.
+private struct InboxIconBadgeSync: View {
+    let launch: NativeAppLaunch
+    let samples: SampleLibrary
+    let loadsSampleMessages: Bool
+
+    /// The account Inbox drives the icon badge even while an archive is open;
+    /// a whole-app local example badges its own inbox. No inbox means no badge.
+    private var count: Int {
+        if let store = launch.inboxPresentation {
+            return InboxBadge.count(requests: store.inboxRows, samples: samples,
+                                    showsLocalExamples: loadsSampleMessages && !store.isReadOnly)
+        }
+        if case let .fixture(fixture) = launch.state, let store = fixture.presentationStore {
+            return InboxBadge.count(requests: store.inboxRows, samples: samples,
+                                    showsLocalExamples: loadsSampleMessages && !store.isReadOnly)
+        }
+        return 0
+    }
+
+    var body: some View {
+        let badge = count
+        Color.clear
+            .accessibilityHidden(true)
+            .task(id: badge) {
+                await NativeIconBadge.system.apply(badge)
+            }
+    }
 }
 
 private struct AcceptanceReduceMotionOverride: ViewModifier {
