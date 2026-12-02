@@ -569,6 +569,83 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
         XCTAssertEqual(store.conversationThreads[request]?.turns.filter { $0.text == ExactText("Second") }.count, 1)
     }
 
+    // A synchronous edit adopts the new store revision itself. The change
+    // stream then delivers that same revision; it must not be adopted again,
+    // while changes from elsewhere still are.
+    func testStoreRevisionIsAdoptedOnce() async throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+            personID: ExactText("adopt-once"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let key = RequestKey(accountScope: identity.personID,
+                             senderID: ExactText("sender"), messageID: ExactText("adopt"))
+        let payload = try JSONValue.parse(Data(#"{"title":"Question","answer_ui":{"schema":"attention-client.actions/1","actions":[{"id":"note","label":"Note","kind":"text"}]}}"#.utf8))
+        try domain.apply(RelayEvent(sequence: 1,
+            body: .delivery(StoredRequest(key: key, originalPayload: payload), .message)), context: context)
+        let live = try LivePresentationStore(store: domain, context: context,
+            replyItemAreaDefaults: DelayedUserDefaults())
+        live.startObserving()
+        defer { live.stopObserving() }
+        await waitUntil { live.liveAdoptionCount == 1 }
+        XCTAssertEqual(live.liveAdoptionCount, 1, "The first observed revision is adopted.")
+
+        live.selectAction(ExactText("note"), input: nil, for: key, requestRevision: 1)
+        XCTAssertEqual(live.presentation.requests.first?.draft.compatibility.selectedActionID, ExactText("note"))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(live.liveAdoptionCount, 1, "The edit's own revision is not adopted a second time.")
+
+        let other = RequestKey(accountScope: identity.personID,
+                               senderID: ExactText("sender"), messageID: ExactText("later"))
+        try await Task.detached {
+            try domain.apply(RelayEvent(sequence: 2, body: .delivery(StoredRequest(key: other,
+                originalPayload: try JSONValue.parse(Data(#"{"title":"Later"}"#.utf8))), .message)),
+                context: context)
+        }.value
+        await waitUntil { live.liveAdoptionCount == 2 }
+        XCTAssertTrue(live.presentation.requests.contains { $0.key == other },
+                      "A change from elsewhere is still adopted.")
+    }
+
+    // A live update can be preparing revision R when a synchronous refresh
+    // adopts R. When the live update resumes it must not apply R again.
+    func testLiveUpdateSkipsARevisionAdoptedWhileItWasPreparing() async throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+            personID: ExactText("adopt-overlap"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let first = RequestKey(accountScope: identity.personID,
+                               senderID: ExactText("sender"), messageID: ExactText("first"))
+        try domain.apply(RelayEvent(sequence: 1, body: .delivery(StoredRequest(key: first,
+            originalPayload: try JSONValue.parse(Data(#"{"title":"First"}"#.utf8))), .message)),
+            context: context)
+        let live = try LivePresentationStore(store: domain, context: context,
+            replyItemAreaDefaults: DelayedUserDefaults())
+        let second = RequestKey(accountScope: identity.personID,
+                                senderID: ExactText("sender"), messageID: ExactText("second"))
+        try domain.apply(RelayEvent(sequence: 2, body: .delivery(StoredRequest(key: second,
+            originalPayload: try JSONValue.parse(Data(#"{"title":"Second"}"#.utf8))), .message)),
+            context: context)
+        let port = AttentionDomainPort(store: domain)
+        let snapshot = try port.observe(context: port.context)
+        let before = live.liveAdoptionCount
+
+        // Hold the live update after its preparation, before it applies.
+        final class Gate { var isHeld = false; var release: CheckedContinuation<Void, Never>? }
+        let gate = Gate()
+        live.liveUpdateWillApply = {
+            gate.isHeld = true
+            await withCheckedContinuation { gate.release = $0 }
+        }
+        let liveUpdate = Task { try await live.adoptForLiveUpdates(snapshot) }
+        await waitUntil { gate.isHeld && gate.release != nil }
+        try live.refreshFromDurableStore()  // adopts the same revision synchronously
+        gate.release?.resume()
+        _ = try await liveUpdate.value
+
+        XCTAssertEqual(live.liveAdoptionCount, before, "The revision is applied once, by the refresh.")
+        XCTAssertTrue(live.presentation.requests.contains { $0.key == second })
+    }
+
     // The reply editor saves typed text 450 ms after a pause. With live
     // updates running, the write and the Inbox projection stay off main.
     func testReplyTextSaveAfterTypingPauseRunsOffTheMainActor() async throws {

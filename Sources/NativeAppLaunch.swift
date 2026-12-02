@@ -2100,6 +2100,19 @@ final class LivePresentationStore {
     private(set) var isReadOnly: Bool
     @ObservationIgnored private let diagnostics: NativeClientDiagnosticJournal?
     @ObservationIgnored private var observation: Task<Void, Never>?
+    // The last revision applied by a full adoption (adopt or a live update).
+    // Nil until the first one, so the first observed revision is adopted.
+    @ObservationIgnored private var fullyAdoptedRevision: UInt64?
+
+    private func isFullyAdopted(_ revision: UInt64) -> Bool {
+        fullyAdoptedRevision.map { revision <= $0 } ?? false
+    }
+    #if DEBUG
+    /// Live-update adoptions applied, for tests.
+    @ObservationIgnored private(set) var liveAdoptionCount = 0
+    /// Lets tests hold a live update after its preparation, before it applies.
+    @ObservationIgnored var liveUpdateWillApply: (@MainActor () async -> Void)?
+    #endif
     @ObservationIgnored private var locallyReconciledConversationReadRevisions = Set<UInt64>()
     @ObservationIgnored private var failedResponseWarningGeneration: UInt64 = 0
     private var pendingConversationReadUpdates = Set<ConversationReadKey>()
@@ -4748,6 +4761,9 @@ final class LivePresentationStore {
                 let updates = try port.snapshots(context: port.context,
                                                  afterRevision: presentation.revision)
                 for try await snapshot in updates {
+                    // A synchronous action has usually adopted this revision
+                    // already (refreshFromDurableStore); don't adopt it twice.
+                    if isFullyAdopted(snapshot.revision) { continue }
                     _ = try await adoptForLiveUpdates(snapshot)
                 }
             } catch is CancellationError {
@@ -4830,6 +4846,7 @@ final class LivePresentationStore {
         }
         reconcileDiscussionNotices()
         notificationProjectionDidChange?()
+        fullyAdoptedRevision = snapshot.revision
     }
 
     func adoptForLiveUpdates(_ firstSnapshot: PresentationSnapshot) async throws -> Double {
@@ -4841,7 +4858,7 @@ final class LivePresentationStore {
         var mainActorWorkNanoseconds: UInt64 = 0
 
         while !Task.isCancelled {
-            guard presentation.revision <= snapshot.revision else {
+            guard presentation.revision <= snapshot.revision, !isFullyAdopted(snapshot.revision) else {
                 return Double(mainActorWorkNanoseconds) / 1_000_000
             }
             reportUnprojectable(snapshot)
@@ -4905,9 +4922,14 @@ final class LivePresentationStore {
             }
             mainActorWorkNanoseconds += DispatchTime.now().uptimeNanoseconds - mainActorSegmentStartedAt
             let prepared = try await preparation.value
+            #if DEBUG
+            if let liveUpdateWillApply { await liveUpdateWillApply() }
+            #endif
             mainActorSegmentStartedAt = DispatchTime.now().uptimeNanoseconds
 
-            guard presentation.revision <= snapshot.revision else {
+            // A synchronous refresh may have adopted this revision while it
+            // was being prepared; never apply it a second time.
+            guard presentation.revision <= snapshot.revision, !isFullyAdopted(snapshot.revision) else {
                 mainActorWorkNanoseconds += DispatchTime.now().uptimeNanoseconds - mainActorSegmentStartedAt
                 return Double(mainActorWorkNanoseconds) / 1_000_000
             }
@@ -4962,6 +4984,10 @@ final class LivePresentationStore {
             }
             reconcileDiscussionNotices()
             notificationProjectionDidChange?()
+            fullyAdoptedRevision = snapshot.revision
+            #if DEBUG
+            liveAdoptionCount += 1
+            #endif
             mainActorWorkNanoseconds += DispatchTime.now().uptimeNanoseconds - mainActorSegmentStartedAt
             return Double(mainActorWorkNanoseconds) / 1_000_000
         }
