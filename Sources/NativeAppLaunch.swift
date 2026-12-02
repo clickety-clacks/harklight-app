@@ -2571,11 +2571,20 @@ final class LivePresentationStore {
                                     revision: UInt64? = nil) async throws -> URL {
         guard let files = conversationFiles else { throw AttentionStoreError.fixtureOnlyOperation }
         do {
-            if let cached = try files.cachedPreview(for: file) { return cached }
+            let cached = try await Task.detached(priority: .userInitiated) {
+                try files.cachedPreview(for: file)
+            }.value
+            try Task.checkCancellation()
+            if let cached { return cached }
             guard permitsDelivery, !isReadOnly else { throw AttentionStoreError.fixtureOnlyOperation }
-            let destination = try files.previewDestination(for: file)
+            let destination = try await Task.detached(priority: .userInitiated) {
+                try files.previewDestination(for: file)
+            }.value
+            try Task.checkCancellation()
             try await NativeRelayLifecycle.shared.fetchConversationFile(file, to: destination, expected: profileContext)
             return destination
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             diagnose(.fileAccess, .filePreview,
                      NativeDiagnosticCauseCode.failureTransition(for: error), error: error,

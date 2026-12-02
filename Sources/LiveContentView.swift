@@ -223,7 +223,7 @@ private struct AnswerConfirmationCard: View {
         HarklightDesignSystem.palette(for: colorScheme).message(messageType)
     }
 
-    private let symbolWidth: CGFloat = HarklightDesignSystem.shape(.answeredCardSymbolWidth)
+    @ScaledMetric(relativeTo: .caption) private var symbolWidth = HarklightDesignSystem.shape(.answeredCardSymbolWidth)
     private let symbolSpacing: CGFloat = HarklightDesignSystem.shape(.answeredCardSymbolGap)
 
     private func answerText(_ answer: String) -> some View {
@@ -250,7 +250,7 @@ private struct AnswerConfirmationCard: View {
                                 .foregroundStyle(messageColors.beam)
                         }
                     }
-                    .font(.system(size: HarklightDesignSystem.shape(.answeredCardSymbolSize), weight: .semibold))
+                    .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.answeredCardSymbolSize), weight: .semibold, relativeTo: .caption)
                     .frame(width: symbolWidth)
                 }
                 if let title {
@@ -554,7 +554,7 @@ private struct ReplyChoiceCard: View {
             if failedHere {
                 HStack(spacing: HarklightDesignSystem.shape(.replyFailureGap)) {
                     SubmissionStatusMark(state: .failed, tint: messageColors.beam)
-                        .font(.system(size: HarklightDesignSystem.shape(.replyFailureSymbolSize), weight: .regular))
+                        .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.replyFailureSymbolSize), weight: .regular, relativeTo: .caption)
                     Spacer(minLength: 0)
                     if submission.canEdit(.answer), let edit = submission.edit {
                         Button("Edit", action: edit)
@@ -917,6 +917,7 @@ struct MessageHeading: View {
     var metadata = MessageMetadataPresentation()
     var inFYIList = false
     var detail: Detail? = nil
+    @ScaledMetric(relativeTo: .caption) private var badgeScale: CGFloat = 1
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: HarklightDesignSource.Appearance {
@@ -932,9 +933,9 @@ struct MessageHeading: View {
     private var bylineIdentity: some View {
         HStack(spacing: inFYIList ? HarklightDesignSystem.shape(.fyiListBylineGap) : 10) {
             if !initials.isEmpty {
-                let badgeSize = HarklightDesignSystem.shape(inFYIList ? .rowInitials : .messageInitials)
+                let badgeSize = HarklightDesignSystem.shape(inFYIList ? .rowInitials : .messageInitials) * badgeScale
                 Text(initials)
-                    .font(inFYIList ? .system(size: HarklightDesignSystem.shape(.fyiListInitialsTextSize), weight: .medium) : .caption)
+                    .harklightScaledSystemFont(size: inFYIList ? HarklightDesignSystem.shape(.fyiListInitialsTextSize) : 12, weight: inFYIList ? .medium : .regular, relativeTo: .caption)
                     .foregroundStyle(palette.label)
                     .frame(width: badgeSize, height: badgeSize)
                     .background(palette.field, in: Circle())
@@ -954,7 +955,7 @@ struct MessageHeading: View {
     private var titleLine: some View {
         HStack(alignment: .firstTextBaseline, spacing: inFYIList ? HarklightDesignSystem.shape(.fyiListTitleSymbolGap) : 14) {
             Image(systemName: metadata.iconRole(for: messageType).token.sfSymbol)
-                .font(.system(size: inFYIList ? HarklightDesignSystem.shape(.fyiListTitleSymbolSize) : 22, weight: .medium))
+                .harklightScaledSystemFont(size: inFYIList ? HarklightDesignSystem.shape(.fyiListTitleSymbolSize) : 22, weight: .medium, relativeTo: .headline)
                 .foregroundStyle(palette.typeColor(messageType))
                 .accessibilityHidden(true)
             titleText
@@ -1011,6 +1012,11 @@ struct LiveInboxSettings: View {
     @Environment(\.openCatalogueMessage) private var openCatalogueMessage
     @State private var alertsState: ClientAPIv2Connection.AlertsState?
     @State private var startingAlertsSave = false
+    private struct AlertsSaveRequest: Equatable {
+        let choice: APIAlerts
+        let context: ProfileContext
+    }
+    @State private var alertsSaveRequest: AlertsSaveRequest?
     @State private var alertsSaveFailed = false
     @State private var showsFeatures = false
     @State private var confirmingDisconnect = false
@@ -1283,6 +1289,23 @@ struct LiveInboxSettings: View {
             }
         }
         .harklightSheetSurface()
+        .task(id: alertsSaveRequest) {
+            guard let request = alertsSaveRequest else { return }
+            let context = request.context
+            let choice = request.choice
+            let relay = NativeRelayLifecycle.shared
+            do { try await relay.saveAlerts(choice, expected: context) }
+            catch {
+                guard !Task.isCancelled else { return }
+                alertsSaveFailed = true
+            }
+            let state = await relay.alertsState(for: context)
+            guard !Task.isCancelled else { return }
+            alertsState = state
+            startingAlertsSave = false
+            alertsSaveRequest = nil
+        }
+        .onDisappear { alertsSaveRequest = nil; startingAlertsSave = false }
         .task(id: store.notificationContext) {
             guard !store.isReadOnly && !store.isLocalExample else { return }
             await observeAlerts(expected: store.notificationContext)
@@ -1301,11 +1324,17 @@ struct LiveInboxSettings: View {
         #endif
         let relay = NativeRelayLifecycle.shared
         let updates = relay.priorityLevelsUpdates(for: expected)
-        alertsState = await relay.alertsState(for: expected)
+        let initial = await relay.alertsState(for: expected)
+        guard !Task.isCancelled else { return }
+        alertsState = initial
         await relay.refreshAlerts(expected: expected)
-        alertsState = await relay.alertsState(for: expected)
+        let refreshed = await relay.alertsState(for: expected)
+        guard !Task.isCancelled else { return }
+        alertsState = refreshed
         for await _ in updates {
-            alertsState = await relay.alertsState(for: expected)
+            let state = await relay.alertsState(for: expected)
+            guard !Task.isCancelled else { return }
+            alertsState = state
         }
     }
 
@@ -1314,14 +1343,7 @@ struct LiveInboxSettings: View {
               choice != alertsState.confirmed || alertsState.hasUnconfirmedWrite else { return }
         startingAlertsSave = true
         alertsSaveFailed = false
-        let context = store.notificationContext
-        Task {
-            let relay = NativeRelayLifecycle.shared
-            do { try await relay.saveAlerts(choice, expected: context) }
-            catch { alertsSaveFailed = true }
-            self.alertsState = await relay.alertsState(for: context)
-            startingAlertsSave = false
-        }
+        alertsSaveRequest = AlertsSaveRequest(choice: choice, context: store.notificationContext)
     }
 }
 
@@ -2134,6 +2156,7 @@ struct LiveRequestDetail: View {
         noCommentUnavailableOverride ?? request.noCommentUnavailable
     }
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @ScaledMetric(relativeTo: .body) private var savedConversationHeight: CGFloat = 320
     @Environment(\.colorScheme) private var colorScheme
     private struct DetailPresentationState {
         var chatPresented: Bool = false
@@ -2934,7 +2957,7 @@ struct LiveRequestDetail: View {
                             sender: detailSenderLabel, title: request.title?.rawValue ?? "",
                             initialScrollTurnID: pendingChatScrollTarget,
                             showsSavedHistoryOnly: true)
-                        .frame(height: 320)
+                        .frame(minHeight: savedConversationHeight)
                     }
                     .accessibilityIdentifier("process-notice-saved-history")
                 }
@@ -4884,7 +4907,7 @@ private struct FormSubmissionFailureRow: View {
         if submission.isFailed(.answer) {
             HStack(spacing: 16) {
                 Image(systemName: "exclamationmark.circle")
-                    .font(.system(size: 18, weight: .regular))
+                    .harklightScaledSystemFont(size: 18, weight: .regular, relativeTo: .caption)
                     .foregroundStyle(HarklightDesignSystem.palette(for: colorScheme).coral)
                     .accessibilityLabel("Did not send")
                 Spacer(minLength: 0)

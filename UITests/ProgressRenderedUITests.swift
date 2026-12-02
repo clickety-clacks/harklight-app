@@ -152,6 +152,32 @@ final class ProgressRenderedUITests: XCTestCase {
         capture("progress-process-saved-history", app)
     }
 
+    func testSavedProgressHistoryRemainsReadableAtLargestAccessibilitySize() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--progress-rendered", "--progress-chat-projection",
+                               "-UIPreferredContentSizeCategoryName",
+                               "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        defer { app.terminate() }
+        let row = app.descendants(matching: .any)["progress-row-progress-2"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        for _ in 0..<12 where !row.isHittable { app.swipeUp() }
+        row.tap()
+        let saved = app.buttons["Saved conversation"].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 5), app.debugDescription)
+        for _ in 0..<12 where !saved.isHittable { app.swipeUp() }
+        saved.tap()
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        let text = history.staticTexts["Saved monitor conversation"].firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 5), app.debugDescription)
+        for _ in 0..<12 where !text.isHittable { app.swipeUp() }
+        XCTAssertTrue(text.isHittable, app.debugDescription)
+        XCTAssertFalse(app.textViews["sample-chat-composer"].exists)
+        XCTAssertFalse(app.buttons["sample-chat-send"].exists)
+        capture("saved-progress-accessibility5", app)
+    }
+
     private func openChatProjection(_ index: Int, diagnostics: Bool = false) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
