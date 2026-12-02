@@ -2044,7 +2044,8 @@ private struct ChatPopoverTransition: UIViewControllerRepresentable {
         }
 
         @objc private func didTapOutside(_ recognizer: UITapGestureRecognizer) {
-            guard recognizer.state == .ended, isOutsidePopover(recognizer) else { return }
+            guard recognizer.state == .ended, popoverHost?.presentedViewController == nil,
+                  isOutsidePopover(recognizer) else { return }
             // Keep the draft: the composer saves as it edits, so ending editing
             // only lowers the keyboard.
             recognizer.view?.window?.endEditing(true)
@@ -2058,7 +2059,12 @@ private struct ChatPopoverTransition: UIViewControllerRepresentable {
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldReceive touch: UITouch) -> Bool {
-            guard let popover = popoverView, popover.window != nil else { return false }
+            guard let popover = popoverView, popover.window != nil,
+                  touch.window === popover.window else { return false }
+            // While Chat shows something of its own on top (a file preview,
+            // the camera, a share sheet), taps belong to that, not to "outside".
+            // The recognizer resumes once it is dismissed.
+            guard popoverHost?.presentedViewController == nil else { return false }
             return !popover.bounds.contains(touch.location(in: popover))
         }
 

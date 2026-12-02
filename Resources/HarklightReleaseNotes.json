@@ -658,7 +658,7 @@
           "id": "chat-after-answer",
           "symbol": "bubble.left",
           "title": "Open Chat after answering",
-          "detail": "Open the conversation from an answered request, a Chat notification, or a Chat link. Tap outside the popover once to close it, even while you’re typing (your draft is kept), or use VoiceOver’s escape gesture."
+          "detail": "Open the conversation from an answered request, a Chat notification, or a Chat link. Tap outside the popover once to close it, even while you’re typing (your draft is kept), or use VoiceOver’s escape gesture. A menu or preview opened from Chat keeps its own taps."
         }
       ]
     }

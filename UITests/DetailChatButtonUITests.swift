@@ -324,6 +324,52 @@ final class DetailChatButtonUITests: XCTestCase {
         attachScreenshot("chat-reopened-with-draft")
     }
 
+    /// Something Chat shows on top of itself (here its attachment menu) owns
+    /// the taps while it's up; a tap outside the popover then doesn't close
+    /// Chat. Once it's gone, an outside tap closes Chat again.
+    func testOutsideTapIgnoredWhileChatShowsItsOwnPresentation() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
+        app.launch()
+        defer { app.terminate() }
+
+        openConversationSample(in: app)
+        let chatButton = app.buttons["Chat"]
+        XCTAssertTrue(chatButton.waitForExistence(timeout: 5), app.debugDescription)
+        chatButton.tap()
+        let popover = app.popovers.firstMatch
+        XCTAssertTrue(popover.waitForExistence(timeout: 5), app.debugDescription)
+        let composer = popover.textViews["sample-chat-composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+
+        let addAttachment = popover.buttons["Add sample attachment"]
+        XCTAssertTrue(addAttachment.waitForExistence(timeout: 5), app.debugDescription)
+        addAttachment.tap()
+        let photos = app.buttons["Photos"]
+        XCTAssertTrue(photos.waitForExistence(timeout: 5), app.debugDescription)
+        let menuFrame = photos.frame
+        // Tap outside the Chat popover while the menu is up.
+        let window = app.windows.firstMatch
+        let frame = window.frame
+        let outside = CGPoint(x: frame.midX, y: max(popover.frame.maxY + 20, menuFrame.maxY + 20))
+        if frame.contains(outside), !popover.frame.contains(outside) {
+            window.coordinate(withNormalizedOffset: CGVector(dx: (outside.x - frame.minX) / frame.width,
+                                                             dy: (outside.y - frame.minY) / frame.height)).tap()
+        } else {
+            tapOutside(popover, in: app)
+        }
+        XCTAssertTrue(composer.exists, "Chat stays while its own menu is up. \(app.debugDescription)")
+        XCTAssertTrue(popover.exists, app.debugDescription)
+
+        // With the menu gone, the outside tap closes Chat as usual.
+        if photos.exists { photos.tap() }
+        XCTAssertTrue(photos.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(composer.exists, app.debugDescription)
+        tapOutside(popover, in: app)
+        XCTAssertTrue(popover.waitForNonExistence(timeout: 5),
+                      "An outside tap closes Chat once its menu is gone. \(app.debugDescription)")
+    }
+
     func testDetailVersionIndicatorOpensReadOnlyHistoricalMessageAndChatHasNoVersionPicker() {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
