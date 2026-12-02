@@ -95,3 +95,16 @@ extension LivePresentationStore {
         ].joined(separator: " | ")
     }
 }
+
+/// Counts body evaluations per view in DEBUG builds, to measure how often
+/// views re-render. Release builds compile `record` to nothing.
+@MainActor
+enum BodyEvaluationCounter {
+    #if DEBUG
+    private(set) static var counts: [String: Int] = [:]
+    static func record(_ view: String) { counts[view, default: 0] += 1 }
+    static func reset() { counts.removeAll() }
+    #else
+    @inline(__always) static func record(_ view: String) {}
+    #endif
+}

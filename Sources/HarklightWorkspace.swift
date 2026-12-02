@@ -1995,6 +1995,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     }
 
     var body: some View {
+        let _ = BodyEvaluationCounter.record("HarklightInbox")
         let digestRequest = FYIDigest.Request(
             highlights: FYIDigest.highlights(fyis(for: .inbox)),
             unavailability: OnDeviceMessageSummarizer.unavailability,
@@ -3551,6 +3552,7 @@ struct InboxList: View {
     }
 
     var body: some View {
+        let _ = BodyEvaluationCounter.record("InboxList")
         ScrollViewReader { proxy in
             // The native refresh control is not invoked by pulls in the
             // regular split sidebar. Its scroll phase handles release instead.

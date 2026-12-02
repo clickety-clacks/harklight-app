@@ -701,6 +701,7 @@ struct LiveContentView: View {
     }
 
     var body: some View {
+        let _ = BodyEvaluationCounter.record("LiveContentView")
         let failureKey = launch?.foregroundConnectFailureKey
         let diagnostic = launch?.foregroundConnectDiagnostic
         let failureAlertPresented = Binding<Bool>(
@@ -2928,6 +2929,7 @@ struct LiveRequestDetail: View {
     }
 
     var body: some View {
+        let _ = BodyEvaluationCounter.record("LiveRequestDetail")
         MessageCardSurface(context: context,
                            replyEditorIsOpen: activeReplyEditor != nil || focusedReplyActionID != nil,
                            onDownwardContentSwipe: {

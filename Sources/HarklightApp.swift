@@ -228,6 +228,7 @@ private struct InboxIconBadgeSync: View {
     }
 
     var body: some View {
+        let _ = BodyEvaluationCounter.record("InboxIconBadgeSync")
         let badge = count
         Color.clear
             .accessibilityHidden(true)
