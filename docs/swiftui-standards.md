@@ -65,7 +65,7 @@ With `@Observable`, a view depends on exactly the properties its body reads. Rea
 - **Do** start view-scoped async work with `.task` or `.task(id:)`. It is cancelled when the view goes away.
 - **Don't** start `Task {}` in `onAppear`, `onChange` or button handlers when the result writes view state after the view may be gone.
   - Harklight: `requestOlderPage` and the file-open task in the conversation sheet.
-- **Do** keep disk, encoding and decoding work off the main actor (`Task.detached` or a `nonisolated` function), and apply only the result on the main actor.
+- **Do** move disk, encoding and decoding work off the main actor explicitly, for example with `Task.detached`, and apply only the result on the main actor. Marking a function `nonisolated` does not move it: a synchronous `nonisolated` function runs on its caller's thread, and with Swift 6.2's approachable concurrency (SE-0461) a `nonisolated` async function runs on the caller's actor unless it is marked `@concurrent`.
   - Harklight, done right: draft saves (#500) and live-update preparation.
 - **Do** order background writes against immediate ones explicitly (see `DraftWriteGate`). Never assume tasks finish in start order.
 
@@ -102,7 +102,7 @@ With `@Observable`, a view depends on exactly the properties its body reads. Rea
 ## Lessons from recent regressions
 
 - **Toolbar overflow (#496).** In the side panel, Sort and Settings were folded into one overflow menu that hid Settings. Count the items at the narrowest width where each bar appears (rule 8), and check the folded and unfolded phone.
-- **Floating controls (#502).** The Chat jump button's clearance lived inside the scrolled content, so the last message could scroll under the button. Float controls in an `overlay` or `safeAreaInset` of the scroll view, not as padding inside it, and check that the last row clears them.
+- **Floating controls (#502).** The Chat jump button used to take a row of its own below the history, which shrank the visible conversation. It now floats in an `overlay` on the history, and the history reserves room for it inside its scroll content (`.contentMargins(.bottom, …, for: .scrollContent)`), so the last message can scroll clear of it without the viewport shrinking. Check that the last row clears any floating control.
 - **One presentation decision for every entry point (#497, #510).**
   - Size classes can't tell a folded phone from an iPhone, so full-screen Chat on short screens is decided from the measured scene height.
   - #510 was needed because a second entry point (Progress) did not use that shared decision (`ChatPresentationLayout`).
