@@ -2819,3 +2819,34 @@ final class HarklightTests: XCTestCase {
 private enum FixtureVectorError: Error {
     case invalid
 }
+
+final class ChatPresentationLayoutTests: XCTestCase {
+    func testShortCompactScreensFillAndOthersKeepThePopover() {
+        // Short compact phones (folded Duo, small iPhones) get the full-height sheet.
+        XCTAssertTrue(ChatPresentationLayout.fillsScreen(sceneSize: CGSize(width: 375, height: 667),
+                                                         horizontalSizeClass: .compact))
+        // Ordinary iPhones keep the popover.
+        for height in [812.0, 844, 874, 956] {
+            XCTAssertFalse(ChatPresentationLayout.fillsScreen(sceneSize: CGSize(width: 390, height: height),
+                                                              horizontalSizeClass: .compact))
+        }
+        // Regular width (iPad, unfolded Duo) keeps the popover at any height.
+        XCTAssertFalse(ChatPresentationLayout.fillsScreen(sceneSize: CGSize(width: 820, height: 600),
+                                                          horizontalSizeClass: .regular))
+        // Before the scene is measured, keep the popover.
+        XCTAssertFalse(ChatPresentationLayout.fillsScreen(sceneSize: .zero, horizontalSizeClass: .compact))
+    }
+}
+
+final class ChatComposerSizingTests: XCTestCase {
+    func testComposerCapFollowsChatHeightButNeverDropsBelowOneLine() {
+        XCTAssertNil(ChatComposerSizing.maxHeight(forPanelHeight: 0))
+        XCTAssertEqual(ChatComposerSizing.maxHeight(forPanelHeight: 200), 50)
+        XCTAssertEqual(ChatComposerSizing.maxHeight(forPanelHeight: 640), 160)
+        let five = CGSize(width: 300, height: 110)
+        XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: 50).height, 50)
+        XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: 10).height, 22)
+        XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: nil).height, 110)
+        XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: 400).height, 110)
+    }
+}

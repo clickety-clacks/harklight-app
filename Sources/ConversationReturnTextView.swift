@@ -10,6 +10,9 @@ struct ConversationReturnTextView: UIViewRepresentable {
     let onFocusChange: (Bool) -> Void
     /// Receives pasted images; pasted text still goes into the composer.
     var onPasteImages: ([NSItemProvider]) -> Void = { _ in }
+    /// Tallest the composer may grow before it scrolls internally, so a long
+    /// draft never squeezes the conversation above it.
+    var maxHeight: CGFloat? = nil
 
     private let placeholder = "Write a message…"
 
@@ -59,17 +62,23 @@ struct ConversationReturnTextView: UIViewRepresentable {
         }
     }
 
+    /// Applies the available-space cap, but never below one line.
+    static func capped(_ size: CGSize, lineHeight: CGFloat, maxHeight: CGFloat?) -> CGSize {
+        guard let maxHeight else { return size }
+        return CGSize(width: size.width, height: min(size.height, max(lineHeight, maxHeight)))
+    }
+
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView,
                       context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0 else { return nil }
         if let cached = context.coordinator.cachedSizeThatFits(for: uiView, width: width) {
-            return cached
+            return Self.capped(cached, lineHeight: uiView.font?.lineHeight ?? 20, maxHeight: maxHeight)
         }
         let lineHeight = uiView.font?.lineHeight ?? 20
         let measured = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         let size = CGSize(width: width, height: min(max(measured.height, lineHeight), lineHeight * 5))
         context.coordinator.cacheSizeThatFits(size, for: uiView, width: width)
-        return size
+        return Self.capped(size, lineHeight: lineHeight, maxHeight: maxHeight)
     }
 
     /// Offers Paste for an image on the pasteboard and sends it to the attachment
@@ -212,5 +221,19 @@ struct ConversationReturnTextView: UIViewRepresentable {
             let end = view.position(from: range.start, offset: attributedString.string.utf16.count) ?? range.end
             return view.textRange(from: range.start, to: end) ?? range
         }
+    }
+}
+
+extension EnvironmentValues {
+    /// Tallest the Chat composer may grow in the space Chat currently has.
+    @Entry var chatComposerMaxHeight: CGFloat? = nil
+}
+
+enum ChatComposerSizing {
+    /// The composer may use at most a quarter of Chat's height, so history
+    /// keeps most of a short screen while the keyboard is up.
+    static func maxHeight(forPanelHeight height: CGFloat) -> CGFloat? {
+        guard height > 0 else { return nil }
+        return (height * 0.25).rounded(.down)
     }
 }
