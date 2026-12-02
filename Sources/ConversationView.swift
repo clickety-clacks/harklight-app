@@ -922,15 +922,40 @@ final class ConversationComposerTextSession {
     var savedText = ""
     var stagedBinding: ConversationBinding?
     @ObservationIgnored var textSaveTask: Task<Void, Never>?
+    // Pause saves still writing, per draft. Until they finish, matching the
+    // last saved text proves nothing: a different in-flight text could land.
+    @ObservationIgnored private var pauseSavesInFlight: [ConversationBinding: Int] = [:]
 
+    /// The immediate save (send, leaving Chat, attachment changes). It always
+    /// writes while a pause save is in flight, which makes that save stale.
     @discardableResult
     func persist(in store: LivePresentationStore) -> Bool {
         guard let binding = stagedBinding else { return false }
-        guard stagedText != savedText else { return true }
+        guard stagedText != savedText || pauseSavesInFlight[binding, default: 0] > 0 else { return true }
         guard store.updateConversation(for: binding.request, revision: binding.revision,
                                        text: stagedText) else { return false }
         savedText = stagedText
         return true
+    }
+
+    /// The save after a pause in typing. The write runs off the main actor;
+    /// an immediate `persist` during it wins and keeps its own result.
+    func persistAfterTypingPause(in store: LivePresentationStore) async {
+        guard let binding = stagedBinding else { return }
+        let text = stagedText
+        let previouslySaved = savedText
+        // Matching the last saved text proves nothing while another pause save
+        // of different text is still writing; this one must land after it.
+        guard text != previouslySaved || pauseSavesInFlight[binding, default: 0] > 0 else { return }
+        pauseSavesInFlight[binding, default: 0] += 1
+        defer {
+            pauseSavesInFlight[binding, default: 1] -= 1
+            if pauseSavesInFlight[binding] == 0 { pauseSavesInFlight.removeValue(forKey: binding) }
+        }
+        guard await store.saveConversationTextInBackground(for: binding.request,
+                                                           revision: binding.revision, text: text),
+              stagedBinding == binding, savedText == previouslySaved else { return }
+        savedText = text
     }
 }
 
@@ -1282,7 +1307,7 @@ private struct ConversationComposer: View {
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled, textSession.stagedBinding == binding,
                   textSession.stagedText == expected else { return }
-            _ = persistStagedText()
+            await textSession.persistAfterTypingPause(in: store)
         }
     }
 
