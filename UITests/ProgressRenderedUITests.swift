@@ -191,6 +191,8 @@ final class ProgressRenderedUITests: XCTestCase {
         XCTAssertFalse(app.textViews["sample-chat-composer"].exists)
         XCTAssertFalse(app.buttons["sample-chat-send"].exists)
         capture("saved-progress-accessibility5", app)
+    }
+
     /// Swipes a full-screen Chat sheet down from the system grabber's center,
     /// in screen coordinates. A drag that starts inside the history scrolls it
     /// (the history sits at the newest message), and the presenting window is
