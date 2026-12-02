@@ -1221,8 +1221,12 @@ final class SampleWorkspaceUITests: XCTestCase {
         let list = app.collectionViews["fyi-list"]
         XCTAssertTrue(fyiHeading("Museum hours", in: list).waitForExistence(timeout: 5))
         XCTAssertFalse(fyiHeading("Progress with a Seen response", in: list).exists)
-        app.buttons["Mark All Seen"].tap()
-        XCTAssertTrue(app.staticTexts["Waiting for confirmation"].waitForExistence(timeout: 5))
+        let markAllSeen = app.buttons["Mark All Seen"]
+        markAllSeen.tap()
+        let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"),
+                                                  object: markAllSeen)
+        XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed)
+        XCTAssertFalse(app.staticTexts["Waiting for confirmation"].exists)
         showProgressFYIRow(in: app).tap()
         XCTAssertTrue(app.buttons["request-seen-action"].waitForExistence(timeout: 5),
                       "Mark All Seen leaves Progress unseen.")
