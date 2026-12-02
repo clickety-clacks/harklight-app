@@ -3833,22 +3833,14 @@ final class LivePresentationStore {
         return diagnostics.shareText
     }
 
+    /// Read from the journal's derived set, not its events, so ordinary
+    /// diagnostic events do not invalidate the shared Inbox rows.
     private var completedSkippedMessageRequestTags: Set<String> {
-        Set((diagnostics?.events ?? []).compactMap { event in
-            guard Self.isCompletedSkippedMessage(event) else { return nil }
-            return event.requestTag
-        })
+        diagnostics?.completedSkippedMessageRequestTags ?? []
     }
 
     private static func isCompletedSkippedMessage(_ event: NativeClientDiagnosticEvent) -> Bool {
-        // A rejection can be logged before a cursor write fails; only this
-        // post-commit event marks a message as actually skipped.
-        event.area == .conversation &&
-            event.phase == .conversationReplay &&
-            event.transition == .observed &&
-            event.causeCode == "conversation_message_skipped" &&
-            event.requestRevision != nil &&
-            event.conversationSequence != nil
+        NativeClientDiagnosticJournal.isCompletedSkippedMessage(event)
     }
 
     private func requestTag(for request: RequestKey) -> String? {

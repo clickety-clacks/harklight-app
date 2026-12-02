@@ -1,6 +1,7 @@
 import XCTest
 @testable import Harklight
 import AttentionDomain
+@testable import HarklightNativeRelay
 import Observation
 
 /// The icon badge counts the Inbox rows that still need attention: the rows
@@ -332,5 +333,36 @@ final class InboxBadgeCountTests: XCTestCase {
 
         XCTAssertTrue(changed.fired)
         XCTAssertEqual(store.inboxRow(for: key)?.canNoComment, false)
+    }
+
+    // Diagnostic events arrive often during connection trouble. Only a
+    // skipped-message event changes a row (its load warning); any other event
+    // must leave the shared rows, and the lists built on them, in place.
+    func testOnlySkippedMessageEventsRebuildTheSharedRows() throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+            personID: ExactText("diagnostic-rows"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let key = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"),
+                             messageID: ExactText("skipped"))
+        try domain.apply(RelayEvent(sequence: 1, body: .delivery(StoredRequest(key: key,
+            originalPayload: try JSONValue.parse(Data(#"{"title":"Message"}"#.utf8))), .message)),
+            context: context)
+        let journal = NativeClientDiagnosticJournal(fileURL: nil)
+        let store = try LivePresentationStore(store: domain, context: context, diagnostics: journal)
+        XCTAssertEqual(store.inboxRows.first?.hasMessageLoadWarning, false)
+        let build = store.inboxRowsBuild
+
+        journal.record(NativeClientDiagnosticEvent(area: .localStore, phase: .projectionRefresh,
+                                                   transition: .observed))
+        _ = store.inboxRows
+        XCTAssertEqual(store.inboxRowsBuild, build, "An unrelated event keeps the shared rows.")
+
+        journal.record(NativeClientDiagnosticEvent(area: .conversation, phase: .conversationReplay,
+            transition: .observed, causeCode: "conversation_message_skipped",
+            conversationSequence: 3, request: key, requestRevision: 1))
+        XCTAssertEqual(store.inboxRows.first?.hasMessageLoadWarning, true,
+                       "A skipped-message event shows its warning on the row.")
+        XCTAssertNotEqual(store.inboxRowsBuild, build)
     }
 }
