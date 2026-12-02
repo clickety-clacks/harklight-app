@@ -145,8 +145,7 @@ final class ProgressRenderedUITests: XCTestCase {
         let saved = app.buttons["Saved conversation"].firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 5), app.debugDescription)
         saved.tap()
-        let history = app.scrollViews["conversation-history-scroll"].firstMatch
-        XCTAssertTrue(history.staticTexts["Saved monitor conversation"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["conversation-turn-reply-2"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.textViews["sample-chat-composer"].exists)
         XCTAssertFalse(app.buttons["sample-chat-send"].exists)
         capture("progress-process-saved-history", app)
@@ -168,8 +167,7 @@ final class ProgressRenderedUITests: XCTestCase {
         XCTAssertTrue(saved.waitForExistence(timeout: 5), app.debugDescription)
         for _ in 0..<12 where !saved.isHittable { app.swipeUp() }
         saved.tap()
-        let history = app.scrollViews["conversation-history-scroll"].firstMatch
-        let text = history.staticTexts["Saved monitor conversation"].firstMatch
+        let text = app.staticTexts["conversation-turn-reply-2"].firstMatch
         XCTAssertTrue(text.waitForExistence(timeout: 5), app.debugDescription)
         for _ in 0..<12 where !text.isHittable { app.swipeUp() }
         XCTAssertTrue(text.isHittable, app.debugDescription)
