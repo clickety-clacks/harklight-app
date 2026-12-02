@@ -2100,6 +2100,14 @@ final class LivePresentationStore {
     private(set) var isReadOnly: Bool
     @ObservationIgnored private let diagnostics: NativeClientDiagnosticJournal?
     @ObservationIgnored private var observation: Task<Void, Never>?
+    // The last revision applied by a full adoption (adopt or a live update).
+    // Nil until the first one, so the first observed revision is always
+    // adopted: a prepared activation leaves warnings to that adoption.
+    @ObservationIgnored private var fullyAdoptedRevision: UInt64?
+    #if DEBUG
+    /// Live-update adoptions applied, for tests.
+    @ObservationIgnored private(set) var liveAdoptionCount = 0
+    #endif
     @ObservationIgnored private var locallyReconciledConversationReadRevisions = Set<UInt64>()
     @ObservationIgnored private var failedResponseWarningGeneration: UInt64 = 0
     private var pendingConversationReadUpdates = Set<ConversationReadKey>()
@@ -4748,6 +4756,9 @@ final class LivePresentationStore {
                 let updates = try port.snapshots(context: port.context,
                                                  afterRevision: presentation.revision)
                 for try await snapshot in updates {
+                    // A synchronous action has usually adopted this revision
+                    // already (refreshFromDurableStore); don't adopt it twice.
+                    if let adopted = fullyAdoptedRevision, snapshot.revision <= adopted { continue }
                     _ = try await adoptForLiveUpdates(snapshot)
                 }
             } catch is CancellationError {
@@ -4830,6 +4841,7 @@ final class LivePresentationStore {
         }
         reconcileDiscussionNotices()
         notificationProjectionDidChange?()
+        fullyAdoptedRevision = snapshot.revision
     }
 
     func adoptForLiveUpdates(_ firstSnapshot: PresentationSnapshot) async throws -> Double {
@@ -4962,6 +4974,10 @@ final class LivePresentationStore {
             }
             reconcileDiscussionNotices()
             notificationProjectionDidChange?()
+            fullyAdoptedRevision = snapshot.revision
+            #if DEBUG
+            liveAdoptionCount += 1
+            #endif
             mainActorWorkNanoseconds += DispatchTime.now().uptimeNanoseconds - mainActorSegmentStartedAt
             return Double(mainActorWorkNanoseconds) / 1_000_000
         }
