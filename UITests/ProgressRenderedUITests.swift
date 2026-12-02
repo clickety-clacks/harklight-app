@@ -171,9 +171,17 @@ final class ProgressRenderedUITests: XCTestCase {
         XCTAssertTrue(saved.waitForExistence(timeout: 5), app.debugDescription)
         for _ in 0..<12 where !saved.isHittable { app.swipeUp() }
         saved.tap()
-        let text = app.staticTexts["conversation-turn-reply-2"].firstMatch
+        let text = app.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ AND label == %@",
+            "conversation-turn-reply-2", "Saved monitor conversation")).firstMatch
         XCTAssertTrue(text.waitForExistence(timeout: 5), app.debugDescription)
-        for _ in 0..<12 where !text.isHittable { app.swipeUp() }
+        let detail = app.scrollViews["progress.detail"].firstMatch
+        for _ in 0..<16 where !text.isHittable {
+            let start = detail.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.6))
+            let dy: CGFloat = text.frame.minY < detail.frame.minY + 80 ? 0.8 : 0.4
+            let end = detail.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: dy))
+            start.press(forDuration: 0.05, thenDragTo: end)
+        }
         XCTAssertTrue(text.isHittable, app.debugDescription)
         XCTAssertFalse(app.textViews["sample-chat-composer"].exists)
         XCTAssertFalse(app.buttons["sample-chat-send"].exists)
