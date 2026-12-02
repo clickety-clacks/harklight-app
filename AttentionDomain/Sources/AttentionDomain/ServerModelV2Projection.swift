@@ -149,7 +149,7 @@ public enum ServerModelV2Projection {
                 inReplyTo: entry.inReplyTo, files: entry.files.map(file),
                 contentRedacted: entry.state == "retracted" || entry.state == "withdrawn" ? true : nil,
                 kind: kind, resultStatus: entry.result?.status, conversationSequence: entry.position,
-                speaker: entry.speaker)
+                speaker: entry.speaker, createdAtMilliseconds: entry.atMs)
             thread.turns.append(turn)
             if let delivery = entry.delivery, author != .person || turn.isOwnTurn {
                 var facts = ConversationTurnFacts(acceptedAtMilliseconds: entry.atMs)

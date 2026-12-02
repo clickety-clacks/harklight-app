@@ -101,6 +101,8 @@ public struct ConversationTurn: Equatable, Codable, Identifiable, Sendable {
     public let contentRedacted: Bool?
     public let kind: Kind?
     public let resultStatus: ExactText?
+    /// Creation time carried by the authoritative conversation entry.
+    public var createdAtMilliseconds: UInt64?
     /// The per-account conversation feed sequence that delivered this turn.
     /// Older saved turns are reconstructed from the event journal on load.
     public var conversationSequence: UInt64?
@@ -125,7 +127,7 @@ public struct ConversationTurn: Equatable, Codable, Identifiable, Sendable {
                 operationID: UUID? = nil, files: [ConversationFile] = [],
                 contentRedacted: Bool? = nil, kind: Kind? = nil, resultStatus: ExactText? = nil,
                 conversationSequence: UInt64? = nil, deliveryAcks: Bool? = nil,
-                speaker: APISpeaker? = nil) {
+                speaker: APISpeaker? = nil, createdAtMilliseconds: UInt64? = nil) {
         self.id = id
         self.binding = binding
         self.author = author
@@ -140,6 +142,7 @@ public struct ConversationTurn: Equatable, Codable, Identifiable, Sendable {
         self.resultStatus = resultStatus
         self.conversationSequence = conversationSequence
         self.deliveryAcks = deliveryAcks
+        self.createdAtMilliseconds = createdAtMilliseconds
     }
 }
 

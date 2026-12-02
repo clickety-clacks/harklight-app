@@ -3,6 +3,7 @@ import AttentionDomain
 import Observation
 import PhotosUI
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 import QuickLook
 
@@ -437,8 +438,19 @@ private struct ConversationHistoryContent: View, Equatable {
     @State private var focusScrollSampling = NativeFocusScrollSampling()
     @State private var scrollPosition = ScrollPosition()
     @State private var showsScrollToBottom = false
+    @State private var timestampDay = Date.now
     @ScaledMetric(relativeTo: .body) private var jumpLabelSize: CGFloat = 30
     @Environment(\.isFYIDetail) private var isFYIDetail
+    @Environment(\.calendar) private var calendar
+    @Environment(\.timeZone) private var timeZone
+    @Environment(\.locale) private var locale
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var timestampCalendar: Calendar {
+        var calendar = calendar
+        calendar.timeZone = timeZone
+        return calendar
+    }
 
     private enum BottomProximity {
         case near, between, away
@@ -511,6 +523,24 @@ private struct ConversationHistoryContent: View, Equatable {
                 .padding(.bottom, 6)
             }
         }
+        .onAppear(perform: refreshTimestampDay)
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            refreshTimestampDay()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            refreshTimestampDay()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refreshTimestampDay() }
+        }
+        .onChange(of: timeZone) { _, _ in refreshTimestampDay() }
+    }
+
+    private func refreshTimestampDay() {
+        let now = Date.now
+        if !timestampCalendar.isDate(timestampDay, inSameDayAs: now) {
+            timestampDay = now
+        }
     }
 
     private var history: some View {
@@ -519,6 +549,8 @@ private struct ConversationHistoryContent: View, Equatable {
             uniquingKeysWith: { first, _ in first })
         let replyTargetIDs = ConversationSentChatStatusPresentation.replyTargets(in: thread)
         let turnIDs = Set(thread.turns.map(\.id))
+        let timestamps = InboxFriendlyDate.DetailFormatter(now: timestampDay,
+                                                           calendar: timestampCalendar, locale: locale)
 
         return ScrollViewReader { proxy in
             ScrollView {
@@ -531,6 +563,7 @@ private struct ConversationHistoryContent: View, Equatable {
                     }
                     ForEach(thread.turns) { turn in
                         ConversationTurnView(turn: turn, facts: thread.facts[turn.id] ?? ConversationTurnFacts(),
+                            timestamps: timestamps,
                             sender: sender, local: local,
                             personFeed: thread.chatNeverCloses == true,
                             handoffCaptions: thread.handoffCaptions == true,
@@ -563,7 +596,7 @@ private struct ConversationHistoryContent: View, Equatable {
                             }
                     }
                     ForEach(pendingSubmissions) { pending in
-                        ConversationPendingSubmissionView(submission: pending,
+                        ConversationPendingSubmissionView(submission: pending, timestamps: timestamps,
                             isClosed: !thread.isComposerOpen,
                             retryEnabled: pending.isQueued
                                 ? store.canRetryQueuedChatMessage(pending.id, for: key)
@@ -781,6 +814,7 @@ struct ConversationPendingSubmission: Identifiable, Equatable {
     let disposition: ConversationDraft.Disposition
     /// A client API v2 chat message: Retry and Edit act on it by its id.
     var isQueued = false
+    var submittedAt: Date?
 
     static func rows(in thread: ConversationThread) -> [Self] {
         let replayedOperations = Set(thread.turns.compactMap(\.operationID))
@@ -803,13 +837,15 @@ struct ConversationPendingSubmission: Identifiable, Equatable {
             guard !replayedOperations.contains(operation) else { return nil }
             return Self(id: operation, revision: draft.binding.revision, text: draft.text,
                         files: draft.files, disposition: draft.disposition,
-                        isQueued: queuedOperations.contains(operation) && draft.operationID == operation)
+                        isQueued: queuedOperations.contains(operation) && draft.operationID == operation,
+                        submittedAt: draft.submittedAt)
         }
     }
 }
 
 private struct ConversationPendingSubmissionView: View {
     let submission: ConversationPendingSubmission
+    let timestamps: InboxFriendlyDate.DetailFormatter
     let isClosed: Bool
     let retryEnabled: Bool
     let editEnabled: Bool
@@ -821,7 +857,10 @@ private struct ConversationPendingSubmissionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("You").font(.caption).foregroundStyle(.hkSecondary)
+            ConversationMessageHeading(
+                sender: String(localized: "You", locale: timestamps.locale),
+                time: submission.submittedAt.map(timestamps.label(for:)),
+                revision: nil)
             if !submission.text.rawValue.isEmpty {
                 Text(submission.text.rawValue)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1657,6 +1696,7 @@ private struct ConversationSentChatStatus: View {
 private struct ConversationTurnView: View {
     let turn: ConversationTurn
     let facts: ConversationTurnFacts
+    let timestamps: InboxFriendlyDate.DetailFormatter
     let sender: String
     let local: Bool
     let personFeed: Bool
@@ -1667,16 +1707,22 @@ private struct ConversationTurnView: View {
     let retracted: Bool
     let inspect: (ConversationFile, UInt64) -> Void
     private var isOwnTurn: Bool { turn.isOwnTurn }
+    private var timestamp: Date? {
+        if let milliseconds = turn.createdAtMilliseconds {
+            return Date(timeIntervalSince1970: Double(milliseconds) / 1_000)
+        }
+        // Older local turns can have a submission time but no Server timestamp.
+        guard let submittedAt = facts.submittedAt, submittedAt > .distantPast else { return nil }
+        return submittedAt
+    }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.card))
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                authorLabel
-                if turn.binding.revision != 1 {
-                    Text("· version \(turn.binding.revision)")
-                }
-            }.harklightType(.chatSpeaker).foregroundStyle(.hkSecondary)
+            ConversationMessageHeading(
+                sender: authorLabel,
+                time: timestamp.map(timestamps.label(for:)),
+                revision: turn.binding.revision != 1 ? turn.binding.revision : nil)
             if let replyContext {
                 Text(MessageMarkdown.attributed(replyContext, prefixedBy: "Replying to: "))
                     .harklightMessageFont(.caption2, relativeTo: .caption2, weight: .regular)
@@ -1722,19 +1768,46 @@ private struct ConversationTurnView: View {
         }
     }
 
-    @ViewBuilder
-    private var authorLabel: some View {
+    private var authorLabel: String {
         switch turn.author {
         case .person:
             if isOwnTurn {
-                Text("You")
-            } else if let speaker = turn.speaker {
-                Text(verbatim: speaker.displayName.rawValue)
+                return String(localized: "You", locale: timestamps.locale)
             }
-        case .origin: Text(verbatim: sender)
-        case .agent: Text("Agent")
-        case .server: Text("Harklight")
+            return turn.speaker?.displayName.rawValue ?? ""
+        case .origin: return sender
+        case .agent: return String(localized: "Agent", locale: timestamps.locale)
+        case .server: return String(localized: "Harklight", locale: timestamps.locale)
         }
+    }
+}
+
+private struct ConversationMessageHeading: View {
+    let sender: String
+    let time: String?
+    let revision: UInt64?
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        let version = revision.map { String(localized: "version \($0)", locale: locale) }
+        HStack(spacing: 0) {
+            Text(verbatim: sender)
+            if let time {
+                Text(verbatim: sender.isEmpty ? time : " · " + time)
+                    .layoutPriority(1)
+            }
+            if let version {
+                Text(verbatim: " · " + version)
+            }
+        }
+        .lineLimit(1)
+        .harklightType(.chatSpeaker)
+        .foregroundStyle(.hkSecondary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityLabel(Text(verbatim: [sender.isEmpty ? nil : sender, time, version]
+            .compactMap { $0 }.joined(separator: ", ")))
+        .accessibilityIdentifier("conversation-message-heading")
     }
 }
 
