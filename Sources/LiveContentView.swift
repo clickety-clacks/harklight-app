@@ -2152,6 +2152,7 @@ struct LiveRequestDetail: View {
         var activeReplyEditor: ReplyEditorTarget? = nil
         var replyDraftSession: ReplyEditorDraftSession? = nil
         var localReplyEditingActive: Bool = false
+        var storePresentationSnapshot: StorePresentationSnapshot
     }
 
     @State private var detailState: DetailPresentationState
@@ -2194,7 +2195,8 @@ struct LiveRequestDetail: View {
         nonmutating set { detailState.localReplyEditingActive = newValue }
     }
     private var storePresentationSnapshot: StorePresentationSnapshot {
-        Self.storePresentationSnapshot(request: request, store: store)
+        get { detailState.storePresentationSnapshot }
+        nonmutating set { detailState.storePresentationSnapshot = newValue }
     }
     @FocusState private var focusedReplyActionID: String?
 
@@ -2223,7 +2225,8 @@ struct LiveRequestDetail: View {
         self.testNotificationRouter = testNotificationRouter
         self.testOpenForegroundChatIndicator = testOpenForegroundChatIndicator
         self.testConversationSheetDidAppear = testConversationSheetDidAppear
-        _detailState = State(initialValue: DetailPresentationState())
+        _detailState = State(initialValue: DetailPresentationState(
+            storePresentationSnapshot: Self.storePresentationSnapshot(request: request, store: store)))
     }
 
     private var detailColors: HarklightMessageColors {
@@ -3470,6 +3473,7 @@ struct LiveRequestDetail: View {
     }
 
     private func refreshRequestPresentation() {
+        storePresentationSnapshot = Self.storePresentationSnapshot(request: request, store: store)
         refreshUneditedReplySession()
     }
 
