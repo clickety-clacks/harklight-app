@@ -120,25 +120,44 @@ struct ProgressMessageRow: View {
 /// Dedicated Progress content with the existing Seen action when available.
 /// The caller supplies the current accepted revision, including authoritative
 /// lifecycle removal, through the same navigation used for the ordinary identity.
+@MainActor
 struct ProgressMessageDetail: View {
-    let title: String
-    let sender: String
-    let bodyText: String?
+    let request: PresentedRequest
     let progress: MessageProgress
-    let messageType: HarklightMessageType
-    let metadata: MessageMetadataPresentation
-    var createdAt: Date?
+    let store: LivePresentationStore
+    let context: InboxCardContext
     var itemID: ExactText?
     var seenPending = false
     var onSeen: (() -> Void)? = nil
     var onDismiss: (() -> Void)? = nil
+    var testNotificationRouter: NativeNotificationRouter? = nil
+    var testOpenForegroundChatIndicator: (() -> Void)? = nil
+    var testConversationSheetDidAppear: (() -> Void)? = nil
+
+    @State private var chatPresented = false
+    /// The detail's push has finished and its toolbar is in the window.
+    @State private var detailSettled = false
+    /// A route asked for Chat before the detail settled.
+    @State private var chatOpenAwaitingSettle = false
+    @State private var savedHistoryExpanded = false
+    @State private var chatScrollTargetTurnID: ExactText?
+
+    private var title: String { request.title?.rawValue ?? "Message" }
+    private var sender: String { request.senderDisplayName?.rawValue ?? request.key.senderID.rawValue }
+
+    private var offersChat: Bool {
+        !context.isSupersedesTarget && request.lifecycleStatus != .superseded &&
+            store.canSendDiscussion(for: request.key)
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 4) {
                     ProgressMessageTitle(title: title, style: .messageTitle,
-                                         messageType: messageType, metadata: metadata)
+                        messageType: context.messageType,
+                        metadata: .init(declaredType: request.messageType, kind: request.messageKind,
+                                        hasSeenDescriptor: request.informationalSeenStatus != nil))
                     if let itemID {
                         MessageIDByline(identity: byline, itemID: itemID)
                             .id(itemID)
@@ -156,11 +175,19 @@ struct ProgressMessageDetail: View {
                 if seenPending {
                     Text("Seen pending confirmation").font(.caption)
                 }
-                if let bodyText, !bodyText.isEmpty {
+                if let bodyText = request.body?.rawValue, !bodyText.isEmpty {
                     Text(bodyText)
                         .harklightType(.messageBody, scalesWithMessageText: true)
                         .foregroundStyle(.hkText)
                         .textSelection(.enabled)
+                }
+                if !offersChat, store.conversation(for: request.key)?.hasSavedDiscussion == true {
+                    DisclosureGroup("Saved conversation", isExpanded: $savedHistoryExpanded) {
+                        ConversationPanel(store: store, key: request.key, sender: sender, title: title,
+                                          initialScrollTurnID: chatScrollTargetTurnID, showsSavedHistoryOnly: true)
+                            .frame(height: 320)
+                    }
+                    .accessibilityIdentifier("progress-saved-history")
                 }
             }
             .padding(18)
@@ -176,6 +203,10 @@ struct ProgressMessageDetail: View {
                         .accessibilityIdentifier("progress-detail-dismiss")
                 }
             }
+            if offersChat {
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+                ToolbarItem(placement: .bottomBar) { chatButton }
+            }
             if let onSeen {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Seen", systemImage: "eye", action: onSeen)
@@ -183,11 +214,82 @@ struct ProgressMessageDetail: View {
                 }
             }
         }
+        .guardsChatPopoverNavigation(whilePresented: chatPresented)
+        .task(id: offersChat) {
+            if !offersChat { _ = await store.loadDiscussionOnOpen(request.key) }
+        }
+        .onChange(of: offersChat) { _, allowed in
+            if !allowed {
+                chatPresented = false
+                cancelChatOpenAwaitingSettle()
+            }
+        }
+        .onChange(of: context.chatTargetFallsBackToMessage) { _, fallsBack in
+            if fallsBack {
+                chatPresented = false
+                cancelChatOpenAwaitingSettle()
+            }
+        }
+        .background {
+            // Chat anchors to its toolbar button; a route opens it only after
+            // the push has finished, as on other message details.
+            DetailSettleProbe(settled: detailDidSettle, unsettled: { detailSettled = false })
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+        }
+        .onChange(of: context.notificationChatRouteSerial, initial: true) { _, serial in
+            guard serial != nil else { return }
+            chatScrollTargetTurnID = context.chatScrollTargetTurnID
+            if offersChat {
+                // The popover acknowledges the route once its content appears.
+                if detailSettled { chatPresented = true } else { chatOpenAwaitingSettle = true }
+            } else {
+                savedHistoryExpanded = chatScrollTargetTurnID != nil
+                context.notificationChatRouteDidOpen?()
+            }
+        }
         .accessibilityIdentifier("progress.detail")
     }
 
+    private func detailDidSettle() {
+        detailSettled = true
+        guard chatOpenAwaitingSettle else { return }
+        chatOpenAwaitingSettle = false
+        if offersChat, !context.chatTargetFallsBackToMessage {
+            chatPresented = true
+        } else {
+            context.notificationChatRouteDidOpen?()
+        }
+    }
+
+    private func cancelChatOpenAwaitingSettle() {
+        guard chatOpenAwaitingSettle else { return }
+        chatOpenAwaitingSettle = false
+        context.notificationChatRouteDidOpen?()
+    }
+
+    private var chatButton: some View {
+        DetailChatPopoverButton(isPresented: $chatPresented, hasUnreadReply: store.hasUnreadAgentReply(request.key)) {
+            if !store.isLocalExample {
+                // Opening Chat counts as touching the content; Seen stays explicit.
+                NativePushedViewCoordinator.shared.contentWasTouched(request.key)
+                NativePushedViewCoordinator.shared.recordOwnOpen()
+            }
+            chatPresented = true
+        } panel: {
+            ConversationPanel(store: store, key: request.key, sender: sender, title: title,
+                initialScrollTurnID: chatScrollTargetTurnID, testNotificationRouter: testNotificationRouter,
+                testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
+                testConversationSheetDidAppear: testConversationSheetDidAppear)
+                .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
+                                                 testOpen: testOpenForegroundChatIndicator)
+                .onAppear { context.notificationChatRouteDidOpen?() }
+                .onDisappear { chatScrollTargetTurnID = nil }
+        }
+    }
+
     private var byline: some View {
-        let date = createdAt.map { InboxFriendlyDate.detailLabel(for: $0) }
+        let date = request.createdAt.map { InboxFriendlyDate.detailLabel(for: $0) }
         return Text(verbatim: [sender, date].compactMap { $0 }.joined(separator: " · "))
             .harklightType(.messageSender)
             .foregroundStyle(.hkSecondary)
