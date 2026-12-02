@@ -976,21 +976,13 @@ enum InboxFriendlyDate {
         let day = calendar.startOfDay(for: date)
         let today = calendar.startOfDay(for: now)
         let daysAgo = calendar.dateComponents([.day], from: day, to: today).day ?? Int.max
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
+        let formatters = cache.value(calendar: calendar, locale: locale)
         switch daysAgo {
-        case 0:
-            formatter.timeStyle = .short
-        case 1:
-            return String(localized: "Yesterday")
-        case 2...6:
-            formatter.setLocalizedDateFormatFromTemplate("EEEE")
-        default:
-            formatter.dateStyle = .short
+        case 0: return formatters.time.string(from: date)
+        case 1: return String(localized: "Yesterday")
+        case 2...6: return formatters.weekday.string(from: date)
+        default: return formatters.shortDate.string(from: date)
         }
-        return formatter.string(from: date)
     }
 
     /// An open message's day and time, such as "Today, 9:12 AM".
@@ -1003,27 +995,13 @@ enum InboxFriendlyDate {
         let calendar: Calendar
         let locale: Locale
         let today: Date
-        private let time: DateFormatter
-        private let weekday: DateFormatter
-        private let shortDate: DateFormatter
+        private let formatters: Formatters
 
         init(now: Date, calendar: Calendar, locale: Locale) {
             self.calendar = calendar
             self.locale = locale
             today = calendar.startOfDay(for: now)
-            func formatter() -> DateFormatter {
-                let formatter = DateFormatter()
-                formatter.locale = locale
-                formatter.calendar = calendar
-                formatter.timeZone = calendar.timeZone
-                return formatter
-            }
-            time = formatter()
-            time.timeStyle = .short
-            weekday = formatter()
-            weekday.setLocalizedDateFormatFromTemplate("EEEE")
-            shortDate = formatter()
-            shortDate.dateStyle = .medium
+            formatters = cache.value(calendar: calendar, locale: locale)
         }
 
         func label(for date: Date) -> String {
@@ -1033,13 +1011,61 @@ enum InboxFriendlyDate {
             switch daysAgo {
             case 0: dayText = String(localized: "Today", locale: locale)
             case 1: dayText = String(localized: "Yesterday", locale: locale)
-            case 2...6: dayText = weekday.string(from: date)
-            default: dayText = shortDate.string(from: date)
+            case 2...6: dayText = formatters.weekday.string(from: date)
+            default: dayText = formatters.mediumDate.string(from: date)
             }
-            let timeText = time.string(from: date)
+            let timeText = formatters.time.string(from: date)
             return String(localized: "\(dayText), \(timeText)", locale: locale)
         }
     }
+
+    /// Formatters are configured once and never mutated after publication.
+    private final class Formatters: @unchecked Sendable {
+        let time: DateFormatter
+        let weekday: DateFormatter
+        let shortDate: DateFormatter
+        let mediumDate: DateFormatter
+
+        init(calendar: Calendar, locale: Locale) {
+            func make() -> DateFormatter {
+                let value = DateFormatter()
+                value.locale = locale
+                value.calendar = calendar
+                value.timeZone = calendar.timeZone
+                return value
+            }
+            time = make()
+            time.timeStyle = .short
+            weekday = make()
+            weekday.setLocalizedDateFormatFromTemplate("EEEE")
+            shortDate = make()
+            shortDate.dateStyle = .short
+            mediumDate = make()
+            mediumDate.dateStyle = .medium
+        }
+    }
+
+    private final class FormatterCache: @unchecked Sendable {
+        private struct Key: Hashable {
+            let calendar: Calendar
+            let locale: Locale
+        }
+        private let lock = NSLock()
+        private var values: [Key: Formatters] = [:]
+
+        func value(calendar: Calendar, locale: Locale) -> Formatters {
+            lock.lock()
+            defer { lock.unlock() }
+            let key = Key(calendar: calendar, locale: locale)
+            if let cached = values[key] { return cached }
+            let value = Formatters(calendar: calendar, locale: locale)
+            if values.count >= 16 { values.removeAll(keepingCapacity: true) }
+            values[key] = value
+            return value
+        }
+    }
+
+    private static let cache = FormatterCache()
 
 }
 
