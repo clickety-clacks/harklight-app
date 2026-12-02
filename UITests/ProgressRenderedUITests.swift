@@ -103,7 +103,9 @@ final class ProgressRenderedUITests: XCTestCase {
             capture("progress-chat-popover", app)
             return
         }
-        XCTAssertGreaterThan(composer.frame.width, window.frame.width * 0.6, app.debugDescription)
+        let fullScreenHistory = app.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertEqual(fullScreenHistory.frame.width, window.frame.width, accuracy: 1,
+                       "Full-screen Chat spans the window, including its attachment and Send controls.")
 
         composer.tap()
         let keyboard = app.keyboards.firstMatch
@@ -160,8 +162,10 @@ final class ProgressRenderedUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         let row = app.descendants(matching: .any)["progress-row-progress-2"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
-        for _ in 0..<12 where !row.isHittable { app.swipeUp() }
+        let list = app.collectionViews.firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 10), app.debugDescription)
+        for _ in 0..<12 where !row.isHittable { list.swipeUp() }
+        XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
         row.tap()
         let saved = app.buttons["Saved conversation"].firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 5), app.debugDescription)
