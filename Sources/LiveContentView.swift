@@ -2249,12 +2249,8 @@ struct LiveRequestDetail: View {
         self.testNotificationRouter = testNotificationRouter
         self.testOpenForegroundChatIndicator = testOpenForegroundChatIndicator
         self.testConversationSheetDidAppear = testConversationSheetDidAppear
-        let snapshot = Self.storePresentationSnapshot(request: request, store: store)
-        let canSubmit = localExample == nil &&
-            Self.canEditSnapshot(request: request, store: store, context: context)
         _detailState = State(initialValue: DetailPresentationState(
-            replyDraftSession: canSubmit ? store.replyEditorSession(for: request) : nil,
-            storePresentationSnapshot: snapshot))
+            storePresentationSnapshot: Self.storePresentationSnapshot(request: request, store: store)))
     }
 
     private var detailColors: HarklightMessageColors {
@@ -2306,11 +2302,11 @@ struct LiveRequestDetail: View {
                                         store: LivePresentationStore,
                                         context: InboxCardContext) -> Bool {
         guard !context.isSupersedesTarget,
-              !store.isReadOnly, !store.isRetracted(request.key),
+              !store.isReadOnly, !store.isRetracted(request.key, thread: store.observedConversation(for: request.key)),
               request.lifecycleStatus == .open,
               request.intentReceipt == nil else { return false }
         if request.informationalSeenStatus == nil,
-           store.conversation(for: request.key)?.shared?.canAnswer == false { return false }
+           store.observedConversation(for: request.key)?.shared?.canAnswer == false { return false }
         switch request.projection {
         case .sender:
             return true
@@ -2326,7 +2322,7 @@ struct LiveRequestDetail: View {
 
     private static func storePresentationSnapshot(request: PresentedRequest,
                                                   store: LivePresentationStore) -> StorePresentationSnapshot {
-        let thread = store.conversation(for: request.key)
+        let thread = store.observedConversation(for: request.key)
         let retractionOutcome: UInt64? = {
             guard let outcome = request.intentReceipt?.relayOutcome,
                   case let .refusedByRetraction(retractedAtMilliseconds) = outcome else { return nil }
@@ -2431,7 +2427,7 @@ struct LiveRequestDetail: View {
         if isSupersedesReadOnly { return true }
         if let localExample {
             return store.isReadOnly || request.lifecycleStatus != .open ||
-                request.intentReceipt != nil || store.isRetracted(request.key) || localExample.finished
+                request.intentReceipt != nil || store.isRetracted(request.key, thread: store.observedConversation(for: request.key)) || localExample.finished
         }
         if isEditingLocalReply {
             return localReplySession?.canSubmitFromSnapshot != true
@@ -2460,8 +2456,7 @@ struct LiveRequestDetail: View {
     }
 
     private var progressSeenAlreadySet: Bool {
-        request.messageType == .progress && request.informationalSeenStatus == .available &&
-            store.inboxRow(for: request.key)?.serverSeen == true
+        store.progressSeenAlreadySet(for: request)
     }
 
     private var availableSeenAction: ExactText? {
@@ -2771,7 +2766,7 @@ struct LiveRequestDetail: View {
         if let fixtureStore { return fixtureStore.canSendNoCommentLocally(for: request.key) }
         if unlocksAfterDefinitiveFailure { return store.canSendToCurrentServer }
         guard !store.isReadOnly, store.canSendToCurrentServer,
-              !store.isRetracted(request.key), request.lifecycleStatus == .open,
+              !store.isRetracted(request.key, thread: store.observedConversation(for: request.key)), request.lifecycleStatus == .open,
               request.intentReceipt == nil else { return false }
         return true
     }
@@ -2814,7 +2809,8 @@ struct LiveRequestDetail: View {
     /// a new one. A lost send stays locked apart from its Retry.
     var unlocksAfterDefinitiveFailure: Bool {
         guard localExample == nil, !context.isSupersedesTarget, !store.isReadOnly,
-              !store.isRetracted(request.key), store.canSubmitAnswer(for: request.key),
+              !store.isRetracted(request.key, thread: store.observedConversation(for: request.key)),
+              store.observedConversation(for: request.key)?.shared?.canAnswer != false,
               request.lifecycleStatus == .open || request.lifecycleStatus == .pending,
               case .failed(_, editable: true)? = submissionPhase?.phase,
               submissionPhase?.kind != .seen else { return false }
@@ -2952,7 +2948,7 @@ struct LiveRequestDetail: View {
                         .accessibilityIdentifier("automated-notice-sender-kind")
                 }
                 if request.isProcessNotice,
-                   store.conversation(for: request.key)?.hasSavedDiscussion == true {
+                   store.observedConversation(for: request.key)?.hasSavedDiscussion == true {
                     DisclosureGroup("Saved conversation", isExpanded: $detailState.savedHistoryExpanded) {
                         ConversationPanel(store: store, key: request.key,
                             sender: detailSenderLabel, title: request.title?.rawValue ?? "",
@@ -3240,6 +3236,7 @@ struct LiveRequestDetail: View {
             testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
             requestDetailsSheet: { requestDetailsSheet },
             conversationPanel: { conversationPanel }))
+        .onAppear { refreshUneditedReplySession() }
         .task(id: request.isProcessNotice) {
             if request.isProcessNotice { _ = await store.loadDiscussionOnOpen(request.key) }
         }
@@ -3250,7 +3247,7 @@ struct LiveRequestDetail: View {
             inlineChat: context.inlineChat,
             chatTargetFallsBackToMessage: context.chatTargetFallsBackToMessage,
             notificationChatRouteSerial: context.notificationChatRouteSerial,
-            request: request, conversationThreads: store.conversationThreads,
+            request: request, conversationThread: store.observedConversation(for: request.key),
             focusedReplyActionID: focusedReplyActionID,
             failedResponseWarning: failedResponseWarning,
             skippedMessageWarning: skippedMessageWarning,
@@ -3394,7 +3391,7 @@ struct LiveRequestDetail: View {
         let chatTargetFallsBackToMessage: Bool
         let notificationChatRouteSerial: UInt64?
         let request: PresentedRequest
-        let conversationThreads: [RequestKey: ConversationThread]
+        let conversationThread: ConversationThread?
         let focusedReplyActionID: String?
         let failedResponseWarning: LivePresentationStore.FailedResponseWarning?
         let skippedMessageWarning: LivePresentationStore.SkippedMessageWarning?
@@ -3442,7 +3439,7 @@ struct LiveRequestDetail: View {
                     warningDialog = nil
                 }
             }
-            .onChange(of: conversationThreads) { _, _ in
+            .onChange(of: conversationThread) { _, _ in
                 refreshRequestPresentation()
             }
             .onChange(of: request.key) { _, _ in
@@ -3500,7 +3497,7 @@ struct LiveRequestDetail: View {
     }
 
     private func refreshRequestPresentation() {
-        refreshStorePresentationSnapshot()
+        storePresentationSnapshot = Self.storePresentationSnapshot(request: request, store: store)
         refreshUneditedReplySession()
     }
 
@@ -3537,10 +3534,6 @@ struct LiveRequestDetail: View {
             }
             replyDraftSession = nil
         }
-    }
-
-    private func refreshStorePresentationSnapshot() {
-        storePresentationSnapshot = Self.storePresentationSnapshot(request: request, store: store)
     }
 
     private var submitReplyButton: some View {
