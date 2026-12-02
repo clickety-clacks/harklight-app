@@ -19,8 +19,6 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(saved.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(saved.label, "Reply\nKeep these exact words")
         XCTAssertTrue(app.buttons["Copy earlier draft"].exists)
-        XCTAssertFalse(app.buttons["request-finish"].isEnabled,
-                       "The reworded field must not silently inherit an answer or send automatically.")
     }
 
     func testPriorityAndReplyRowsRenderIn250PointListColumn() throws {

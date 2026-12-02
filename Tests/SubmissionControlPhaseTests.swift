@@ -250,6 +250,13 @@ final class SubmissionControlPhaseTests: XCTestCase {
         let reopened = live.replyEditorSession(for: try XCTUnwrap(live.request(for: key)))
         XCTAssertEqual(reopened.draft.compatibility.textByActionID[ExactText("reply")], ExactText("Keep these exact words."),
                        "A sender revision must not erase the person's typed reply.")
+        XCTAssertTrue(try domain.snapshot(context: context).intents.isEmpty,
+                      "Revision adoption and a refused stale Send must not create a new answer.")
+        XCTAssertTrue(live.submitFromUser(key, answerDraft: reopened.draft, requestRevision: reopened.requestRevision),
+                      "The person can deliberately send the preserved answer against the revised form.")
+        let intents = Array(try domain.snapshot(context: context).intents.values)
+        XCTAssertEqual(intents.count, 1)
+        XCTAssertEqual(intents.first?.requestRevision, 2)
     }
 
     @MainActor
