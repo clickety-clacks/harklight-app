@@ -91,7 +91,7 @@ final class FreeRenderedUITests: XCTestCase {
         }
     }
 
-    func testGeneratedLegacySectionsAreTruthfulAndHistoryRemainsReachable() {
+    func testGeneratedLegacyRepliesShareTheInboxAndHistoryRemainsReachable() {
         for appearance in ["light", "dark"] {
             let app = launch(appearance, legacy: true)
             let list = app.collectionViews.firstMatch
@@ -100,18 +100,10 @@ final class FreeRenderedUITests: XCTestCase {
             let active = element("request-row-active-common", in: app)
             reveal(active, in: list)
             capture("free-\(appearance)-generated-legacy-active", app)
-            let earlier = app.staticTexts["Earlier activity"].firstMatch
-            reveal(earlier, in: list)
-            XCTAssertTrue(app.staticTexts["Earlier messages"].firstMatch.exists, app.debugDescription)
-            let explanation = app.staticTexts.matching(NSPredicate(
-                format: "label CONTAINS 'their combined arrival order is unavailable'" )).firstMatch
-            XCTAssertTrue(explanation.exists, app.debugDescription)
-            capture("free-\(appearance)-generated-earlier-messages", app)
             let unknown = element("normal-reply-item-active-unknown", in: app)
             reveal(unknown, in: list)
-            XCTAssertTrue(app.staticTexts["Earlier chat replies"].firstMatch.exists, app.debugDescription)
-            XCTAssertTrue(app.staticTexts["Arrival order unavailable"].firstMatch.exists, app.debugDescription)
-            capture("free-\(appearance)-generated-unknown-order", app)
+            XCTAssertFalse(app.staticTexts["Earlier chat replies"].firstMatch.exists, app.debugDescription)
+            capture("free-\(appearance)-generated-mixed-replies", app)
             let historical = element("request-row-history-common", in: app)
             reveal(historical, in: list)
             XCTAssertTrue(app.staticTexts["History"].exists, app.debugDescription)

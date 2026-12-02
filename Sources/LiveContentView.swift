@@ -734,7 +734,9 @@ struct LiveContentView: View {
                                     seenPending: row?.isFYISeenPending == true,
                                     onSeen: row?.canMarkFYISeen == true
                                         ? { store.markProgressFYISeen(key, requestRevision: request.requestRevision) }
-                                        : nil)
+                                        : nil,
+                                    onDismiss: row?.canDismissProgress == true
+                                        ? { store.dismissProgressFromUser(key, revision: request.requestRevision) } : nil)
                             }
                         } else {
                         LiveRequestDetail(request: request, store: store, context: context,
@@ -847,10 +849,21 @@ struct LiveContentView: View {
         didApplyPresentationTestFixture = true
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("--harklight-test-settings-diagnostics"), let launch {
-            launch.errorLog.report(ErrorLogReport(concern: .sync, connectionRole: .stream,
-                operation: "catch_up", phase: "batch",
-                reason: .serverReason(APIErrorToken.internalError.rawValue),
-                initiator: .unknown, retryable: false, httpStatus: 500))
+            if arguments.contains("--harklight-test-recovered-refresh") {
+                launch.errorLog.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
+                    operation: "me", phase: "read", reason: .from(error: URLError(.notConnectedToInternet)),
+                    retryable: true))
+                launch.errorLog.resolve(concern: .snapshot, operation: "me")
+            } else if arguments.contains("--harklight-test-profile-failure") {
+                launch.errorLog.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
+                    operation: "me", phase: "read", reason: .serverReason(APIErrorToken.internalError.rawValue),
+                    retryable: false, httpStatus: 500))
+            } else {
+                launch.errorLog.report(ErrorLogReport(concern: .sync, connectionRole: .stream,
+                    operation: "catch_up", phase: "batch",
+                    reason: .serverReason(APIErrorToken.internalError.rawValue),
+                    initiator: .unknown, retryable: false, httpStatus: 500))
+            }
             launch.errorLogModel.refresh()
         }
         if arguments.contains("--harklight-test-refreshing") {
@@ -1082,7 +1095,7 @@ struct LiveInboxSettings: View {
                                         }
                                     }
                                 } label: {
-                                    Label(accountTitle(account, among: accounts),
+                                    Label(account.accountTitle(among: accounts),
                                           systemImage: isCurrent ? "checkmark" : "person")
                                 }
                                 .disabled(switchingAccount || isCurrent)
@@ -1270,19 +1283,6 @@ struct LiveInboxSettings: View {
             guard !store.isReadOnly && !store.isLocalExample else { return }
             await observeAlerts(expected: store.notificationContext)
         }
-    }
-
-    private func accountTitle(_ account: NativeEnrollmentRecord, among accounts: [NativeEnrollmentRecord]) -> String {
-        func label(_ record: NativeEnrollmentRecord) -> String {
-            record.savedAccountName ?? record.serverDisplayName ?? record.host
-        }
-        let name = label(account)
-        let matching = accounts.filter { label($0) == name }
-        guard matching.count > 1,
-              let index = matching.firstIndex(where: { $0.accountIdentity == account.accountIdentity }) else {
-            return name
-        }
-        return "\(name) · Account \(index + 1)"
     }
 
     private func observeAlerts(expected: ProfileContext) async {
@@ -1646,8 +1646,8 @@ private struct RequestDetailMetadata: View {
     let inboxScore: Double?
     let deadline: Date?
     let stake: String?
-    let key: RequestKey
     let supersedesMessageIDs: [ExactText]
+    let supersedesTarget: (ExactText) -> RelatedMessageTarget?
     let secondaryTextColor: Color
 
     var body: some View {
@@ -1687,14 +1687,18 @@ private struct RequestDetailMetadata: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(secondaryTextColor)
                     ForEach(supersedesMessageIDs, id: \.self) { messageID in
-                        let targetKey = RequestKey(accountScope: key.accountScope,
-                            senderID: key.senderID, messageID: messageID)
-                        NavigationLink(value: RelatedMessageTarget.supersedes(targetKey)) {
+                        if let target = supersedesTarget(messageID) {
+                            NavigationLink(value: target) {
+                                Text(messageID.rawValue)
+                                    .font(.subheadline)
+                                    .textSelection(.enabled)
+                            }
+                            .accessibilityIdentifier("request-supersedes-" + messageID.rawValue)
+                        } else {
                             Text(messageID.rawValue)
                                 .font(.subheadline)
                                 .textSelection(.enabled)
                         }
-                        .accessibilityIdentifier("request-supersedes-" + messageID.rawValue)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1817,6 +1821,88 @@ private struct ChatPopoverNavigationGestures: UIViewControllerRepresentable {
     }
 }
 
+/// Report when the detail has finished appearing, so route-driven Chat can
+/// present its toolbar-anchored popover only after the navigation push ends.
+private struct DetailSettleProbe: UIViewControllerRepresentable {
+    let settled: () -> Void
+    let unsettled: () -> Void
+
+    func makeUIViewController(context: Context) -> Controller {
+        Controller(settled: settled, unsettled: unsettled)
+    }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.settled = settled
+        controller.unsettled = unsettled
+    }
+
+    final class Controller: UIViewController {
+        var settled: () -> Void
+        var unsettled: () -> Void
+
+        init(settled: @escaping () -> Void, unsettled: @escaping () -> Void) {
+            self.settled = settled
+            self.unsettled = unsettled
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        /// Between viewDidAppear and viewWillDisappear: the push (or the
+        /// uncover) has finished and the toolbar is on screen.
+        private var appeared = false
+        private var reported = false
+        /// Bumped on every disappearance so stale continuations do nothing.
+        private var generation = 0
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            appeared = true
+            scheduleSettleCheck()
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            appeared = false
+            reported = false
+            generation &+= 1
+            unsettled()
+        }
+
+        /// Checks again on the next main-queue turn, after the current
+        /// transition callback or layout pass has returned.
+        private func scheduleSettleCheck() {
+            let expected = generation
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.generation == expected else { return }
+                self.reportWhenSettled()
+            }
+        }
+
+        private func reportWhenSettled() {
+            guard appeared, !reported, viewIfLoaded?.window != nil else { return }
+            if let coordinator = transitionCoordinator ?? parent?.transitionCoordinator {
+                let queued = coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                    self?.scheduleSettleCheck()
+                }
+                // UIKit declines when the transition is already ending; try
+                // again once it has.
+                if !queued { scheduleSettleCheck() }
+                return
+            }
+            reported = true
+            // One more turn so the toolbar finishes hosting its items before
+            // anything anchors to them.
+            let expected = generation
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.generation == expected, self.appeared,
+                      self.viewIfLoaded?.window != nil else { return }
+                self.settled()
+            }
+        }
+    }
+}
+
 /// Keep the native popover, with a tap-only backdrop and no interactive
 /// zoom dismissal. UIKit's default dismissal also responds to edge drags.
 private struct ChatPopoverTransition: UIViewControllerRepresentable {
@@ -1924,6 +2010,10 @@ struct LiveRequestDetail: View {
     @Environment(\.colorScheme) private var colorScheme
     private struct DetailPresentationState {
         var chatPresented: Bool = false
+        /// The detail's push has finished and its toolbar is in the window.
+        var detailSettled: Bool = false
+        /// A route asked for Chat before the detail settled.
+        var chatOpenAwaitingSettle: Bool = false
         var pendingChatScrollTarget: ExactText? = nil
         var enlargedPicture: SampleOption? = nil
         var fixtureOutcomePresented: Bool = false
@@ -2704,7 +2794,8 @@ struct LiveRequestDetail: View {
                 RequestDetailMetadata(isAlarm: request.isAlarm, inboxPriority: request.inboxPriority,
                     inboxScore: request.inboxScore,
                     deadline: byWhenDate, stake: request.stakeText?.rawValue,
-                    key: request.key, supersedesMessageIDs: request.supersedesMessageIDs,
+                    supersedesMessageIDs: request.supersedesMessageIDs,
+                    supersedesTarget: { store.supersedesDestination($0, relativeTo: request.key) },
                     secondaryTextColor: detailColors.secondary)
                 if let shared = storePresentationSnapshot.shared, !shared.members.isEmpty {
                     DisclosureGroup("People and Seen") {
@@ -2970,9 +3061,17 @@ struct LiveRequestDetail: View {
             skippedMessageWarning: skippedMessageWarning,
             chatPresented: $detailState.chatPresented, warningDialog: $detailState.warningDialog,
             openNotificationChat: openNotificationChat,
+            cancelChatOpenAwaitingSettle: cancelChatOpenAwaitingSettle,
             refreshRequestPresentation: refreshRequestPresentation,
             activateReplyFocus: activateReplyFocus,
             resetReplyForRequest: resetReplyForRequest))
+        .background {
+            DetailSettleProbe(
+                settled: detailDidSettle,
+                unsettled: { detailState.detailSettled = false })
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+        }
         .background {
             if chatPresented {
                 ChatPopoverNavigationGestures()
@@ -3103,6 +3202,7 @@ struct LiveRequestDetail: View {
         @Binding var chatPresented: Bool
         @Binding var warningDialog: WarningDialogKind?
         let openNotificationChat: () -> Void
+        let cancelChatOpenAwaitingSettle: () -> Void
         let refreshRequestPresentation: () -> Void
         let activateReplyFocus: () -> Void
         let resetReplyForRequest: () -> Void
@@ -3110,10 +3210,16 @@ struct LiveRequestDetail: View {
         func body(content: Content) -> some View {
             content
             .onChange(of: inlineChat) { _, inline in
-                if inline { chatPresented = false }
+                if inline {
+                    chatPresented = false
+                    cancelChatOpenAwaitingSettle()
+                }
             }
             .onChange(of: chatTargetFallsBackToMessage) { _, fallsBack in
-                if fallsBack { chatPresented = false }
+                if fallsBack {
+                    chatPresented = false
+                    cancelChatOpenAwaitingSettle()
+                }
             }
             .onChange(of: notificationChatRouteSerial, initial: true) { _, serial in
                 guard serial != nil else { return }
@@ -3149,7 +3255,35 @@ struct LiveRequestDetail: View {
     private func openNotificationChat() {
         // Capture the scroll target before didOpen, which may clear the route.
         pendingChatScrollTarget = context.chatScrollTargetTurnID
-        if !context.inlineChat { chatPresented = true }
+        if !context.inlineChat {
+            // The popover anchors to the Chat toolbar button. Presenting it
+            // while the detail is still being pushed makes UIKit present from
+            // a toolbar that is mid-transition, which aborts on iPhone. Wait
+            // until the push has finished.
+            if !detailState.detailSettled {
+                // Keep the route pending until Chat really opens, so a detail
+                // that never finishes appearing doesn't swallow it.
+                detailState.chatOpenAwaitingSettle = true
+                return
+            }
+            chatPresented = true
+        }
+        context.notificationChatRouteDidOpen?()
+    }
+
+    private func detailDidSettle() {
+        detailState.detailSettled = true
+        guard detailState.chatOpenAwaitingSettle else { return }
+        detailState.chatOpenAwaitingSettle = false
+        if !context.inlineChat, !context.chatTargetFallsBackToMessage {
+            chatPresented = true
+        }
+        context.notificationChatRouteDidOpen?()
+    }
+
+    private func cancelChatOpenAwaitingSettle() {
+        guard detailState.chatOpenAwaitingSettle else { return }
+        detailState.chatOpenAwaitingSettle = false
         context.notificationChatRouteDidOpen?()
     }
 
@@ -3335,9 +3469,7 @@ struct LiveRequestDetail: View {
 
     private func activatePassivePushContent() {
         guard localExample == nil else { return }
-        NativePushedViewCoordinator.shared.contentWasTouched(request.key) {
-            store.reportMessageContentOpened(request)
-        }
+        NativePushedViewCoordinator.shared.contentWasTouched(request.key)
     }
 
     private var requestDetailsSheet: RequestDetailsSheet {
@@ -3993,9 +4125,7 @@ private struct LiveProjectedInputView: View {
 
     private func activatePassivePushContent() {
         guard localExample == nil else { return }
-        NativePushedViewCoordinator.shared.contentWasTouched(request.key) {
-            store.reportMessageContentOpened(request)
-        }
+        NativePushedViewCoordinator.shared.contentWasTouched(request.key)
     }
 
 

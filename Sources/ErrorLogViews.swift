@@ -10,11 +10,13 @@ import UIKit
 @Observable
 final class ErrorLogModel {
     @ObservationIgnored let store: ErrorLogStore
+    let accountLabel: String
     private(set) var records: [ErrorLogRecord]
     @ObservationIgnored private var lifecycleObservers: [NSObjectProtocol] = []
 
-    init(store: ErrorLogStore) {
+    init(store: ErrorLogStore, accountLabel: String = "Current account") {
         self.store = store
+        self.accountLabel = accountLabel
         records = store.records
         store.setChangeHandler { [weak self] in
             Task { @MainActor in self?.refresh() }
@@ -65,6 +67,28 @@ private func errorLogTime(_ date: Date) -> String {
     date.formatted(date: .abbreviated, time: .shortened)
 }
 
+/// Names the part that still failed when another part of refresh succeeded.
+enum ErrorLogBannerText {
+    static func title(for record: ErrorLogRecord) -> String {
+        guard record.concern == .snapshot else {
+            return record.concern == .actions && record.code == APIErrorToken.internalError.rawValue
+                ? "Delivery unconfirmed" : record.concern.failureTitle
+        }
+        switch record.operation {
+        case "me": return "Couldn't refresh account details"
+        case "me_save", "push_identity", "account_pause_save", "handoff_caption_save":
+            return "Couldn't save account details"
+        case "push_registration": return "Couldn't check notification settings"
+        case "priority_levels": return "Couldn't refresh priority levels"
+        case "settings": return "Couldn't refresh account settings"
+        case "publish": return "Couldn't update saved messages"
+        case "load_entries", ErrorLogOperation.readEntries: return "Couldn't refresh this conversation"
+        case "confirm_reply", "reply": return "Couldn't confirm your reply"
+        default: return "Couldn't refresh messages"
+        }
+    }
+}
+
 /// A current failure and its recovery action. History and details live in Settings.
 struct ErrorLogContextBanner: View {
     let surface: ErrorLogSurface
@@ -78,9 +102,14 @@ struct ErrorLogContextBanner: View {
                 Image(systemName: record.concern.symbol)
                     .foregroundStyle(.hkCoral)
                     .accessibilityHidden(true)
-                Text(record.concern == .actions && record.code == APIErrorToken.internalError.rawValue
-                     ? "Delivery unconfirmed" : record.concern.failureTitle)
-                    .font(.callout.weight(.semibold))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(ErrorLogBannerText.title(for: record))
+                        .font(.callout.weight(.semibold))
+                    if record.concern == .snapshot {
+                        Text(verbatim: model.accountLabel)
+                            .font(.caption)
+                    }
+                }
                 Spacer(minLength: 0)
                 if record.code == APIErrorToken.internalError.rawValue {
                     Button("Try again") {

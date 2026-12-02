@@ -222,10 +222,15 @@ public struct ErrorLogReport: Sendable {
 /// synchronous, never throw and never block on the network; a failing log
 /// write is absorbed (the log keeps records in memory).
 public protocol ErrorLogging: Sendable {
+    /// Checks persisted current failures when an older operation label needs revalidation.
+    func hasUnresolved(concern: ErrorLogConcern, operation: String, phase: String) -> Bool
     func report(_ report: ErrorLogReport)
     /// Marks every unresolved record of `concern` at `operation` resolved by the
     /// concern's next success. The records and all their fields are kept.
     func resolve(concern: ErrorLogConcern, operation: String, resolvedBy: String?)
+    /// Resolves only failures whose recovery is established by this success.
+    func resolve(concern: ErrorLogConcern, operation: String, resolvedBy: String?,
+                 matching: (ErrorLogRecord) -> Bool)
 }
 
 public extension ErrorLogging {
@@ -237,8 +242,11 @@ public extension ErrorLogging {
 /// For components that have no log to report to (tests, previews).
 public struct NoopErrorLog: ErrorLogging {
     public init() {}
+    public func hasUnresolved(concern: ErrorLogConcern, operation: String, phase: String) -> Bool { false }
     public func report(_ report: ErrorLogReport) {}
     public func resolve(concern: ErrorLogConcern, operation: String, resolvedBy: String?) {}
+    public func resolve(concern: ErrorLogConcern, operation: String, resolvedBy: String?,
+                        matching: (ErrorLogRecord) -> Bool) {}
 }
 
 // MARK: - Record
@@ -508,6 +516,13 @@ public final class ErrorLogStore: ErrorLogging, @unchecked Sendable {
         scheduleWriteLocked()
         lock.unlock()
         handler?()
+    }
+
+    public func hasUnresolved(concern: ErrorLogConcern, operation: String, phase: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stored.contains { !$0.isResolved && $0.concern == concern &&
+            $0.operation == operation && $0.phase == phase }
     }
 
     public func resolve(concern: ErrorLogConcern, operation: String, resolvedBy: String?) {

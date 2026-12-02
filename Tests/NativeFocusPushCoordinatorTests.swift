@@ -23,13 +23,11 @@ final class NativeFocusPushCoordinatorTests: XCTestCase {
                                   messageID: ExactText("other"))
         XCTAssertTrue(coordinator.isPassive(key))
 
-        var openEffects = 0
-        XCTAssertFalse(coordinator.contentWasTouched(otherKey) { openEffects += 1 })
-        XCTAssertEqual(openEffects, 0)
-        XCTAssertTrue(coordinator.contentWasTouched(key) { openEffects += 1 })
-        XCTAssertEqual(openEffects, 1)
-        XCTAssertFalse(coordinator.contentWasTouched(key) { openEffects += 1 })
-        XCTAssertEqual(openEffects, 1)
+        XCTAssertFalse(coordinator.contentWasTouched(otherKey))
+        XCTAssertTrue(coordinator.isPassive(key))
+        XCTAssertTrue(coordinator.contentWasTouched(key))
+        XCTAssertFalse(coordinator.isPassive(key))
+        XCTAssertFalse(coordinator.contentWasTouched(key))
         XCTAssertEqual(coordinator.contentTouchRevision, 1)
     }
 
@@ -79,11 +77,8 @@ final class NativeFocusPushCoordinatorTests: XCTestCase {
         }.count, 3)
         XCTAssertTrue(try store.snapshot(context: context).pendingMessageOpens.isEmpty)
 
-        XCTAssertTrue(coordinator.contentWasTouched(key) {
-            do { try store.enqueueMessageOpen(key, requestRevision: 1, context: context) }
-            catch { XCTFail("Unexpected message-open update failure: \(error)") }
-        })
-        XCTAssertEqual(try store.snapshot(context: context).pendingMessageOpens.count, 1)
+        XCTAssertTrue(coordinator.contentWasTouched(key))
+        XCTAssertTrue(try store.snapshot(context: context).pendingMessageOpens.isEmpty)
         let newest = try XCTUnwrap(replyIDs.last)
         let readResumed = coordinator.performReadIfContentIsActive(for: key) {
             do { try store.markConversationRead(key, through: newest, context: context) }

@@ -12,8 +12,7 @@ import Foundation
 ///   today. Items without one (from before free order, drawn as earlier
 ///   messages) keep the model's durable local number and never count as new.
 /// - The inbox view follows `Rank.key` byte-wise, with today's sections from
-///   `Rank.section`/`Rank.group` and unread-reply rows from `Chat.reply_group`
-///   and `Chat.reply_rank_key`.
+///   `Rank.section`/`Rank.group` and reply rows from `Chat.reply_rank_key`.
 /// - Conversation turns are entries ordered by `Entry.position`, which also
 ///   serves as each turn's conversation sequence within its item.
 public enum ServerModelV2Projection {
@@ -121,6 +120,7 @@ public enum ServerModelV2Projection {
     static func thread(for item: APIItem, key: RequestKey, entries: [APIEntry]) -> ConversationThread {
         var thread = ConversationThread(request: key, sessionHandle: item.itemID,
                                         revision: item.requestRevision, payload: item.message)
+        thread.currentItemFiles = item.files
         thread.terminal = terminalState(item.terminal)
         thread.chatNeverCloses = true
         thread.shared = item.shared
@@ -205,32 +205,38 @@ public enum ServerModelV2Projection {
 
     // MARK: Inbox view
 
-    /// The unread-reply (or Replied) row for an item with agent chat replies.
-    /// It quotes the newest origin reply and opens at the first one after the
-    /// read position, as today. It is drawn only once those replies are held;
-    /// until then the model lists the item as needing its entries.
+    /// Keep the server-ranked row visible while its conversation entries load.
     static func replyRow(for item: APIItem, key: RequestKey,
                          model: ServerModelV2) -> (sortKey: [UInt8], item: InboxViewListItem)? {
-        guard let replyKey = item.chat.replyRankKey, item.chat.replyGroup != nil,
+        guard let replyKey = item.chat.replyRankKey,
               let last = item.chat.lastOriginReply else { return nil }
-        let originReplies = model.orderedEntries(of: item.itemID).filter { $0.kind == "reply" && $0.author == "origin" }
-        guard let quote = originReplies.first(where: { $0.entryID == last }) else { return nil }
+        let entries = model.orderedEntries(of: item.itemID)
+        let quote = entries.first { $0.entryID == last && $0.kind == "reply" && $0.author == "origin" }
         let readPosition = item.chat.readPosition.flatMap { read in
-            model.orderedEntries(of: item.itemID).first { $0.entryID == read }?.position
-        } ?? 0
-        let originUnread = originReplies.count { $0.position > readPosition }
-        let unread = (item.shared == nil ? item.chat.unreadReplies : nil) ?? originUnread
-        let open = unread > 0 ? (originReplies.first { $0.position > readPosition } ?? quote) : quote
-        let replyGroup: InboxFreeSection.Group = item.chat.replyGroup == "earlier_chat_replies_unknown"
-            ? .earlierChatRepliesUnknown : .earlierChatReplies
-        let state: InboxFreeSection.State = item.rank.section == "resolved" ? .history : .active
+            entries.first { $0.entryID == read }?.position
+        }
+        let unreadReplies = entries.filter {
+            $0.kind == "reply" && $0.author == "origin" && $0.position > (readPosition ?? 0)
+        }
+        let unread = (item.shared == nil ? item.chat.unreadReplies : nil) ?? unreadReplies.count
+        let open: APIEntry?
+        if unread == 0 {
+            open = quote
+        } else if quote != nil, unreadReplies.count == unread {
+            open = unreadReplies.first
+        } else {
+            open = nil
+        }
+        let freeSection = item.chat.replyGroup.flatMap(InboxFreeSection.Group.init(rawValue:)).map { group in
+            InboxFreeSection(state: unread > 0 ? .active : .history, group: group)
+        }
         return (Array(replyKey.rawValue.utf8),
-                InboxViewListItem(kind: .reply, key: key, conversationSequence: quote.position,
-                                  openAtConversationSequence: open.position, unseenCount: unread,
+                InboxViewListItem(kind: .reply, key: key, conversationSequence: quote?.position,
+                                  openAtConversationSequence: open?.position, unseenCount: unread,
                                   score: item.chat.replyPriority?.score.flatMap { Double($0.lexeme) },
                                   scoreKind: unread > 0 ? .current : .historical,
-                                  freeSection: InboxFreeSection(state: state, group: replyGroup),
-                                  postedAtMilliseconds: quote.atMs,
+                                  freeSection: freeSection,
+                                  postedAtMilliseconds: quote?.atMs,
                                   priority: unread > 0 ? Self.priority(item.chat.replyPriority?.level) : nil))
     }
 
@@ -241,7 +247,8 @@ public enum ServerModelV2Projection {
                                   score: item.rank.score.flatMap { Double($0.lexeme) },
                                   thread: item.thread,
                                   dueAtMilliseconds: item.rank.dueAtMs.map { Int($0) },
-                                  itemCreatedAtMilliseconds: item.createdAtMs, itemSeen: item.seen)
+                                  itemCreatedAtMilliseconds: item.createdAtMs, itemSeen: item.seen,
+                                  progressDismissed: item.progressDismissed)
         }
         // Item rows and unread-reply rows share Rank.key's space.
         var rows: [(sortKey: [UInt8], item: InboxViewListItem)] = []
@@ -268,7 +275,8 @@ public enum ServerModelV2Projection {
                                       score: priority.score.flatMap { Double($0.lexeme) })
             }
         }
-        let freeOrder = ordered.contains { $0.rank.group != nil } || listItems.contains { $0.kind == .reply }
+        let freeOrder = ordered.contains { $0.rank.group != nil } ||
+            listItems.contains { $0.kind == .reply && $0.freeSection != nil }
         return InboxView(revision: ExactText("v2"), entries: entries, replies: replies, listItems: listItems,
                          freeOrderVersion: freeOrder ? 1 : nil)
     }
@@ -299,6 +307,7 @@ public final class ServerModelV2Presentation: @unchecked Sendable {
     }
 
     public var answerScreenRules: AnswerScreenRules? { lock.withLock { me.map(AnswerScreenRules.v2) } }
+    public var progressDismissalEnabled: Bool { lock.withLock { me?.features["progress_dismissal"] == true } }
     public var hasRules: Bool { lock.withLock { me != nil } }
     public var uploadCap: APIUploadCap? { lock.withLock { me?.uploadCap } }
 

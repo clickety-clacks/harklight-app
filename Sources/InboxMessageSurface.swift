@@ -18,6 +18,7 @@ struct InboxCardContext {
     let total: Int?
     let hasPrevious: Bool
     let hasNext: Bool
+    var dismissProgress: (() -> Void)? = nil
     var inlineChat = false
     var reopenInlineChat: (() -> Void)? = nil
     var isSupersedesTarget = false
@@ -126,6 +127,13 @@ struct MessageCardSurface<Content: View>: View {
             .toolbarBackground(.hidden, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if let dismissProgress = context.dismissProgress {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(action: dismissProgress) { Label("Dismiss", systemImage: "xmark") }
+                            .accessibilityLabel("Dismiss Progress")
+                            .accessibilityIdentifier("progress-detail-dismiss")
+                    }
+                }
                 if let position = context.position, let total = context.total {
                     ToolbarItem(placement: .principal) {
                         Text("\(position) of \(total)")

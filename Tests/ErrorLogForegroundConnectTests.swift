@@ -24,6 +24,49 @@ final class ErrorLogForegroundConnectTests: XCTestCase {
         return store
     }
 
+    func testWarningAccountLabelsReuseSettingsDisambiguationForSameServerAccounts() {
+        func account(_ person: String, name: String?) -> NativeEnrollmentRecord {
+            var record = NativeEnrollmentRecord(host: "relay.example", enrollmentPort: 18444, relayPort: 18443,
+                trustedRootDER: Data([1]), identityLabel: "test", deviceID: "device-" + person,
+                approvalCode: "TEST", statusSecret: "test", expiresAt: nil, statusExpiresAt: nil, personID: person)
+            record.serverDisplayName = "Example server"
+            record.accountDisplayName = name
+            return record
+        }
+        for name in [nil, "Work"] as [String?] {
+            let accounts = [account("person-A", name: name), account("person-B", name: name)]
+            for (index, record) in accounts.enumerated() {
+                let settingsTitle = record.accountTitle(among: accounts)
+                let bannerLabel = record.errorLogAccountLabel(among: accounts)
+                XCTAssertTrue(settingsTitle.contains("Account \(index + 1)"))
+                XCTAssertTrue(bannerLabel.contains(settingsTitle))
+                XCTAssertTrue(bannerLabel.contains("Example server"))
+            }
+            XCTAssertNotEqual(accounts[0].errorLogAccountLabel(among: accounts),
+                              accounts[1].errorLogAccountLabel(among: accounts))
+        }
+    }
+
+    func testSnapshotBannerNamesTheFailingPartAndKeepsAccountContext() throws {
+        let log = makeLog()
+        let model = ErrorLogModel(store: log, accountLabel: "Work account · Example server")
+        XCTAssertEqual(model.accountLabel, "Work account · Example server")
+        for (operation, title) in [
+            ("me", "Couldn't refresh account details"),
+            ("me_save", "Couldn't save account details"),
+            ("push_registration", "Couldn't check notification settings"),
+            ("publish", "Couldn't update saved messages"),
+            ("priority_levels", "Couldn't refresh priority levels"),
+            ("settings", "Couldn't refresh account settings")
+        ] {
+            log.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
+                operation: operation, phase: "read", reason: .serverReason("internal_error"), retryable: false))
+            let record = try XCTUnwrap(log.records.first { $0.operation == operation })
+            XCTAssertEqual(ErrorLogBannerText.title(for: record), title)
+            XCTAssertFalse(record.isResolved, "A different part's success must not hide the failure.")
+        }
+    }
+
     private func cancelledConnection(attempt: UUID, transport: UUID) -> NativeForegroundConnectProgress {
         var progress = NativeForegroundConnectProgress(lastConfirmedStage: nil,
             issue: nil, outcome: .incomplete,
@@ -166,8 +209,10 @@ extension ErrorLogForegroundConnectTests {
         XCTAssertGreaterThan(coalesced.lastAt, foreground.occurredAt)
 
         transport.restoreRequests()
-        _ = try await connection.outbox.submit(target: "item:one", operation: "mark_seen",
-            write: FrozenWrite(method: .put, path: "/v2/items/one/seen"))
+        let item = RequestKey(accountScope: context.identity.personID, senderID: ExactText("agent"),
+                              messageID: ExactText("one"))
+        try repository.enqueueMessageOpen(item, requestRevision: 1, context: context)
+        await connection.sendSavedContentOpens()
         try await waitUntil { await connection.outbox.pending.isEmpty }
         XCTAssertEqual(transport.successfulWrites, 1)
         XCTAssertTrue(inbox.presentsConnectionFailure, "A successful write does not reopen the feed.")
@@ -278,8 +323,10 @@ extension ErrorLogForegroundConnectTests {
             retryable: true, correlation: .init(attemptID: UUID(), transportAttemptID: UUID())))
         lifecycle.sceneActivityChanged(isActive: true)
 
-        _ = try await connection.outbox.submit(target: "item:refused", operation: "mark_seen",
-            write: FrozenWrite(method: .put, path: "/v2/items/refused/seen"))
+        let item = RequestKey(accountScope: context.identity.personID, senderID: ExactText("agent"),
+                              messageID: ExactText("refused"))
+        try repository.enqueueMessageOpen(item, requestRevision: 1, context: context)
+        await connection.sendSavedContentOpens()
         try await waitUntil { await connection.outbox.failedWrites.count == 1 }
         let failedBefore = await connection.outbox.failedWrites
         XCTAssertEqual(failedBefore.count, 1)
@@ -507,10 +554,10 @@ private final class ReconnectingFeedTransport: ClientAPITransport, @unchecked Se
             return APIResponse(status: 200, requestID: "me",
                 body: Data(#"{"account":{"state":"active"},"features":{}}"#.utf8))
         }
-        if request.method == .put, request.path == "/v2/items/refused/seen" {
+        if request.method == .post, request.path == "/v2/items/refused/seen" {
             throw APIError(status: 422, token: .invalidField, retryable: false, requestID: "refused")
         }
-        guard request.method == .put, request.path == "/v2/items/one/seen" else {
+        guard request.method == .post, request.path == "/v2/items/one/seen" else {
             throw URLError(.notConnectedToInternet)
         }
         return try lock.withLock {
