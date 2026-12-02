@@ -50,6 +50,11 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     /// Items read from the server this session and confirmed to take Chat.
     /// Fresh reply work leaves the outbox only for these.
     private var confirmedChatItems = Set<ExactText>()
+    /// Items a fresh read showed refuse Chat; never-sent replies to them are
+    /// dropped from the outbox so they can't hold the item's other writes.
+    private var refusedChatItems = Set<ExactText>()
+    /// Items being read right now on the outbox's behalf.
+    private var confirmingChatItems = Set<ExactText>()
     private let lock = NSLock()
 
     /// `directory` holds the model, outbox and last `/v2/me` for this
@@ -150,8 +155,9 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                     (entry.operation != "dismiss_progress" || relay.connection?.presentation.progressDismissalEnabled == true) &&
                     relay.connection?.replyMayLeave(entry) != false
             }, isCurrent: { entry in
-                entry.operation != "mark_seen" ||
-                    (try? repository.hasPendingMessageOpen(entry.id, context: context)) == true
+                (entry.operation != "mark_seen" ||
+                    (try? repository.hasPendingMessageOpen(entry.id, context: context)) == true) &&
+                    relay.connection?.replyIsCurrent(entry) != false
             }, excludingSavedKeys: try repository.heldPreviousProtocolOperations(context: context),
             savedSeenKeys: Set(try repository.snapshot(context: context).pendingMessageOpens.map(\.id)),
             legacyReceiptCutoff: legacyReceiptCutoff, onReconcile: { entry in
@@ -193,9 +199,38 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         guard entry.operation == "reply", !Self.isReconciling(entry) else { return true }
         guard let itemID = entry.resourceID else { return false }
         let id = ExactText(itemID)
-        return lock.withLock {
-            guard confirmedChatItems.contains(id), let item = model.snapshot.items[id] else { return false }
-            return Self.acceptsChat(item) && item.chat.available != false
+        let decision: Bool? = lock.withLock {
+            if confirmedChatItems.contains(id), let item = model.snapshot.items[id] {
+                return Self.acceptsChat(item) && item.chat.available != false
+            }
+            return refusedChatItems.contains(id) ? false : nil
+        }
+        if let decision { return decision }
+        // Not read this session (a reply restored from before a relaunch, for
+        // example): hold it, read the item, and wake the outbox with the answer.
+        confirmForOutbox(id)
+        return false
+    }
+
+    /// A never-sent reply to an item a fresh read showed refuses Chat is no
+    /// longer current; the outbox drops it and the queued message is settled
+    /// as refused when the queue next runs.
+    func replyIsCurrent(_ entry: OutboxEntry) -> Bool {
+        guard entry.operation == "reply", !Self.isReconciling(entry),
+              let itemID = entry.resourceID else { return true }
+        return !lock.withLock { refusedChatItems.contains(ExactText(itemID)) }
+    }
+
+    private func confirmForOutbox(_ itemID: ExactText) {
+        guard lock.withLock({ confirmingChatItems.insert(itemID).inserted }) else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            let eligibility = try? await self.confirmChatEligibility(itemID)
+            self.lock.withLock { _ = self.confirmingChatItems.remove(itemID) }
+            // Accepting sends it; refusing lets the outbox drop it.
+            if eligibility == .accepts || eligibility == .refuses {
+                await self.outbox.wake(operation: "reply")
+            }
         }
     }
 
@@ -223,6 +258,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         }
         lock.withLock {
             if eligibility == .accepts { confirmedChatItems.insert(itemID) } else { confirmedChatItems.remove(itemID) }
+            if eligibility == .refuses { refusedChatItems.insert(itemID) } else { refusedChatItems.remove(itemID) }
         }
         return eligibility
     }
