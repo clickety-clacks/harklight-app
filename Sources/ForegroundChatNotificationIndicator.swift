@@ -87,6 +87,7 @@ private struct ForegroundChatNotificationContent: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title.isEmpty ? "New chat reply" : title)
                     .font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier("foreground-chat-notification-title")
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if !message.isEmpty {
                     Text(message)
@@ -133,6 +134,8 @@ struct ForegroundChatNotificationLayer: ViewModifier {
                                 Task { await launch.openForegroundChatIndicator(id: indicator.id) }
                             }
                         }, dismiss: { router?.dismissForegroundChatIndicator(id: indicator.id) })
+                    // A replacement notification starts at its title, without resetting the presentation.
+                    .id(indicator.id)
                 }
                 content
             }

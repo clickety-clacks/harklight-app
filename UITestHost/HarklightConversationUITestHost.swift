@@ -75,6 +75,16 @@ struct HarklightConversationUITestHost: App {
             .foregroundChatNotificationLayer(includeAppLaunch: false,
                                              testRouter: .shared,
                                              testOpen: openTestChatIndicator)
+            .overlay(alignment: .bottom) {
+                if ProcessInfo.processInfo.arguments.contains("--harklight-test-replace-notification") {
+                    Button("Next notification") {
+                        receiveTestChatReply(for: "sample-information-0", titleOverride: "Another library update")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("replace-foreground-notification")
+                    .padding(.bottom, 80)
+                }
+            }
             .task {
                 if ProcessInfo.processInfo.arguments.contains("--harklight-samples") { samples.populate() }
                 prepareTestChatIndicatorIfRequested()
@@ -121,7 +131,7 @@ struct HarklightConversationUITestHost: App {
         receiveTestChatReply(for: "sample-information-0")
     }
 
-    private func receiveTestChatReply(for messageID: String) {
+    private func receiveTestChatReply(for messageID: String, titleOverride: String? = nil) {
         guard let conversationFixture,
               let message = SampleCatalog.messages.first(where: { $0.id == messageID }) else {
             preconditionFailure("The local chat notification fixture could not be found.")
@@ -134,7 +144,7 @@ struct HarklightConversationUITestHost: App {
             deviceID: ExactText("local-fixture-device"), serverID: "local-fixture-server", target: "chat")
         let router = NativeNotificationRouter.shared
         let longText = ProcessInfo.processInfo.arguments.contains("--harklight-test-long-notification")
-        let title = longText ? "The library review is ready, with an updated agenda and notes for the next planning session" : "Agent reply"
+        let title = titleOverride ?? (longText ? "The library review is ready, with an updated agenda and notes for the next planning session" : "Agent reply")
         let body = longText ? String(repeating: "The library review includes the revised timeline, a summary of the changes, and the questions we still need to discuss. You can read the details and reply when you have time; no immediate action is needed. ", count: 4) : "A new chat reply is ready."
         guard router.receiveForegroundNotification(.null, locator: locator, title: title, body: body),
               router.foregroundChatIndicator != nil else {

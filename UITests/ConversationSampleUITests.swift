@@ -751,6 +751,38 @@ final class ConversationSampleUITests: XCTestCase {
         }
     }
 
+    func testReplacingAScrolledNotificationStartsAtItsTitle() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = foregroundBannerApp(largeText: true, longText: true)
+        app.launchArguments.append("--harklight-test-replace-notification")
+        app.launch()
+        defer { app.terminate() }
+        let scroll = app.scrollViews["foreground-chat-notification-scroll"].firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 10), app.debugDescription)
+        let title = app.staticTexts["foreground-chat-notification-title"].firstMatch
+        XCTAssertTrue(title.exists, app.debugDescription)
+        let state = app.staticTexts["foreground-notification-state"].firstMatch
+        let before = state.label
+        XCTAssertTrue(before.contains("seen=available") && before.contains("navigation=nil"), before)
+        scroll.swipeUp()
+        XCTAssertLessThan(title.frame.minY, scroll.frame.minY, "Scroll the first notification away from its title.")
+        capture("foreground-banner-first-notification-scrolled", app)
+        app.buttons["replace-foreground-notification"].tap()
+        let nextTitle = app.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ AND label == %@", "foreground-chat-notification-title", "Another library update")).firstMatch
+        XCTAssertTrue(nextTitle.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertGreaterThanOrEqual(nextTitle.frame.minY, scroll.frame.minY)
+        XCTAssertLessThanOrEqual(nextTitle.frame.maxY, scroll.frame.maxY,
+                                 "A replacement notification starts with its complete title visible.")
+        let close = app.buttons["foreground-chat-notification-dismiss"].firstMatch
+        XCTAssertTrue(close.isHittable, app.debugDescription)
+        capture("foreground-banner-replacement-starts-at-title", app)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(state.label, before, "Closing the replacement changes neither Seen nor navigation.")
+        XCTAssertFalse(app.scrollViews["conversation-history-scroll"].exists)
+    }
+
     func testForegroundBannerSwipeUpDismissesWithoutOpeningTheMessage() {
         let app = foregroundBannerApp(largeText: false)
         app.launch()
