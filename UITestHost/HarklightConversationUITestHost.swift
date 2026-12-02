@@ -37,7 +37,9 @@ struct HarklightConversationUITestHost: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if ProcessInfo.processInfo.arguments.contains("--progress-rendered") {
+                if ProcessInfo.processInfo.arguments.contains("--harklight-test-chat-scroll") {
+                    ConversationScrollTestHost()
+                } else if ProcessInfo.processInfo.arguments.contains("--progress-rendered") {
                     ProgressRenderedHost()
                 } else if ProcessInfo.processInfo.arguments.contains("--message-icon-comparison") {
                     MessageIconComparisonCaptureHost()
@@ -174,5 +176,55 @@ struct HarklightConversationUITestHost: App {
         guard let route = testNotificationNavigation, route.serial == serial,
               route.opensChat, let request = route.request else { return }
         testNotificationNavigation = NativeInboxNavigation(serial: serial, request: request)
+    }
+}
+
+/// Exercises the production transcript with cached history and deterministic arrivals.
+@MainActor
+private struct ConversationScrollTestHost: View {
+    private let fixture: SampleFixtureDomain
+    private let key: RequestKey
+    @State private var arrivals = 0
+
+    init() {
+        do {
+            let fixture = try SampleFixtureDomain()
+            try fixture.populate()
+            let message = SampleCatalog.messages.first { $0.id == "sample-information-0" }!
+            let key = fixture.key(for: message)
+            let binding = ConversationBinding(request: key, revision: 1)
+            for index in 1...40 {
+                let sequence = try fixture.domain.conversationSnapshot(context: fixture.context).cursor + 1
+                let turn = ConversationTurn(id: ExactText("scroll-history-\(index)"), binding: binding,
+                    author: .origin, sessionHandle: ExactText("local-session-" + message.id),
+                    text: ExactText("Cached history row \(index). A message to read before the next reply arrives."),
+                    kind: .reply)
+                try fixture.domain.applyConversation(ConversationEvent(sequence: sequence,
+                    binding: binding, fact: .turn(turn)), context: fixture.context)
+            }
+            try fixture.viewModel.refreshFromDurableStore()
+            self.fixture = fixture
+            self.key = key
+        } catch { preconditionFailure("Cannot prepare scroll fixture: \(error)") }
+    }
+
+    var body: some View {
+        VStack {
+            Button("Receive reply \(arrivals + 1)") {
+                do {
+                    let sequence = try fixture.domain.conversationSnapshot(context: fixture.context).cursor + 1
+                    let binding = ConversationBinding(request: key, revision: 1)
+                    let turn = ConversationTurn(id: ExactText("scroll-arrival-\(arrivals + 1)"), binding: binding,
+                        author: .origin, sessionHandle: ExactText("local-session-sample-information-0"),
+                        text: ExactText("New arrival \(arrivals + 1)"), kind: .reply)
+                    try fixture.domain.applyConversation(ConversationEvent(sequence: sequence,
+                        binding: binding, fact: .turn(turn)), context: fixture.context)
+                    try fixture.viewModel.refreshFromDurableStore()
+                    arrivals += 1
+                } catch { preconditionFailure("Cannot receive reply: \(error)") }
+            }
+            .accessibilityIdentifier("receive-scroll-reply")
+            ConversationPanel(store: fixture.viewModel, key: key, sender: "Example sender", title: "Scroll history")
+        }
     }
 }
