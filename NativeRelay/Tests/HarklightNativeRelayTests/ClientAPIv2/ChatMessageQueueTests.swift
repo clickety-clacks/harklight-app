@@ -269,6 +269,50 @@ final class ChatMessageQueueTests: XCTestCase {
         XCTAssertTrue(attempts.allSatisfy { $0.body == original })
     }
 
+    /// A restored queue must not send fresh Chat to an item that refuses it,
+    /// and an item the connection hasn't seen yet is read before anything is
+    /// sent. A refused item records no POST; an accepting one stages the reply.
+    func testRestoredQueueConfirmsItemEligibilityBeforeSendingFreshReplies() async throws {
+        let process = #"{"title":"Notice","body":"b","sender_kind":"process","display_name":"Monitor"}"#
+        let cases: [(name: String, message: String, chat: String, extra: String, sends: Bool)] = [
+            ("process", process, #"{"available":false,"started":false}"#, "", false),
+            ("unavailable", #"{"title":"Question","body":"b"}"#, #"{"available":false,"started":false}"#, "", false),
+            ("shared-read-only", #"{"title":"Question","body":"b"}"#, #"{"available":true,"started":false}"#,
+             #""shared":{"shared_id":"room","chat_writable":false,"can_answer":true,"answer_policy":{"kind":"first"},"members":[],"answers":[]}"#, false),
+            ("accepting", #"{"title":"Question","body":"b"}"#, #"{"available":true,"started":false}"#, "", true),
+        ]
+        for testCase in cases {
+            let (repository, context, binding) = try repository(v2: true)
+            try type("queued before relaunch", repository, binding, context)
+            let message = try repository.queueChatMessage(binding, context: context)
+            let server = FakeClientAPIServer()
+            server.inboxItems = [V2Fixture.item("i", rev: 1, rankKey: "a", message: testCase.message,
+                                                chat: testCase.chat, extra: testCase.extra)]
+            // A fresh connection after relaunch: its model hasn't read the item.
+            let connection = try ClientAPIv2Connection(transport: server, repository: repository,
+                context: context, directory: nil, errors: RecordingErrorLogV2(), foregroundOnlyWrites: true,
+                outboxWaitBeforeRetry: { _, _ in try await Task.sleep(for: .seconds(3600)) })
+            if testCase.sends {
+                try await connection.submitQueuedReply(message)
+                let pending = await connection.outbox.pending
+                XCTAssertEqual(pending.map(\.id), [try XCTUnwrap(message.operationID)], testCase.name)
+            } else {
+                do {
+                    try await connection.submitQueuedReply(message)
+                    XCTFail("\(testCase.name): a refused item must not take fresh Chat.")
+                } catch ConversationError.closed {
+                } catch {
+                    XCTFail("\(testCase.name): unexpected \(error)")
+                }
+                let pending = await connection.outbox.pending
+                XCTAssertTrue(pending.isEmpty, testCase.name)
+            }
+            XCTAssertTrue(server.received.contains { $0.method == .get && $0.path == "/v2/items/i" },
+                          "\(testCase.name): the item is read before deciding.")
+            XCTAssertFalse(server.received.contains { $0.path.hasSuffix("/replies") }, testCase.name)
+        }
+    }
+
     func testOneMessagesOutcomeLeavesTheOthersAlone() throws {
         let (repository, context, binding) = try repository(v2: true)
         var ids: [UUID] = []

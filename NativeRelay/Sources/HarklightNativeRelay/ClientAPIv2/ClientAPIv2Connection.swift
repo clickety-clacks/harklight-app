@@ -144,7 +144,8 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 access.state == .available &&
                     relay.connection?.canSendInCurrentScope == true &&
                     (entry.operation != "priority_levels" || relay.connection?.priorityLevelsEditingEnabled == true) &&
-                    (entry.operation != "dismiss_progress" || relay.connection?.presentation.progressDismissalEnabled == true)
+                    (entry.operation != "dismiss_progress" || relay.connection?.presentation.progressDismissalEnabled == true) &&
+                    relay.connection?.replyMayLeave(entry) != false
             }, isCurrent: { entry in
                 entry.operation != "mark_seen" ||
                     (try? repository.hasPendingMessageOpen(entry.id, context: context)) == true
@@ -179,6 +180,21 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                                    })
         relay.connection = self
         access.restorePause(from: model, savedMePaused: savedMe?.accountState == "paused", errors: errors)
+    }
+
+    /// A fresh Chat reply never reaches transport for an item known not to
+    /// take Chat: a declared process notice, explicit unavailability, or a
+    /// shared item that isn't writable. A same-key resend after an unknown
+    /// outcome still goes out so the server can reconcile it.
+    fileprivate func replyMayLeave(_ entry: OutboxEntry) -> Bool {
+        guard entry.operation == "reply", !entry.outcomeUnknown, entry.attempts == 0,
+              let itemID = entry.resourceID else { return true }
+        guard let item = lock.withLock({ model.snapshot.items[ExactText(itemID)] }) else { return true }
+        return Self.acceptsChat(item)
+    }
+
+    static func acceptsChat(_ item: APIItem) -> Bool {
+        !item.isProcessNotice && item.chat.available != false && item.shared?.chatWritable != false
     }
 
     private var canSendInCurrentScope: Bool {
@@ -765,9 +781,17 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         guard let operation = message.operationID,
               message.binding.request.accountScope == context.identity.personID else { return }
         let itemID = message.binding.request.messageID
-        if let item = model.snapshot.items[itemID],
-           item.isProcessNotice || item.chat.available == false || item.shared?.chatWritable == false {
-            throw ConversationError.closed
+        // Fresh queued work confirms the item takes Chat before it reaches
+        // transport. Work already in the outbox keeps its same-key resend.
+        let staged = await (outbox.pending + outbox.failedWrites).contains { $0.id == operation }
+        if !staged {
+            var item = model.snapshot.items[itemID]
+            if item == nil || item?.chat.available == nil {
+                // An incomplete list projection doesn't say; read the item.
+                // A failed read throws and leaves the draft queued for retry.
+                item = try await fetchCurrentItem(itemID)
+            }
+            guard let item, Self.acceptsChat(item) else { throw ConversationError.closed }
         }
         let handles: [UploadHandle]
         if message.files.isEmpty {
