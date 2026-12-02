@@ -631,6 +631,12 @@
           "detail": "The down arrow floats over Chat, and the request status scrolls with the conversation. New replies scroll into view above the composer, with the status directly below them."
         },
         {
+          "id": "phone-enrollment-agent-setup",
+          "symbol": "iphone",
+          "title": "Keep first-agent setup available after adding your phone",
+          "detail": "On supported Servers, adding your phone keeps the web prompt available if you still need to connect your first agent."
+        },
+        {
           "id": "answer-status-marks",
           "symbol": "checkmark.circle",
           "title": "See when your answer goes through",
