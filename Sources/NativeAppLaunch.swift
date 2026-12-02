@@ -2103,6 +2103,7 @@ final class LivePresentationStore {
     }
     @ObservationIgnored private var inboxRowsCache: InboxRowsCache?
     @ObservationIgnored private var inboxRowsCacheGeneration: UInt64 = 0
+    private static var lastInboxRowsBuild: UInt64 = 0
     private var inboxRowsVersion: UInt64 = 0
     @ObservationIgnored private var pendingDraftSaveTasks: [DraftBufferKey: Task<Void, Never>] = [:]
     @ObservationIgnored private let replyDraftWrites = DraftWriteGate<DraftBufferKey>()
@@ -3173,7 +3174,10 @@ final class LivePresentationStore {
            now < cached.validUntil, cached.duePhraseFormat == duePhraseFormat {
             return cached.rows
         }
-        inboxRowsCacheGeneration &+= 1
+        // Drawn from one counter for all stores, so a build number is never
+        // shared by two stores (for example after switching saved accounts).
+        Self.lastInboxRowsBuild &+= 1
+        inboxRowsCacheGeneration = Self.lastInboxRowsBuild
         let generation = inboxRowsCacheGeneration
         var built: (rows: [InboxRequestRow], dueTimes: [Int]) = ([], [])
         withObservationTracking {
@@ -3192,8 +3196,9 @@ final class LivePresentationStore {
     }
 
     /// Identifies the current build of `inboxRows`: it changes whenever the
-    /// rows are rebuilt. Read it right after `inboxRows` so views can key
-    /// work derived from those rows without comparing them.
+    /// rows are rebuilt and is unique across all stores in the app. Read it
+    /// right after `inboxRows` so views can key work derived from those rows
+    /// without comparing them.
     var inboxRowsBuild: UInt64 { inboxRowsCacheGeneration }
 
     private func invalidateInboxRows(_ generation: UInt64) {
