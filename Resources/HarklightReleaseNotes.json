@@ -646,7 +646,7 @@
           "id": "one-way-notices",
           "symbol": "bell",
           "title": "Automated notices identify their sender",
-          "detail": "One-way notices show the process name and keep saved replies readable in the message. You can still use the notice’s answer controls, and messages you queued earlier, even before restarting the app, wait until the server confirms Chat is open, and are never sent to them."
+          "detail": "One-way notices show the process name and keep saved replies readable in the message. You can still use the notice’s answer controls, and messages you queued earlier, even before restarting the app, wait until the server confirms Chat is open and are never sent to them."
         }
       ]
     }

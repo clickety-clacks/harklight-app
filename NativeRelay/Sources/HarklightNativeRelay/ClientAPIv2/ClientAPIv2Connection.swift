@@ -200,7 +200,9 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         guard let itemID = entry.resourceID else { return false }
         let id = ExactText(itemID)
         let decision: Bool? = lock.withLock {
-            if confirmedChatItems.contains(id), let item = model.snapshot.items[id] {
+            if confirmedChatItems.contains(id) {
+                // A later change to the item can still close Chat.
+                guard let item = model.snapshot.items[id] else { return true }
                 return Self.acceptsChat(item) && item.chat.available != false
             }
             return refusedChatItems.contains(id) ? false : nil
@@ -249,7 +251,15 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     /// Reads the item from the server and records whether it takes Chat. A
     /// failed read throws, leaving queued work queued.
     func confirmChatEligibility(_ itemID: ExactText) async throws -> ChatEligibility {
-        let item = try await fetchCurrentItem(itemID)
+        // Decide from the server's answer itself. Saving it into the model can
+        // lose a race with a concurrent baseline, which then brings the same
+        // item anyway; that must not hold the reply.
+        let path = "/v2/items/" + ServerModelSyncWriter.pathSegment(itemID)
+        let response = try await transport.send(.get(path))
+        let result = try APIWriteResult(json: JSONValue.parse(response.body))
+        guard result.item?.itemID == itemID else { throw FeedDecodingError.invalidBatch }
+        let item = result.item
+        if (try? model.apply(result, generation: model.syncPosition.generation)) != nil { publishModel() }
         let eligibility: ChatEligibility
         if let item, Self.acceptsChat(item) {
             eligibility = item.chat.available == true ? .accepts : .unknown
