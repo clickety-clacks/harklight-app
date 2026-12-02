@@ -120,6 +120,10 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 // note is no longer offered; the person's draft stays editable.
                 _ = try? await relay.connection?.refreshMe()
             }
+            if entry.operation == "dismiss_progress", error.token == .staleRequest,
+               let itemID = entry.resourceID {
+                _ = try? await relay.connection?.fetchCurrentItem(ExactText(itemID))
+            }
             await relay.connection?.settleItemAction(entry, rejection: error)
             await onRejected(entry, error)
         }, onAcceptedResult: { entry, result in
@@ -139,8 +143,13 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             errors: errors, startsPaused: foregroundOnlyWrites, canSend: { entry in
                 access.state == .available &&
                     relay.connection?.canSendInCurrentScope == true &&
-                    (entry.operation != "priority_levels" || relay.connection?.priorityLevelsEditingEnabled == true)
+                    (entry.operation != "priority_levels" || relay.connection?.priorityLevelsEditingEnabled == true) &&
+                    (entry.operation != "dismiss_progress" || relay.connection?.presentation.progressDismissalEnabled == true)
+            }, isCurrent: { entry in
+                entry.operation != "mark_seen" ||
+                    (try? repository.hasPendingMessageOpen(entry.id, context: context)) == true
             }, excludingSavedKeys: try repository.heldPreviousProtocolOperations(context: context),
+            savedSeenKeys: Set(try repository.snapshot(context: context).pendingMessageOpens.map(\.id)),
             legacyReceiptCutoff: legacyReceiptCutoff, onReconcile: { entry in
                 await relay.connection?.reconcileHeldWrite(entry) ?? false
             },
@@ -258,6 +267,12 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         }
         if update.resumed, access.state == .available { await outbox.resumeAfterReenrolment() }
         onMe(me)
+        if access.state == .available, me.features["priority_level_editing"] != true,
+           errors.hasUnresolved(concern: .snapshot, operation: "priority_levels", phase: "read") {
+            // Older builds labeled shared Settings/alerts failures as priority
+            // reads. A disabled editor does not prove that resource recovered.
+            await refreshSettings(userInitiated: userInitiated)
+        }
         signalQueuedReplies()
         if update.editingEnabled {
             await recoverPendingPriorityLevels()
@@ -396,6 +411,13 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             guard try await renegotiateSharedScope(userInitiated: userInitiated) else { throw error }
             try await sync.catchUp(userInitiated: userInitiated)
         }
+        // Pull-to-refresh and push catch-up need not read /me again. Their
+        // authenticated refresh still recovers an earlier profile-read outage
+        // for this account. Endpoint-specific refusals still need a successful
+        // /me read; keep their retry action and unrelated failures.
+        errors.resolve(concern: .snapshot, operation: "me", resolvedBy: nil) {
+            $0.retryable && ErrorLogReason.isConnectivityFailure(domain: $0.domain, code: $0.code)
+        }
         if !foregroundOnlyWrites { sendSavedWrites() }
     }
 
@@ -473,6 +495,10 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             if entry.operation == "reply", let itemID = entry.resourceID {
                 try await modelWriter.loadEntries(of: ExactText(itemID))
                 publishModel()
+            } else if entry.operation == "mark_seen", let itemID = entry.resourceID {
+                guard let item = model.snapshot.items[ExactText(itemID)] else { return false }
+                publishModel()
+                _ = try repository.retireMessageOpen(entry.id, rejected: !item.seen, context: context)
             }
             return true
         } catch {
@@ -843,7 +869,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 return true
             }
             if current {
-                errors.resolve(concern: .snapshot, operation: "priority_levels")
+                resolveSettingsReadFailures()
                 onPriorityLevelsChanged()
             }
         } catch is CancellationError {
@@ -852,16 +878,46 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             return
         } catch {
             let api = error as? APIError
+            if let api, (api.status == 404 && api.token == .notFound) ||
+                (api.status == 400 && api.token == .unsupported) {
+                let current = lock.withLock {
+                    guard settingsReadID == readID else { return false }
+                    settingsETag = nil
+                    pausedPriorityLevelsRead = false
+                    return true
+                }
+                if current {
+                    // Older Servers may omit this optional resource. Keep any
+                    // saved choices read-only and retire obsolete read warnings.
+                    resolveSettingsReadFailures()
+                    onPriorityLevelsChanged()
+                }
+                return
+            }
             if api?.token == .internalError {
                 lock.withLock {
                     if settingsReadID == readID { pausedPriorityLevelsRead = true }
                 }
             }
+            let operation = priorityLevelsEditingEnabled ? "priority_levels" : "settings"
             errors.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
-                operation: "priority_levels", phase: "read", reason: .api(error),
+                operation: operation, phase: "read", reason: .api(error),
                 initiator: .forFailure(error), retryable: api?.token != .internalError,
                 correlation: .request(api?.requestID ?? response?.requestID),
                 httpStatus: api?.status ?? response?.status))
+            if operation == "settings" {
+                // The revalidated failure is now visible with its correct label
+                // and retry route. Keep the old record as superseded history.
+                errors.resolve(concern: .snapshot, operation: "priority_levels", resolvedBy: "reclassified_settings") {
+                    $0.phase == "read"
+                }
+            }
+        }
+    }
+
+    private func resolveSettingsReadFailures() {
+        for operation in ["priority_levels", "settings"] {
+            errors.resolve(concern: .snapshot, operation: operation, resolvedBy: nil) { $0.phase == "read" }
         }
     }
 
@@ -1011,6 +1067,36 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             initiator: .unknown, retryable: true))
     }
 
+    public func resolveSupersedesTarget(_ originalID: ExactText, relativeTo replacement: RequestKey) async throws -> RequestKey? {
+        let generation = model.syncPosition.generation
+        guard replacement.accountScope == context.identity.personID,
+              let source = model.snapshot.items[replacement.messageID], source.shared == nil,
+              source.sender == replacement.senderID,
+              source.message.uniqueValue(named: "supersedes")?.arrayValues?.contains(.string(originalID)) == true
+        else { throw ClientConnectionError.inactive }
+        let response: APIResponse
+        do {
+            response = try await transport.send(.get("/v2/search", query: [
+                "sender": source.sender.rawValue, "message_id": originalID.rawValue, "limit": "1"
+            ]))
+        } catch let error as APIError where error.status == 404 && error.token == .notFound && error.isAccountSearch {
+            return nil
+        }
+        let body = try JSONValue.parse(response.body)
+        guard response.status == 200, response.isAccountSearch,
+              let items = body.uniqueValue(named: "items")?.arrayValues, items.count == 1,
+              let revision = body.uniqueValue(named: "rev") else { throw FeedDecodingError.invalidBatch }
+        let result = try APIWriteResult(json: .object([JSONMember("rev", revision), JSONMember("item", items[0])]))
+        guard let item = result.item, item.shared == nil, item.sender == source.sender,
+              item.itemID != source.itemID,
+              item.message.uniqueValue(named: "message_id")?.stringValue == originalID
+        else { throw FeedDecodingError.invalidBatch }
+        try Task.checkCancellation()
+        try model.apply(result, generation: generation)
+        publishModel()
+        return ServerModelV2Projection.key(for: item.itemID, sender: item.sender, identity: context.identity)
+    }
+
     public func resolveShowItem(itemID: ExactText) async throws -> APIItem? {
         // A held Show can outlive its item. Check the active account even
         // when a cached copy exists.
@@ -1028,6 +1114,14 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         try model.apply(result, generation: generation)
         publishModel()
         return model.snapshot.items[itemID]
+    }
+
+    /// Queue before sending; unknown outcomes retain this frozen revision and key.
+    public func dismissProgress(itemID: ExactText, requestRevision: UInt64) async throws {
+        guard presentation.progressDismissalEnabled, access.state == .available else { return }
+        let write = try ClientAPIWrites.dismiss(itemID: itemID, requestRevision: requestRevision)
+        _ = try await outbox.submit(target: write.target, operation: write.operation, write: write.write,
+                                    coalescingUnresolvedWrite: true)
     }
 
     public func loadEntriesIfNeeded(itemID: ExactText) async throws {
@@ -1066,7 +1160,11 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 try await loadEntriesIfNeeded(itemID: ExactText(resource))
             }
         case (.snapshot, "priority_levels"):
-            await refreshPriorityLevels(userInitiated: true)
+            // Also handles warnings persisted by an older app while editing
+            // was off: they came from the shared Settings/alerts endpoint.
+            await refreshSettings(userInitiated: true)
+        case (.snapshot, "settings"):
+            await refreshSettings(userInitiated: true)
         case (.actions, "stage_reply_upload"):
             lock.withLock { pausedReplyUploads.removeAll() }
             signalQueuedReplies()
@@ -1139,7 +1237,7 @@ extension ClientAPIv2Connection {
                 await handOffItemAction(write.operation, operationID: pending.id) {
                     try await outbox.submit(target: write.target, operation: write.operation, write: write.write,
                                             idempotencyKey: pending.id, retryRefused: false) { [repository, context] in
-                        try repository.snapshot(context: context).pendingMessageOpens.contains { $0.id == pending.id }
+                        try repository.hasPendingMessageOpen(pending.id, context: context)
                     }
                 }
             }
@@ -1227,6 +1325,8 @@ extension ClientAPIv2Connection {
         do {
             switch entry.operation {
             case "mark_seen":
+                // Publish the receipt's item before clearing the pending barrier.
+                if result != nil { publishModel() }
                 _ = try repository.retireMessageOpen(entry.id, rejected: rejection != nil, context: context)
             case "read_position":
                 try repository.settleV2ReadPosition(entry.id, accepted: rejection == nil, context: context)

@@ -177,6 +177,133 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertEqual(sort.label, "Sort: Priority")
     }
 
+    // Settings in the Inbox toolbar must open Settings, never the Sort menu
+    // beside it. The phone runs portrait (compact) and landscape (the
+    // regular-width stand-in for an unfolded Duo); iPad runs the landscape
+    // sidebar. Each runs before and after scrolling minimizes the toolbar.
+    func testInboxSettingsOpensSettingsNotSort() throws {
+        try assertInboxSettingsOpensSettings(landscape: UIDevice.current.userInterfaceIdiom == .pad,
+                                         afterScrollMinimize: false)
+    }
+
+    func testInboxSettingsOpensSettingsNotSortAfterScrollMinimize() throws {
+        try assertInboxSettingsOpensSettings(landscape: UIDevice.current.userInterfaceIdiom == .pad,
+                                         afterScrollMinimize: true)
+    }
+
+    func testInboxSettingsOpensSettingsNotSortInPhoneLandscape() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else {
+            throw XCTSkip("The iPad runs its landscape sidebar in the tests above.")
+        }
+        try assertInboxSettingsOpensSettings(landscape: true, afterScrollMinimize: false)
+        try assertInboxSettingsOpensSettings(landscape: true, afterScrollMinimize: true)
+    }
+
+    // The owner's report: on an unfolded Duo the list's top bar folded Sort and
+    // Settings into one "…" menu whose Settings entry only held Priority and
+    // Posted, so Settings never opened. A regular-width phone in landscape with
+    // the Duo layout switch stands in for the unfolded Duo.
+    func testInboxSettingsOpensSettingsNotSortInUnfoldedDuoLayout() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else {
+            throw XCTSkip("The unfolded-Duo layout is a phone layout.")
+        }
+        try assertInboxSettingsOpensSettings(landscape: true, afterScrollMinimize: false, duoLayout: true)
+        try assertInboxSettingsOpensSettings(landscape: true, afterScrollMinimize: true, duoLayout: true)
+    }
+
+    private func assertInboxSettingsOpensSettings(landscape: Bool, afterScrollMinimize: Bool,
+                                                  duoLayout: Bool = false,
+                                                  file: StaticString = #filePath, line: UInt = #line) throws {
+        XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        // A list long enough to scroll, with the Inbox Sort menu showing.
+        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-inbox-sort-thread"]
+            + (duoLayout ? ["--harklight-test-duo-portrait-layout", "--harklight-ui-diagnostics",
+                            "--harklight-test-overlay"] : [])
+        app.launch()
+        defer { app.terminate() }
+        let state = "\(duoLayout ? "unfolded Duo " : "")\(landscape ? "landscape" : "portrait")"
+            + (afterScrollMinimize ? " after scroll" : "")
+
+        let sort = app.buttons["inbox-sort"]
+        let settings = app.buttons["inbox-settings"].firstMatch
+        let probe = app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
+        let showSidebar = app.buttons["Show Sidebar"]
+        if duoLayout {
+            // Stand-in for the unfolded Duo: a regular-width phone with the Duo layout switch
+            // (icon tabs) and the framework overlay fixture, so the list is a real overlay
+            // panel. Open a message, then reopen the panel as on the device.
+            if showSidebar.waitForExistence(timeout: 3) && showSidebar.isHittable { showSidebar.tap() }
+            XCTAssertTrue(probe.waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
+            guard probe.value as? String != "presentation=compact" else {
+                throw XCTSkip("Needs a regular-width phone in landscape to stand in for an unfolded Duo.")
+            }
+            XCTAssertTrue(app.descendants(matching: .any)["inbox-mailbox-picker-icons"].firstMatch
+                .waitForExistence(timeout: 5), "The unfolded-Duo layout is active. \(app.debugDescription)",
+                file: file, line: line)
+            let row = app.buttons["request-row-filler-1"]
+            XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
+            row.tap()
+            XCTAssertTrue(app.scrollViews["message-card-scroll"].waitForExistence(timeout: 5),
+                          app.debugDescription, file: file, line: line)
+            XCTAssertTrue(showSidebar.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+            if showSidebar.isHittable { showSidebar.tap() }
+        }
+        XCTAssertTrue(sort.waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
+        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+        XCTAssertEqual(sort.label, "Sort: Priority", file: file, line: line)
+        XCTAssertEqual(settings.label, "Settings", file: file, line: line)
+        XCTAssertFalse(sort.frame.intersects(settings.frame),
+                       "Sort \(sort.frame) and Settings \(settings.frame) are separate controls.",
+                       file: file, line: line)
+
+        if afterScrollMinimize {
+            let list = app.collectionViews.firstMatch
+            XCTAssertTrue(list.waitForExistence(timeout: 5), file: file, line: line)
+            list.swipeUp()
+            list.swipeUp()
+            capture("Inbox toolbar \(state) before Settings", app)
+            // A minimized toolbar comes back when the person scrolls up, as
+            // it does in the app; Settings is then tapped like any other time.
+            for _ in 0..<3 where !settings.isHittable { list.swipeDown() }
+        } else {
+            capture("Inbox toolbar \(state) before Settings", app)
+        }
+
+        // Settings is its own visible button, not folded into a More menu. Checked before
+        // Settings opens, while the toolbar is still in front.
+        if duoLayout {
+            // Required, not just "not compact": the list must be the reopened overlay panel.
+            let overlay = NSPredicate(format: "value == %@", "presentation=overlay")
+            _ = XCTWaiter.wait(for: [expectation(for: overlay, evaluatedWith: probe)], timeout: 5)
+            XCTAssertEqual(probe.value as? String, "presentation=overlay",
+                           "Settings is tapped from the reopened overlay panel. \(app.debugDescription)",
+                           file: file, line: line)
+        }
+        XCTAssertTrue(settings.isHittable, app.debugDescription, file: file, line: line)
+        XCTAssertFalse(app.buttons["OverflowBarButtonItem"].exists,
+                       "Settings and Sort must not be folded into a More menu (\(state)). \(app.debugDescription)",
+                       file: file, line: line)
+        settings.tap()
+        let textSize = app.buttons["message-text-size"].firstMatch
+        XCTAssertTrue(textSize.waitForExistence(timeout: 5),
+                      "Settings opens from the Inbox (\(state)). \(app.debugDescription)", file: file, line: line)
+        XCTAssertFalse(app.buttons["Posted"].exists || app.buttons["Priority"].exists,
+                       "Tapping Settings must not open the Sort menu (\(state)).", file: file, line: line)
+        capture("Settings opened from Inbox \(state)", app)
+        app.buttons["Done"].firstMatch.tap()
+
+        // Sort is still its own control and still opens its own menu.
+        XCTAssertTrue(sort.waitForExistence(timeout: 5), file: file, line: line)
+        for _ in 0..<3 where !sort.isHittable { app.collectionViews.firstMatch.swipeDown() }
+        sort.tap()
+        XCTAssertTrue(app.buttons["Posted"].waitForExistence(timeout: 5),
+                      "Sort opens its own menu (\(state)). \(app.debugDescription)", file: file, line: line)
+        XCTAssertFalse(textSize.exists, file: file, line: line)
+        capture("Sort menu from Inbox \(state)", app)
+    }
+
     func testInboxSortUsesTheExistingReplyDateWhenTheQuoteHasNoTimestamp() {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-inbox-sort-reply"]
@@ -196,6 +323,93 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.buttons["Posted"].tap()
         XCTAssertLessThan(reply.frame.minY, message.frame.minY)
         assertInboxDate(1_700_432_000_000, in: reply)
+    }
+
+    func testMixedInboxKeepsRetractionsInACollapsedBottomDisclosureInBothSorts() {
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-inbox-sort-retractions"]
+        app.launch()
+        defer { app.terminate() }
+
+        let list = app.collectionViews.firstMatch
+        let message = app.buttons["request-row-dated-message"]
+        let reply = app.buttons["normal-reply-item-reply-parent"]
+        let parent = app.buttons["request-row-reply-parent"]
+        let earlier = app.buttons["request-row-withdrawn-old"]
+        let later = app.buttons["request-row-withdrawn-new"]
+        let disclosure = app.buttons["inbox-retracted-section"]
+        guard message.waitForExistence(timeout: 10), parent.exists, reply.exists else {
+            XCTFail("Mixed Inbox fixture did not load. \(app.debugDescription)")
+            return
+        }
+        XCTAssertLessThan(message.frame.minY, reply.frame.minY)
+        XCTAssertLessThan(reply.frame.minY, parent.frame.minY)
+        XCTAssertFalse(earlier.exists)
+        XCTAssertFalse(later.exists)
+
+        func exerciseDisclosure(_ first: XCUIElement, _ second: XCUIElement, sortName: String) {
+            for _ in 0..<5 where !disclosure.isHittable { list.swipeUp() }
+            guard disclosure.isHittable else {
+                XCTFail("Retracted disclosure is unavailable in \(sortName) order.\n\(app.debugDescription)")
+                return
+            }
+            XCTAssertFalse(first.exists)
+            XCTAssertFalse(second.exists)
+            XCTAssertEqual(disclosure.value as? String, "2")
+            XCTAssertGreaterThan(disclosure.frame.minY, parent.frame.minY)
+            capture("Retracted collapsed · \(sortName)", app)
+            disclosure.tap()
+            for _ in 0..<5 where !second.isHittable { list.swipeUp() }
+            XCTAssertTrue(first.isHittable, app.debugDescription)
+            XCTAssertTrue(second.isHittable, app.debugDescription)
+            XCTAssertEqual(disclosure.value as? String, "2")
+            XCTAssertGreaterThan(first.frame.minY, parent.frame.minY)
+            XCTAssertLessThan(first.frame.minY, second.frame.minY)
+            capture("Retracted expanded · \(sortName)", app)
+            for _ in 0..<5 where !disclosure.isHittable { list.swipeDown() }
+            disclosure.tap()
+            XCTAssertTrue(first.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(second.waitForNonExistence(timeout: 5))
+        }
+
+        exerciseDisclosure(earlier, later, sortName: "Priority")
+        guard selectInboxSort("Posted", in: app, list: list) else { return }
+        XCTAssertLessThan(reply.frame.minY, message.frame.minY)
+        XCTAssertLessThan(message.frame.minY, parent.frame.minY)
+        exerciseDisclosure(later, earlier, sortName: "Posted")
+
+        for _ in 0..<5 where !reply.isHittable { list.swipeDown() }
+        reply.tap()
+        let chat = app.scrollViews["conversation-history-scroll"]
+        let quote = chat.staticTexts["A cached reply"]
+        XCTAssertTrue(quote.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(quote.isHittable)
+        capture("Mixed Inbox reply opens at its Chat turn", app)
+    }
+
+    private func selectInboxSort(_ order: String, in app: XCUIApplication, list: XCUIElement) -> Bool {
+        let sort = app.buttons["inbox-sort"]
+        let overflow = app.buttons["OverflowBarButtonItem"]
+        let choice = app.buttons[order]
+        for _ in 0..<5 where !sort.isHittable && !overflow.isHittable { list.swipeDown() }
+        if sort.isHittable {
+            sort.tap()
+        } else if overflow.isHittable {
+            overflow.tap()
+            if !choice.exists {
+                let menu = app.buttons.matching(NSPredicate(
+                    format: "identifier == %@ OR label == %@ OR label BEGINSWITH %@",
+                    "inbox-sort", "Sort Inbox", "Sort: ")).firstMatch
+                if menu.isHittable { menu.tap() }
+            }
+        }
+        guard choice.waitForExistence(timeout: 5), choice.isHittable else {
+            XCTFail("The Inbox Sort menu must offer \(order).\n\(app.debugDescription)")
+            return false
+        }
+        choice.tap()
+        return true
     }
 
     func testInboxDatesAgreeInPriorityPostedSearchAndReplied() {
@@ -482,6 +696,46 @@ final class SampleWorkspaceUITests: XCTestCase {
         }
     }
 
+
+    func testOpeningFYIKeepsSeenAvailable() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-fyi-list"]
+        app.launch()
+        defer { app.terminate() }
+
+        openFYIListIfNeeded(app)
+        let list = app.collectionViews["fyi-list"]
+        let museum = fyiHeading("Museum hours", in: list)
+        XCTAssertTrue(museum.waitForExistence(timeout: 5))
+        museum.tap()
+        XCTAssertTrue(app.buttons["request-heading"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons["FYIs"].firstMatch.tap()
+
+        XCTAssertTrue(museum.waitForExistence(timeout: 5))
+        let body = list.textViews.matching(NSPredicate(format: "label BEGINSWITH %@", "The museum is open")).firstMatch
+        body.swipeLeft()
+        XCTAssertTrue(app.buttons["Seen"].firstMatch.waitForExistence(timeout: 5))
+        capture("Opened FYI still offers Seen", app)
+    }
+
+    func testOpeningRunningProgressKeepsSeenAvailable() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-running-progress",
+                               "--harklight-test-fyi-plain-seen"]
+        app.launch()
+        defer { app.terminate() }
+
+        openFYIListIfNeeded(app)
+        let list = app.collectionViews["fyi-list"]
+        let progress = fyiHeading("Progress with a Seen response", in: list)
+        XCTAssertTrue(progress.waitForExistence(timeout: 5))
+        progress.tap()
+        XCTAssertTrue(app.scrollViews["progress.detail"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["40%"].exists)
+        XCTAssertTrue(app.buttons["request-seen-action"].exists)
+        XCTAssertFalse(app.staticTexts["Seen pending confirmation"].exists)
+        capture("Opened running Progress still offers Seen", app)
+    }
 
     func testFinishedProgressSeenButtonShowsPendingWithoutOfferingAnotherSwipe() {
         let app = XCUIApplication()

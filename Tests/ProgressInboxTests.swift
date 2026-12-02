@@ -86,6 +86,44 @@ final class ProgressInboxTests: XCTestCase {
         XCTAssertEqual(rows.last?.progress, .unavailable)
     }
 
+    func testDismissedProgressLeavesActiveListAndReappearsOnceWithSameIdentity() throws {
+        var item = try row("work", percent: 100)
+        item.progressDismissed = true
+        XCTAssertTrue(ProgressInboxProjection.rows([.request(item)], search: "").isEmpty)
+        item.progressDismissed = false
+        XCTAssertEqual(ProgressInboxProjection.rows([.request(item)], search: "").map(\.key), [item.key])
+    }
+
+    func testDismissalHidesSeenRunningProgressWithoutClearingSeen() throws {
+        var item = try row("running")
+        item.declaredMessageType = .fyi
+        item.hasProgressMarker = true
+        item.fyiServerSeen = true
+        XCTAssertTrue(item.isActiveFYI)
+        XCTAssertFalse(item.isUnseenFYI)
+        item.progressDismissed = true
+        XCTAssertFalse(item.isActiveFYI)
+        XCTAssertFalse(item.isUnseenFYI)
+        XCTAssertTrue(ProgressInboxProjection.rows([.request(item)], search: "").isEmpty)
+        item.progressDismissed = false
+        XCTAssertTrue(item.isActiveFYI)
+        XCTAssertFalse(item.isUnseenFYI)
+    }
+
+    func testDismissedFinishedSeenProgressLeavesRepliedFYIsAndSearch() throws {
+        var item = try row("finished", percent: 100)
+        item.declaredMessageType = .fyi
+        item.hasProgressMarker = true
+        item.fyiProgressIsFinished = true
+        item.informationalSeenStatus = .confirmed
+        XCTAssertTrue(item.isRepliedFYI)
+        item.progressDismissed = true
+        XCTAssertFalse(item.isActiveFYI)
+        XCTAssertFalse(item.isRepliedFYI)
+        XCTAssertFalse(InboxItem.request(item).usesNormalMessageList(inInboxSearch: true))
+        XCTAssertTrue(InboxListProjection.filteredRows([.request(item)], in: .replied, search: "finished").isEmpty)
+    }
+
     func testCompleteStaysButTerminalAndRetractedProgressLeave() throws {
         let complete = try row("complete", percent: 100)
         var closed = try row("closed")

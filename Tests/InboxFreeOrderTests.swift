@@ -461,6 +461,66 @@ final class InboxFreeOrderTests: XCTestCase {
     }
 
     @MainActor
+    func testInboxKeepsRetractionsAtTheBottomInBothSorts() throws {
+        let view = try decode([
+            reference("older-retraction"), reference("message-a"), reference("chat", kind: "reply"),
+            reference("newer-retraction"), reference("message-b"), reference("expired", state: "history")
+        ])
+        let dates = ["older-retraction": 100.0, "message-a": 200, "newer-retraction": 300, "message-b": 500,
+                     "expired": 50]
+        let rows = rows(for: view).map { item -> InboxItem in
+            guard case var .request(row) = item else { return item }
+            let id = row.key.messageID.rawValue
+            row.isRetracted = id.hasSuffix("-retraction")
+            row.serverPostedAt = dates[id].map { Date(timeIntervalSince1970: $0) }
+            return .request(row)
+        }
+        let serverItems = try XCTUnwrap(view.listItems)
+        let expectedPriority: [InboxNormalListDisplayEntry.ID] = serverItems
+            .filter { !$0.key.messageID.rawValue.hasSuffix("-retraction") }
+            .map { $0.kind == .reply ? .reply($0.key) : .message(.row(.request($0.key))) }
+        let priority = InboxNormalListProjection.inboxSections(InboxNormalListProjection.entries(
+            rows: rows, serverItems: serverItems, freeOrderVersion: view.freeOrderVersion, in: .inbox, search: ""))
+        XCTAssertEqual(rowIDs(priority.mixed), expectedPriority)
+        let retractions = serverItems.filter { $0.key.messageID.rawValue.hasSuffix("-retraction") }
+        XCTAssertEqual(priority.retracted.map(\.id), retractions.map { .request($0.key) })
+        let posted = InboxNormalListProjection.inboxSections(InboxNormalListProjection.entries(
+            rows: rows, serverItems: view.listItems, freeOrderVersion: view.freeOrderVersion, in: .inbox, search: "",
+            order: .posted, replyReceiptDate: { _ in Date(timeIntervalSince1970: 400) }))
+        XCTAssertEqual(rowIDs(posted.mixed), [expectedPriority[2], expectedPriority[1],
+                                             expectedPriority[0], expectedPriority[3]])
+        XCTAssertEqual(posted.retracted.map(\.id), retractions.reversed().map { .request($0.key) })
+    }
+
+    @MainActor
+    func testRetractedSearchCombinesCurrentAndExpiredRowsInSelectedOrder() throws {
+        let view = try decode([
+            reference("current-old"), reference("expired-new", state: "history"), reference("current-middle")
+        ])
+        let serverItems = try XCTUnwrap(view.listItems)
+        let timestamps = ["current-old": 100.0, "current-middle": 200, "expired-new": 300]
+        let seeded = rows(for: view).compactMap { item -> InboxRequestRow? in
+            guard case var .request(row) = item else { return nil }
+            row.isRetracted = true
+            row.serverPostedAt = timestamps[row.key.messageID.rawValue].map(Date.init(timeIntervalSince1970:))
+            return row
+        }
+        let history = try XCTUnwrap(seeded.first { $0.key.messageID.rawValue == "expired-new" })
+        let current = seeded.filter { $0.key != history.key }.map(InboxItem.request)
+        let priority = InboxNormalListProjection.retractedRows(
+            current: current, history: [history], order: .priority, serverItems: serverItems)
+        XCTAssertEqual(priority.map(\.id), serverItems.map { .request($0.key) })
+
+        let posted = InboxNormalListProjection.retractedRows(
+            current: current, history: [history], order: .posted, serverItems: serverItems)
+        XCTAssertEqual(posted.map(\.id), [.request(history.key)] + current.reversed().map(\.id))
+        guard case let .history(first)? = posted.first else {
+            return XCTFail("The expired search match must keep its history presentation.")
+        }
+        XCTAssertEqual(first.key, history.key)
+    }
+
+    @MainActor
     func testFreeNormalViewIncludesAllHistoryAndTruthfulLegacyHeadings() throws {
         let view = try decode([
             reference("new-reply", kind: "reply"), reference("open"),

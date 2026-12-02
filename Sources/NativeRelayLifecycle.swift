@@ -990,6 +990,16 @@ final class NativeRelayLifecycle {
         await connection.queuedReplyWasEdited(operation)
     }
 
+    func canDismissProgress(expected: ProfileContext) -> Bool {
+        guard context == expected, let connection = v2Connection else { return false }
+        return connection.presentation.progressDismissalEnabled && connection.access.state == .available
+    }
+
+    func dismissProgress(_ key: RequestKey, revision: UInt64, expected: ProfileContext) async throws {
+        guard context == expected, let connection = v2Connection else { return }
+        try await connection.dismissProgress(itemID: key.messageID, requestRevision: revision)
+    }
+
     /// The server's per-file upload limit from `GET /v2/me`, or nil while it is unknown.
     func v2UploadCap(expected: ProfileContext) -> APIUploadCap? {
         guard let connection = v2Connection, context == expected else { return nil }
@@ -1000,6 +1010,15 @@ final class NativeRelayLifecycle {
                                        expected: ProfileContext) async throws {
         guard let connection = v2Connection, context == expected else { throw ClientConnectionError.inactive }
         try await connection.cancelQueuedAttachmentReply(operation, request: key)
+    }
+
+    func resolveSupersedesTarget(_ originalID: ExactText, relativeTo replacement: RequestKey,
+                                 expected: ProfileContext) async throws -> RequestKey? {
+        guard let connection = v2Connection, context == expected else { throw ClientConnectionError.inactive }
+        let target = try await connection.resolveSupersedesTarget(originalID, relativeTo: replacement)
+        try Task.checkCancellation()
+        guard v2Connection === connection, context == expected else { throw ClientConnectionError.inactive }
+        return target
     }
 
     @discardableResult

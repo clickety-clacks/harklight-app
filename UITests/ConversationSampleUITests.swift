@@ -372,22 +372,23 @@ final class ConversationSampleUITests: XCTestCase {
     }
 
     func testReplyItemOpensParentChatScrolledToEarliestUnseenReply() {
-        XCUIDevice.shared.orientation = .portrait
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-samples", "--harklight-test-reply-item-area"]
         app.launch()
+        defer { app.terminate() }
 
         let inboxList = app.collectionViews.firstMatch
         XCTAssertTrue(inboxList.waitForExistence(timeout: 5), app.debugDescription)
-        let normalReply = app.descendants(matching: .any)[
-            "normal-reply-item-sample-information-0"
-        ]
+        let normalReply = app.buttons["normal-reply-item-sample-information-0"]
         for _ in 0..<8 where !normalReply.isHittable {
             inboxList.swipeUp()
         }
         XCTAssertTrue(normalReply.isHittable,
                       "The server-ordered reply row must stay reachable in the normal list.\n\(app.debugDescription)")
-        let normalQuote = app.staticTexts.matching(
+        XCTAssertEqual(normalReply.value as? String, "2 unread")
+        let normalQuote = normalReply.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@", "Newest unseen chat reply")
         ).firstMatch
         XCTAssertTrue(normalQuote.waitForExistence(timeout: 5), app.debugDescription)
@@ -399,37 +400,184 @@ final class ConversationSampleUITests: XCTestCase {
 
         normalReply.tap()
         let history = app.scrollViews["conversation-history-scroll"]
-        XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
-        let earliestReply = app.staticTexts[
-            "Earliest unseen chat reply: the middle section of the draft now reads better."
-        ]
+        guard history.waitForExistence(timeout: 10) else {
+            XCTFail("The reply row must open Chat.\n\(app.debugDescription)")
+            return
+        }
+        let earliestReply = history.staticTexts["conversation-turn-reply-area-earliest"]
         XCTAssertTrue(earliestReply.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(earliestReply.label,
+                       "Earliest unseen chat reply: the middle section of the draft now reads better.")
         XCTAssertTrue(earliestReply.isHittable,
                       "The chat must open scrolled to the earliest unseen reply, past the long earlier history.\n\(app.debugDescription)")
-        XCTAssertFalse(app.staticTexts[
-            "Earlier local discussion turn 1 keeps this example history long."
-        ].isHittable,
+        XCTAssertFalse(history.staticTexts["conversation-turn-reply-area-history-1"].isHittable,
                        "The top of the long history must be off screen when the chat lands on the reply.\n\(app.debugDescription)")
         capture("reply-item-tap-landed-on-earliest-unseen-reply", app)
 
-        // Revision 7 carries unread chat turns on the chat button's badge only.
-        let chatButton = app.buttons["bubble.left"]
-        XCTAssertTrue(chatButton.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(chatButton.value as? String, "1 item", chatButton.debugDescription)
-
-        let newestReply = app.staticTexts.matching(
-            NSPredicate(format: "label CONTAINS %@", "Newest unseen chat reply: the revised draft")
-        ).firstMatch
+        let newestReply = history.staticTexts["conversation-turn-reply-area-newest"]
         XCTAssertFalse(newestReply.isHittable,
                        "The later reply must remain offscreen when the earliest unseen reply opens.")
-        for _ in 0..<12 where !newestReply.isHittable {
-            history.swipeUp()
+
+        func returnToInbox() {
+            let close = app.buttons["conversation-close"]
+            XCTAssertTrue(close.isHittable, app.debugDescription)
+            close.tap()
+            let back = workspaceBackButton(in: app)
+            XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
+            back.tap()
+            XCTAssertTrue(inboxList.waitForExistence(timeout: 5), app.debugDescription)
+        }
+
+        // The sidebar stays accessible during inline Chat. On iPhone, return
+        // to Inbox to verify what the first visit actually marked as read.
+        if !isPad { returnToInbox() }
+        let oneUnread = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND value == %@", "1 unread"),
+            object: normalReply)
+        XCTAssertEqual(XCTWaiter.wait(for: [oneUnread], timeout: 5), .completed, app.debugDescription)
+        if isPad {
+            for _ in 0..<12 where !newestReply.isHittable {
+                history.swipeUp()
+            }
+        } else {
+            XCTAssertTrue(normalReply.isHittable, app.debugDescription)
+            normalReply.tap()
+            XCTAssertTrue(newestReply.waitForExistence(timeout: 5), app.debugDescription)
         }
         XCTAssertTrue(newestReply.isHittable,
-                      "Scrolling to the later reply must bring it into the chat viewport.\n\(app.debugDescription)")
-        let readBadge = NSPredicate(format: "value != %@", "1 item")
-        expectation(for: readBadge, evaluatedWith: chatButton)
-        waitForExpectations(timeout: 5)
+                      "The later reply must enter the chat viewport.\n\(app.debugDescription)")
+        if !isPad { returnToInbox() }
+        XCTAssertTrue(normalReply.waitForNonExistence(timeout: 5),
+                      "The sample reply row should clear after both replies have been visible.\n\(app.debugDescription)")
+    }
+
+    func testScrollToBottomPreservesKeyboardAndDraft() {
+        verifyFloatingScrollToBottom(appearance: "Light")
+    }
+
+    func testFloatingScrollToBottomInDarkMode() {
+        verifyFloatingScrollToBottom(appearance: "Dark")
+    }
+
+    func testAnsweredStatusScrollsInsideTheConversation() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--reset-attention-fixture", "--harklight-samples",
+                               "--harklight-test-reply-item-area", "--harklight-test-answered-long-chat"]
+        app.launch()
+        let inbox = app.collectionViews.firstMatch
+        XCTAssertTrue(inbox.waitForExistence(timeout: 5), app.debugDescription)
+        let reply = app.descendants(matching: .any)["normal-reply-item-sample-information-0"].firstMatch
+        for _ in 0..<8 where !reply.isHittable { inbox.swipeUp() }
+        XCTAssertTrue(reply.isHittable, app.debugDescription)
+        reply.tap()
+
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
+        let status = history.descendants(matching: .any)["conversation-terminal-status"].firstMatch
+        XCTAssertFalse(status.isHittable, "Status should scroll away with the transcript.")
+        let button = app.buttons["Scroll to bottom"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5), app.debugDescription)
+        button.tap()
+        XCTAssertTrue(button.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(status.isHittable, app.debugDescription)
+        XCTAssertTrue(status.label.contains("Request answered"), status.debugDescription)
+        XCTAssertTrue(history.frame.contains(status.frame), "Status belongs inside scrollable history.")
+        capture("answered-chat-inline-status", app)
+    }
+
+    func testFloatingScrollToBottomInWidePhoneLayout() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else {
+            throw XCTSkip("The wide-phone stand-in for unfolded Duo requires a phone simulator.")
+        }
+        verifyFloatingScrollToBottom(appearance: "Light", widePhone: true)
+    }
+
+    private func verifyFloatingScrollToBottom(appearance: String, widePhone: Bool = false) {
+        continueAfterFailure = false
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        XCUIDevice.shared.orientation = isPad || widePhone
+            ? .landscapeLeft : .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-samples", "--harklight-test-reply-item-area",
+                               "-uiUserInterfaceStyle", appearance]
+        if widePhone { app.launchArguments.append("--harklight-test-duo-portrait-layout") }
+        app.launch()
+
+        let inbox = app.collectionViews.firstMatch
+        XCTAssertTrue(inbox.waitForExistence(timeout: 5), app.debugDescription)
+        let replyRow = app.descendants(matching: .any)["normal-reply-item-sample-information-0"]
+        for _ in 0..<8 where !replyRow.isHittable { inbox.swipeUp() }
+        XCTAssertTrue(replyRow.isHittable, app.debugDescription)
+        replyRow.tap()
+
+        let inlineHistory = app.scrollViews["conversation-history-scroll"].firstMatch
+        guard inlineHistory.waitForExistence(timeout: 10) else { return XCTFail(app.debugDescription) }
+        let popover = app.popovers.firstMatch
+        if isPad, !popover.exists {
+            let toolbarChat = app.toolbars.buttons["Chat"].firstMatch
+            let chat = toolbarChat.exists ? toolbarChat : app.navigationBars.buttons["Chat"].firstMatch
+            guard chat.waitForExistence(timeout: 5) else { return XCTFail(app.debugDescription) }
+            chat.tap()
+        }
+        if isPad {
+            guard popover.waitForExistence(timeout: 5) else { return XCTFail(app.debugDescription) }
+        }
+        let surface: XCUIElement = isPad ? popover : app
+        let history = surface.scrollViews["conversation-history-scroll"].firstMatch
+        let composer = surface.textViews["sample-chat-composer"].firstMatch
+        let keyboard = app.keyboards.firstMatch
+        let button = surface.buttons["Scroll to bottom"].firstMatch
+        let newestReply = history.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Newest unseen chat reply:")
+        ).firstMatch
+
+        if !newestReply.isHittable {
+            guard button.waitForExistence(timeout: 5) else { return XCTFail(app.debugDescription) }
+            button.tap()
+        }
+        XCTAssertTrue(button.waitForNonExistence(timeout: 5), app.debugDescription)
+
+        let draft = "Keep this draft while I read."
+        for keyboardUp in [false, true] {
+            let layout = isPad ? "ipad-popover" : (widePhone ? "wide-phone" : "compact-phone")
+            let state = "\(layout)-\(appearance.lowercased())-keyboard-\(keyboardUp ? "up" : "down")"
+            if keyboardUp {
+                composer.tap()
+                composer.typeText(draft)
+                XCTAssertTrue(keyboard.waitForExistence(timeout: 5), app.debugDescription)
+                if button.exists {
+                    button.tap()
+                    XCTAssertTrue(button.waitForNonExistence(timeout: 5), app.debugDescription)
+                }
+            }
+
+            for _ in 0..<5 where !button.exists {
+                // Scroll inside the history without dragging into the keyboard.
+                let start = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+                let end = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+                start.press(forDuration: 0.05, thenDragTo: end,
+                            withVelocity: .default, thenHoldForDuration: 0.1)
+            }
+            XCTAssertTrue(button.isHittable, app.debugDescription)
+            XCTAssertTrue(history.frame.contains(button.frame),
+                          "The arrow must float inside the history viewport.")
+            XCTAssertLessThanOrEqual(button.frame.maxY, composer.frame.minY)
+            XCTAssertEqual(keyboard.exists, keyboardUp)
+            if keyboardUp { XCTAssertEqual(composer.value as? String, draft) }
+            capture("scroll-to-bottom-\(state)-shown", app)
+
+            button.tap()
+            XCTAssertTrue(button.waitForNonExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(newestReply.isHittable, app.debugDescription)
+            XCTAssertLessThanOrEqual(newestReply.frame.maxY, history.frame.maxY + 1,
+                                     "The end of the latest reply clears the bottom of the history.")
+            XCTAssertEqual(keyboard.exists, keyboardUp)
+            if keyboardUp { XCTAssertEqual(composer.value as? String, draft) }
+            capture("scroll-to-bottom-\(state)-hidden", app)
+        }
     }
 
     func testLastNormalReplyCanScrollAboveRevisionSevenTabBarAtXXLAndXXXL() throws {

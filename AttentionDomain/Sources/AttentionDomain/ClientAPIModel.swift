@@ -57,8 +57,7 @@ public struct APIChat: Equatable, Codable, Sendable {
     public let lastOriginReply: ExactText?
     /// Server-computed count of agent replies after the read position.
     public let unreadReplies: Int?
-    /// earlier_chat_replies or earlier_chat_replies_unknown; present only
-    /// while there are unread replies (the inbox draws a reply row).
+    /// The reply row's group in free order. Ranked rows can omit this field.
     public let replyGroup: String?
     /// Where that reply row sorts, in `Rank.key`'s space.
     public let replyRankKey: ExactText?
@@ -168,6 +167,8 @@ public struct APIItem: Equatable, Codable, Sendable {
     public let message: JSONValue
     public let files: [APIFileRef]
     public let seen: Bool
+    /// Optional for caches saved before Progress dismissal was introduced.
+    public let progressDismissed: Bool?
     /// `message` or `knock` when this client is a recipient, not the origin.
     public let recipientAs: String?
     public let chat: APIChat
@@ -461,6 +462,7 @@ extension APIItem {
         self.message = message
         files = try APIFileRef.list(reader.array("files"), "item.files")
         seen = try reader.bool("seen")
+        progressDismissed = try reader.optionalBool("progress_dismissed")
         recipientAs = try reader.optionalString("as")?.rawValue
         let chat = try reader.object("chat")
         self.chat = APIChat(available: try chat.optionalBool("available"), started: try chat.bool("started"),

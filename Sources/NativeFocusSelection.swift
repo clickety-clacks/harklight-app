@@ -10,6 +10,8 @@ enum NativeFocusSelection {
         switch path.last {
         case let .fyi(key)?, let .supersedes(key)?, let .replacement(key)?:
             return messageReport(for: key)
+        case let .supersedesLookup(replacement, _)?:
+            return messageReport(for: replacement)
         case nil:
             switch selection {
             case let .request(key)?: return messageReport(for: key)

@@ -225,7 +225,51 @@ enum InboxSelection: Hashable {
 enum RelatedMessageTarget: Hashable {
     case fyi(RequestKey)
     case supersedes(RequestKey)
+    case supersedesLookup(RequestKey, ExactText)
     case replacement(RequestKey)
+}
+
+private struct SupersedesLookupView<Detail: View>: View {
+    private enum Phase {
+        case loading, found(RequestKey), unavailable, failed
+    }
+
+    let load: () async throws -> RequestKey?
+    @ViewBuilder let detail: (RequestKey) -> Detail
+    @State private var state = Phase.loading
+    @State private var attempt = 0
+
+    var body: some View {
+        Group {
+            switch state {
+            case .loading:
+                ProgressView("Loading message")
+            case let .found(key):
+                detail(key)
+            case .unavailable:
+                ContentUnavailableView("Message not available", systemImage: "questionmark.folder")
+            case .failed:
+                ContentUnavailableView {
+                    Label("Couldn’t load message", systemImage: "exclamationmark.circle")
+                } actions: {
+                    Button("Retry") { attempt += 1 }
+                }
+            }
+        }
+        .task(id: attempt) {
+            state = .loading
+            do {
+                let key = try await load()
+                try Task.checkCancellation()
+                state = key.map(Phase.found) ?? .unavailable
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                state = .failed
+            }
+        }
+    }
 }
 
 enum InboxMessageTab: String, Hashable {
@@ -685,7 +729,7 @@ struct InboxRowSubmissionProgress: Equatable {
 }
 
 enum FYISeenAction: Equatable {
-    case openedFlag
+    case seenFlag
     case answer
 }
 
@@ -708,6 +752,8 @@ struct InboxRequestRow: Identifiable {
     var progress: MessageProgress? = nil
     // Server classification survives the optional Progress presentation.
     var hasProgressMarker = false
+    var progressDismissed = false
+    var canDismissProgress = false
     var canMarkSeen = false
     var canNoComment = false
     var noCommentUnavailable = false
@@ -744,8 +790,8 @@ struct InboxRequestRow: Identifiable {
     var fyiServerSeen: Bool? = nil
     var usesSharedSeenFlag = false
     var fyiHasEnded = false
-    var fyiOpenedFlagPending = false
-    var fyiOpenedFlagFailed = false
+    var fyiSeenFlagPending = false
+    var fyiSeenFlagFailed = false
     var fyiGroupingEnabled = true
     var fyiAnsweredOtherwise = false
     var fyiIsSuperseded = false
@@ -763,7 +809,7 @@ struct InboxRequestRow: Identifiable {
             (declaredMessageType == nil && informationalSeenStatus != nil)
     }
 
-    var isProgressFYI: Bool { hasProgressMarker && declaredMessageType == .fyi }
+    var isProgressFYI: Bool { hasProgressMarker && isFYI }
 
     var isUnseenFYI: Bool {
         guard !isRetracted, !localSeenSelected else { return false }
@@ -774,13 +820,18 @@ struct InboxRequestRow: Identifiable {
         return fyiServerSeen != true
     }
 
-    // Membership of unseen terminal items is decided here for all Inbox FYI surfaces.
+    private var isRunningProgressFYI: Bool {
+        isProgressFYI && !fyiHasEnded && !fyiProgressIsFinished
+    }
+
     var isActiveFYI: Bool {
-        isFYI && !fyiHasEnded && !isRepliedFYI && (isFYISeenPending || isUnseenFYI)
+        isFYI && !progressDismissed && !fyiHasEnded && !isRepliedFYI &&
+            (isRunningProgressFYI || isFYISeenPending || isUnseenFYI)
     }
 
     var isRepliedFYI: Bool {
-        guard fyiGroupingEnabled, isFYI, !isRetracted, !fyiIsSuperseded, !fyiAnsweredOtherwise else { return false }
+        guard !progressDismissed, fyiGroupingEnabled, isFYI, !isRetracted,
+              !fyiIsSuperseded, !fyiAnsweredOtherwise, !isRunningProgressFYI else { return false }
         if informationalSeenStatus == .confirmed { return true }
         return !isFYISeenPending && fyiServerSeen == true &&
             (hasProgressMarker || informationalSeenStatus == nil)
@@ -795,11 +846,11 @@ struct InboxRequestRow: Identifiable {
     }
 
     var isFYISeenPending: Bool {
-        informationalSeenStatus == .pending || (fyiOpenedFlagPending && fyiServerSeen != true)
+        informationalSeenStatus == .pending || (fyiSeenFlagPending && fyiServerSeen != true)
     }
 
     var seenSubmissionMark: SubmissionStatusMark.State? {
-        if hasFailedResponse || fyiOpenedFlagFailed { return .failed }
+        if hasFailedResponse || fyiSeenFlagFailed { return .failed }
         if isFYISeenPending { return .sending }
         if informationalSeenStatus == .confirmed || fyiServerSeen == true { return .sent }
         return nil
@@ -809,19 +860,19 @@ struct InboxRequestRow: Identifiable {
 
     var isSettledFYI: Bool { isFYI && !isActiveFYI }
 
+    var usesFYISeenFlag: Bool {
+        usesSharedSeenFlag || informationalSeenStatus == nil || isRunningProgressFYI
+    }
+
     var fyiSeenAction: FYISeenAction? {
         guard !fyiHasEnded, isUnseenFYI, !isFYISeenPending else { return nil }
-        if usesSharedSeenFlag { return canReportFYISeen ? .openedFlag : nil }
-        if isProgressFYI {
-            if fyiProgressIsFinished { return canAnswerProgressFYISeen ? .answer : nil }
-            return canReportFYISeen ? .openedFlag : nil
-        }
-        if canMarkSeen { return .answer }
-        return canReportFYISeen ? .openedFlag : nil
+        if usesFYISeenFlag { return canSetFYISeenFlag ? .seenFlag : nil }
+        if isProgressFYI { return canAnswerProgressFYISeen ? .answer : nil }
+        return canMarkSeen ? .answer : nil
     }
 
     var canMarkFYISeen: Bool { fyiSeenAction != nil }
-    var canReportFYISeen = false
+    var canSetFYISeenFlag = false
 
 
     var visibleStatus: String {
@@ -1020,8 +1071,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
 
     private var activeFYIsOnly: Bool { conversationStore?.isReadOnly != true }
     private func fyis(for tab: InboxWorkspaceTab) -> [InboxRequestRow] {
-        guard activeFYIsOnly else { return tab == .inbox ? requests.filter(\.isFYI) : [] }
-        return requests.filter(tab == .inbox ? \.isActiveFYI : \.isRepliedFYI)
+        guard activeFYIsOnly else { return tab == .inbox ? requests.filter { $0.isFYI && !$0.progressDismissed } : [] }
+        return requests.filter { !$0.progressDismissed }.filter(tab == .inbox ? \.isActiveFYI : \.isRepliedFYI)
     }
 
     private var visibleWarnings: [String] {
@@ -1061,17 +1112,20 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     private func cardNavigationIDs(for tab: InboxWorkspaceTab, query: String,
                                    order: InboxOrder = .priority) -> [InboxSelection] {
         let visibleRows = rows.filter { item in
-            guard query.isEmpty, case let .request(row) = item else { return true }
+            guard query.isEmpty, case let .request(row) = item, !row.isRetracted else { return true }
             return activeFYIsOnly ? !row.isBundledFYI(in: tab.messageTab) :
                 (tab != .inbox || !row.isFYI)
         }
-        return InboxNormalListProjection.entries(rows: visibleRows,
+        let entries = InboxNormalListProjection.entries(rows: visibleRows,
             serverItems: conversationStore?.presentation.inboxViewListItems,
             freeOrderVersion: conversationStore?.presentation.inboxFreeOrderVersion,
-            in: tab, search: query, order: order).flatMap { entry -> [InboxSelection] in
-                guard case let .message(message) = entry else { return [] }
-                return message.members.map(\.id)
-            }
+            in: tab, search: query, order: order)
+        let sections = tab == .inbox ? InboxNormalListProjection.inboxSections(entries) : (mixed: entries, retracted: [])
+        let mixedIDs = sections.mixed.flatMap { entry -> [InboxSelection] in
+            guard case let .message(message) = entry else { return [] }
+            return message.members.map(\.id)
+        }
+        return mixedIDs + sections.retracted.map(\.id)
     }
 
     private var activeNotificationNavigation: NativeInboxNavigation? {
@@ -1158,9 +1212,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         if case let .request(key)? = next {
             let pushes = NativePushedViewCoordinator.shared
             openedPassivePush = pushes.isPassive(key)
-            pushes.contentWasTouched(key) {
-                reportMessageContentOpen(for: key)
-            }
+            pushes.contentWasTouched(key)
             pushes.recordOwnOpen()
         }
         guard previous != next else { return }
@@ -1206,24 +1258,13 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
 
         if let next { lastViewedSelection = next }
         if let newRequest {
-            if replyChatRoute?.key != newRequest,
-               !NativePushedViewCoordinator.shared.isPassive(newRequest) {
-                reportMessageContentOpen(for: newRequest)
-            }
             selectRequest(newRequest)
         }
         samples.select(newSampleID, departingFrom: oldSampleID)
     }
 
-    private func reportMessageContentOpen(for key: RequestKey) {
-        guard let request = conversationStore?.request(for: key) else { return }
-        conversationStore?.reportMessageContentOpened(request)
-    }
-
     private func activatePassivePushContent(for key: RequestKey) {
-        NativePushedViewCoordinator.shared.contentWasTouched(key) {
-            reportMessageContentOpen(for: key)
-        }
+        NativePushedViewCoordinator.shared.contentWasTouched(key)
     }
 
     /// Opens a reply group's parent with its relevant reply in view.
@@ -1386,11 +1427,11 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         if item == .fyis { return tab == .inbox || activeFYIsOnly }
         guard let row = currentItem(for: item) else { return false }
         if case let .request(request) = row {
+            if request.isActiveFYI { return tab == .inbox }
+            if request.isRepliedFYI { return tab == .replied }
             if tab == .inbox, request.progress != nil, !request.isResolved, !request.isRetracted {
                 return true
             }
-            if request.isActiveFYI { return tab == .inbox }
-            if request.isRepliedFYI { return tab == .replied }
             if request.fyiUsesInboxSearchForProgress { return false }
         }
         return cardNavigationIDs(for: tab, query: "").contains(item)
@@ -1399,6 +1440,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     private func detailRequest(selection: InboxSelection?, path: [RelatedMessageTarget]) -> RequestKey? {
         switch path.last {
         case let .fyi(key)?, let .supersedes(key)?, let .replacement(key)?: return key
+        case let .supersedesLookup(replacement, originalID)?:
+            return conversationStore?.cachedSupersedesTarget(originalID, relativeTo: replacement) ?? replacement
         case nil:
             if case let .request(key)? = selection { return key }
             return nil
@@ -1406,7 +1449,12 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     }
 
     private var visibleDetailFocus: FocusReport? {
-        NativeFocusSelection.report(for: selection, path: relatedMessageNavigationPath,
+        if case let .supersedesLookup(replacement, originalID)? = relatedMessageNavigationPath.last,
+           let store = conversationStore, !store.isReadOnly,
+           let key = store.cachedSupersedesTarget(originalID, relativeTo: replacement) {
+            return NativeFocusSelection.messageReport(for: key)
+        }
+        return NativeFocusSelection.report(for: selection, path: relatedMessageNavigationPath,
                                     isReadOnly: conversationStore?.isReadOnly == true)
     }
 
@@ -1474,7 +1522,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     FYIList(items: fyis(for: tab), activeFYIsOnly: activeFYIsOnly,
                             isReplied: tab == .replied, actionError: tab == .inbox ? fyiSeenActionError : nil,
                             clearActionError: { fyiSeenActionError = nil },
-                            markSeen: markFYISeen, retrySeen: retryFYISeen) { key in
+                            markSeen: markFYISeen, retrySeen: retryFYISeen,
+                            dismissProgress: { row in
+                                conversationStore?.dismissProgressFromUser(row.key, revision: row.requestRevision)
+                            }) { key in
                         guard fyis(for: tab).contains(where: { $0.key == key && !$0.isRetracted }) else { return }
                         relatedMessageNavigationPath.append(.fyi(key))
                     }
@@ -1546,6 +1597,20 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     } else {
                         ContentUnavailableView("Message not available", systemImage: "questionmark.folder")
                     }
+                case let .supersedesLookup(replacement, originalID):
+                    if let store = conversationStore {
+                        SupersedesLookupView(load: {
+                            try await store.resolveSupersedesTarget(originalID, relativeTo: replacement)
+                        }) { key in
+                            if store.request(for: key) != nil {
+                                requestDetail(key, .supersedesTarget)
+                                    .id(key)
+                                    .onAppear { reportVisibleDetailFocus() }
+                            } else {
+                                ContentUnavailableView("Message not available", systemImage: "questionmark.folder")
+                            }
+                        }
+                    }
                 case let .replacement(key):
                     if conversationStore?.request(for: key) != nil {
                         requestDetail(key, cardContext(for: .request(key), inlineChat: inlineChat))
@@ -1576,16 +1641,9 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 selectRequest(newFYI)
             }
         }
-        if let target = newPath.last {
-            let key: RequestKey
-            switch target {
-            case let .fyi(targetKey), let .supersedes(targetKey), let .replacement(targetKey):
-                key = targetKey
-            }
-            if newPath.count > oldPath.count {
-                NativePushedViewCoordinator.shared.recordOwnOpen()
-                reportMessageContentOpen(for: key)
-            }
+        if case .supersedesLookup? = newPath.last { return }
+        if newPath.count > oldPath.count {
+            NativePushedViewCoordinator.shared.recordOwnOpen()
         }
         reportVisibleDetailFocus()
     }
@@ -1677,6 +1735,17 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     InboxMailboxPicker(selection: mailboxSelection, iconOnly: isPortraitOverlay)
                 }
                 .sharedBackgroundVisibility(.hidden)
+                // Sort sits beside the mailbox picker, not in the top bar. With
+                // Sort beside Settings, a crowded top bar (for example the iPad
+                // sidebar, where Search is a top-bar button) folded both into one
+                // More menu that hid Settings.
+                if tab == .inbox, search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ToolbarSpacer(.fixed, placement: .bottomBar)
+                    ToolbarItem(placement: .bottomBar) {
+                        InboxSortMenu(order: $inboxOrder, title: "Sort Inbox", identifier: "inbox-sort",
+                                      usesStackedLabel: true)
+                    }
+                }
                 if isPortraitOverlay {
                     // Keep Search with the leading controls, which stay
                     // inside the visible overlay panel.
@@ -1775,10 +1844,15 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         } else {
             chatRouteSerial = nil
         }
+        let dismissProgress: (() -> Void)?
+        if case let .request(key) = id, let row = conversationStore?.inboxRow(for: key), row.canDismissProgress {
+            dismissProgress = { conversationStore?.dismissProgressFromUser(key, revision: row.requestRevision) }
+        } else { dismissProgress = nil }
         return InboxCardContext(position: index.map { $0 + 1 },
             total: index == nil ? nil : ids.count,
             hasPrevious: hasPrevious,
             hasNext: hasNext,
+            dismissProgress: dismissProgress,
             inlineChat: inlineChat,
             reopenInlineChat: reopenInlineChat,
             chatTargetFallsBackToMessage: chatTargetFallsBack,
@@ -1887,9 +1961,6 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 selection = destination.selection
                 rememberFYIRestoration(from: previous)
                 if let key = route.request {
-                    if !route.isPushed, !NativePushedViewCoordinator.shared.isPassive(key) {
-                        reportMessageContentOpen(for: key)
-                    }
                     lastViewedSelection = .request(key)
                     selectRequest(key)
                 }
@@ -2037,6 +2108,7 @@ struct InboxList: View {
     @State private var expandedThreadGroups: Set<InboxListEntryID> = []
     @State private var sortScroll = InboxSortScrollState()
     @State private var isProgressExpanded = false
+    @State private var isRetractedExpanded = false
     @State private var lastViewedReplyTarget: RequestKey?
 
     private struct NormalReplyItemListRow: Identifiable {
@@ -2148,7 +2220,7 @@ struct InboxList: View {
 
     private func isBundledFYI(_ item: InboxItem) -> Bool {
         guard search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              case let .request(row) = item, row.isFYI else { return false }
+              case let .request(row) = item, row.isFYI, !row.isRetracted else { return false }
         if activeFYIsOnly { return row.isBundledFYI(in: tab.messageTab) }
         return tab == .inbox && fyiInboxRow != nil
     }
@@ -2182,13 +2254,14 @@ struct InboxList: View {
             reference: reference,
             projection: normalReplyProjection(for: reference),
             parent: parent)
+        let targetTurnID = item.projection?.openTargetTurnID ?? local?.earliestUnseenReply?.turnID
         Button {
             let targetSequence = (reference.unseenCount ?? 0) > 0
                 ? reference.openAtConversationSequence
                 : reference.conversationSequence
             lastViewedReplyTarget = reference.key
             openReplyItem(reference.key,
-                          item.projection?.openTargetTurnID ?? local?.earliestUnseenReply?.turnID,
+                          targetTurnID,
                           targetSequence)
         } label: {
             ReplyItemNormalRowContent(
@@ -2207,12 +2280,18 @@ struct InboxList: View {
                 selected: isSelected)
         }
         .buttonStyle(.plain)
+        .disabled(targetTurnID == nil)
+        .task(id: targetTurnID == nil) {
+            guard targetTurnID == nil, let conversationStore else { return }
+            _ = await conversationStore.loadDiscussionOnOpen(reference.key)
+        }
         .tint(.clear)
         .tag(InboxSelection.request(reference.key))
         .id(InboxListRowScrollTarget(tab: tab,
                                      selection: .request(reference.key),
                                      placement: .normalReplyItem))
         .accessibilityIdentifier("normal-reply-item-\(reference.key.messageID.rawValue)")
+        .accessibilityValue(Text("\(reference.unseenCount ?? 0) unread"))
         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
         .listRowSeparator(.hidden)
         .listRowBackground(rowSurface)
@@ -2306,8 +2385,8 @@ struct InboxList: View {
     }
 
     private func showFirstRow(using proxy: ScrollViewProxy, in tab: InboxWorkspaceTab) {
-        if showsFreeOrder || normalOrder == .posted {
-            for entry in normalListEntries {
+        if tab == .inbox {
+            for entry in InboxNormalListProjection.inboxSections(normalListEntries).mixed {
                 switch entry {
                 case .heading: continue
                 case let .reply(reference):
@@ -2491,7 +2570,12 @@ struct InboxList: View {
         // while retaining the unavailable controls as visible, disabled buttons.
         // A row that can never act here (Replied: an accepted answer is final)
         // has no swipe action at all.
-        if !canAct {
+        if case let .request(request) = row, request.canDismissProgress {
+            Button {
+                conversationStore?.dismissProgressFromUser(request.key, revision: request.requestRevision)
+            } label: { Label("Dismiss", systemImage: "xmark") }
+            .accessibilityIdentifier("progress-dismiss")
+        } else if !canAct {
             EmptyView()
         } else if row.isRetracted {
             clearButton
@@ -2514,13 +2598,14 @@ struct InboxList: View {
 
     @ViewBuilder
     private func listRow(for row: InboxItem, in tab: InboxWorkspaceTab) -> some View {
+        let allowsFullSwipe: Bool = if case let .request(request) = row { !request.canDismissProgress } else { true }
         rowContent(for: row)
             .accessibilityAddTraits(selected == row.id ? .isSelected : [])
             .tag(row.id)
-            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            .swipeActions(edge: .trailing, allowsFullSwipe: allowsFullSwipe) {
                 messageSwipeActions(for: row, in: tab)
             }
-            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            .swipeActions(edge: .leading, allowsFullSwipe: allowsFullSwipe) {
                 messageSwipeActions(for: row, in: tab)
             }
             .id(InboxListRowScrollTarget(tab: tab, selection: row.id))
@@ -2638,6 +2723,55 @@ struct InboxList: View {
     }
 
     @ViewBuilder
+    private func retractedSection(rows: [InboxRetractionRow]) -> some View {
+        let count = rows.count
+        if count > 0 {
+            Button {
+                withAnimation(reduceMotion ? nil : .default) {
+                    isRetractedExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Text("Retracted")
+                        .harklightType(.sectionHeading)
+                    Text(count.formatted())
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(.thinMaterial, in: Capsule())
+                        .accessibilityHidden(true)
+                    Spacer()
+                    Image(systemName: isRetractedExpanded ? "chevron.down" : "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(designPalette.label)
+                .padding(.horizontal, HarklightDesignSystem.shape(.rowHorizontalPadding))
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("inbox-retracted-section")
+            .accessibilityValue(Text(count.formatted()))
+            .accessibilityHint(isRetractedExpanded ? Text("Collapses retracted messages") : Text("Expands retracted messages"))
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+            .listRowSeparator(.hidden)
+            .listRowBackground(rowSurface)
+            if isRetractedExpanded {
+                ForEach(rows) { row in
+                    switch row {
+                    case let .current(item):
+                        listRow(for: item, in: .inbox)
+                            .id(InboxNormalListDisplayEntry.ID.message(.row(item.id)))
+                    case let .history(item):
+                        expiredRetractionHistoryRow(item, in: .inbox)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
     private func listContent(for tab: InboxWorkspaceTab,
                              using proxy: ScrollViewProxy) -> some View {
         let progressRows = tab == .inbox
@@ -2647,7 +2781,9 @@ struct InboxList: View {
         let shownProgressRows = ProgressInboxProjection.shown(progressRows, expanded: isProgressExpanded)
         let localReplies = localReplyEntries
         let repliesByParent = Dictionary(uniqueKeysWithValues: localReplies.map { ($0.parent, $0) })
-        let normalEntries = normalListEntries(localReplies: localReplies)
+        let entries = normalListEntries(localReplies: localReplies)
+        let sections = tab == .inbox ? InboxNormalListProjection.inboxSections(entries) : (mixed: entries, retracted: [])
+        let normalEntries = sections.mixed
         let pendingSortScroll = sortScroll.pending
         let historyIDs = freeHistoryIDs
         let historyRows = matchingExpiredRetractionRows
@@ -2697,6 +2833,15 @@ struct InboxList: View {
                         .tag(InboxSelection.request(row.key))
                         .id(InboxListRowScrollTarget(tab: tab, selection: .request(row.key)))
                         .accessibilityIdentifier("progress-row-\(row.key.messageID.rawValue)")
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            if row.canDismissProgress {
+                                Button {
+                                    conversationStore?.dismissProgressFromUser(row.key, revision: row.requestRevision)
+                                } label: { Label("Dismiss", systemImage: "xmark") }
+                                .accessibilityIdentifier("progress-dismiss")
+                            }
+                        }
+
                     }
                     if progressRows.count > 5 && !isProgressExpanded {
                         Button("More…") { isProgressExpanded = true }
@@ -2737,7 +2882,12 @@ struct InboxList: View {
             .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
             .listRowSeparator(.hidden)
             .listRowBackground(rowSurface)
-            if !historyRows.isEmpty {
+            if tab == .inbox {
+                retractedSection(rows: InboxNormalListProjection.retractedRows(
+                    current: sections.retracted, history: historyRows,
+                    order: inboxOrder?.wrappedValue ?? .priority,
+                    serverItems: conversationStore?.presentation.inboxViewListItems))
+            } else if !historyRows.isEmpty {
                 Section {
                     ForEach(historyRows) { row in
                         expiredRetractionHistoryRow(row, in: tab)
@@ -2754,7 +2904,7 @@ struct InboxList: View {
                         .accessibilityIdentifier("expired-retraction-history-header")
                 }
             }
-            if normalEntries.isEmpty, historyRows.isEmpty, let triggerNotification {
+            if normalEntries.isEmpty, sections.retracted.isEmpty, historyRows.isEmpty, let triggerNotification {
                 Button("Open notification", action: triggerNotification)
                     .accessibilityIdentifier("harklight-test-notification")
             }
@@ -2781,24 +2931,10 @@ struct InboxList: View {
                 brandAndStatusHeader
             }
             .sharedBackgroundVisibility(.hidden)
-            let sortMenu = inboxOrder.map {
-                InboxSortMenu(order: $0, title: "Sort Inbox", identifier: "inbox-sort",
-                              usesStackedLabel: isRegularSidebar)
-            }
-            if showsInboxSort, let sortMenu, isRegularSidebar {
-                // A regular-width sidebar can overflow separate trailing items
-                // as a group. Place the two controls in one item's shared space.
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 4) {
-                        sortMenu
-                        settingsButton
-                    }
-                }
-            } else {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if showsInboxSort { sortMenu }
-                    settingsButton
-                }
+            // Settings stands alone in the top bar, as before Sort was added;
+            // the owner places Inbox Sort in the bottom bar.
+            ToolbarItem(placement: .topBarTrailing) {
+                settingsButton
             }
         }
         .toolbarMinimizationBehavior(.onScrollDown, for: .navigationBar)
@@ -2853,6 +2989,8 @@ struct InboxList: View {
                     sortScroll.start(target, in: sortScrollContext)
                     return
                 }
+                placement = .normal
+            } else if isRetractedExpanded, sections.retracted.contains(where: { $0.id == selected }) {
                 placement = .normal
             } else {
                 return
@@ -3138,7 +3276,7 @@ struct InboxRowContent: View {
         }
         // Only a chat with an unread turn is marked; a read chat shows nothing.
         if row.chatUnread == true {
-            Image(systemName: "flag.fill")
+            Image(systemName: "bubble.left.fill")
                 .font(.system(size: HarklightDesignSystem.shape(.rowStatusSymbolSize), weight: .semibold))
                 .frame(width: statusSize, height: statusSize)
                 .foregroundStyle(palette.amber)
@@ -3941,6 +4079,7 @@ private struct FYIList: View {
     let clearActionError: () -> Void
     let markSeen: (InboxRequestRow) -> Void
     let retrySeen: (InboxRequestRow) -> Void
+    let dismissProgress: (InboxRequestRow) -> Void
     let open: (RequestKey) -> Void
     @State private var order = InboxOrder.priority
     @Environment(\.colorScheme) private var colorScheme
@@ -3948,9 +4087,9 @@ private struct FYIList: View {
     private var markAllDisabledReason: LocalizedStringKey? {
         guard !items.contains(where: \.canMarkFYISeen) else { return nil }
         guard activeFYIsOnly, !isReplied else { return nil }
-        let active = items.filter(\.isActiveFYI)
-        if active.isEmpty { return "All FYIs are seen" }
-        if active.allSatisfy(\.isWaitingForFYISeen) { return "Waiting for confirmation" }
+        let unseen = items.filter(\.isUnseenFYI)
+        if unseen.isEmpty { return "All FYIs are seen" }
+        if unseen.allSatisfy(\.isWaitingForFYISeen) { return "Waiting for confirmation" }
         return "Seen is unavailable for these FYIs"
     }
 
@@ -4036,7 +4175,13 @@ private struct FYIList: View {
         .accessibilityAction { open(item.key) }
         .accessibilityIdentifier("fyi-row-\(item.key.messageID.rawValue)")
         .swipeActions(edge: .leading, allowsFullSwipe: false) { seenAction(for: item) }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) { seenAction(for: item) }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if item.canDismissProgress {
+                Button { dismissProgress(item) } label: { Label("Dismiss", systemImage: "xmark") }
+                    .accessibilityIdentifier("progress-dismiss")
+            }
+            seenAction(for: item)
+        }
     }
 
     @ViewBuilder

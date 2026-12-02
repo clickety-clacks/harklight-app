@@ -208,6 +208,10 @@ final class SampleFixtureDomain {
                             author: .origin, sessionHandle: handle,
                             text: ExactText("Newest unseen chat reply: the revised draft tightens the opening, keeps the middle section's new ordering, and closes with the shorter summary we discussed, so the whole note should now fit on one screen."),
                             inReplyTo: person.id, kind: .reply)))
+                        if ProcessInfo.processInfo.arguments.contains("--harklight-test-answered-long-chat") {
+                            try apply(.terminal(turn: ExactText("reply-area-answered"),
+                                                author: .person, state: .answered))
+                        }
                     }
                 }
             }

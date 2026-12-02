@@ -132,6 +132,7 @@ struct ProgressMessageDetail: View {
     var seenMark: SubmissionStatusMark.State?
     var onSeen: (() -> Void)? = nil
     var onRetrySeen: (() -> Void)? = nil
+    var onDismiss: (() -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -170,6 +171,13 @@ struct ProgressMessageDetail: View {
         .background(.hkBackground)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if let onDismiss {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Dismiss", systemImage: "xmark", action: onDismiss)
+                        .accessibilityLabel("Dismiss Progress")
+                        .accessibilityIdentifier("progress-detail-dismiss")
+                }
+            }
             if seenMark != nil || onSeen != nil {
                 ToolbarItem(placement: .primaryAction) {
                     Button {

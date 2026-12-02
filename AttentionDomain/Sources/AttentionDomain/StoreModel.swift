@@ -231,6 +231,34 @@ public struct PendingMessageOpen: Equatable, Codable, Identifiable, Sendable {
     public let requestKey: RequestKey
     public let requestRevision: UInt64
     public let operationID: UUID
+    // Older clients used this same record for navigation and deliberate Seen.
+    // An absent value therefore cannot authorize a write after upgrade.
+    let explicitlyMarkedSeen: Bool?
+    var checkedRevision: UInt64?
+    var checkedMessage: JSONValue?
+    var checkedFiles: [APIFileRef]?
+
+    mutating func carriesForward(to thread: ConversationThread) -> Bool {
+        guard thread.currentRevision > (checkedRevision ?? requestRevision) else { return true }
+        guard let old = checkedMessage, let oldFiles = checkedFiles,
+              let currentFiles = thread.currentItemFiles, oldFiles == currentFiles else { return false }
+        let current = thread.currentQuestionPayload
+        guard let oldProgress = old.uniqueValue(named: "progress"),
+              let currentProgress = current.uniqueValue(named: "progress"),
+              oldProgress != currentProgress,
+              let oldContent = Self.withoutProgress(old), oldContent == Self.withoutProgress(current) else { return false }
+        checkedRevision = thread.currentRevision
+        checkedMessage = current
+        return true
+    }
+
+    private static func withoutProgress(_ message: JSONValue) -> [ExactText: JSONValue]? {
+        guard let members = message.objectMembers, message.hasUniqueObjectKeys else { return nil }
+        return Dictionary(uniqueKeysWithValues: members.compactMap { member in
+            guard member.key != ExactText("progress"), member.key != ExactText("created_at") else { return nil }
+            return (member.key, member.value)
+        })
+    }
 
     public var id: UUID { operationID }
 
@@ -238,6 +266,7 @@ public struct PendingMessageOpen: Equatable, Codable, Identifiable, Sendable {
         self.requestKey = requestKey
         self.requestRevision = requestRevision
         self.operationID = operationID
+        self.explicitlyMarkedSeen = true
     }
 }
 
@@ -337,6 +366,7 @@ public struct InboxViewEntry: Equatable, Codable, Sendable {
     public let reason: ExactText?
     public let itemCreatedAtMilliseconds: UInt64?
     public let itemSeen: Bool?
+    public let progressDismissed: Bool?
 
     public init(key: RequestKey,
                 priority: InboxMessagePriority? = nil,
@@ -344,7 +374,8 @@ public struct InboxViewEntry: Equatable, Codable, Sendable {
                 thread: ExactText? = nil,
                 dueAtMilliseconds: Int? = nil,
                 reason: ExactText? = nil,
-                itemCreatedAtMilliseconds: UInt64? = nil, itemSeen: Bool? = nil) {
+                itemCreatedAtMilliseconds: UInt64? = nil, itemSeen: Bool? = nil,
+                progressDismissed: Bool? = nil) {
         self.key = key
         self.priority = priority
         self.score = score
@@ -353,6 +384,7 @@ public struct InboxViewEntry: Equatable, Codable, Sendable {
         self.reason = reason
         self.itemCreatedAtMilliseconds = itemCreatedAtMilliseconds
         self.itemSeen = itemSeen
+        self.progressDismissed = progressDismissed
     }
 }
 

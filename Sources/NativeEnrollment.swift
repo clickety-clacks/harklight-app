@@ -67,6 +67,26 @@ struct NativeEnrollmentRecord: Codable, Equatable {
               accountDisplayName != NativeJoinInvitation.unnamedAccountPlaceholder else { return nil }
         return accountDisplayName
     }
+    /// Shared by Settings and contextual warnings so colliding names stay identifiable.
+    func accountTitle(among accounts: [NativeEnrollmentRecord]) -> String {
+        func label(_ record: NativeEnrollmentRecord) -> String {
+            record.savedAccountName ?? record.serverDisplayName ?? record.host
+        }
+        let name = label(self)
+        let matching = accounts.filter { label($0) == name }
+        guard matching.count > 1,
+              let index = matching.firstIndex(where: { $0.accountIdentity == accountIdentity }) else {
+            return name
+        }
+        return "\(name) · Account \(index + 1)"
+    }
+
+    func errorLogAccountLabel(among accounts: [NativeEnrollmentRecord]) -> String {
+        let title = accountTitle(among: accounts)
+        let server = serverDisplayName ?? host
+        return title == server ? title : "\(title) · \(server)"
+    }
+
     var profileAuthority: String { localProfileAuthority ?? host }
 
     var accountIdentity: ProfileIdentity? {

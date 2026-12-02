@@ -120,6 +120,7 @@ public actor ActionOutbox {
     private let outcomes: any OutboxOutcomeHandling
     private let errors: any ErrorLogging
     private let waitBeforeRetry: @Sendable (_ attempt: Int, _ retryAfter: TimeInterval?) async throws -> Void
+    private let isCurrent: @Sendable (OutboxEntry) -> Bool
     private let canSend: @Sendable (OutboxEntry) -> Bool
     private let onEntriesChanged: @Sendable ([OutboxEntry], [OutboxEntry]) -> Void
     private var entries: [OutboxEntry] {
@@ -138,7 +139,9 @@ public actor ActionOutbox {
     public init(persistence: any OutboxPersisting, transport: any ClientAPITransport,
                 outcomes: any OutboxOutcomeHandling, errors: any ErrorLogging,
                 startsPaused: Bool = false, canSend: @escaping @Sendable (OutboxEntry) -> Bool = { _ in true },
-                excludingSavedKeys: Set<UUID> = [], legacyReceiptCutoff: Date? = nil,
+                isCurrent: @escaping @Sendable (OutboxEntry) -> Bool = { _ in true },
+                excludingSavedKeys: Set<UUID> = [], savedSeenKeys: Set<UUID>? = nil,
+                legacyReceiptCutoff: Date? = nil,
                 onReconcile: @escaping @Sendable (OutboxEntry) async -> Bool = { _ in false },
                 onEntriesChanged: @escaping @Sendable ([OutboxEntry], [OutboxEntry]) -> Void = { _, _ in },
                 waitBeforeRetry: @escaping @Sendable (_ attempt: Int, _ retryAfter: TimeInterval?) async throws -> Void
@@ -150,10 +153,14 @@ public actor ActionOutbox {
         self.errors = errors
         self.waitBeforeRetry = waitBeforeRetry
         self.canSend = canSend
+        self.isCurrent = isCurrent
         self.onEntriesChanged = onEntriesChanged
         sendingPaused = startsPaused
         let saved = try persistence.load()
-        var admitted = saved.filter { !excludingSavedKeys.contains($0.id) }
+        var admitted = saved.filter { entry in
+            !excludingSavedKeys.contains(entry.id) &&
+                (entry.operation != "mark_seen" || savedSeenKeys?.contains(entry.id) != false)
+        }
         if let legacyReceiptCutoff {
             for index in admitted.indices where admitted[index].failure == nil &&
                 (admitted[index].outcomeUnknown || admitted[index].attempts > 0) && admitted[index].createdAt <= legacyReceiptCutoff {
@@ -234,9 +241,17 @@ public actor ActionOutbox {
                        idempotencyKey: UUID = UUID(), now: Date = Date(),
                        retryRefused: Bool = true, answerIntentID: UUID? = nil,
                        replacingPausedWrite: UUID? = nil,
+                       coalescingUnresolvedWrite: Bool = false,
                        stillPending: @Sendable () throws -> Bool = { true }) async throws -> OutboxEntry {
         guard !closed else { throw CancellationError() }
-        if let existing = entries.first(where: { $0.idempotencyKey == idempotencyKey }) {
+        let matchingWrite = coalescingUnresolvedWrite ? entries.first(where: {
+            $0.target == target && $0.operation == operation && $0.write == write &&
+                ($0.failure == nil || $0.requiresReconciliation)
+        }) : nil
+        // Resolve a repeated tap to its saved key, then use the ordinary
+        // explicit-retry transition if that operation is paused.
+        let resolvedKey = matchingWrite?.idempotencyKey ?? idempotencyKey
+        if let existing = entries.first(where: { $0.idempotencyKey == resolvedKey }) {
             // Handing a pending write over again queues it once. Handing over
             // a refused one is the person's Retry: the server stores only
             // successes, so the same key is evaluated again.
@@ -253,7 +268,7 @@ public actor ActionOutbox {
             return next[index]
         }
         guard try stillPending() else { throw CancellationError() }
-        let entry = OutboxEntry(idempotencyKey: idempotencyKey, target: target, operation: operation, write: write,
+        let entry = OutboxEntry(idempotencyKey: resolvedKey, target: target, operation: operation, write: write,
                                 createdAt: now, outcomeUnknown: false, attempts: 0, answerIntentID: answerIntentID)
         var next = entries
         if let replacingPausedWrite {
@@ -375,6 +390,10 @@ public actor ActionOutbox {
             resendRequested.remove(target)
             while !sendingPaused, !Task.isCancelled,
                   let entry = entries.first(where: { $0.sendingLane == target && $0.failure == nil }) {
+                guard isCurrent(entry) else {
+                    remove(entry.id)
+                    continue
+                }
                 guard entry.waitsForInternalErrorRetry != true, canSend(entry) else { return }
                 guard await sendOne(entry).continueDraining else { return }
             }

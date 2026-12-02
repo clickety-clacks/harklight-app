@@ -120,7 +120,7 @@ final class InboxVisualRulesTests: XCTestCase {
 
     func testExplicitFYIWithoutResponseUsesOrdinaryNativeSeen() {
         var item = fyiRow("item")
-        item.canReportFYISeen = true
+        item.canSetFYISeenFlag = true
         item.fyiServerSeen = false
         XCTAssertTrue(item.canMarkFYISeen)
         item.fyiServerSeen = true
@@ -387,7 +387,7 @@ final class InboxVisualRulesTests: XCTestCase {
         for percent in [nil, 0, 40, 100] {
             let unseen = try row(percent: percent, seen: false)
             XCTAssertTrue(unseen.isUnseenFYI)
-            XCTAssertEqual(unseen.fyiSeenAction, percent == 100 ? .answer : .openedFlag)
+            XCTAssertEqual(unseen.fyiSeenAction, percent == 100 ? .answer : .seenFlag)
             let seen = try row(percent: percent, seen: true)
             XCTAssertFalse(seen.isUnseenFYI)
             XCTAssertFalse(seen.canMarkFYISeen)
@@ -403,59 +403,51 @@ final class InboxVisualRulesTests: XCTestCase {
     }
 
     @MainActor
-    func testPushedPlainFYIDoesNotQueueAnOpenUntilThePersonInteracts() async throws {
-        let store = try NativeAppLaunch.makeFYITestStore()
+    func testOpeningPlainFYILeavesItUnseenUntilExplicitSeen() throws {
+        let store = try NativeAppLaunch.makeFYITestStore(gardenSeen: true)
         let row = try XCTUnwrap(store.inboxRows.first { $0.key.messageID == ExactText("i-204") })
-        let request = try XCTUnwrap(store.request(for: row.key))
-        let pushes = NativePushedViewCoordinator.shared
-        pushes.accountConnectionWillBeRemoved()
-        defer {
-            pushes.scenePhaseChanged(.background)
-            pushes.setApplyHandler(nil)
-            pushes.accountConnectionWillBeRemoved()
-        }
-        let applied = expectation(description: "Show presentation opened")
-        pushes.setApplyHandler { _ in
-            store.reportMessageContentOpened(request)
-            applied.fulfill()
-        }
-        pushes.scenePhaseChanged(.active)
-        let show = ClientAPIShow(showID: "show-fyi", deviceID: "device",
-                                 itemID: row.key.messageID.rawValue, target: .message, heldMilliseconds: 0)
-        pushes.receiveV2(.clientAPI(show, senderID: row.key.senderID.rawValue), elapsedSinceReceipt: 0)
-        await fulfillment(of: [applied], timeout: 2)
-        XCTAssertTrue(pushes.isPassive(row.key))
-        let afterShow = try store.fyiTestSnapshot()
-        XCTAssertTrue(afterShow.pendingMessageOpens.isEmpty)
-        XCTAssertTrue(afterShow.intents.isEmpty)
+        store.navigateMessage(from: nil, to: row.key)
+        try store.refreshFromDurableStore()
+        let opened = try XCTUnwrap(store.inboxRow(for: row.key))
+        XCTAssertTrue(opened.isUnseenFYI)
+        XCTAssertTrue(opened.isActiveFYI)
+        XCTAssertFalse(opened.isFYISeenPending)
+        XCTAssertFalse(opened.isRepliedFYI)
+        XCTAssertTrue(opened.canMarkFYISeen)
+        XCTAssertEqual(FYIDigest.highlights(store.inboxRows).map(\.key), [row.key])
+        XCTAssertEqual(InboxBadge.count(requests: store.inboxRows, samples: SampleLibrary(),
+                                       showsLocalExamples: false), 1)
+        let afterOpen = try store.fyiTestSnapshot()
+        XCTAssertTrue(afterOpen.pendingMessageOpens.isEmpty)
+        XCTAssertTrue(afterOpen.intents.isEmpty)
 
-        XCTAssertTrue(pushes.contentWasTouched(row.key) {
-            store.reportMessageContentOpened(request)
-        })
-        XCTAssertEqual(try store.fyiTestSnapshot().pendingMessageOpens.map(\.requestKey), [row.key])
-        XCTAssertTrue(try store.fyiTestSnapshot().intents.isEmpty)
+        XCTAssertTrue(store.markFYISeen(row.key, requestRevision: row.requestRevision))
+        let explicitSeen = try XCTUnwrap(store.fyiTestSnapshot().pendingMessageOpens.first)
+        XCTAssertEqual(explicitSeen.requestKey, row.key)
+        try store.refreshFromDurableStore()
+        let pending = try XCTUnwrap(store.inboxRow(for: row.key))
+        XCTAssertTrue(pending.isActiveFYI)
+        XCTAssertTrue(pending.isFYISeenPending)
+        XCTAssertNil(pending.fyiSeenAction)
+        XCTAssertTrue(store.retryFYISeen(row.key, requestRevision: row.requestRevision))
+        XCTAssertEqual(try store.fyiTestSnapshot().pendingMessageOpens.map(\.id), [explicitSeen.id])
     }
 
     @MainActor
-    func testProgressFYIQueuesOnlyItsRuledOperationAndDoesNotAnswerOnOpen() throws {
-        let plainStore = try NativeAppLaunch.makeFYITestStore()
-        let plain = try XCTUnwrap(plainStore.inboxRows.first { $0.key.messageID == ExactText("i-204") })
-        plainStore.reportMessageContentOpened(try XCTUnwrap(plainStore.request(for: plain.key)))
-        let savedOpen = try XCTUnwrap(plainStore.fyiTestSnapshot().pendingMessageOpens.first)
-        XCTAssertEqual(savedOpen.requestKey, plain.key)
-        try plainStore.refreshFromDurableStore()
-        let pendingPlain = try XCTUnwrap(plainStore.inboxRow(for: plain.key))
-        XCTAssertTrue(pendingPlain.isActiveFYI)
-        XCTAssertTrue(pendingPlain.isFYISeenPending)
-        XCTAssertNil(pendingPlain.fyiSeenAction)
-        XCTAssertTrue(plainStore.retryFYISeen(plain.key, requestRevision: plain.requestRevision))
-        XCTAssertEqual(try plainStore.fyiTestSnapshot().pendingMessageOpens.map(\.id), [savedOpen.id])
+    func testProgressFYIOpenStaysUnseenAndExplicitSeenQueuesAcknowledgement() throws {
         for percent in [nil, 0, 40, 100] {
             let store = try NativeAppLaunch.makeFYITestStore(includeProgress: true, progressPercent: percent)
             let row = try XCTUnwrap(store.inboxRows.first { $0.isProgressFYI })
-            let request = try XCTUnwrap(store.request(for: row.key))
-            store.reportMessageContentOpened(request)
-            XCTAssertTrue(try store.fyiTestSnapshot().pendingMessageOpens.isEmpty)
+            store.navigateMessage(from: nil, to: row.key)
+            try store.refreshFromDurableStore()
+            let opened = try XCTUnwrap(store.inboxRow(for: row.key))
+            XCTAssertTrue(opened.isUnseenFYI)
+            XCTAssertTrue(opened.isActiveFYI)
+            XCTAssertTrue(opened.canMarkFYISeen)
+            XCTAssertFalse(opened.isFYISeenPending)
+            let afterOpen = try store.fyiTestSnapshot()
+            XCTAssertTrue(afterOpen.pendingMessageOpens.isEmpty)
+            XCTAssertTrue(afterOpen.intents.isEmpty)
 
             XCTAssertTrue(store.markProgressFYISeen(row.key, requestRevision: row.requestRevision))
             let snapshot = try store.fyiTestSnapshot()
@@ -477,32 +469,93 @@ final class InboxVisualRulesTests: XCTestCase {
     }
 
     @MainActor
+    func testFinishingProgressWaitsForTheSavedSeenFlagBeforeOfferingAnAnswer() throws {
+        for rejected in [false, true] {
+            let store = try NativeAppLaunch.makeFYITestStore(includeProgress: true, progressPercent: 40)
+            let running = try XCTUnwrap(store.inboxRows.first { $0.isProgressFYI })
+            XCTAssertTrue(store.markProgressFYISeen(running.key, requestRevision: running.requestRevision))
+            let flag = try XCTUnwrap(store.fyiTestSnapshot().pendingMessageOpens.first)
+
+            try store.applyFYIProgressTestSnapshot(percent: 100, seen: false, revision: 6)
+            let finished = try XCTUnwrap(store.inboxRow(for: running.key))
+            XCTAssertNotEqual(finished.requestRevision, flag.requestRevision)
+            XCTAssertTrue(finished.isFYISeenPending)
+            XCTAssertTrue(finished.isActiveFYI)
+            XCTAssertNil(finished.fyiSeenAction)
+            XCTAssertFalse(store.markProgressFYISeen(finished.key, requestRevision: finished.requestRevision))
+            XCTAssertTrue(store.retryFYISeen(finished.key, requestRevision: finished.requestRevision))
+            let snapshot = try store.fyiTestSnapshot()
+            XCTAssertEqual(snapshot.pendingMessageOpens.map(\.id), [flag.id])
+            XCTAssertTrue(snapshot.intents.isEmpty)
+
+            if !rejected {
+                try store.applyFYIProgressTestSnapshot(percent: 100, seen: true, revision: 7, requestRevision: 6)
+                XCTAssertEqual(try store.fyiTestSnapshot().pendingMessageOpens.map(\.id), [flag.id])
+            }
+            try store.settleFYITestFlag(flag.id, rejected: rejected)
+            let settled = try XCTUnwrap(store.inboxRow(for: running.key))
+            XCTAssertFalse(settled.isFYISeenPending)
+            XCTAssertEqual(settled.isRepliedFYI, !rejected)
+            XCTAssertEqual(settled.fyiSeenAction, rejected ? .answer : nil)
+        }
+    }
+
+    @MainActor
+    func testSubstantiveProgressEditDiscardsAnOlderSeenFlag() throws {
+        let store = try NativeAppLaunch.makeFYITestStore(includeProgress: true, progressPercent: 40)
+        let row = try XCTUnwrap(store.inboxRows.first { $0.isProgressFYI })
+        XCTAssertTrue(store.markProgressFYISeen(row.key, requestRevision: row.requestRevision))
+
+        try store.applyFYIProgressTestSnapshot(percent: 100, seen: false, revision: 6, title: "A revised task")
+        let edited = try XCTUnwrap(store.inboxRow(for: row.key))
+        XCTAssertTrue(edited.isUnseenFYI)
+        XCTAssertFalse(edited.isFYISeenPending)
+        XCTAssertEqual(edited.fyiSeenAction, .answer)
+        XCTAssertTrue(try store.fyiTestSnapshot().pendingMessageOpens.isEmpty)
+    }
+
+    @MainActor
     func testProgressUpdatesUseServerSeenAndLatestCompletionState() throws {
         let store = try NativeAppLaunch.makeFYITestStore(includeProgress: true,
-            progressPercent: 40, progressSeen: true)
+            progressPercent: 40, gardenSeen: true, museumSeen: true)
         let original = try XCTUnwrap(store.inboxRows.first { $0.isProgressFYI })
-        XCTAssertFalse(original.isUnseenFYI)
-        XCTAssertTrue(original.isRepliedFYI)
-        XCTAssertEqual(InboxListProjection.filteredRows([.request(original)],
-            in: .replied, search: "Progress").count, 1)
-        XCTAssertFalse(store.markProgressFYISeen(original.key, requestRevision: original.requestRevision))
+        XCTAssertTrue(store.markProgressFYISeen(original.key, requestRevision: original.requestRevision))
 
-        try store.applyFYIProgressTestSnapshot(percent: 70, seen: false, revision: 6)
+        let flag = try XCTUnwrap(store.fyiTestSnapshot().pendingMessageOpens.first)
+        try store.applyFYIProgressTestSnapshot(percent: 40, seen: true, revision: 5)
+        try store.settleFYITestFlag(flag.id)
+        let seen = try XCTUnwrap(store.inboxRow(for: original.key))
+        XCTAssertFalse(seen.isUnseenFYI)
+        XCTAssertTrue(seen.isActiveFYI)
+        XCTAssertFalse(seen.isRepliedFYI)
+        XCTAssertFalse(seen.canMarkFYISeen)
+        XCTAssertEqual(FYIDigest.highlights(store.inboxRows).map(\.key), [original.key])
+
+        try store.applyFYIProgressTestSnapshot(percent: 100, seen: true, revision: 6)
+        let finished = try XCTUnwrap(store.inboxRow(for: original.key))
+        XCTAssertFalse(finished.isUnseenFYI, "A carried Seen flag survives finishing")
+        XCTAssertFalse(finished.isActiveFYI)
+        XCTAssertTrue(finished.isRepliedFYI)
+        XCTAssertNil(finished.fyiSeenAction)
+        XCTAssertEqual(InboxListProjection.filteredRows([.request(finished)],
+            in: .replied, search: "Progress").count, 1)
+        XCTAssertTrue(ProgressInboxProjection.rows([.request(finished)], search: "").isEmpty)
+        XCTAssertTrue(FYIDigest.highlights(store.inboxRows).isEmpty)
+        try store.applyFYIProgressTestSnapshot(percent: 70, seen: false, revision: 7)
         let updated = try XCTUnwrap(store.inboxRow(for: original.key))
         XCTAssertTrue(updated.isUnseenFYI, "Server 0.2.8 clears Seen on a substantive Progress update")
-        XCTAssertEqual(updated.fyiSeenAction, .openedFlag)
+        XCTAssertEqual(updated.fyiSeenAction, .seenFlag)
         XCTAssertTrue(updated.isActiveFYI)
         XCTAssertFalse(updated.isRepliedFYI)
         XCTAssertFalse(store.markProgressFYISeen(original.key, requestRevision: original.requestRevision))
 
-        try store.applyFYIProgressTestSnapshot(percent: 100, seen: true, revision: 7)
-        XCTAssertNil(store.inboxRow(for: original.key)?.fyiSeenAction, "A carried flag survives finishing")
+
         try store.applyFYIProgressTestSnapshot(percent: 100, seen: false, revision: 8)
         XCTAssertEqual(store.inboxRow(for: original.key)?.fyiSeenAction, .answer)
         try store.applyFYIProgressTestSnapshot(percent: 60, seen: true, revision: 9)
         XCTAssertNil(store.inboxRow(for: original.key)?.fyiSeenAction, "A carried flag survives regression")
         try store.applyFYIProgressTestSnapshot(percent: 60, seen: false, revision: 10)
-        XCTAssertEqual(store.inboxRow(for: original.key)?.fyiSeenAction, .openedFlag)
+        XCTAssertEqual(store.inboxRow(for: original.key)?.fyiSeenAction, .seenFlag)
     }
 
     @MainActor
@@ -581,7 +634,7 @@ final class InboxVisualRulesTests: XCTestCase {
         }
         XCTAssertFalse(store.inboxRows.contains { $0.isProgressFYI && $0.isActiveFYI })
         XCTAssertFalse(FYIDigest.highlights(store.inboxRows).contains { $0.key.messageID == ExactText("progress-fyi") })
-        store.reportMessageContentOpened(try XCTUnwrap(store.request(for: progress.key)))
+        store.navigateMessage(from: nil, to: progress.key)
         XCTAssertTrue(try store.fyiTestSnapshot().pendingMessageOpens.isEmpty)
     }
 
@@ -617,8 +670,8 @@ final class InboxVisualRulesTests: XCTestCase {
         XCTAssertTrue(confirmed.isRepliedFYI)
         XCTAssertFalse(answeredOtherwise.isRepliedFYI)
         XCTAssertTrue(answeredOtherwise.belongsToReplied)
-        XCTAssertTrue(liveProgress.isRepliedFYI)
-        XCTAssertFalse(liveProgress.isActiveFYI)
+        XCTAssertFalse(liveProgress.isRepliedFYI)
+        XCTAssertTrue(liveProgress.isActiveFYI)
         liveProgress.fyiServerSeen = false
         XCTAssertFalse(liveProgress.isRepliedFYI)
         XCTAssertTrue(liveProgress.isActiveFYI)
@@ -669,7 +722,7 @@ final class InboxVisualRulesTests: XCTestCase {
         try model.apply(changes(terminal: false), cursor: UInt64(cases.count))
         try repo.restoreCachedServerState(ServerModelV2Projection.cachedState(model.snapshot, identity: identity), context: context)
         let store = try LivePresentationStore(store: repo, context: context)
-        XCTAssertEqual(store.inboxRows.filter(\.isRepliedFYI).count, 8)
+        XCTAssertEqual(store.inboxRows.filter(\.isRepliedFYI).count, 4)
 
         try model.apply(changes(terminal: true), cursor: UInt64(cases.count * 2))
         try repo.restoreCachedServerState(ServerModelV2Projection.cachedState(model.snapshot, identity: identity), context: context)
@@ -684,7 +737,7 @@ final class InboxVisualRulesTests: XCTestCase {
             XCTAssertEqual(row.isRepliedFYI, keepsSeenGroup, "\(item)")
             if item.state == "retracted" {
                 XCTAssertTrue(row.isRetracted)
-                store.reportMessageContentOpened(try XCTUnwrap(store.request(for: key)))
+                store.navigateMessage(from: nil, to: key)
             }
             if item.progress && !keepsSeenGroup {
                 XCTAssertTrue(row.fyiUsesInboxSearchForProgress)
