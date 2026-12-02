@@ -1792,32 +1792,43 @@ final class LivePresentationStore {
     /// ones. A background save writes only while it is still the newest
     /// reservation for its draft, so it can never replace newer text that an
     /// immediate save (send, navigation, attachment change) already wrote.
+    ///
+    /// Reserving and checking take only a short counter lock, so a typing
+    /// pause never waits for a write in progress. The write lock is held by a
+    /// background save across its check and write, and by an immediate save
+    /// across its write; only an explicit immediate save can wait for it.
     private final class DraftWriteGate<Key: Hashable & Sendable>: @unchecked Sendable {
-        private let lock = NSLock()
+        private let counter = NSLock()
+        private let writing = NSRecursiveLock()
         private var generations: [Key: UInt64] = [:]
 
         func reserve(_ key: Key) -> UInt64 {
-            lock.withLock {
+            counter.withLock {
                 generations[key, default: 0] &+= 1
                 return generations[key, default: 0]
             }
         }
 
-        /// Call before an immediate write. It waits for a background write in
-        /// progress and makes every earlier reservation stale.
-        func supersede(_ key: Key) {
-            lock.withLock { generations[key, default: 0] &+= 1 }
-        }
-
         func isCurrent(_ key: Key, generation: UInt64) -> Bool {
-            lock.withLock { generations[key] == generation }
+            counter.withLock { generations[key] == generation }
         }
 
-        /// Runs the write only if no newer reservation or immediate write exists.
+        /// An immediate write. Every earlier reservation becomes stale at
+        /// once; a background write already in progress finishes first, so
+        /// this write lands after it.
+        func immediate<T>(_ key: Key, _ write: () throws -> T) rethrows -> T {
+            counter.withLock { generations[key, default: 0] &+= 1 }
+            writing.lock()
+            defer { writing.unlock() }
+            return try write()
+        }
+
+        /// Runs a background write only if no newer reservation or immediate
+        /// write exists. Call off the main actor.
         func writeIfCurrent<T>(_ key: Key, generation: UInt64, _ write: () throws -> T) rethrows -> T? {
-            lock.lock()
-            defer { lock.unlock() }
-            guard generations[key] == generation else { return nil }
+            writing.lock()
+            defer { writing.unlock() }
+            guard isCurrent(key, generation: generation) else { return nil }
             return try write()
         }
     }
@@ -2605,7 +2616,7 @@ final class LivePresentationStore {
     func updateConversation(for key: RequestKey, revision: UInt64, text: String? = nil,
                             files: [ConversationFile]? = nil, appendingFile: ConversationFile? = nil) -> Bool {
         guard !isReadOnly else { return false }
-        conversationDraftWrites.supersede(ConversationBinding(request: key, revision: revision))
+        let writeBinding = ConversationBinding(request: key, revision: revision)
         do {
             // Presentation adoption is asynchronous. Validate against the latest
             // committed Server facts before changing the local draft.
@@ -2615,8 +2626,9 @@ final class LivePresentationStore {
             guard thread.isComposerOpen else { throw ConversationError.closed }
             if let text, files == nil, appendingFile == nil {
                 let binding = ConversationBinding(request: key, revision: revision)
-                let updated = try port.updateConversationDraftText(ExactText(text), for: binding,
-                    context: port.context)
+                let updated = try conversationDraftWrites.immediate(writeBinding) {
+                    try port.updateConversationDraftText(ExactText(text), for: binding, context: port.context)
+                }
                 thread.drafts[revision] = updated
                 conversationThreads[key] = thread
                 pendingConversationTextByBinding.removeValue(forKey: binding)
@@ -2629,7 +2641,9 @@ final class LivePresentationStore {
             if let files { draft.files = files }
             if let appendingFile { draft.files.append(appendingFile) }
             draft.disposition = .saved
-            try port.saveConversationDraft(draft, context: port.context)
+            try conversationDraftWrites.immediate(writeBinding) {
+                try port.saveConversationDraft(draft, context: port.context)
+            }
             discussionSubmissionNotices.removeValue(forKey: draft.binding)
             try refreshFromDurableStore()
             conversationError = nil
@@ -2881,8 +2895,9 @@ final class LivePresentationStore {
             draft.disposition = .saved
             // The repository clears the failed operation's frozen identity.
             // Retry retains that identity; Edit begins a different submission.
-            conversationDraftWrites.supersede(draft.binding)
-            try port.saveConversationDraft(draft, context: port.context)
+            try conversationDraftWrites.immediate(draft.binding) {
+                try port.saveConversationDraft(draft, context: port.context)
+            }
             if let operation = rejectedOperation,
                let notice = discussionSubmissionNotices[draft.binding],
                notice.context == profileContext, notice.operation == operation {
@@ -4215,8 +4230,9 @@ final class LivePresentationStore {
             let bufferKey = DraftBufferKey(request: key, revision: request.requestRevision)
             var draft = pendingDrafts[bufferKey] ?? request.draft
             change(&draft)
-            replyDraftWrites.supersede(bufferKey)
-            try port.saveDraft(context: port.context, selector: selector, completeDraft: draft)
+            try replyDraftWrites.immediate(bufferKey) {
+                try port.saveDraft(context: port.context, selector: selector, completeDraft: draft)
+            }
             do {
                 try refreshFromDurableStore()
                 pendingDrafts.removeValue(forKey: bufferKey)
@@ -4340,8 +4356,9 @@ final class LivePresentationStore {
         guard !isRetracted(bufferKey.request), request.lifecycleStatus == .open,
               request.intentReceipt == nil,
               let selector = request.selector else { throw LiveReplyError.notOpen }
-        replyDraftWrites.supersede(bufferKey)
-        try port.saveDraft(context: port.context, selector: selector, completeDraft: draft)
+        try replyDraftWrites.immediate(bufferKey) {
+            try port.saveDraft(context: port.context, selector: selector, completeDraft: draft)
+        }
         do {
             try refreshFromDurableStore()
             if pendingDrafts[bufferKey] == draft {

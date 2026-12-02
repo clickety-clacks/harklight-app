@@ -330,6 +330,76 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
         XCTAssertNil(store.conversationError)
     }
 
+    // Saved "A", a pause save of "AB" still writing, undo back to "A", Send:
+    // the immediate save must write "A" and the pause save must not land.
+    func testImmediateSaveAfterUndoWinsOverPauseSaveInFlight() async throws {
+        let (domain, persistence, context, request) = try makeChatDomain(person: "chat-undo")
+        let store = try LivePresentationStore(store: domain, context: context,
+            replyItemAreaDefaults: DelayedUserDefaults())
+        let session = ConversationComposerTextSession()
+        session.stagedBinding = ConversationBinding(request: request, revision: 1)
+        session.stagedText = "A"
+        XCTAssertTrue(session.persist(in: store))
+        session.stagedText = "AB"
+        persistence.delayNextWrite(by: 0.3)
+        let pause = Task { await session.persistAfterTypingPause(in: store) }
+        await waitUntil { persistence.hasDelayedWriteStarted }
+        session.stagedText = "A"
+
+        XCTAssertTrue(session.persist(in: store))
+        await pause.value
+
+        XCTAssertEqual(try domain.conversationSnapshot(context: context).threads[request]?.drafts[1]?.text,
+                       ExactText("A"), "The text on screen at Send is the saved draft.")
+        XCTAssertEqual(store.conversationDraft(for: request, revision: 1).text, ExactText("A"))
+        XCTAssertEqual(session.savedText, "A")
+    }
+
+    // Empty, type, clear, leave Chat: the cleared text must not come back.
+    func testLeavingAfterClearingWinsOverPauseSaveInFlight() async throws {
+        let (domain, persistence, context, request) = try makeChatDomain(person: "chat-clear")
+        let store = try LivePresentationStore(store: domain, context: context,
+            replyItemAreaDefaults: DelayedUserDefaults())
+        let session = ConversationComposerTextSession()
+        session.stagedBinding = ConversationBinding(request: request, revision: 1)
+        session.stagedText = "Never mind"
+        persistence.delayNextWrite(by: 0.3)
+        let pause = Task { await session.persistAfterTypingPause(in: store) }
+        await waitUntil { persistence.hasDelayedWriteStarted }
+        session.stagedText = ""
+
+        XCTAssertTrue(session.persist(in: store))
+        await pause.value
+
+        XCTAssertEqual(try domain.conversationSnapshot(context: context).threads[request]?.drafts[1]?.text ?? ExactText(""),
+                       ExactText(""), "Cleared text stays cleared.")
+        XCTAssertEqual(store.conversationDraft(for: request, revision: 1).text, ExactText(""))
+    }
+
+    // Typing on while an earlier pause save is still writing: the next pause
+    // save must not make the main actor wait for that write.
+    func testSecondPauseSaveDoesNotWaitForAWriteInProgress() async throws {
+        let (domain, persistence, context, request) = try makeChatDomain(person: "chat-overlap")
+        let store = try LivePresentationStore(store: domain, context: context,
+            replyItemAreaDefaults: DelayedUserDefaults())
+        persistence.delayNextWrite(by: persistenceDelay)
+        let first = Task { await store.saveConversationTextInBackground(for: request, revision: 1, text: "AB") }
+        await waitUntil { persistence.hasDelayedWriteStarted }
+
+        let startedAt = DispatchTime.now().uptimeNanoseconds
+        let second = Task { await store.saveConversationTextInBackground(for: request, revision: 1, text: "ABC") }
+        for _ in 0..<3 { await Task.yield() }
+        let mainActorHeld = Double(DispatchTime.now().uptimeNanoseconds - startedAt) / 1_000_000
+        _ = await first.value
+        let saved = await second.value
+
+        XCTAssertLessThan(mainActorHeld, persistenceDelay * 1_000 * 0.5,
+                          "A pause save must not wait on main for another save's disk write.")
+        XCTAssertTrue(saved)
+        XCTAssertEqual(try domain.conversationSnapshot(context: context).threads[request]?.drafts[1]?.text,
+                       ExactText("ABC"), "The newest pause save is the saved draft.")
+    }
+
     // The reply editor saves typed text 450 ms after a pause. With live
     // updates running, the write and the Inbox projection stay off main.
     func testReplyTextSaveAfterTypingPauseRunsOffTheMainActor() async throws {
