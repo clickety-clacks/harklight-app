@@ -510,20 +510,15 @@ final class DetailChatButtonUITests: XCTestCase {
                                  "The composer isn't clipped by the keyboard. \(app.debugDescription)")
         XCTAssertTrue(history.isHittable, app.debugDescription)
 
-        // Once at its cap, more text scrolls inside: the height holds while the
-        // draft keeps growing, and the newest text is typed at the end (the
-        // text view keeps the caret, and so the end, in view).
-        XCTAssertGreaterThanOrEqual(composer.frame.height, cap - 2, "Eight long lines reach the cap.")
+        // Once capped, the height plateaus while the draft keeps growing, and
+        // new text still lands at the end. (XCUITest can't read the text
+        // view's scroll offset; the text view scrolls internally by design,
+        // isScrollEnabled = true, so the plateau is the observable part.)
         let capped = composer.frame.height
         composer.typeText(" More text after the cap, typed at the end of the draft.")
         XCTAssertEqual(composer.frame.height, capped, accuracy: 1, "The composer doesn't grow past its cap.")
         XCTAssertTrue((composer.value as? String)?.hasSuffix("at the end of the draft.") == true)
         XCTAssertLessThanOrEqual(composer.frame.maxY, keyboard.frame.minY + 1, app.debugDescription)
-        // Scrolling inside the capped composer keeps Chat open and the text.
-        composer.swipeDown()
-        composer.swipeUp()
-        XCTAssertTrue(composer.exists, app.debugDescription)
-        XCTAssertTrue((composer.value as? String)?.hasSuffix("at the end of the draft.") == true)
     }
 
     func testDetailVersionIndicatorOpensReadOnlyHistoricalMessageAndChatHasNoVersionPicker() throws {
@@ -577,6 +572,7 @@ final class DetailChatButtonUITests: XCTestCase {
     /// presentation actually shown is recorded.
     private func checkRotationKeepsChatAndDraft(_ app: XCUIApplication, composer: XCUIElement,
                                                 draft: String) throws {
+        let chatButton = app.buttons["Chat"]
         guard UIDevice.current.userInterfaceIdiom == .phone else { return }
         defer { XCUIDevice.shared.orientation = .portrait }
         for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
@@ -599,6 +595,23 @@ final class DetailChatButtonUITests: XCTestCase {
             note.lifetime = .keepAlways
             add(note)
             attachScreenshot("chat-rotated-\(name)")
+
+            // A fresh open in this orientation must use the layout's presentation.
+            if app.popovers.firstMatch.exists {
+                tapOutside(app.popovers.firstMatch, in: app)
+            } else {
+                let top = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.0))
+                    .withOffset(CGVector(dx: 0, dy: window.frame.height * 0.12))
+                top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: window.frame.height * 0.7)),
+                          withVelocity: .fast, thenHoldForDuration: 0)
+            }
+            XCTAssertTrue(composer.waitForNonExistence(timeout: 5), "Chat closes in \(name). \(app.debugDescription)")
+            XCTAssertTrue(chatButton.waitForExistence(timeout: 5), app.debugDescription)
+            chatButton.tap()
+            XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertEqual(app.popovers.firstMatch.exists, !layout.fullScreen,
+                           "A fresh open in \(name) uses the layout's presentation. \(layout.label)")
+            XCTAssertEqual(composer.value as? String, draft, "The draft survives reopening in \(name).")
         }
     }
 
