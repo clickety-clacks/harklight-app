@@ -559,6 +559,12 @@
           "detail": "Saving what you type in Chat or a reply no longer pauses the keyboard, typing in Chat no longer redraws your whole Inbox, and Inbox updates, scrolling the list, Settings, the app icon badge and moving between messages take less work with many messages, including while the connection is unsettled."
         },
         {
+          "id": "faster-screens-groundwork",
+          "symbol": "hammer",
+          "title": "Groundwork for a faster app",
+          "detail": "Behind the scenes, the message list is now built from smaller pieces, so later speed improvements are quicker to make."
+        },
+        {
           "id": "chat-close-button",
           "symbol": "bubble.left",
           "title": "Chat opens as a popover again",
