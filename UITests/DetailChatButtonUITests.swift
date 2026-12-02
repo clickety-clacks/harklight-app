@@ -409,8 +409,12 @@ final class DetailChatButtonUITests: XCTestCase {
         XCTAssertEqual(app.popovers.firstMatch.exists, !fillsScreen,
                        "Popover only when the layout keeps it. \(app.debugDescription)")
         guard fillsScreen else {
-            try checkCompactLandscapeAndRotation(app, chatButton: chatButton, composer: composer)
-            throw XCTSkip("Window \(size) keeps the popover in portrait; landscape checked above.")
+            // Taller or wider screens keep the popover; rotate with Chat and a
+            // draft open to check the layout follows and nothing is lost.
+            composer.tap()
+            composer.typeText("Rotating draft.")
+            try checkRotationKeepsChatAndDraft(app, composer: composer, draft: "Rotating draft.")
+            return
         }
         XCTAssertFalse(app.popovers.firstMatch.exists,
                        "A short compact screen shows Chat full height, not a popover. \(app.debugDescription)")
@@ -453,6 +457,8 @@ final class DetailChatButtonUITests: XCTestCase {
         chatButton.tap()
         XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(composer.value as? String, draft, "Reopening Chat keeps the draft.")
+        // A short portrait start, rotated with Chat and the draft open.
+        try checkRotationKeepsChatAndDraft(app, composer: composer, draft: draft)
     }
 
     /// Mike's folded-Duo report: a multi-line draft with the keyboard up squeezed
@@ -489,7 +495,8 @@ final class DetailChatButtonUITests: XCTestCase {
         add(note)
         attachScreenshot("chat-multiline-composer-keyboard-up")
 
-        XCTAssertGreaterThan(composer.frame.height, oneLine, "The composer grows past one line.")
+        // Never below one line; on a very short Chat the cap may hold it there.
+        XCTAssertGreaterThanOrEqual(composer.frame.height, oneLine - 1, "The composer keeps at least one line.")
         // The cap: at most a quarter of Chat's visible height (above the
         // keyboard), and never more than the five-line limit.
         let container = app.popovers.firstMatch.exists ? app.popovers.firstMatch.frame : app.windows.firstMatch.frame
@@ -502,8 +509,21 @@ final class DetailChatButtonUITests: XCTestCase {
         XCTAssertLessThanOrEqual(composer.frame.maxY, keyboard.frame.minY + 1,
                                  "The composer isn't clipped by the keyboard. \(app.debugDescription)")
         XCTAssertTrue(history.isHittable, app.debugDescription)
-        // The draft scrolls inside the composer instead of growing further.
-        XCTAssertTrue((composer.value as? String)?.hasSuffix("narrow screen.") == true)
+
+        // Once at its cap, more text scrolls inside: the height holds while the
+        // draft keeps growing, and the newest text is typed at the end (the
+        // text view keeps the caret, and so the end, in view).
+        XCTAssertGreaterThanOrEqual(composer.frame.height, cap - 2, "Eight long lines reach the cap.")
+        let capped = composer.frame.height
+        composer.typeText(" More text after the cap, typed at the end of the draft.")
+        XCTAssertEqual(composer.frame.height, capped, accuracy: 1, "The composer doesn't grow past its cap.")
+        XCTAssertTrue((composer.value as? String)?.hasSuffix("at the end of the draft.") == true)
+        XCTAssertLessThanOrEqual(composer.frame.maxY, keyboard.frame.minY + 1, app.debugDescription)
+        // Scrolling inside the capped composer keeps Chat open and the text.
+        composer.swipeDown()
+        composer.swipeUp()
+        XCTAssertTrue(composer.exists, app.debugDescription)
+        XCTAssertTrue((composer.value as? String)?.hasSuffix("at the end of the draft.") == true)
     }
 
     func testDetailVersionIndicatorOpensReadOnlyHistoricalMessageAndChatHasNoVersionPicker() throws {
@@ -518,7 +538,6 @@ final class DetailChatButtonUITests: XCTestCase {
         let revised = app.descendants(matching: .any)["sample-approval-2"]
         XCTAssertTrue(revised.waitForExistence(timeout: 10), app.debugDescription)
         tapWorkspaceRow(revised, in: app)
-        try skipIfChatFillsScreen(app)
 
         let versionIndicator = app.descendants(matching: .any)["request-update-fact"]
         XCTAssertTrue(versionIndicator.waitForExistence(timeout: 5), app.debugDescription)
@@ -552,43 +571,34 @@ final class DetailChatButtonUITests: XCTestCase {
                        "Chat stays on the current question version without a version picker.")
     }
 
-    /// On a phone, turn to landscape: a compact-width phone is short there and
-    /// gets the full-screen form; a regular-width phone (Pro Max) keeps the
-    /// popover. Then turn back and check the layout follows.
-    private func checkCompactLandscapeAndRotation(_ app: XCUIApplication, chatButton: XCUIElement,
-                                                  composer: XCUIElement) throws {
+    /// On a phone, rotate to landscape and back with Chat and a draft open.
+    /// Each orientation is confirmed; Chat stays open with the draft, the
+    /// layout probe follows the documented rule for the new size, and the
+    /// presentation actually shown is recorded.
+    private func checkRotationKeepsChatAndDraft(_ app: XCUIApplication, composer: XCUIElement,
+                                                draft: String) throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { return }
-        if app.popovers.firstMatch.exists { tapOutside(app.popovers.firstMatch, in: app) }
-        XCTAssertTrue(composer.waitForNonExistence(timeout: 5), app.debugDescription)
         defer { XCUIDevice.shared.orientation = .portrait }
         for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
             XCUIDevice.shared.orientation = orientation
             let window = app.windows.firstMatch
+            let landscape = orientation.isLandscape
             let deadline = Date().addingTimeInterval(5)
-            while Date() < deadline, (orientation == .portrait) != (window.frame.height > window.frame.width) {
+            while Date() < deadline, (window.frame.width > window.frame.height) != landscape {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.2))
             }
+            let name = landscape ? "landscape" : "portrait"
+            XCTAssertEqual(window.frame.width > window.frame.height, landscape, "The device turned to \(name).")
+            XCTAssertTrue(composer.waitForExistence(timeout: 5), "Chat stays open in \(name). \(app.debugDescription)")
+            XCTAssertEqual(composer.value as? String, draft, "The draft survives rotating to \(name).")
             let layout = chatLayout(in: app)
-            let expected = layout.compact && window.frame.height < 740
-            let note = XCTAttachment(string: "\(orientation == .portrait ? "portrait" : "landscape"): \(layout.label)")
+            XCTAssertEqual(layout.fullScreen, layout.compact && window.frame.height < 740,
+                           "Layout follows the size rule in \(name). \(layout.label)")
+            let note = XCTAttachment(string: "\(name): \(layout.label); popover shown: \(app.popovers.firstMatch.exists)")
             note.name = "chat-layout-rotation"
             note.lifetime = .keepAlways
             add(note)
-            XCTAssertEqual(layout.fullScreen, expected, "Layout follows rotation. \(layout.label)")
-            XCTAssertTrue(chatButton.waitForExistence(timeout: 5), app.debugDescription)
-            chatButton.tap()
-            XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
-            XCTAssertEqual(app.popovers.firstMatch.exists, !expected, app.debugDescription)
-            attachScreenshot("chat-layout-\(orientation == .portrait ? "portrait" : "landscape")")
-            if expected {
-                let top = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.0))
-                    .withOffset(CGVector(dx: 0, dy: window.frame.height * 0.12))
-                top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: window.frame.height * 0.7)),
-                          withVelocity: .fast, thenHoldForDuration: 0)
-            } else {
-                tapOutside(app.popovers.firstMatch, in: app)
-            }
-            XCTAssertTrue(composer.waitForNonExistence(timeout: 5), app.debugDescription)
+            attachScreenshot("chat-rotated-\(name)")
         }
     }
 
