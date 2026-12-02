@@ -5473,9 +5473,15 @@ extension NativeAppLaunch {
         if scenario != .thread, let parent = entries.first?.key {
             conversations[parent]?.facts[replyID] =
                 ConversationTurnFacts(localLiveArrivalAtMilliseconds: 1_700_432_000_000)
-            references.append(.init(kind: .reply, key: parent, conversationSequence: 1,
-                                    openAtConversationSequence: 1, unseenCount: scenario == .dates ? 0 : 1,
-                                    freeSection: section, postedAtMilliseconds: scenario == .dates ? 1_700_172_800_000 : nil))
+            let reply = InboxViewListItem(kind: .reply, key: parent, conversationSequence: 1,
+                openAtConversationSequence: 1, unseenCount: 1,
+                freeSection: scenario == .dates ? .init(state: .active, group: .common) : nil,
+                postedAtMilliseconds: scenario == .dates ? 1_700_172_800_000 : nil)
+            if scenario == .dates {
+                references.insert(reply, at: 0)
+            } else {
+                references.append(reply)
+            }
         }
         if scenario == .mixedRetractions {
             // Server priority places one ordinary row on either side of the reply.

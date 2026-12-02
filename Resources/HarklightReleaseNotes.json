@@ -665,6 +665,12 @@
           "symbol": "bubble.left",
           "title": "Open Chat after answering",
           "detail": "Open the conversation from an answered request, a Chat notification, or a Chat link. Tap outside the popover once to close it, even while you’re typing (your draft is kept), or use VoiceOver’s escape gesture. A menu or preview opened from Chat keeps its own taps."
+        },
+        {
+          "id": "chat-inbox-read-position",
+          "symbol": "bubble.left",
+          "title": "Inbox honors the Chat replies you’ve read",
+          "detail": "After you read a Chat reply, it leaves the message list in both Priority and Posted order. You can still read it in its message’s Chat."
         }
       ]
     }
