@@ -30,9 +30,14 @@ struct HarklightConversationUITestHost: App {
                     let message = SampleCatalog.messages.first { $0.id == "sample-information-0" }!
                     let key = fixture.key(for: message)
                     let payload = try JSONValue.parse(Data(#"{"title":"Named sender chat","display_name":"Example coordinator"}"#.utf8))
-                    try fixture.domain.registerFixtureRequests([StoredRequest(key: key, originalPayload: payload)],
-                                                              context: fixture.context)
+                    let sequence = try fixture.domain.conversationSnapshot(context: fixture.context).cursor + 1
+                    try fixture.domain.applyConversation(ConversationEvent(sequence: sequence,
+                        binding: ConversationBinding(request: key, revision: 2),
+                        fact: .request(sessionHandle: ExactText("local-session-" + message.id), payload: payload)),
+                        context: fixture.context)
                     try fixture.viewModel.refreshFromDurableStore()
+                    precondition(fixture.viewModel.request(for: key)?.senderDisplayName == ExactText("Example coordinator"),
+                                 "The sender-name fixture must expose a display name distinct from its ID.")
                 }
                 _conversationFixture = State(initialValue: fixture)
                 _prototypeFixture = State(initialValue: nil)
