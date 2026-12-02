@@ -1836,6 +1836,12 @@ final class LivePresentationStore {
         }
     }
 
+    /// Chat text committed without announcing a revision, with that revision.
+    private struct QuietConversationText: Sendable {
+        let draft: ConversationDraft
+        let revision: UInt64
+    }
+
     private enum BackgroundDraftSave<Value: Sendable>: Sendable {
         case saved(Value)
         case superseded
@@ -2094,6 +2100,10 @@ final class LivePresentationStore {
     @ObservationIgnored private var pendingDraftSaveTasks: [DraftBufferKey: Task<Void, Never>] = [:]
     @ObservationIgnored private let replyDraftWrites = DraftWriteGate<DraftBufferKey>()
     @ObservationIgnored private let conversationDraftWrites = DraftWriteGate<ConversationBinding>()
+    // Chat text saved after a typing pause. Only Chat reads it, so a save
+    // re-renders the composer and not the Inbox; the store commits the text
+    // without announcing a revision, and the next adoption carries it.
+    private var conversationTextOverrides: [ConversationBinding: QuietConversationText] = [:]
     // Reply drafts saved in the background stay buffered until the observed
     // presentation reaches the revision that contains them.
     @ObservationIgnored private var draftsAwaitingAdoption: [DraftBufferKey: (revision: UInt64, draft: RequestDraft)] = [:]
@@ -2581,7 +2591,41 @@ final class LivePresentationStore {
     }
 
     func conversationDraft(for key: RequestKey, revision: UInt64) -> ConversationDraft {
-        conversationThreads[key]?.drafts[revision] ?? ConversationDraft(binding: ConversationBinding(request: key, revision: revision))
+        let binding = ConversationBinding(request: key, revision: revision)
+        let adopted = conversationThreads[key]?.drafts[revision]
+        // Text saved after a typing pause is shown from here until a later
+        // adoption carries it, unless the draft has since moved on (sending).
+        if let saved = conversationTextOverrides[binding], adopted.map({ Self.isSavedDraft($0) }) ?? true {
+            return saved.draft
+        }
+        return adopted ?? ConversationDraft(binding: binding)
+    }
+
+    private static func isSavedDraft(_ draft: ConversationDraft) -> Bool {
+        if case .saved = draft.disposition { return true }
+        return false
+    }
+
+    /// Drops typing-pause text once Chat state adopted at or after its commit
+    /// is shown. That state includes the text, or whatever later consumed it
+    /// (a send empties or removes the draft), so it is authoritative.
+    private func releaseAdoptedConversationText(at revision: UInt64) {
+        guard !conversationTextOverrides.isEmpty else { return }
+        for (binding, saved) in conversationTextOverrides where saved.revision <= revision {
+            conversationTextOverrides.removeValue(forKey: binding)
+        }
+    }
+
+    private func clearConversationTextOverride(_ binding: ConversationBinding) {
+        if conversationTextOverrides[binding] != nil {
+            conversationTextOverrides.removeValue(forKey: binding)
+        }
+    }
+
+    private func clearConversationTextOverrides(for key: RequestKey) {
+        for binding in conversationTextOverrides.keys where binding.request == key {
+            conversationTextOverrides.removeValue(forKey: binding)
+        }
     }
 
     func unsavedConversationText(for binding: ConversationBinding) -> String? {
@@ -2622,6 +2666,7 @@ final class LivePresentationStore {
                             files: [ConversationFile]? = nil, appendingFile: ConversationFile? = nil) -> Bool {
         guard !isReadOnly else { return false }
         let writeBinding = ConversationBinding(request: key, revision: revision)
+        clearConversationTextOverride(writeBinding)
         do {
             // Read, validate and write under one immediate write, so a pause
             // save still writing lands first and this change builds on it.
@@ -2692,34 +2737,41 @@ final class LivePresentationStore {
         let port = self.port
         let store = attentionStore
         let context = profileContext
-        let outcome = await Task.detached(priority: .userInitiated) { () -> BackgroundDraftSave<ConversationDraft> in
+        let outcome = await Task.detached(priority: .userInitiated) { () -> BackgroundDraftSave<QuietConversationText> in
             do {
-                let saved = try gate.writeIfCurrent(binding, generation: generation) { () throws -> ConversationDraft in
+                let saved = try gate.writeIfCurrent(binding, generation: generation) { () throws -> QuietConversationText in
                     // Validate against the latest committed Server facts, as the
                     // immediate save does.
                     guard let thread = try store.conversationSnapshot(context: context).threads[key] else {
                         throw ConversationError.missingRequest
                     }
                     guard thread.isComposerOpen else { throw ConversationError.closed }
-                    return try port.updateConversationDraftText(ExactText(text), for: binding,
-                                                                context: port.context)
+                    let draft = try port.updateConversationDraftText(ExactText(text), for: binding,
+                                                                     context: port.context,
+                                                                     notifyingObservers: false)
+                    return QuietConversationText(draft: draft,
+                                                 revision: try store.committedRevision(context: context))
                 }
-                return saved.map { BackgroundDraftSave<ConversationDraft>.saved($0) } ?? .superseded
+                return saved.map { BackgroundDraftSave<QuietConversationText>.saved($0) } ?? .superseded
             } catch {
                 return .failed(String(describing: error))
             }
         }.value
         guard !isReadOnly, profileContext == context else { return false }
         switch outcome {
-        case let .saved(updated):
+        case let .saved(quiet):
             // A newer save already wrote and applied newer text.
             guard gate.isCurrent(binding, generation: generation) else { return false }
-            if conversationThreads[key]?.drafts[revision] != updated {
-                conversationThreads[key]?.drafts[revision] = updated
+            conversationTextOverrides[binding] = quiet
+            // Touch observed state only when it changes, so the save does not
+            // re-render views that merely read it.
+            if pendingConversationTextByBinding[binding] != nil {
+                pendingConversationTextByBinding.removeValue(forKey: binding)
             }
-            pendingConversationTextByBinding.removeValue(forKey: binding)
-            discussionSubmissionNotices.removeValue(forKey: binding)
-            conversationError = nil
+            if discussionSubmissionNotices[binding] != nil {
+                discussionSubmissionNotices.removeValue(forKey: binding)
+            }
+            if conversationError != nil { conversationError = nil }
             return true
         case .superseded:
             return false
@@ -2809,7 +2861,12 @@ final class LivePresentationStore {
                 // It is saved with its id, the composer empties and stays
                 // enabled, and the message is handed to the outbox; nothing
                 // waits for an earlier message to finish.
-                let message = try attentionStore.queueChatMessage(binding, context: profileContext)
+                // Sending consumes the draft: clear its pause text and fence any
+                // pause save still pending so it cannot write the text back.
+                clearConversationTextOverride(binding)
+                let message = try conversationDraftWrites.immediate(binding) {
+                    try attentionStore.queueChatMessage(binding, context: profileContext)
+                }
                 endConversationImports(for: key, revision: revision)
                 if conversationEditErrorBinding == binding { conversationError = nil }
                 try refreshFromDurableStore()
@@ -2817,7 +2874,10 @@ final class LivePresentationStore {
                 chatMessageQueued?(message)
                 return
             }
-            try port.appendFixtureDiscussion(binding, context: port.context)
+            clearConversationTextOverride(binding)
+            try conversationDraftWrites.immediate(binding) {
+                try port.appendFixtureDiscussion(binding, context: port.context)
+            }
             endConversationImports(for: key, revision: revision)
             try refreshFromDurableStore()
             onQueued?()
@@ -2863,7 +2923,13 @@ final class LivePresentationStore {
     func editQueuedChatMessage(_ operation: UUID, for key: RequestKey) {
         guard !isReadOnly else { return }
         do {
-            try attentionStore.editQueuedChatMessage(operation, in: key, context: profileContext)
+            // The message's text returns to the composer: drop pause text and
+            // fence pending pause saves for this Chat's current draft.
+            clearConversationTextOverrides(for: key)
+            let current = ConversationBinding(request: key, revision: conversationThreads[key]?.currentRevision ?? 1)
+            try conversationDraftWrites.immediate(current) {
+                try attentionStore.editQueuedChatMessage(operation, in: key, context: profileContext)
+            }
             let context = profileContext
             Task { await NativeRelayLifecycle.shared.v2QueuedReplyWasEdited(operation, expected: context) }
             conversationError = nil
@@ -2897,6 +2963,7 @@ final class LivePresentationStore {
         guard !isReadOnly else { return }
         do {
             let binding = ConversationBinding(request: key, revision: revision)
+            clearConversationTextOverride(binding)
             // Read and write under one immediate write (see updateConversation).
             let edited = try conversationDraftWrites.immediate(binding) { () throws -> (draft: ConversationDraft, rejectedOperation: UUID?)? in
                 guard let thread = try attentionStore.conversationSnapshot(context: profileContext).threads[key],
@@ -4585,6 +4652,7 @@ final class LivePresentationStore {
         if !locallyReconciledRead {
             do {
                 conversationThreads = try port.conversations(context: port.context).threads
+                releaseAdoptedConversationText(at: snapshot.revision)
                 let attentionSnapshot = try attentionStore.snapshot(context: profileContext)
                 submissionProgress = InboxSubmissionProgress.project(
                     snapshot: attentionSnapshot, threads: conversationThreads)
@@ -4721,6 +4789,7 @@ final class LivePresentationStore {
                 locallyReconciledConversationReadRevisions.remove(snapshot.revision)
             } else {
                 conversationThreads = prepared.conversationThreads
+                releaseAdoptedConversationText(at: snapshot.revision)
                 submissionProgress = prepared.submissionProgress
                 submissionPhases = prepared.submissionPhases
                 conversationProjectionRevision = snapshot.revision

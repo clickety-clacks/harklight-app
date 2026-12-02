@@ -1,6 +1,7 @@
 import AttentionDomain
 import CryptoKit
 import Foundation
+import Observation
 import XCTest
 @testable import Harklight
 
@@ -74,6 +75,20 @@ private final class DelayedAttentionPersistence: PendingActionPersistence, @unch
     var writes: Int { lock.withLock { writeCount } }
     var delayedWriteThreadWasMain: Bool? { lock.withLock { delayedWriteWasOnMainThread } }
     var hasDelayedWriteStarted: Bool { lock.withLock { delayedWriteDidStart } }
+}
+
+private final class RevisionLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var log: [UInt64] = []
+    func append(_ revision: UInt64) { lock.withLock { log.append(revision) } }
+    var values: [UInt64] { lock.withLock { log } }
+}
+
+private final class InvalidationFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var fired = false
+    func set() { lock.withLock { fired = true } }
+    var value: Bool { lock.withLock { fired } }
 }
 
 @MainActor
@@ -302,7 +317,7 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
                        "The Chat draft write belongs off main.")
         XCTAssertLessThan(mainActorFreeAfter, persistenceDelay * 1_000 * 0.5,
                           "The main actor stays free while the draft is written.")
-        XCTAssertEqual(store.conversationThreads[request]?.drafts[1]?.text, ExactText("Typed while waiting"))
+        XCTAssertEqual(store.conversationDraft(for: request, revision: 1).text, ExactText("Typed while waiting"))
         XCTAssertEqual(try domain.conversationSnapshot(context: context).threads[request]?.drafts[1]?.text,
                        ExactText("Typed while waiting"))
     }
@@ -327,7 +342,7 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
 
         XCTAssertEqual(try domain.conversationSnapshot(context: context).threads[request]?.drafts[1]?.text,
                        ExactText("Hello there"), "The newest text is the saved draft.")
-        XCTAssertEqual(store.conversationThreads[request]?.drafts[1]?.text, ExactText("Hello there"))
+        XCTAssertEqual(store.conversationDraft(for: request, revision: 1).text, ExactText("Hello there"))
         XCTAssertNil(store.conversationError)
     }
 
@@ -461,6 +476,96 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
         XCTAssertEqual(draft.text, ExactText("AB"), "The text saved during the attachment change is kept.")
         XCTAssertEqual(draft.files.map(\.id), [ExactText("photo")], "The attachment is kept with the text.")
         XCTAssertEqual(store.conversationDraft(for: request, revision: 1).files.map(\.id), [ExactText("photo")])
+    }
+
+    // A Chat pause save shows in the composer without re-rendering the Inbox:
+    // the list's rows don't change, so nothing the list reads may change and
+    // no revision is announced. The text is still durable, and the next
+    // announced change carries it into adopted state.
+    func testChatTextSaveAfterTypingPauseLeavesTheInboxUntouched() async throws {
+        let (domain, _, context, request) = try makeChatDomain(person: "chat-quiet")
+        let store = try LivePresentationStore(store: domain, context: context,
+            replyItemAreaDefaults: DelayedUserDefaults())
+        let announced = RevisionLog()
+        let revisions = try domain.revisions(context: context, after: 0)
+        let listener = Task { for await revision in revisions { announced.append(revision) } }
+        defer { listener.cancel() }
+        await waitUntil { announced.values.count == 1 }
+        let initial = try XCTUnwrap(announced.values.first)
+        XCTAssertEqual(store.presentation.revision, initial, "Baseline: the store shows the committed state.")
+        let rowIDs = store.inboxRows.map(\.id)
+        let invalidated = InvalidationFlag()
+        withObservationTracking {
+            _ = store.inboxRows
+            _ = store.conversationThreads
+            _ = store.presentation
+        } onChange: { invalidated.set() }
+
+        let saved = await store.saveConversationTextInBackground(for: request, revision: 1, text: "Quietly typed")
+        try await Task.sleep(for: .milliseconds(200))
+
+        XCTAssertTrue(saved)
+        XCTAssertFalse(invalidated.value, "A typing-pause save must not change what the Inbox reads.")
+        XCTAssertEqual(try domain.committedRevision(context: context), initial + 1, "The text was committed.")
+        XCTAssertEqual(announced.values, [initial], "The pause save announces no revision.")
+        XCTAssertEqual(store.inboxRows.map(\.id), rowIDs)
+        XCTAssertEqual(store.conversationDraft(for: request, revision: 1).text, ExactText("Quietly typed"))
+        XCTAssertEqual(try domain.conversationSnapshot(context: context).threads[request]?.drafts[1]?.text,
+                       ExactText("Quietly typed"), "The text is saved durably.")
+
+        let binding = ConversationBinding(request: request, revision: 1)
+        let reply = ConversationTurn(id: ExactText("later-reply"), binding: binding, author: .origin,
+            sessionHandle: ExactText("session"), text: ExactText("Later reply"), kind: .reply)
+        try domain.applyConversation(ConversationEvent(sequence: 2, binding: binding,
+            fact: .turn(reply)), context: context)
+        await waitUntil { announced.values.count == 2 }
+        XCTAssertEqual(announced.values, [initial, initial + 2], "The next real change is announced.")
+        try store.refreshFromDurableStore()
+        XCTAssertEqual(store.conversationThreads[request]?.drafts[1]?.text, ExactText("Quietly typed"))
+        XCTAssertEqual(store.conversationDraft(for: request, revision: 1).text, ExactText("Quietly typed"))
+    }
+
+    // Pause-save text, then Send: the sent text must not come back in the
+    // composer, and a pause save still writing must not write it back.
+    func testSendingConsumesPauseSavedTextForGood() async throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+            personID: ExactText("chat-send"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .fixture)
+        let persistence = DelayedAttentionPersistence()
+        let domain = try ClientRepository(context: context, persistence: persistence)
+        let request = RequestKey(accountScope: identity.personID,
+            senderID: ExactText("sender"), messageID: ExactText("send"))
+        let binding = ConversationBinding(request: request, revision: 1)
+        try domain.applyConversation(ConversationEvent(sequence: 1, binding: binding,
+            fact: .request(sessionHandle: ExactText("session"), payload: .null)), context: context)
+        try domain.finishConversationReplay(at: 1, chatReadPositions: [], context: context)
+        let store = try LivePresentationStore(localFixtureStore: domain, context: context)
+
+        let firstSaved = await store.saveConversationTextInBackground(for: request, revision: 1, text: "Sent once")
+        XCTAssertTrue(firstSaved)
+        XCTAssertEqual(store.conversationDraft(for: request, revision: 1).text, ExactText("Sent once"))
+        store.sendDiscussion(for: request, revision: 1)
+        XCTAssertNil(store.conversationError)
+        XCTAssertNotEqual(store.conversationDraft(for: request, revision: 1).text, ExactText("Sent once"),
+                          "The sent text does not come back to the composer.")
+        let sent = store.conversationThreads[request]?.turns.filter { $0.text == ExactText("Sent once") }.count
+        XCTAssertEqual(sent, 1)
+
+        // Send while one pause save is writing and a newer one waits its turn:
+        // the writing one is sent, and the waiting one never refills the draft.
+        persistence.delayNextWrite(by: 0.3)
+        let writing = Task { await store.saveConversationTextInBackground(for: request, revision: 1, text: "Second") }
+        await waitUntil { persistence.hasDelayedWriteStarted }
+        let waiting = Task { await store.saveConversationTextInBackground(for: request, revision: 1, text: "Second, edited") }
+        for _ in 0..<3 { await Task.yield() }
+        store.sendDiscussion(for: request, revision: 1)
+        _ = await writing.value
+        let waitingSaved = await waiting.value
+        XCTAssertFalse(waitingSaved, "A pause save queued behind Send is stale.")
+        let stored = try domain.conversationSnapshot(context: context).threads[request]?.drafts[1]?.text
+        XCTAssertNotEqual(stored, ExactText("Second, edited"), "A late pause save does not refill the sent draft.")
+        XCTAssertNotEqual(store.conversationDraft(for: request, revision: 1).text, ExactText("Second, edited"))
+        XCTAssertEqual(store.conversationThreads[request]?.turns.filter { $0.text == ExactText("Second") }.count, 1)
     }
 
     // The reply editor saves typed text 450 ms after a pause. With live
