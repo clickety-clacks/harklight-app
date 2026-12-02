@@ -830,7 +830,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertFalse(seen.isEnabled)
         XCTAssertFalse(app.staticTexts["Seen pending confirmation"].exists)
         let pending = showProgressFYIRow(in: app)
-        XCTAssertTrue(pending.label.contains("Sending"), pending.label)
+        XCTAssertEqual(pending.value as? String, "Sending")
         row.swipeLeft()
         XCTAssertFalse(app.buttons["Seen"].exists)
         capture("Finished Progress stays in Inbox while Seen is pending", app)

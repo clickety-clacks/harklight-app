@@ -734,6 +734,9 @@ struct LiveContentView: View {
                                 onSeen: row?.canMarkFYISeen == true
                                     ? { store.markProgressFYISeen(key, requestRevision: request.requestRevision) }
                                     : nil,
+                                onRetrySeen: row?.canRetryFYISeen == true
+                                    ? { _ = store.retryFYISeen(key, requestRevision: request.requestRevision) }
+                                    : nil,
                                 onDismiss: row?.canDismissProgress == true
                                     ? { store.dismissProgressFromUser(key, revision: request.requestRevision) } : nil,
                                 testNotificationRouter: testNotificationRouter,

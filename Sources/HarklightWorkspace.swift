@@ -3229,6 +3229,7 @@ struct InboxList: View {
                         .navigationLinkIndicatorVisibility(.hidden)
                         .tag(InboxSelection.request(row.key))
                         .id(InboxListRowScrollTarget(tab: tab, selection: .request(row.key)))
+                        .accessibilityValue(row.seenSubmissionMark.map { Text($0.label) } ?? Text(""))
                         .accessibilityIdentifier("progress-row-\(row.key.messageID.rawValue)")
                         .swipeActions(edge: .leading, allowsFullSwipe: false) {
                             progressActions(for: row, in: tab)
