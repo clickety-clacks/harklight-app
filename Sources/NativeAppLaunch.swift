@@ -2108,6 +2108,28 @@ final class LivePresentationStore {
         static var current: Self { Self(calendar: .current, locale: .current) }
     }
     @ObservationIgnored private var inboxRowsCache: InboxRowsCache?
+    /// Everything makeInboxRow reads for one message, besides InboxRowsScope.
+    /// Equal inputs build an identical row.
+    private struct InboxRowInputs: Equatable {
+        let request: PresentedRequest
+        let thread: ConversationThread?
+        let failedResponseWarning: FailedResponseWarning?
+        let submissionProgress: InboxSubmissionProgress?
+        let submissionPhase: SubmissionControlPhase?
+        let isCleared: Bool
+        let isSendingAnswer: Bool
+    }
+    /// Store-wide values makeInboxRow reads. Any change rebuilds every row.
+    private struct InboxRowsScope: Equatable {
+        let isReadOnly: Bool
+        let permitsDelivery: Bool
+        let progressInboxEnabled: Bool
+        let canDismissProgress: Bool
+        let diagnosticEvents: [NativeClientDiagnosticEvent]
+        let duePhraseFormat: DuePhraseFormat
+    }
+    @ObservationIgnored private var reusableInboxRows: (scope: InboxRowsScope, validUntil: Date,
+        rows: [RequestKey: (inputs: InboxRowInputs, row: InboxRequestRow?)])?
     @ObservationIgnored private var inboxRowsCacheGeneration: UInt64 = 0
     private var inboxRowsVersion: UInt64 = 0
     @ObservationIgnored private var pendingDraftSaveTasks: [DraftBufferKey: Task<Void, Never>] = [:]
@@ -3181,9 +3203,10 @@ final class LivePresentationStore {
         }
         inboxRowsCacheGeneration &+= 1
         let generation = inboxRowsCacheGeneration
-        var built: (rows: [InboxRequestRow], dueTimes: [Int]) = ([], [])
+        var built: (rows: [InboxRequestRow], validUntil: Date) = ([], now)
         withObservationTracking {
-            built = buildInboxRows(canDismissProgress: canDismissProgress)
+            built = buildInboxRows(canDismissProgress: canDismissProgress, now: now,
+                                   duePhraseFormat: duePhraseFormat)
         } onChange: { [weak self] in
             if Thread.isMainThread {
                 MainActor.assumeIsolated { self?.invalidateInboxRows(generation) }
@@ -3192,7 +3215,7 @@ final class LivePresentationStore {
             }
         }
         inboxRowsCache = InboxRowsCache(rows: built.rows, canDismissProgress: canDismissProgress,
-                                        validUntil: Self.inboxRowsValidUntil(now: now, dueTimes: built.dueTimes),
+                                        validUntil: built.validUntil,
                                         duePhraseFormat: duePhraseFormat)
         return built.rows
     }
@@ -3215,8 +3238,21 @@ final class LivePresentationStore {
         return min(midnight, nextDue ?? midnight)
     }
 
-    private func buildInboxRows(canDismissProgress: Bool) -> (rows: [InboxRequestRow], dueTimes: [Int]) {
+    private func buildInboxRows(canDismissProgress: Bool, now: Date,
+                                duePhraseFormat: DuePhraseFormat) -> (rows: [InboxRequestRow], validUntil: Date) {
         let skippedMessageRequestTags = completedSkippedMessageRequestTags
+        // A row is reused when everything it is built from is unchanged, so
+        // a change to one message rebuilds one row. See InboxRowInputs.
+        let scope = InboxRowsScope(isReadOnly: isReadOnly, permitsDelivery: permitsDelivery,
+                                   progressInboxEnabled: progressInboxEnabled,
+                                   canDismissProgress: canDismissProgress,
+                                   diagnosticEvents: diagnostics?.events ?? [],
+                                   duePhraseFormat: duePhraseFormat)
+        // Due phrases read the clock, so rows from an expired window are rebuilt.
+        let previous = reusableInboxRows.flatMap { kept in
+            kept.scope == scope && now < kept.validUntil ? kept.rows : nil
+        } ?? [:]
+        var reusable: [RequestKey: (inputs: InboxRowInputs, row: InboxRequestRow?)] = [:]
         let requests = presentation.requests
             .filter { $0.lifecycleStatus != .superseded ||
                 (!isReadOnly && $0.messageProgress != nil && $0.isFYIRequest) }
@@ -3225,11 +3261,28 @@ final class LivePresentationStore {
                 return !Self.isRetractionExpired(
                     retractionDate: retractionDate(request), at: retractionVisibilityTime)
             }
-        let rows = requests.compactMap {
-            makeInboxRow(for: $0, skippedMessageRequestTags: skippedMessageRequestTags,
-                         canDismissProgress: canDismissProgress)
+        let rows = requests.compactMap { request -> InboxRequestRow? in
+            let inputs = InboxRowInputs(
+                request: request,
+                thread: conversationThreads[request.key],
+                failedResponseWarning: failedResponseWarnings[request.key],
+                submissionProgress: submissionProgress[request.key],
+                submissionPhase: submissionPhases[request.key],
+                isCleared: clearedRetractions.contains(request.key),
+                isSendingAnswer: request.intentReceipt.map { sendingAnswerIntentIDs.contains($0.intentID) } ?? false)
+            let row: InboxRequestRow?
+            if let kept = previous[request.key], kept.inputs == inputs {
+                row = kept.row
+            } else {
+                row = makeInboxRow(for: request, skippedMessageRequestTags: skippedMessageRequestTags,
+                                   canDismissProgress: canDismissProgress)
+            }
+            reusable[request.key] = (inputs, row)
+            return row
         }
-        return (rows, requests.compactMap(\.inboxDueAtMilliseconds))
+        let validUntil = Self.inboxRowsValidUntil(now: now, dueTimes: requests.compactMap(\.inboxDueAtMilliseconds))
+        reusableInboxRows = (scope, validUntil, reusable)
+        return (rows, validUntil)
     }
 
     var expiredRetractionSearchRows: [InboxRequestRow] {

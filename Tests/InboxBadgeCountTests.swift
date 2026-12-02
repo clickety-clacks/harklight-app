@@ -205,4 +205,34 @@ final class InboxBadgeCountTests: XCTestCase {
         XCTAssertEqual(inTokyo, InboxDuePhrase.presentation(for: due))
         XCTAssertNotEqual(inTokyo.timeLine, inUTC.timeLine, "The due time is shown in the new zone.")
     }
+
+    // Unchanged messages keep their rows across updates, but a store-wide
+    // change rebuilds every row: read-only mode removes No comment everywhere.
+    func testStoreWideChangeRebuildsEveryReusedRow() throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+            personID: ExactText("reuse-rows"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        for (index, id) in ["one", "two", "three"].enumerated() {
+            let key = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"),
+                                 messageID: ExactText(id))
+            try domain.apply(RelayEvent(sequence: UInt64(index + 1), body: .delivery(StoredRequest(key: key,
+                originalPayload: try JSONValue.parse(Data(#"{"title":"Message \#(id)"}"#.utf8))), .message)),
+                context: context)
+        }
+        let store = try LivePresentationStore(store: domain, context: context)
+        XCTAssertEqual(store.inboxRows.map(\.canNoComment), [true, true, true])
+        let fourth = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"),
+                                messageID: ExactText("four"))
+        try domain.apply(RelayEvent(sequence: 4, body: .delivery(StoredRequest(key: fourth,
+            originalPayload: try JSONValue.parse(Data(#"{"title":"Message four"}"#.utf8))), .message)),
+            context: context)
+        try store.refreshFromDurableStore()
+        XCTAssertEqual(store.inboxRows.count, 4, "Earlier rows are kept and the new one is added.")
+
+        store.enterReadOnlyMode()
+
+        XCTAssertEqual(store.inboxRows.map(\.canNoComment), [false, false, false, false],
+                       "A store-wide change reaches every row, including reused ones.")
+    }
 }
