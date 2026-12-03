@@ -1274,4 +1274,73 @@ final class InboxVisualRulesTests: XCTestCase {
         XCTAssertEqual(InboxFriendlyDate.label(for: date(7), now: now,
                                                 calendar: calendar, locale: locale), "10/7/26")
     }
+
+    // MARK: Returning to the last viewed message
+
+    private func restoreStep(hasLastViewed: Bool = true,
+                             replyTargetRequested: Bool = false,
+                             replyEntryListed: Bool = false,
+                             otherReplyTargetPending: Bool = false,
+                             inRows: Bool = true,
+                             inProgress: Bool = false,
+                             inTabRows: Bool = true,
+                             searchIsEmpty: Bool = true) -> LastViewedRestorePlan.Step {
+        LastViewedRestorePlan.next(hasLastViewed: hasLastViewed,
+                                   replyTargetRequested: replyTargetRequested,
+                                   replyEntryListed: replyEntryListed,
+                                   otherReplyTargetPending: otherReplyTargetPending,
+                                   inRows: inRows,
+                                   inProgress: inProgress,
+                                   inTabRows: inTabRows,
+                                   searchIsEmpty: searchIsEmpty)
+    }
+
+    func testRestoreScrollsToAListedMessage() {
+        XCTAssertEqual(restoreStep(), .scrollToRow(asReplyItem: false))
+        XCTAssertEqual(restoreStep(replyTargetRequested: true, replyEntryListed: true),
+                       .scrollToRow(asReplyItem: true))
+        XCTAssertEqual(restoreStep(inProgress: true), .revealProgress)
+        XCTAssertEqual(restoreStep(hasLastViewed: false), .finish)
+    }
+
+    func testRestoreWaitsForAReplyItemThatIsNotListedYet() {
+        XCTAssertEqual(restoreStep(replyTargetRequested: true, replyEntryListed: false), .wait)
+        XCTAssertEqual(restoreStep(otherReplyTargetPending: true, inRows: false), .wait)
+        XCTAssertEqual(restoreStep(inRows: false), .finish)
+    }
+
+    func testRestoreClearsSearchOnceWhenSearchHidesTheMessage() {
+        XCTAssertEqual(restoreStep(inTabRows: false, searchIsEmpty: false), .clearSearch)
+        XCTAssertEqual(restoreStep(replyTargetRequested: true, replyEntryListed: true,
+                                   inTabRows: false, searchIsEmpty: false), .scrollToReplyItem)
+    }
+
+    /// B5: the last viewed message left this tab (for example it was answered
+    /// and moved to Replied). Restoring must stop once search is empty, or
+    /// every later search keystroke clears the field again.
+    func testRestoreStopsWhenTheMessageLeftTheTab() {
+        var search = "inv"
+        var restoring = true
+        var clears = 0
+        // The list re-runs the plan on every search change while restoring.
+        for typed in ["", "i", "in", "inv"] {
+            guard restoring else {
+                search = typed
+                continue
+            }
+            switch restoreStep(inTabRows: false, searchIsEmpty: search.isEmpty) {
+            case .clearSearch:
+                clears += 1
+                search = ""
+            case .finish:
+                restoring = false
+                search = typed
+            default:
+                XCTFail("unexpected step")
+            }
+        }
+        XCTAssertEqual(clears, 1)
+        XCTAssertFalse(restoring)
+        XCTAssertEqual(search, "inv")
+    }
 }

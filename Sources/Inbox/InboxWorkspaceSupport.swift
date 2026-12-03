@@ -739,3 +739,49 @@ enum InboxRowAction: Hashable {
     case retrySeen
     case dismissProgress
 }
+
+/// Decides the next step of returning the list to the last viewed message
+/// after leaving the detail. Each call reflects the list as it is now; the
+/// list calls again whenever its rows or search change until the plan
+/// finishes.
+enum LastViewedRestorePlan {
+    enum Step: Equatable {
+        /// Nothing more to do; stop restoring.
+        case finish
+        /// The target is not listed yet; try again on the next list change.
+        case wait
+        /// The target is a progress row; expand Progress and scroll to it.
+        case revealProgress
+        /// The target is listed only as a Chat reply item.
+        case scrollToReplyItem
+        /// Search hides the target; clear search and try again.
+        case clearSearch
+        /// Scroll to the target row (as a reply item, or as a message row
+        /// after expanding its thread).
+        case scrollToRow(asReplyItem: Bool)
+    }
+
+    static func next(hasLastViewed: Bool,
+                     replyTargetRequested: Bool,
+                     replyEntryListed: Bool,
+                     otherReplyTargetPending: Bool,
+                     inRows: Bool,
+                     inProgress: Bool,
+                     inTabRows: Bool,
+                     searchIsEmpty: Bool) -> Step {
+        guard hasLastViewed else { return .finish }
+        if replyTargetRequested, !replyEntryListed { return .wait }
+        guard inRows || replyTargetRequested else {
+            return otherReplyTargetPending ? .wait : .finish
+        }
+        if inProgress { return .revealProgress }
+        guard inTabRows else {
+            if replyTargetRequested { return .scrollToReplyItem }
+            // Clearing search can only reveal the row once. When search is
+            // already empty the message has left this tab (for example it was
+            // answered), so stop instead of clearing every later search.
+            return searchIsEmpty ? .finish : .clearSearch
+        }
+        return .scrollToRow(asReplyItem: replyTargetRequested)
+    }
+}

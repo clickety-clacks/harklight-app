@@ -559,6 +559,12 @@
           "detail": "Saving what you type in Chat or a reply no longer pauses the keyboard, typing in Chat no longer redraws your whole Inbox, and Inbox updates, scrolling the list, Settings, the app icon badge and moving between messages take less work with many messages, including while the connection is unsettled, and each change is applied once."
         },
         {
+          "id": "search-keeps-text",
+          "symbol": "magnifyingglass",
+          "title": "Search keeps what you type",
+          "detail": "After you answer a message and go back to the list, the search field no longer clears itself while you type."
+        },
+        {
           "id": "faster-screens-groundwork",
           "symbol": "hammer",
           "title": "Groundwork for a faster app",
