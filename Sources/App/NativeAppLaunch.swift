@@ -37,6 +37,42 @@ struct NativeForegroundConnectFailureKey: Equatable, Hashable {
     }
 }
 
+/// The root destination is decided once in the launch model.
+enum AppRoute: Equatable {
+    case restoring, signIn, enrolment, inbox, archive, recovery
+
+    struct Input {
+        enum State: Equatable { case enrollmentRequired, reenrolmentRequired, fixture, live, disconnected }
+        var state: State
+        var isRestoring = false
+        var isOpeningAccount = false
+        var accountOpenFailed = false
+        var hasSelectedArchive = false
+        var showsEnrollment = false
+        var hasJoinProgress = false
+        var hasDisconnectedArchive = false
+        var hasInbox = false
+        var fixtureCanOpen = false
+    }
+
+    static func resolve(_ input: Input) -> AppRoute {
+        if input.isOpeningAccount && !input.hasInbox { return .restoring }
+        if input.isRestoring && !input.hasInbox && !input.hasSelectedArchive &&
+            !input.hasDisconnectedArchive && !input.hasJoinProgress { return .restoring }
+        if input.accountOpenFailed { return .recovery }
+        if input.state == .reenrolmentRequired { return .signIn }
+        if input.hasSelectedArchive { return .archive }
+        if input.showsEnrollment { return .enrolment }
+        if input.hasDisconnectedArchive { return .archive }
+        if input.hasInbox { return .inbox }
+        switch input.state {
+        case .enrollmentRequired, .reenrolmentRequired: return .signIn
+        case .fixture: return input.fixtureCanOpen ? .inbox : .recovery
+        case .live, .disconnected: return .recovery
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class NativeAppLaunch {
@@ -54,7 +90,11 @@ final class NativeAppLaunch {
             (activeEnrollmentRecord != nil || guidedJoin.screen != .welcome)
     }
 
-    private(set) var state: State
+    private(set) var accountOpenRetryID: UUID?
+    private(set) var route: AppRoute = .restoring
+    private(set) var isOpeningAccount = false { didSet { updateRoute() } }
+    private(set) var accountOpenFailed = false { didSet { updateRoute() } }
+    private(set) var state: State { didSet { updateRoute() } }
     private(set) var enrollmentMessage: String?
     private(set) var revokedRecoveryText: [ExactText] = []
     @ObservationIgnored private var stagedRevokedText: [ExactText] = []
@@ -62,9 +102,9 @@ final class NativeAppLaunch {
     private(set) var foregroundConnectDiagnostic: NativeForegroundConnectDiagnostic?
     @ObservationIgnored private var migratingSession = false
     @ObservationIgnored private var signingOutSession = false
-    private(set) var activeEnrollmentRecord: NativeEnrollmentRecord?
-    private(set) var disconnectedAccount: NativeAccountDeparture?
-    private(set) var disconnectedArchive: LivePresentationStore?
+    private(set) var activeEnrollmentRecord: NativeEnrollmentRecord? { didSet { updateRoute() } }
+    private(set) var disconnectedAccount: NativeAccountDeparture? { didSet { updateRoute() } }
+    private(set) var disconnectedArchive: LivePresentationStore? { didSet { updateRoute() } }
 #if DEBUG
     /// A seeded failed-submission UI-test launch. It has no installation, so it
     /// skips installation restore and relay refresh: no keychain, enrollment,
@@ -74,10 +114,10 @@ final class NativeAppLaunch {
     private(set) var archivedAccountDepartures: [NativeAccountDeparture] = []
     private(set) var unconfirmedAccountDepartures: [NativeAccountDeparture] = []
     private(set) var disconnectRemovalMessages: [String: String] = [:]
-    private(set) var selectedArchivedAccount: NativeAccountDeparture?
-    private(set) var selectedArchivedPresentation: LivePresentationStore?
+    private(set) var selectedArchivedAccount: NativeAccountDeparture? { didSet { updateRoute() } }
+    private(set) var selectedArchivedPresentation: LivePresentationStore? { didSet { updateRoute() } }
     private(set) var archiveCatalogWarning: String?
-    private(set) var isShowingDisconnectedArchive = false
+    private(set) var isShowingDisconnectedArchive = false { didSet { updateRoute() } }
     private(set) var disconnectMessage: String?
     private var disconnectRemovalBusyIDs: Set<String> = []
     let hasPriorAppState: Bool
@@ -96,7 +136,7 @@ final class NativeAppLaunch {
     @ObservationIgnored private var notificationSynchronized = false
     @ObservationIgnored private var handledNotificationSerial: UInt64?
     @ObservationIgnored private var pendingMessageDeepLink: NativeMessageDeepLink?
-    private(set) var didFinishRestoring = false
+    private(set) var didFinishRestoring = false { didSet { updateRoute() } }
     @ObservationIgnored private var foregroundActivationPushCheckPending = false
     @ObservationIgnored private let refreshOperation: @MainActor (Bool) async -> NativeRelayRefreshResult
 
@@ -108,6 +148,7 @@ final class NativeAppLaunch {
     @ObservationIgnored private var didRestore = false
     @ObservationIgnored private var activationGeneration = UUID()
     @ObservationIgnored private let archivedPersistence: @MainActor () throws -> any PendingActionPersistence
+    @ObservationIgnored private let accountPersistence: @Sendable () throws -> any PendingActionPersistence
     @ObservationIgnored private let departureLifecycle: NativeRelayLifecycle
 
     init(arguments: [String] = ProcessInfo.processInfo.arguments,
@@ -123,6 +164,9 @@ final class NativeAppLaunch {
          },
          errorLog suppliedErrorLog: ErrorLogStore? = nil,
          departureLifecycle: NativeRelayLifecycle = .shared,
+         accountPersistence: @escaping @Sendable () throws -> any PendingActionPersistence = {
+             try FilePendingActionPersistence.applicationSupport()
+         },
          archivedPersistence: @escaping @MainActor () throws -> any PendingActionPersistence = {
              try FilePendingActionPersistence.applicationSupport()
          }) {
@@ -138,6 +182,7 @@ final class NativeAppLaunch {
         let joinStore = suppliedJoinStore ?? NativeGuidedJoinStore()
         self.enrollment = enrollment
         self.archivedPersistence = archivedPersistence
+        self.accountPersistence = accountPersistence
         self.departureLifecycle = departureLifecycle
         guidedJoinStore = joinStore
         hasPriorAppState = fixture ? false : NativeInstallationHistory.hasPriorAppState(
@@ -150,7 +195,7 @@ final class NativeAppLaunch {
         legacyErrorLogModel = ErrorLogModel(store: errorLog)
         self.notificationRouter = notificationRouter
         self.refreshOperation = refreshOperation
-        didFinishRestoring = initialState != nil
+        didFinishRestoring = initialState != nil || fixture
         activeEnrollmentRecord = initialEnrollmentRecord
         archivedAccountDepartures = initialArchivedDepartures
         unconfirmedAccountDepartures = fixture ? [] : ((try? joinStore.unconfirmedDepartures()) ?? [])
@@ -311,6 +356,32 @@ final class NativeAppLaunch {
             // it in this process without waiting for another launch.
             self.refreshArchivedAccounts()
         }
+        guidedJoin.routingDidChange = { [weak self] in self?.updateRoute() }
+        updateRoute()
+    }
+
+    private func updateRoute() {
+        let kind: AppRoute.Input.State
+        var fixtureCanOpen = false
+        switch state {
+        case .enrollmentRequired: kind = .enrollmentRequired
+        case .reenrolmentRequired: kind = .reenrolmentRequired
+        case let .fixture(store):
+            kind = .fixture
+            fixtureCanOpen = store.presentationStore != nil
+        case .live: kind = .live
+        case .disconnected: kind = .disconnected
+        }
+        route = AppRoute.resolve(.init(state: kind,
+            isRestoring: !didFinishRestoring,
+            isOpeningAccount: isOpeningAccount && guidedJoin.screen == .welcome,
+            accountOpenFailed: accountOpenFailed && kind == .enrollmentRequired && guidedJoin.screen == .welcome,
+            hasSelectedArchive: selectedArchivedPresentation != nil && selectedArchivedAccount != nil,
+            showsEnrollment: showsEnrollment,
+            hasJoinProgress: guidedJoin.isShowing && guidedJoin.screen != .welcome,
+            hasDisconnectedArchive: canOpenDisconnectedArchive && isShowingDisconnectedArchive && disconnectedArchive != nil,
+            hasInbox: inboxPresentation != nil,
+            fixtureCanOpen: fixtureCanOpen))
     }
 
     func restoreInstallation() async {
@@ -861,6 +932,14 @@ final class NativeAppLaunch {
         guard context.transportMode == .relay else {
             throw AttentionStoreError.fixtureOnlyOperation
         }
+        accountOpenFailed = false
+        isOpeningAccount = true
+        defer {
+            if case .enrollmentRequired = state, activeEnrollmentRecord != nil {
+                accountOpenFailed = true
+            }
+            isOpeningAccount = false
+        }
         let generation = UUID()
         activationGeneration = generation
         notificationNavigation = nil
@@ -897,8 +976,9 @@ final class NativeAppLaunch {
                 })
             guard activationGeneration == generation else { return }
         }
+        let makePersistence = accountPersistence
         let (store, fileStorage) = try await Task.detached(priority: .userInitiated) {
-            let persistence = try FilePendingActionPersistence.applicationSupport()
+            let persistence = try makePersistence()
             let fileStorage = try ConversationFileStorage(identity: context.identity)
             let store = try ClientRepository(context: context, persistence: persistence,
                                                  conversationFileReferences: fileStorage)
@@ -1409,6 +1489,17 @@ final class NativeAppLaunch {
 
     static func methodPreferenceKey(_ origin: URL) -> String {
         "harklight-last-sign-in-method:" + origin.absoluteString
+    }
+
+    func requestAccountOpeningRetry() { accountOpenRetryID = UUID() }
+
+    func retryAccountOpening() async {
+        guard !isOpeningAccount, let record = activeEnrollmentRecord else { return }
+        do { try await switchToSelectedAccount(record) }
+        catch {
+            diagnostics.record(area: .connection, phase: .approvedConnection,
+                               transition: .failed, error: error)
+        }
     }
 
     func connectSignedInSession(_ record: NativeEnrollmentRecord) async throws {
