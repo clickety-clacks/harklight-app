@@ -3,6 +3,24 @@ import UIKit
 
 @MainActor
 final class ConversationSampleUITests: XCTestCase {
+    func testSenderRevisionPreservesEarlierAnswerAboveTheRevisedForm() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-revised-answer"]
+        app.launch()
+        let reply = app.buttons["Reply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10), app.debugDescription)
+        reply.tap()
+        let editor = app.textViews["request-compatibility-reply-response"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5), app.debugDescription)
+        editor.tap()
+        editor.typeText("Keep these exact words")
+        app.buttons["Revise question"].tap()
+        let saved = app.staticTexts["earlier-answer-draft-text"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(saved.label, "Reply\nKeep these exact words")
+        XCTAssertTrue(app.buttons["Copy earlier draft"].exists)
+    }
+
     func testPriorityAndReplyRowsRenderIn250PointListColumn() throws {
         // The capture host measures rows in a real 250 point split sidebar. On
         // iPhone the split collapses to one full-width stack even in landscape,

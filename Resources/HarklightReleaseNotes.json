@@ -761,6 +761,12 @@
           "symbol": "bubble.left.and.bubble.right",
           "title": "Chat errors stay with their conversation",
           "detail": "Failed Chat edits and sends keep their notice in the affected conversation, even while you work in another chat."
+        },
+        {
+          "id": "answer-draft-revision",
+          "symbol": "doc.on.doc",
+          "title": "Keep your answer when a message changes",
+          "detail": "A revised message keeps your earlier draft visible and copyable. Unchanged fields retain your answer; review the revised form before pressing Send."
         }
       ]
     }

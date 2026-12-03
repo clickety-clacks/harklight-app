@@ -2387,14 +2387,18 @@ final class LivePresentationStore {
         return pendingDrafts[bufferKey] ?? presented.draft
     }
 
-    func replyEditorSession(for request: PresentedRequest) -> ReplyEditorDraftSession {
-        if let session = replyEditorSessions[request.key],
-           session.requestRevision == request.requestRevision {
+    func replyEditorSession(for request: PresentedRequest, canSubmit: Bool = true) -> ReplyEditorDraftSession {
+        if let session = replyEditorSessions[request.key] {
+            session.adoptRequest(request, canSubmit: canSubmit)
             return session
         }
-        let session = ReplyEditorDraftSession(request: request, canSubmitFromSnapshot: true)
+        let session = ReplyEditorDraftSession(request: request, canSubmitFromSnapshot: canSubmit)
         replyEditorSessions[request.key] = session
         return session
+    }
+
+    func retainedReplyEditorSession(for key: RequestKey) -> ReplyEditorDraftSession? {
+        replyEditorSessions[key]
     }
 
     func discardReplyEditorSession(for key: RequestKey) {
