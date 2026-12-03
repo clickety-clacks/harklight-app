@@ -182,7 +182,7 @@ struct HarklightConversationUITestHost: App {
 /// Exercises the production transcript with cached history and deterministic arrivals.
 @MainActor
 private struct ConversationScrollTestHost: View {
-    private let fixture: SampleFixtureDomain
+    @State private var fixture: SampleFixtureDomain
     private let key: RequestKey
     @State private var arrivals = 0
 
@@ -203,7 +203,7 @@ private struct ConversationScrollTestHost: View {
                     binding: binding, fact: .turn(turn)), context: fixture.context)
             }
             try fixture.viewModel.refreshFromDurableStore()
-            self.fixture = fixture
+            _fixture = State(initialValue: fixture)
             self.key = key
         } catch { preconditionFailure("Cannot prepare scroll fixture: \(error)") }
     }

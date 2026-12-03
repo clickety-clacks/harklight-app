@@ -9,7 +9,7 @@ final class ConversationSampleUITests: XCTestCase {
         app.launch()
         let history = app.scrollViews["conversation-history-scroll"].firstMatch
         XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
-        let latest = history.staticTexts["conversation-turn-scroll-history-40"]
+        let latest = history.staticTexts["Cached history row 40. A message to read before the next reply arrives."]
         XCTAssertTrue(latest.isHittable, "Cached Chat should open at its latest message.\n\(app.debugDescription)")
     }
 
@@ -25,26 +25,26 @@ final class ConversationSampleUITests: XCTestCase {
         if jump.waitForExistence(timeout: 5) { jump.tap() }
         let receive = app.buttons["receive-scroll-reply"]
         receive.tap()
-        let firstArrival = history.staticTexts["conversation-turn-scroll-arrival-1"]
+        let firstArrival = history.staticTexts["New arrival 1"]
         XCTAssertTrue(firstArrival.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(firstArrival.isHittable, "Follow an arrival while already at the bottom.")
         history.swipeDown()
         XCTAssertTrue(jump.waitForExistence(timeout: 5), app.debugDescription)
         let visible = history.staticTexts.allElementsBoundByIndex.first { element in
-            element.identifier.hasPrefix("conversation-turn-scroll-history-") &&
+            element.label.hasPrefix("Cached history row ") &&
                 history.frame.contains(element.frame) && element.isHittable
         }
         guard let visible else { return XCTFail("No history row visible after scrolling up.\n\(app.debugDescription)") }
-        let identifier = visible.identifier
+        let label = visible.label
         let beforeY = visible.frame.minY
         receive.tap()
         XCTAssertTrue(app.buttons["Receive reply 3"].waitForExistence(timeout: 5), app.debugDescription)
-        let retained = history.staticTexts[identifier]
+        let retained = history.staticTexts[label]
         XCTAssertTrue(retained.isHittable, "An arrival must leave the reader's history visible.")
         XCTAssertEqual(retained.frame.minY, beforeY, accuracy: 3, "An arrival must preserve the scroll position.")
         XCTAssertTrue(jump.isHittable, "The reader can choose when to jump to latest.")
         jump.tap()
-        XCTAssertTrue(history.staticTexts["conversation-turn-scroll-arrival-2"].isHittable)
+        XCTAssertTrue(history.staticTexts["New arrival 2"].isHittable)
     }
 
     func testPriorityAndReplyRowsRenderIn250PointListColumn() throws {
