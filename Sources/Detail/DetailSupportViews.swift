@@ -222,6 +222,7 @@ struct DetailChatPopoverButton<Panel: View>: View {
             panel()
                 .harklightSheetSurface()
                 .frame(idealWidth: 420, idealHeight: 640)
+                .modifier(WorkspaceViewportChatPresentation(fillsScreen: fillsScreen))
                 .presentationCompactAdaptation(fillsScreen ? .sheet : .popover)
                 .presentationDetents([.large])
                 .presentationDragIndicator(fillsScreen ? .visible : .hidden)

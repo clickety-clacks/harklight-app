@@ -18,7 +18,10 @@ func assertUnfoldedDuoViewport(in app: XCUIApplication,
         if !icons.exists, sidebar.waitForExistence(timeout: 3), sidebar.isHittable { sidebar.tap() }
         XCTAssertTrue(icons.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
     }
-    let size = app.windows.firstMatch.frame.size
+    let viewport = app.descendants(matching: .any)["workspace-test-viewport"].firstMatch
+    XCTAssertTrue(viewport.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+    let size = viewport.frame.size
+    XCTAssertTrue(app.windows.firstMatch.frame.contains(viewport.frame), app.debugDescription, file: file, line: line)
     XCTAssertEqual(size.width, 669, accuracy: 1, file: file, line: line)
     XCTAssertEqual(size.height, 951, accuracy: 1, file: file, line: line)
 }

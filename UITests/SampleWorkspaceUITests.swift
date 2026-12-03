@@ -1192,14 +1192,14 @@ final class SampleWorkspaceUITests: XCTestCase {
             let split = app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
             XCTAssertTrue(split.waitForExistence(timeout: 5), app.debugDescription)
         }
-        let progress = showProgressFYIRow(in: app)
+        showProgressFYIRow(in: app)
         let digest = app.buttons["inbox-fyi"]
         XCTAssertTrue(digest.waitForExistence(timeout: 5))
         XCTAssertTrue(digest.label.contains("2 unseen") || app.staticTexts["2 unseen"].exists)
         XCTAssertFalse(digest.label.contains("Progress with a Seen response"))
         digest.swipeLeft()
         XCTAssertFalse(app.buttons["Seen"].exists, "The digest opens the list on tap and has no swipe actions.")
-        progress.swipeLeft()
+        showProgressFYIRow(in: app).swipeLeft()
         let seen = app.buttons["Seen"].firstMatch
         XCTAssertTrue(seen.waitForExistence(timeout: 5), "The digest does not intercept the row below.")
         digest.tap()

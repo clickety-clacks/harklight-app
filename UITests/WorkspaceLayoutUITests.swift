@@ -96,6 +96,8 @@ final class WorkspaceLayoutUITests: XCTestCase {
         let icons = app.descendants(matching: .any)["inbox-mailbox-picker-icons"].firstMatch
         XCTAssertTrue(icons.waitForExistence(timeout: 5), "The portrait window selects its icon chrome from the real policy.")
         capture("viewport-duo-portrait-before-keyboard", app)
+        let viewport = app.descendants(matching: .any)["workspace-test-viewport"].firstMatch
+        let beforeKeyboard = viewport.frame
         let search = workspaceSearchField(in: app)
         XCTAssertTrue(search.waitForExistence(timeout: 5), app.debugDescription)
         let list = app.collectionViews.firstMatch
@@ -110,6 +112,13 @@ final class WorkspaceLayoutUITests: XCTestCase {
         capture("viewport-duo-portrait-after-focus", app)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         capture("viewport-duo-portrait-keyboard", app)
+        let occluded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            viewport.frame.height < beforeKeyboard.height - 20
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [occluded], timeout: 5), .completed,
+                       "The real keyboard must reduce the available content height.")
+        XCTAssertEqual(viewport.frame.minY, beforeKeyboard.minY, accuracy: 1,
+                       "The logical window stays in place while its content shrinks.")
         XCTAssertTrue(icons.exists, "Opening the keyboard must preserve the portrait window's list chrome.")
         search.typeText("library review")
         XCTAssertEqual(search.value as? String, "library review")
@@ -159,7 +168,7 @@ final class WorkspaceLayoutUITests: XCTestCase {
         XCTAssertTrue(resize.isHittable, app.debugDescription)
         resize.tap()
         let resized = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            app.windows.firstMatch.frame.size == CGSize(width: 507, height: 834)
+            app.descendants(matching: .any)["workspace-test-viewport"].firstMatch.frame.size == CGSize(width: 507, height: 834)
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [resized], timeout: 5), .completed, app.debugDescription)
         XCTAssertTrue(list.waitForExistence(timeout: 5), app.debugDescription)
@@ -220,9 +229,23 @@ final class WorkspaceLayoutUITests: XCTestCase {
         let chat = app.buttons["Chat"].firstMatch
         XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
         capture("\(name)-detail", app)
+        if name == "viewport-duo-folded-landscape" {
+            let policy = app.descendants(matching: .any)["chat-layout-diagnostics"].firstMatch
+            XCTAssertTrue(policy.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(policy.label.contains("layout=full-screen"), policy.label)
+            XCTAssertTrue(policy.label.contains("sizeClass=compact"), policy.label)
+            XCTAssertTrue(policy.label.contains("scene=678x466"), policy.label)
+        }
         chat.tap()
         let composer = app.textViews["sample-chat-composer"].firstMatch
         XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+        if name == "viewport-duo-folded-landscape" {
+            let viewport = app.descendants(matching: .any)["workspace-test-chat-viewport"].firstMatch
+            XCTAssertTrue(viewport.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertEqual(viewport.frame.width, 678, accuracy: 1)
+            XCTAssertEqual(viewport.frame.height, 466, accuracy: 1)
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(viewport.frame), app.debugDescription)
+        }
         capture("\(name)-chat", app)
         composer.tap()
         composer.typeText("Layout proof draft")
@@ -239,7 +262,7 @@ final class WorkspaceLayoutUITests: XCTestCase {
         if let resizeTo { app.launchArguments.append("--harklight-test-resize-to=\(resizeTo)") }
         app.launch()
         let sized = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            app.windows.firstMatch.frame.size == size
+            app.descendants(matching: .any)["workspace-test-viewport"].firstMatch.frame.size == size
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [sized], timeout: 5), .completed, app.debugDescription)
         let list = app.collectionViews.firstMatch
@@ -254,7 +277,7 @@ final class WorkspaceLayoutUITests: XCTestCase {
         screenshot.name = name
         screenshot.lifetime = .keepAlways
         add(screenshot)
-        let probes = ["inbox-native-refresh-availability", "inbox-ui-diagnostics", "inbox-split-presentation", "chat-layout-diagnostics"]
+        let probes = ["workspace-test-viewport", "inbox-native-refresh-availability", "inbox-ui-diagnostics", "inbox-split-presentation", "chat-layout-diagnostics"]
             .map { id in
                 let element = app.descendants(matching: .any)[id].firstMatch
                 guard element.exists else { return "\(id): absent" }

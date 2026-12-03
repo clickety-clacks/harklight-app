@@ -929,8 +929,15 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         })
     }
 
+    private var workspacePolicyWindowSize: CGSize {
+        #if DEBUG
+        if let fixture = WorkspaceViewportFixture.current { return fixture.viewport.size }
+        #endif
+        return windowSize ?? .zero
+    }
+
     private var workspaceLayout: WorkspaceLayout {
-        WorkspaceLayout(windowSize: windowSize ?? .zero,
+        WorkspaceLayout(windowSize: workspacePolicyWindowSize,
                         horizontalSizeClass: horizontalSizeClass,
                         compatibility: .current)
     }
@@ -1054,7 +1061,6 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
         .uiDiagnostics("inbox-ui-diagnostics", diagnosticSummary(landscape: landscape))
         .background(WorkspaceWindowReader { windowSize = $0 })
-        .modifier(WorkspaceViewportTestChrome())
         .onChange(of: selection) { _, _ in
             fyiSeenActionError = nil
         }

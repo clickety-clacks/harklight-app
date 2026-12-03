@@ -85,6 +85,7 @@ struct HarklightConversationUITestHost: App {
                     .padding(.bottom, 80)
                 }
             }
+            .modifier(WorkspaceViewportTestChrome())
             .task {
                 if ProcessInfo.processInfo.arguments.contains("--harklight-samples") { samples.populate() }
                 prepareTestChatIndicatorIfRequested()

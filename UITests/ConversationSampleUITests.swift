@@ -837,7 +837,9 @@ final class ConversationSampleUITests: XCTestCase {
                     let before = state.label
                     XCTAssertTrue(before.contains("seen=available"), before)
                     XCTAssertTrue(before.contains("navigation=nil"), before)
-                    let window = app.windows.firstMatch.frame
+                    let window = duoPortrait
+                        ? app.descendants(matching: .any)["workspace-test-viewport"].firstMatch.frame
+                        : app.windows.firstMatch.frame
                     XCTAssertTrue(window.contains(close.frame), app.debugDescription)
                     let surface = app.descendants(matching: .any)["foreground-chat-notification-banner"].firstMatch
                     XCTAssertTrue(window.contains(surface.frame), app.debugDescription)

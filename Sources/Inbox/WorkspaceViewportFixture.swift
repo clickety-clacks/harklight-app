@@ -74,44 +74,63 @@ final class WorkspaceViewportFixture {
 #endif
 
 #if DEBUG
-/// Uses an actual app window and keyboard. Bottom alignment makes keyboard
-/// occlusion relative to the requested viewport, rather than the host display.
-struct WorkspaceViewportDriver: UIViewRepresentable {
+/// A logical test window inside the host's normal, interactive window.
+/// Keep its top fixed while the real keyboard reduces the available height.
+struct WorkspaceViewportContainer<Content: View>: View {
     let viewport: WorkspaceViewport
+    let content: Content
+    var identifier = "workspace-test-viewport"
+    @State private var hostWindowSize: CGSize = .zero
 
-    func makeUIView(context: Context) -> FrameView {
-        let view = FrameView()
+    var body: some View {
+        GeometryReader { available in
+            let hostHeight = hostWindowSize.height > 0 ? hostWindowSize.height : available.size.height
+            let reservedTop = max(0, hostHeight - viewport.size.height - available.frame(in: .global).minY)
+            let visibleHeight = max(1, min(viewport.size.height, available.size.height - reservedTop))
+            content
+                .environment(\.horizontalSizeClass, viewport.sizeClass)
+                .frame(width: viewport.size.width, height: visibleHeight, alignment: .topLeading)
+                .background {
+                    Color.clear
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Logical test window")
+                        .accessibilityIdentifier(identifier)
+                        .allowsHitTesting(false)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        }
+        .ignoresSafeArea(.container)
+        .background(WorkspaceWindowReader { hostWindowSize = $0 })
+        .background(WorkspaceViewportTraits(sizeClass: viewport.sizeClass))
+    }
+}
+
+/// Match UIKit's adaptive presentation inputs to the SwiftUI policy inputs,
+/// without changing the scene-owned window's frame or bounds.
+private struct WorkspaceViewportTraits: UIViewRepresentable {
+    let sizeClass: UserInterfaceSizeClass
+
+    func makeUIView(context: Context) -> TraitView {
+        let view = TraitView()
         view.isUserInteractionEnabled = false
-        view.viewport = viewport
+        view.sizeClass = sizeClass
         return view
     }
 
-    func updateUIView(_ view: FrameView, context: Context) {
-        view.viewport = viewport
-        view.setNeedsLayout()
+    func updateUIView(_ view: TraitView, context: Context) {
+        view.sizeClass = sizeClass
+        view.applyTraits()
     }
 
-    final class FrameView: UIView {
-        var viewport: WorkspaceViewport?
-
+    final class TraitView: UIView {
+        var sizeClass: UserInterfaceSizeClass = .regular
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            setNeedsLayout()
+            applyTraits()
         }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            guard let viewport, let window, let scene = window.windowScene else { return }
-            let bounds = scene.coordinateSpace.bounds
-            guard viewport.size.width <= bounds.width, viewport.size.height <= bounds.height else { return }
-            // Share the scene's horizontal origin with accessibility hit testing;
-            // keep bottom alignment so the real keyboard occludes this window.
-            let frame = CGRect(x: bounds.minX,
-                               y: bounds.maxY - viewport.size.height,
-                               width: viewport.size.width, height: viewport.size.height)
-            window.rootViewController?.traitOverrides.horizontalSizeClass =
-                viewport.sizeClass == .compact ? .compact : .regular
-            if window.frame != frame { window.frame = frame }
+        func applyTraits() {
+            window?.rootViewController?.traitOverrides.horizontalSizeClass =
+                sizeClass == .compact ? .compact : .regular
         }
     }
 }
@@ -137,17 +156,16 @@ struct WorkspaceViewportTestChrome: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         #if DEBUG
-        content
-            .background {
-                if let fixture = WorkspaceViewportFixture.current {
-                    WorkspaceViewportDriver(viewport: fixture.viewport)
+        if let fixture = WorkspaceViewportFixture.current {
+            WorkspaceViewportContainer(viewport: fixture.viewport, content: content)
+                .overlay(alignment: .bottomTrailing) {
+                    if fixture.canResize {
+                        WorkspaceViewportResizeControl(resize: fixture.resize)
+                    }
                 }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if let fixture = WorkspaceViewportFixture.current, fixture.canResize {
-                    WorkspaceViewportResizeControl(resize: fixture.resize)
-                }
-            }
+        } else {
+            content
+        }
         #else
         content
         #endif
@@ -165,4 +183,25 @@ struct WorkspaceNativeRefreshProbe: View {
     #else
     var body: some View { EmptyView() }
     #endif
+}
+
+
+/// Popovers retain their existing 420 by 640 proposal. A full-height Chat
+/// presentation needs the same logical window as its presenting workspace.
+struct WorkspaceViewportChatPresentation: ViewModifier {
+    let fillsScreen: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if DEBUG
+        if fillsScreen, let fixture = WorkspaceViewportFixture.current {
+            WorkspaceViewportContainer(viewport: fixture.viewport, content: content,
+                                       identifier: "workspace-test-chat-viewport")
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
 }
