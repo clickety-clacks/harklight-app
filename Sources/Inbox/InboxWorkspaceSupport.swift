@@ -864,3 +864,142 @@ struct LastViewedRestoreSession {
         if self.tab != tab { cancel() }
     }
 }
+
+/// Fresh inputs and effects for one synchronous navigation. The model never
+/// retains this context, so routes and sample selection are read at the same
+/// point in the transition as they were in the view.
+@MainActor
+struct InboxNavigationContext {
+    var clearPassiveContent: (RequestKey) -> Void
+    var isPassive: (RequestKey) -> Bool
+    var contentWasTouched: (RequestKey) -> Void
+    var recordOwnOpen: () -> Void
+    var cancelPendingNotification: () -> Void
+    var userOpenedMessage: () -> Void
+    var visibleNotificationNavigation: () -> NativeInboxNavigation?
+    var recordDiagnostic: (String) -> Void
+    var flushPendingDraft: (RequestKey) -> Void
+    var rememberFYIRestoration: (InboxSelection?) -> Void
+    var navigateMessage: (RequestKey?, RequestKey?) -> Void
+    var selectedSampleID: () -> String?
+    var selectRequest: (RequestKey) -> Void
+    var selectSample: (String?, String?) -> Void
+    var currentItem: (InboxSelection) -> InboxItem?
+}
+
+/// Inbox selection and return state. Initialization performs no external work;
+/// navigation runs synchronously with a context supplied by the current view.
+@MainActor
+@Observable
+final class InboxNavigationModel {
+    var appliedNotificationNavigation: NativeInboxNavigation?
+    var selection: InboxSelection?
+    var retainedCardNavigationIDs: [InboxSelection]?
+    var preferredCompactColumn: NavigationSplitViewColumn = .sidebar
+    var relatedMessageNavigationPath: [RelatedMessageTarget] = []
+    var rememberedTabDetails: [InboxWorkspaceTab: TabDetail] = [:]
+    var restoringTabPath = false
+    var workspaceTab: InboxWorkspaceTab = .inbox
+    var search = ""
+    var searchPresented = false
+    var testNotificationNavigation: NativeInboxNavigation?
+    var listTabOnMessageEntry: InboxMessageTab?
+    var lastViewedSelection: InboxSelection?
+    var navigatedBetweenMessages = false
+    var lastViewedRestore = LastViewedRestoreSession()
+    var replyChatRoute: ReplyChatRoute?
+    var replyChatRouteSerial = ReplyChatRoute.serialBase
+    var inlineChatScrollTarget: ConversationScrollTarget?
+    var dismissedNotificationSerial: UInt64?
+    var dismissedInlineChatRequests: Set<RequestKey> = []
+
+    private var selectedTab: InboxMessageTab { workspaceTab.messageTab }
+
+    struct TabDetail {
+        let selection: InboxSelection
+        let path: [RelatedMessageTarget]
+    }
+
+    func navigate(from previous: InboxSelection?, to next: InboxSelection?,
+                  context: InboxNavigationContext) {
+        let nextRequest: RequestKey? = if case let .request(key)? = next { key } else { nil }
+        if case let .request(previousKey)? = previous, nextRequest != previousKey {
+            context.clearPassiveContent(previousKey)
+        }
+        var openedPassivePush = false
+        if case let .request(key)? = next {
+            openedPassivePush = context.isPassive(key)
+            context.contentWasTouched(key)
+            context.recordOwnOpen()
+        }
+        guard previous != next else { return }
+        if case .notificationPending = previous { context.cancelPendingNotification() }
+        retainedCardNavigationIDs = nil
+        if nextRequest != nil, !openedPassivePush { context.userOpenedMessage() }
+        if let serial = InboxNotificationNavigationPolicy.dismissalSerial(
+            from: previous, to: next, route: context.visibleNotificationNavigation()) {
+            dismissedNotificationSerial = serial
+        }
+        context.recordDiagnostic("inbox.navigate \(UIDiagnostics.describe(previous))->\(UIDiagnostics.describe(next))")
+        if case let .request(key) = previous { context.flushPendingDraft(key) }
+        if next != nil {
+            lastViewedRestore.cancel()
+            if previous == nil {
+                listTabOnMessageEntry = selectedTab
+                navigatedBetweenMessages = false
+            } else {
+                navigatedBetweenMessages = true
+            }
+        }
+        relatedMessageNavigationPath.removeAll()
+        selection = next
+        context.rememberFYIRestoration(previous)
+        // Keep departure cleanup bound to the explicit identity transition;
+        // split-view adaptation changes columns without leaving this message.
+        selectionDidChange(from: previous, to: next, context: context)
+        if previous != nil, next == nil {
+            restoreLastViewedListPosition(context: context)
+        }
+    }
+
+    private func selectionDidChange(from previous: InboxSelection?, to next: InboxSelection?,
+                                    context: InboxNavigationContext) {
+        let oldRequest: RequestKey? = if case let .request(key) = previous { key } else { nil }
+        let newRequest: RequestKey? = if case let .request(key) = next { key } else { nil }
+        context.navigateMessage(oldRequest, newRequest)
+
+        if let route = replyChatRoute, newRequest != route.key { replyChatRoute = nil }
+        if inlineChatScrollTarget?.request != newRequest { inlineChatScrollTarget = nil }
+
+        let oldSampleID: String? = if case let .sample(id) = previous { id }
+            else if previous == nil { context.selectedSampleID() }
+            else { nil }
+        let newSampleID: String? = if case let .sample(id) = next { id } else { nil }
+
+        if let next { lastViewedSelection = next }
+        if let newRequest {
+            context.selectRequest(newRequest)
+        }
+        context.selectSample(newSampleID, oldSampleID)
+    }
+
+    private func restoreLastViewedListPosition(context: InboxNavigationContext) {
+        let lastViewedItem = lastViewedSelection.flatMap(context.currentItem)
+        guard navigatedBetweenMessages else {
+            listTabOnMessageEntry = nil
+            lastViewedRestore.cancel()
+            context.recordDiagnostic("inbox.restorePosition entryTab tab=\(selectedTab.rawValue)")
+            return
+        }
+        navigatedBetweenMessages = false
+        listTabOnMessageEntry = nil
+        guard let lastViewedSelection, let lastViewedItem else {
+            lastViewedRestore.cancel()
+            context.recordDiagnostic("inbox.restorePosition missing last=\(UIDiagnostics.describe(lastViewedSelection))")
+            return
+        }
+        lastViewedRestore.begin(in: workspaceTab)
+        context.recordDiagnostic("inbox.restorePosition lastViewed=\(UIDiagnostics.describe(lastViewedSelection)) tab=\(selectedTab.rawValue)")
+    }
+
+}
