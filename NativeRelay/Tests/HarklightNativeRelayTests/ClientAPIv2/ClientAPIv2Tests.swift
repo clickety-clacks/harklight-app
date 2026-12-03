@@ -1053,11 +1053,14 @@ final class ActionOutboxTests: XCTestCase {
         let server = FakeClientAPIServer()
         server.nextWriteFailures = [outside, outside, outside]
         let outcomes = RecordingOutcomes()
-        let box = try outbox(server, MemoryOutboxPersistence(), outcomes)
+        // Drive each attempt to completion. Request arrival alone does not mean
+        // the sending task has finished; flush during that task only requests a resend.
+        let box = try ActionOutbox(persistence: MemoryOutboxPersistence(), transport: server,
+            outcomes: outcomes, errors: RecordingErrorLogV2(), startsPaused: true,
+            waitBeforeRetry: { _, _ in throw CancellationError() })
         try await box.submit(target: "a", operation: "mark_seen", write: seen)
-        await eventually("first try") { server.received.count == 1 }
-        await box.flush()
-        await box.flush()
+        await box.resumeSending()
+        for _ in 0..<3 { await box.flush() }
         XCTAssertEqual(server.received.count, 3)
         XCTAssertEqual(outcomes.rejected.count, 1, "It no longer blocks the item's later writes.")
     }
