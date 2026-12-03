@@ -121,7 +121,13 @@ final class WorkspaceLayoutUITests: XCTestCase {
                        "The logical window stays in place while its content shrinks.")
         XCTAssertTrue(icons.exists, "Opening the keyboard must preserve the portrait window's list chrome.")
         search.typeText("library review")
+        let queryRetained = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            search.value as? String == "library review"
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [queryRetained], timeout: 5), .completed,
+                       "Search must retain the complete query after its UI update.")
         XCTAssertEqual(search.value as? String, "library review")
+        capture("viewport-duo-portrait-typed-query", app)
     }
 
     func testFoldedLandscapeViewportBaseline() throws {
@@ -244,6 +250,10 @@ final class WorkspaceLayoutUITests: XCTestCase {
             XCTAssertTrue(viewport.waitForExistence(timeout: 5), app.debugDescription)
             XCTAssertEqual(viewport.frame.width, 678, accuracy: 1)
             XCTAssertEqual(viewport.frame.height, 466, accuracy: 1)
+            let surface = app.descendants(matching: .any)["workspace-test-chat-presentation"].firstMatch
+            XCTAssertTrue(surface.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(surface.frame.insetBy(dx: -1, dy: -1).contains(viewport.frame),
+                          "The logical Chat viewport fits the offered presentation surface.")
             XCTAssertTrue(app.windows.firstMatch.frame.contains(viewport.frame), app.debugDescription)
         }
         capture("\(name)-chat", app)
@@ -251,6 +261,17 @@ final class WorkspaceLayoutUITests: XCTestCase {
         composer.typeText("Layout proof draft")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(composer.value as? String, "Layout proof draft")
+        if name == "viewport-duo-folded-landscape" {
+            let surface = app.descendants(matching: .any)["workspace-test-chat-presentation"].firstMatch
+            XCTAssertTrue(surface.frame.insetBy(dx: -1, dy: -1).contains(composer.frame),
+                          "The composer stays inside the keyboard-adjusted presentation surface.")
+            XCTAssertTrue(composer.isHittable, app.debugDescription)
+            let keyboard = app.keyboards.firstMatch.frame
+            if composer.frame.maxX > keyboard.minX && composer.frame.minX < keyboard.maxX {
+                XCTAssertLessThanOrEqual(composer.frame.maxY, keyboard.minY + 1,
+                                         "The keyboard must not cover the composer.")
+            }
+        }
         capture("\(name)-chat-keyboard", app)
     }
 

@@ -80,12 +80,18 @@ struct WorkspaceViewportContainer<Content: View>: View {
     let viewport: WorkspaceViewport
     let content: Content
     var identifier = "workspace-test-viewport"
+    var anchorsToSceneBottom = true
+    var surfaceIdentifier: String?
     @State private var hostWindowSize: CGSize = .zero
 
     var body: some View {
         GeometryReader { available in
             let hostHeight = hostWindowSize.height > 0 ? hostWindowSize.height : available.size.height
-            let reservedTop = max(0, hostHeight - viewport.size.height - available.frame(in: .global).minY)
+            // The workspace is positioned in the scene; a presented Chat already
+            // has its own bounded surface and must not subtract scene padding again.
+            let reservedTop = anchorsToSceneBottom
+                ? max(0, hostHeight - viewport.size.height - available.frame(in: .global).minY)
+                : 0
             let visibleHeight = max(1, min(viewport.size.height, available.size.height - reservedTop))
             content
                 .environment(\.horizontalSizeClass, viewport.sizeClass)
@@ -98,6 +104,15 @@ struct WorkspaceViewportContainer<Content: View>: View {
                         .allowsHitTesting(false)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        }
+        .background {
+            if let surfaceIdentifier {
+                Color.clear
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Offered presentation surface")
+                    .accessibilityIdentifier(surfaceIdentifier)
+                    .allowsHitTesting(false)
+            }
         }
         .ignoresSafeArea(.container)
         .background(WorkspaceWindowReader { hostWindowSize = $0 })
@@ -205,7 +220,9 @@ struct WorkspaceViewportChatPresentation: ViewModifier {
         #if DEBUG
         if fillsScreen, let fixture = WorkspaceViewportFixture.current {
             WorkspaceViewportContainer(viewport: fixture.viewport, content: content,
-                                       identifier: "workspace-test-chat-viewport")
+                                       identifier: "workspace-test-chat-viewport",
+                                       anchorsToSceneBottom: false,
+                                       surfaceIdentifier: "workspace-test-chat-presentation")
         } else {
             content
         }
