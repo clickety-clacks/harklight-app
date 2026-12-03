@@ -30,6 +30,7 @@
 		198D3B50DE4080A7FECBAC7B /* HarklightNativeRelay in Frameworks */ = {isa = PBXBuildFile; productRef = FC5638FF239B1E5020076982 /* HarklightNativeRelay */; };
 		1A2F9ADEFDF798A834AA3BE8 /* InboxStockTabsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD1D99883B2B159295D24D69 /* InboxStockTabsUITests.swift */; };
 		20703BDE3924BA4E3385A904 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DA73983703AF494F97B44D03 /* Assets.xcassets */; };
+		220630CC0B50FBEDB7C24053 /* guided-local-tls.p12 in Resources */ = {isa = PBXBuildFile; fileRef = D8F836028D6CFB87F23BF665 /* guided-local-tls.p12 */; };
 		22DDB77EA028F97652A80979 /* NativeJoinInvitation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ED26A646F6AA8DA27E84067 /* NativeJoinInvitation.swift */; };
 		231120D6FDD545EEA17CC60A /* MessageBodyUpdateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5E0EA6A63411F8F0E070F3E /* MessageBodyUpdateTests.swift */; };
 		23166F9652ECA7FE554A4525 /* ConversationReturnTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 339E15F97694A217F778CAC0 /* ConversationReturnTextView.swift */; };
@@ -905,6 +906,7 @@
 			buildConfigurationList = 1E8EFB338516EAFF0D73314A /* Build configuration list for PBXNativeTarget "HarklightUITests" */;
 			buildPhases = (
 				EC1DCFBCEDF2DD3D481F22D1 /* Sources */,
+				EECD016CF46648D8FF767AE2 /* Resources */,
 				CF0F596BA27F7978DB4001FA /* Frameworks */,
 			);
 			buildRules = (
@@ -1041,6 +1043,14 @@
 				AAE911F26399C0D173D54A76 /* HarklightReleaseNotes.json in Resources */,
 				6FCE111E5FBE12F820254A81 /* attention-client-m2-fixtures.json in Resources */,
 				A5A5DFE7759F80E4A44F75A8 /* tokens.json in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EECD016CF46648D8FF767AE2 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				220630CC0B50FBEDB7C24053 /* guided-local-tls.p12 in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

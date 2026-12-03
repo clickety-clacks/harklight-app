@@ -520,7 +520,7 @@
           "id": "session-sign-in-inbox",
           "symbol": "tray",
           "title": "Go straight to Inbox after sign-in",
-          "detail": "Signing in and reopening a signed-in account now opens Inbox instead of the invitation screen."
+          "detail": "Signing in with a code and reopening that signed-in account open Inbox instead of the invitation screen."
         },
         {
           "id": "dismiss-chat-notifications",

@@ -1,4 +1,6 @@
 import XCTest
+import Network
+import Security
 import AttentionDomain
 
 @MainActor
@@ -6,6 +8,42 @@ final class HarklightUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
+    }
+
+    func testRealSessionSignInAndColdRelaunchOpenInbox() async throws {
+        let namespace = "Harklight.sign-in-ui." + UUID().uuidString
+        let host = try SignInLoopbackHost(personID: namespace)
+        defer { host.close() }
+        let port = try await host.start()
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-real-sign-in"]
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = namespace
+        app.launch()
+        let server = app.textFields["Server"]
+        XCTAssertTrue(server.waitForExistence(timeout: 10), app.debugDescription)
+        server.tap()
+        server.press(forDuration: 1.2)
+        if app.menuItems["Select All"].waitForExistence(timeout: 2) {
+            app.menuItems["Select All"].tap()
+        } else {
+            let current = server.value as? String ?? ""
+            server.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
+        }
+        server.typeText("https://localhost:\(port)")
+        app.buttons["Continue"].tap()
+        let code = app.secureTextFields["One-time code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 15), app.debugDescription)
+        code.tap()
+        code.typeText("123456")
+        app.buttons["Sign in with code"].tap()
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Welcome to Harklight"].exists)
+        XCTAssertTrue(host.completedSignIn, "The form must verify a code and redeem a real sign-in transaction.")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Sign in"].exists)
+        XCTAssertFalse(app.staticTexts["Welcome to Harklight"].exists)
     }
 
     func testSignedOutFormStartsNeutral() throws {
@@ -1064,4 +1102,124 @@ final class HarklightUITests: XCTestCase {
         return app
     }
 
+}
+
+/// Synthetic HTTPS peer for the real sign-in form; it never seeds app state.
+private final class SignInLoopbackHost: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "sign-in-ui-host")
+    private let listener: NWListener
+    private let personID: String
+    private var connections: [NWConnection] = []
+    private let lock = NSLock()
+    private var verifiedCode = false
+    private var redeemed = false
+    var completedSignIn: Bool { lock.withLock { verifiedCode && redeemed } }
+
+    init(personID: String) throws {
+        self.personID = personID
+        let bundle = Bundle(for: HarklightUITests.self)
+        let url = try XCTUnwrap(bundle.url(forResource: "guided-local-tls", withExtension: "p12"))
+        var items: CFArray?
+        let status = SecPKCS12Import(try Data(contentsOf: url) as CFData,
+            [kSecImportExportPassphrase as String: "public-fixture-only"] as CFDictionary, &items)
+        guard status == errSecSuccess,
+              let first = (items as? [[String: Any]])?.first,
+              let raw = first[kSecImportItemIdentity as String],
+              let identity = sec_identity_create(raw as! SecIdentity) else {
+            throw NSError(domain: "SignInLoopbackHost", code: Int(status))
+        }
+        let tls = NWProtocolTLS.Options()
+        sec_protocol_options_set_local_identity(tls.securityProtocolOptions, identity)
+        sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv13)
+        listener = try NWListener(using: NWParameters(tls: tls, tcp: NWProtocolTCP.Options()))
+    }
+
+    func start() async throws -> UInt16 {
+        try await withCheckedThrowingContinuation { continuation in
+            listener.stateUpdateHandler = { [weak self] state in
+                guard let self else { return }
+                switch state {
+                case .ready:
+                    listener.stateUpdateHandler = nil
+                    guard let port = listener.port else {
+                        continuation.resume(throwing: URLError(.cannotConnectToHost)); return
+                    }
+                    continuation.resume(returning: port.rawValue)
+                case let .failed(error):
+                    listener.stateUpdateHandler = nil
+                    continuation.resume(throwing: error)
+                default: break
+                }
+            }
+            listener.newConnectionHandler = { [weak self] connection in
+                guard let self else { return }
+                connections.append(connection)
+                connection.start(queue: queue)
+                receive(connection, buffer: Data())
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    private func receive(_ connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, done, error in
+            guard let self, error == nil, let data, !data.isEmpty else { connection.cancel(); return }
+            let next = buffer + data
+            if let boundary = next.range(of: Data("\r\n\r\n".utf8)),
+               let header = String(data: next[..<boundary.lowerBound], encoding: .utf8) {
+                let lines = header.components(separatedBy: "\r\n")
+                let length = lines.first(where: { $0.lowercased().hasPrefix("content-length:") })
+                    .flatMap { Int($0.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)) } ?? 0
+                if next.count - boundary.upperBound >= length {
+                    let path = lines[0].split(separator: " ").dropFirst().first.map(String.init) ?? ""
+                    let body = Data(next[boundary.upperBound...].prefix(length))
+                    reply(connection, path: path.components(separatedBy: "?")[0], header: header, body: body)
+                    return
+                }
+            }
+            if done { connection.cancel() } else { receive(connection, buffer: next) }
+        }
+    }
+
+    private func reply(_ connection: NWConnection, path: String, header: String, body: Data) {
+        if path == "/v2/changes", header.lowercased().contains("text/event-stream") {
+            connection.send(content: Data("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: keep-alive\r\n\r\n".utf8),
+                            completion: .contentProcessed { _ in })
+            return
+        }
+        let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+        let response: [String: Any]
+        switch path {
+        case "/v2/auth/methods": response = ["methods": ["owner_code"]]
+        case "/v2/auth/transactions": response = ["transaction": "ui-sign-in"]
+        case "/sign-in/code":
+            lock.withLock { verifiedCode = fields["code"] as? String == "123456" && fields["transaction"] as? String == "ui-sign-in" }
+            response = [:]
+        case "/v2/auth/sign-in":
+            lock.withLock { redeemed = fields["transaction"] as? String == "ui-sign-in" && fields["public_key"] != nil }
+            response = ["person_id": personID, "device_id": "ui-device", "duplicate": false,
+                        "method": "owner_code", "old_device": "unknown"]
+        case "/v2/me":
+            response = ["account": ["state": "active"], "features": [:], "limits": [:],
+                        "server": ["id": String(repeating: "a", count: 32)],
+                        "principal": ["person_id": personID, "device_id": "ui-device"]]
+        case "/v2/settings":
+            response = ["rev": 1, "settings": ["rev": 1, "priority_levels": [],
+                "push": ["state": "ready", "revision": 1, "environment": "sandbox",
+                         "binding_id": "00000000-0000-0000-0000-000000000001"]]]
+        case "/v2/changes": response = ["rev": 0, "changes": [], "more": false]
+        default: response = ["rev": 0, "items": [], "counts": ["unresolved": 0]]
+        }
+        let bytes = (try? JSONSerialization.data(withJSONObject: response)) ?? Data("{}".utf8)
+        let reply = Data("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(bytes.count)\r\nConnection: close\r\n\r\n".utf8) + bytes
+        connection.send(content: reply, completion: .contentProcessed { _ in connection.cancel() })
+    }
+
+    func close() {
+        queue.sync {
+            listener.cancel()
+            connections.forEach { $0.cancel() }
+            connections.removeAll()
+        }
+    }
 }
