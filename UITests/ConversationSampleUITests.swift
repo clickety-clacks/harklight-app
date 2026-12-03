@@ -353,7 +353,7 @@ final class ConversationSampleUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let scenarios: [(String, String?)] = [
             ("now", "Urgent"), ("high", "High priority"), ("normal", nil), ("low", nil),
-            ("normal-score", nil), ("row-level", "High priority"), ("historical", "Previous priority: Urgent"),
+            ("normal-score", nil), ("row-level", "High priority"), ("historical", nil),
             ("history-scoreless", nil)
         ]
         for (scenario, label) in scenarios {
@@ -365,10 +365,19 @@ final class ConversationSampleUITests: XCTestCase {
             ]) + ["--harklight-test-reply-item-area",
                   "--harklight-test-normal-reply-priority=\(scenario)"]
             app.launch()
-            if historical { workspaceTab("Replied", in: app).tap() }
             let row = app.descendants(matching: .any)["normal-reply-item-sample-information-0"]
             let list = app.collectionViews.firstMatch
             XCTAssertTrue(list.waitForExistence(timeout: 10), app.debugDescription)
+            if historical {
+                // Seen Chat replies remain in Chat, never in either message list.
+                for tab in ["Inbox", "Replied"] {
+                    workspaceTab(tab, in: app).tap()
+                    XCTAssertTrue(row.waitForNonExistence(timeout: 5),
+                                  "Seen replies stay hidden in \(tab).\n\(app.debugDescription)")
+                }
+                app.terminate()
+                continue
+            }
             for _ in 0..<8 where !row.isHittable { list.swipeUp() }
             XCTAssertTrue(row.isHittable, app.debugDescription)
             let badges = row.staticTexts.matching(
@@ -1765,6 +1774,12 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
         workspaceTab("Inbox", in: app).tap()
         enterSearch("Archive", in: app)
+        let retracted = app.buttons["inbox-retracted-section"]
+        guard retracted.waitForExistence(timeout: 5) else {
+            XCTFail("The retracted message must remain available in its disclosure.\n\(app.debugDescription)")
+            return
+        }
+        retracted.tap()
         let row = app.descendants(matching: .any)["request-row-sample-approval-1"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.tap()
