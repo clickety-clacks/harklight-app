@@ -1091,17 +1091,19 @@ final class NativeRelayLifecycle {
         return recipients.count == 1 ? recipients.first : nil
     }
 
-    func v2DestinationForPush(_ payload: JSONValue) async -> NativePushDestination? {
+    func v2DestinationForPush(_ payload: JSONValue, synchronize: Bool = true) async -> NativePushDestination? {
         guard let connection = v2Connection, let context,
               await allowsV2PushRouting(connection),
               let match = connection.matchPush(payload) else { return nil }
-        _ = try? await connection.catchUp(forPushRevision: match.revision)
+        if synchronize { _ = try? await connection.catchUp(forPushRevision: match.revision) }
         guard v2Connection === connection, connection.matchPush(payload) == match else { return nil }
         switch match {
         case .syncOnly:
             return .inbox
         case let .located(hint):
-            guard let item = connection.model.snapshot.items[hint.itemID] else { return nil }
+            guard let item = connection.model.snapshot.items[hint.itemID] else {
+                return synchronize ? nil : .pending(opensChat: hint.target == "chat")
+            }
             let request = ServerModelV2Projection.key(for: hint.itemID, sender: item.sender, identity: context.identity)
             return .item(NativeNotificationLocator(v2Request: request, bindingID: hint.bindingID,
                 deviceID: hint.deviceID, serverID: hint.serverID.rawValue,

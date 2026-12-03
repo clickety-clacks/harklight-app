@@ -95,6 +95,11 @@ struct LiveContentView: View {
         return launch.shouldPresentForegroundConnectFailure(key)
     }
 
+    private var notificationRetryAction: (@MainActor () async -> Void)? {
+        guard let launch else { return nil }
+        return { await launch.retryPendingNotification() }
+    }
+
     var body: some View {
         let failureKey = launch?.foregroundConnectFailureKey
         let diagnostic = launch?.foregroundConnectDiagnostic
@@ -164,9 +169,14 @@ struct LiveContentView: View {
                 conversationStore: store,
                 diagnostics: launch?.diagnostics,
                 refreshInbox: inboxRefreshAction,
+                retryNotification: notificationRetryAction,
+                cancelPendingNotification: { launch?.cancelPendingNotification() },
                 showsLocalExamples: showsSampleMessages && !store.isReadOnly,
                 notificationNavigation: testNotificationNavigation ??
                     (store.isReadOnly ? nil : launch?.notificationNavigation),
+                notificationRouteDidApply: { serial in
+                    launch?.notificationRouteWasApplied(serial: serial)
+                },
                 notificationChatRouteDidOpen: { serial in
                     if let testNotificationChatRouteDidOpen {
                         testNotificationChatRouteDidOpen(serial)

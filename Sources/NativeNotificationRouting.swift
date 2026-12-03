@@ -42,6 +42,14 @@ struct NativeNotificationLocator: Codable, Equatable {
 enum NativePushDestination {
     case inbox
     case item(NativeNotificationLocator)
+    case pending(opensChat: Bool)
+
+    var isPending: Bool { if case .pending = self { true } else { false } }
+    var opensInbox: Bool { if case .inbox = self { true } else { false } }
+    var opensChat: Bool {
+        if case let .pending(opensChat) = self { return opensChat }
+        return locator?.target == "chat"
+    }
 
     var locator: NativeNotificationLocator? {
         guard case let .item(locator) = self else { return nil }
