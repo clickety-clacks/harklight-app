@@ -25,6 +25,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     var diagnostics: NativeClientDiagnosticJournal? = nil
     var fetchOlderInboxPage: (() async -> Bool)? = nil
     var refreshInbox: (@MainActor () async -> Void)? = nil
+    var retryNotification: (@MainActor () async -> Void)? = nil
+    var cancelPendingNotification: () -> Void = {}
     var showsLocalExamples = false
     var notificationNavigation: NativeInboxNavigation? = nil
     var notificationRouteDidApply: (UInt64) -> Void = { _ in }
@@ -36,6 +38,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @State private var appliedNotificationNavigation: NativeInboxNavigation?
+    @State private var notificationRetryID: UUID?
     @State private var selection: InboxSelection?
     @State private var retainedCardNavigationIDs: [InboxSelection]?
     @State private var preferredCompactColumn: NavigationSplitViewColumn = .sidebar
@@ -261,6 +264,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             pushes.recordOwnOpen()
         }
         guard previous != next else { return }
+        if case .notificationPending = previous { cancelPendingNotification() }
         retainedCardNavigationIDs = nil
         if nextRequest != nil, !openedPassivePush { userOpenedMessage() }
         if let serial = InboxNotificationNavigationPolicy.dismissalSerial(
@@ -584,11 +588,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     if let presentation = notificationPendingPresentation(for: serial) {
                         InboxNotificationPendingDetail(
                             presentation: presentation,
-                            canRefreshInbox: refreshInbox != nil,
-                            onRefreshInbox: {
-                                guard let refreshInbox else { return }
-                                Task { await refreshInbox() }
-                            },
+                            canRefreshInbox: retryNotification != nil || refreshInbox != nil,
+                            onRefreshInbox: { notificationRetryID = UUID() },
                             onReturnToInbox: { navigate(to: nil) })
                     } else {
                         ContentUnavailableView("Notification no longer available",
@@ -1000,6 +1001,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                    testNotificationNavigation == nil {
                     triggerNotificationTestAction()
                 }
+            }
+            .task(id: notificationRetryID) {
+                guard notificationRetryID != nil, let refresh = retryNotification ?? refreshInbox else { return }
+                await refresh()
             }
             .onChange(of: activeNotificationNavigation, initial: true) { _, route in
                 guard let route,

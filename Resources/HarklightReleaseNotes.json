@@ -505,6 +505,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "offline-notification-opening",
+          "symbol": "bell",
+          "title": "Open notifications on a weak connection",
+          "detail": "Open cached messages without waiting for synchronization. Refresh a message that has not arrived yet, or leave its pending screen without being pulled back later."
+        },
+        {
           "id": "consume-notification-route",
           "symbol": "bell",
           "title": "Keep notification navigation in its moment",
@@ -737,8 +743,8 @@
           "symbol": "iphone",
           "title": "Open your Hosted account in the app",
           "detail": "When your server supports it, connect from a Hosted Setup link or QR code without typing. Reconnecting also recovers your unsent replies."
-          },
-          {
+        },
+        {
           "id": "push-registration-recovery",
           "symbol": "bell.badge",
           "title": "More reliable notifications",
