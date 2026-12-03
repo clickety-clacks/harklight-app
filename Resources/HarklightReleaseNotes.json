@@ -550,13 +550,19 @@
           "id": "choices-end-with-other",
           "symbol": "text.bubble",
           "title": "Choices end with Other, and any choice takes a note",
-          "detail": "When a request offers choices, the last one is always Other, where you write your own answer. Pick any other choice and you can add a note to it. Your note shows under your answer, and under each person\u2019s answer on a shared message. If your Server doesn\u2019t support notes yet, the app stops offering them."
+          "detail": "When a request offers choices, the last one is always Other, where you write your own answer. Pick any other choice and you can add a note to it. Your note shows under your answer, and under each person’s answer on a shared message. If your Server doesn’t support notes yet, the app stops offering them."
         },
         {
           "id": "chat-photos-camera-paste",
           "symbol": "photo.on.rectangle",
           "title": "Attach photos, take a picture, or paste an image",
           "detail": "Tap + and choose Photos to attach one or more pictures, Camera to take a picture when available, or Files to browse for a file. Paste an image into the message box to add it as an attachment. Large images are shrunk to fit your server’s file limit."
+        },
+        {
+          "id": "ipad-replied-after-search",
+          "symbol": "arrowshape.turn.up.left",
+          "title": "Open Replied messages after searching on iPad",
+          "detail": "After closing Search and switching to Replied, tap a message to open it in the detail pane."
         }
       ]
     }

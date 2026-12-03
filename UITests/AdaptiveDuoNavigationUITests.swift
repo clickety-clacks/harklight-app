@@ -394,6 +394,78 @@ final class AdaptiveDuoNavigationUITests: XCTestCase {
         attachScreenshot("replied-navigation-iphone")
     }
 
+    func testInvestigateIPadRepliedTapWithoutSearchOrSeen() throws {
+        try investigateIPadRepliedTap(after: .fresh)
+    }
+
+    func testInvestigateIPadRepliedTapAfterSearchAndSeen() throws {
+        try investigateIPadRepliedTap(after: .searchAndSeen)
+    }
+
+    func testInvestigateIPadRepliedTapAfterSidebarScroll() throws {
+        try investigateIPadRepliedTap(after: .sidebarScroll)
+    }
+
+    func testInvestigateIPadRepliedTapAfterSearchOnly() throws {
+        try investigateIPadRepliedTap(after: .searchOnly)
+    }
+
+    private enum RepliedTapSetup: String {
+        case fresh, searchAndSeen, sidebarScroll, searchOnly
+    }
+
+    private func investigateIPadRepliedTap(after setup: RepliedTapSetup) throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Requires iPad.") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-inbox-sort",
+                               "--harklight-samples", "--harklight-ui-diagnostics"]
+        app.launch()
+
+        switch setup {
+        case .fresh:
+            break
+        case .sidebarScroll:
+            let list = app.collectionViews.firstMatch
+            XCTAssertTrue(list.waitForExistence(timeout: 5), app.debugDescription)
+            list.swipeUp()
+            list.swipeDown()
+        case .searchAndSeen, .searchOnly:
+            let search = workspaceSearchField(in: app)
+            XCTAssertTrue(search.waitForExistence(timeout: 5), app.debugDescription)
+            search.tap()
+            search.typeText("review moved to Thursday\n")
+            for index in (setup == .searchAndSeen ? [0, 1] : []) {
+                let row = app.buttons["sample-information-\(index)"]
+                XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+                row.swipeLeft()
+                let seen = app.buttons["inbox-mark-seen"]
+                XCTAssertTrue(seen.waitForExistence(timeout: 5), app.debugDescription)
+                seen.tap()
+                XCTAssertTrue(row.waitForNonExistence(timeout: 5), app.debugDescription)
+            }
+            leaveWorkspaceSearch(in: app)
+        }
+
+        workspaceTab("Replied", in: app).tap()
+        let fixtureRow = app.buttons["request-row-sort-answered"]
+        XCTAssertTrue(fixtureRow.waitForExistence(timeout: 10), app.debugDescription)
+        let probe = splitPresentation(in: app)
+        XCTAssertTrue(probe.waitForExistence(timeout: 5))
+        XCTAssertEqual(probe.value as? String, "presentation=sideBySide")
+        let stage = setup.rawValue
+        attachScreenshot("ipad-replied-\(stage)-before-tap")
+        fixtureRow.tap()
+        let heading = app.buttons["request-heading"]
+        let opened = heading.waitForExistence(timeout: 5)
+        attachScreenshot("ipad-replied-\(stage)-after-tap")
+        attachHierarchy("ipad-replied-\(stage)-after-tap-hierarchy", app: app)
+        XCTAssertTrue(opened, "Tapping the ordinary Replied row should open its detail.")
+        if opened {
+            XCTAssertTrue(heading.label.contains("Replied sort example"), heading.label)
+        }
+    }
+
     private func splitPresentation(in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
     }

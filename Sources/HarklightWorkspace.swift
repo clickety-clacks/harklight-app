@@ -1639,6 +1639,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                   fyiInboxRow: search.isEmpty ? fyiInboxRow(for: tab) : nil,
                   activeFYIsOnly: activeFYIsOnly,
                   inboxOrder: tab == .inbox ? $inboxOrder : nil,
+                  listOrderIdentity: inboxOrder,
                   showsBasicOrderMarker: showsBasicOrderMarker, isRefreshing: isRefreshing,
                   refreshInbox: refreshInbox,
                   conversationStore: conversationStore,
@@ -1989,6 +1990,7 @@ struct InboxList: View {
     var fyiInboxRow: FYIInboxRow? = nil
     var activeFYIsOnly = false
     var inboxOrder: Binding<InboxOrder>? = nil
+    var listOrderIdentity: InboxOrder? = nil
     var showsBasicOrderMarker = false
     var isRefreshing = false
     var refreshInbox: (@MainActor () async -> Void)? = nil
@@ -2754,7 +2756,7 @@ struct InboxList: View {
                     .listRowSeparator(.hidden)
             }
         }
-        .id(inboxOrder?.wrappedValue)
+        .id(listOrderIdentity ?? inboxOrder?.wrappedValue)
         .listStyle(.plain)
         .listSectionSeparator(.hidden)
         .contentMargins(.horizontal, 0, for: .scrollContent)
