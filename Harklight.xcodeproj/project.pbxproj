@@ -33,6 +33,7 @@
 		22DDB77EA028F97652A80979 /* NativeJoinInvitation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ED26A646F6AA8DA27E84067 /* NativeJoinInvitation.swift */; };
 		231120D6FDD545EEA17CC60A /* MessageBodyUpdateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5E0EA6A63411F8F0E070F3E /* MessageBodyUpdateTests.swift */; };
 		23166F9652ECA7FE554A4525 /* ConversationReturnTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 339E15F97694A217F778CAC0 /* ConversationReturnTextView.swift */; };
+		23CFE9AA042BD594A04A7ACD /* NativeAppLaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23EA15647A2A23F96C465746 /* NativeAppLaunch.swift */; };
 		241106BE1CF58DD3731FBDB9 /* NativeFocusSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 165E851D0BCFD2B21FD91893 /* NativeFocusSelection.swift */; };
 		24AF2D1D431E5F809038D772 /* ConversationCameraPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 388CD7D853BA3A768B534661 /* ConversationCameraPicker.swift */; };
 		253FF6D928101B02B4093646 /* PrototypeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEC8516B5AF186CD58914057 /* PrototypeStore.swift */; };
@@ -54,6 +55,7 @@
 		3655B8D5A9E9240BB7EBAB18 /* FeatureCatalogueUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 101563F1C380D56320FC993A /* FeatureCatalogueUITests.swift */; };
 		37E4C22CB53D4BD1BA7598C9 /* NativeClientDiagnosticsVersionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2FEF6E138B9762AA2BE4AE1 /* NativeClientDiagnosticsVersionUITests.swift */; };
 		385F686865A3D4F2D2A83ACE /* SubmissionControlPhase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26659F87A4A24076B17759F6 /* SubmissionControlPhase.swift */; };
+		3867705FDEE5BEBDC0461CCA /* LivePresentationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18275A239689F2220199DF9A /* LivePresentationStore.swift */; };
 		387875BA1E4A0D0B31DAA797 /* HarklightSurfaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = B01832C54C511620F90E4A7C /* HarklightSurfaces.swift */; };
 		3932CD9AA8513FC25B6AF488 /* SubmissionStateUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D6A319375EA0ADFE0EE5EFB /* SubmissionStateUITests.swift */; };
 		3951B94958D7AEAA209F38B2 /* SubmissionFailureTestSeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F26CFB69F4746D76BED852B /* SubmissionFailureTestSeed.swift */; };
@@ -63,6 +65,7 @@
 		3CBE73A1792C54B478C4042D /* ProgressInboxProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = D268E6BDD6D1441952CE4322 /* ProgressInboxProjection.swift */; };
 		3D2FE94BD07F6F50460B5F39 /* Fraunces-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = 7439D887DF795765C58615C0 /* Fraunces-OFL.txt */; };
 		3D8FF8E8DD3EE82016B2269C /* ConversationCameraPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 388CD7D853BA3A768B534661 /* ConversationCameraPicker.swift */; };
+		3E8F80284468F8E66AC3E0B2 /* NativeAppLaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23EA15647A2A23F96C465746 /* NativeAppLaunch.swift */; };
 		4132D611C16A7A8746EC9773 /* ConversationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F68B30BAF95249EB48C166A9 /* ConversationView.swift */; };
 		42C040C0013C5F3C95E08C48 /* ChoiceNotesUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5E2BC4525431749810EFE0C /* ChoiceNotesUITests.swift */; };
 		437A73A6271E258BE1CC70ED /* InboxItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9338A49F12238750815D8518 /* InboxItem.swift */; };
@@ -119,7 +122,6 @@
 		737A69BD0FF1BB559C9C6F1C /* FreeRenderedHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04AA77629FA531D8EEC90BC8 /* FreeRenderedHost.swift */; };
 		73E1C95C8C0B539645C93648 /* NativeRelayLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAB30CCBB57C194DE6214D8E /* NativeRelayLifecycle.swift */; };
 		764918613CBACFC9E367C980 /* AttentionDomain in Frameworks */ = {isa = PBXBuildFile; productRef = 5491828815E9F9310A8FB19B /* AttentionDomain */; };
-		78CBE0A1F4BC73DE17C9F271 /* NativeAppLaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53F269E32BC52CEA4E14CCE7 /* NativeAppLaunch.swift */; };
 		79574C97164DB6F37A22FEB4 /* OperationRecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7E418881B8F6E863D558004 /* OperationRecoveryTests.swift */; };
 		79E4029884C3F62C0C154BF8 /* FeatureCatalogueTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85136126D64EA5FEB103F0CA /* FeatureCatalogueTests.swift */; };
 		7A8F2884CCC02F2DBE4330A7 /* RemoteFeatureFlags.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44560C8F04DB1E1AB71A61BD /* RemoteFeatureFlags.swift */; };
@@ -156,7 +158,6 @@
 		9B0371B01484D598BB00C4C8 /* ConversationImageImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F53F8E51E78086976918129 /* ConversationImageImport.swift */; };
 		9B34D0476AB49D72424EE76F /* CacheBackedActionEligibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBEB6A9F49BACE4EB7BEBF27 /* CacheBackedActionEligibilityTests.swift */; };
 		9CB5C6CA418955E545C853B2 /* NativeFocusScrollSampling.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B3098163AF51E0B83C1C947 /* NativeFocusScrollSampling.swift */; };
-		9D262F1A9341068BB8EFA25E /* NativeAppLaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53F269E32BC52CEA4E14CCE7 /* NativeAppLaunch.swift */; };
 		9D89298BEE42012D75B28E08 /* ConversationReturnTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 339E15F97694A217F778CAC0 /* ConversationReturnTextView.swift */; };
 		9EBAF1B70940FCCDCC38F0C7 /* ReleaseNotes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 051A64DEB3D98D201BE5075B /* ReleaseNotes.swift */; };
 		9FD4A84FC8F6E688261AFDAD /* NativeFocusReporterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 368833A02633BE557A3E69BA /* NativeFocusReporterTests.swift */; };
@@ -206,6 +207,7 @@
 		C75852C15BB228278A4E10F0 /* LiveInboxSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C5BBF343A0AC43892D1D16D /* LiveInboxSettings.swift */; };
 		C7D7905699B27FE9A1C58DD9 /* InboxList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 286C911AAFD9D2FE111DDE56 /* InboxList.swift */; };
 		C847FB33CCA1E747A47034C5 /* tokens.json in Resources */ = {isa = PBXBuildFile; fileRef = B190A2CC6123E6B2601A49C6 /* tokens.json */; };
+		CB5D1AEBA83CB4935C4C26AB /* LivePresentationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18275A239689F2220199DF9A /* LivePresentationStore.swift */; };
 		CB707673C792D47A2A80E493 /* InboxFreshnessReplayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CFE71D503E221F58E62E5D0 /* InboxFreshnessReplayTests.swift */; };
 		CBC7C8A947D1303F23B0F41E /* Fraunces-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = 7439D887DF795765C58615C0 /* Fraunces-OFL.txt */; };
 		CC4B29CB5DB9DBD962F249CE /* InboxRowViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = FED964BCA12DDD8160246A3C /* InboxRowViews.swift */; };
@@ -310,12 +312,14 @@
 		13CD46E1416E0F7FD24B20D0 /* DetailChatButtonUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailChatButtonUITests.swift; sourceTree = "<group>"; };
 		14C0B89440054ED77BE771AB /* FailedResponseDialogCopyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FailedResponseDialogCopyTests.swift; sourceTree = "<group>"; };
 		165E851D0BCFD2B21FD91893 /* NativeFocusSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeFocusSelection.swift; sourceTree = "<group>"; };
+		18275A239689F2220199DF9A /* LivePresentationStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivePresentationStore.swift; sourceTree = "<group>"; };
 		18AE42858AF4FFEDBF94B282 /* LiveLifecycleSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveLifecycleSupport.swift; sourceTree = "<group>"; };
 		1C5BBF343A0AC43892D1D16D /* LiveInboxSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveInboxSettings.swift; sourceTree = "<group>"; };
 		1E47211C3CC07D39F1EF3FBF /* HarklightBuildProvenance.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = HarklightBuildProvenance.plist; sourceTree = "<group>"; };
 		1FFEA5AE9AE5A58D5F4D9624 /* LiveMessageLookupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveMessageLookupTests.swift; sourceTree = "<group>"; };
 		22007CF1FAC9CED79D1B37D4 /* NativeFocusReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeFocusReporter.swift; sourceTree = "<group>"; };
 		22C8B2615CAF891BC13EE419 /* InboxBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxBadge.swift; sourceTree = "<group>"; };
+		23EA15647A2A23F96C465746 /* NativeAppLaunch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAppLaunch.swift; sourceTree = "<group>"; };
 		2405090FB08C6113DDE9E7DE /* InboxProjections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxProjections.swift; sourceTree = "<group>"; };
 		243B726F46E033478D1B2661 /* HarklightDesignTokenTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HarklightDesignTokenTests.swift; sourceTree = "<group>"; };
 		25F29EBA65F53DDD48291079 /* ConversationSampleUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationSampleUITests.swift; sourceTree = "<group>"; };
@@ -349,7 +353,6 @@
 		4BD61AC108D650D1CBEDF256 /* AttentionDomain */ = {isa = PBXFileReference; lastKnownFileType = folder; name = AttentionDomain; path = AttentionDomain; sourceTree = SOURCE_ROOT; };
 		4F494026B1521CC27BCB3AA3 /* HarklightTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HarklightTests.swift; sourceTree = "<group>"; };
 		52949BDC0CBA558115562E33 /* NativeNotificationRouting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeNotificationRouting.swift; sourceTree = "<group>"; };
-		53F269E32BC52CEA4E14CCE7 /* NativeAppLaunch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAppLaunch.swift; sourceTree = "<group>"; };
 		54BC39D6385C59BD6A25E1A6 /* ConversationImageImportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationImageImportTests.swift; sourceTree = "<group>"; };
 		54D51DB3A8FADFD828C0FA96 /* free-restored.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "free-restored.json"; sourceTree = "<group>"; };
 		563EA9926AA1905FEA513420 /* ProgressInboxTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressInboxTests.swift; sourceTree = "<group>"; };
@@ -564,6 +567,14 @@
 			path = Detail;
 			sourceTree = "<group>";
 		};
+		4D67BD5F86BDB04B8E67856B /* Store */ = {
+			isa = PBXGroup;
+			children = (
+				18275A239689F2220199DF9A /* LivePresentationStore.swift */,
+			);
+			path = Store;
+			sourceTree = "<group>";
+		};
 		4F07B0696947245A002E287D /* Resources */ = {
 			isa = PBXGroup;
 			children = (
@@ -717,6 +728,7 @@
 			isa = PBXGroup;
 			children = (
 				9C09AE8CD9E556302CB53DB1 /* LiveContentView.swift */,
+				23EA15647A2A23F96C465746 /* NativeAppLaunch.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -746,7 +758,6 @@
 				7B98DB32B39F5FB6D0FADF4F /* InboxMessageSurface.swift */,
 				2AFE1BE45C727580DEB40CD1 /* InboxSubmissionProgress.swift */,
 				B2289126C589FCD4A3067908 /* MessageMetadataPresentation.swift */,
-				53F269E32BC52CEA4E14CCE7 /* NativeAppLaunch.swift */,
 				F54DF1642676FFC2DDD59474 /* NativeClientDiagnostics.swift */,
 				2BC5F8F8783FB9F06698C460 /* NativeEnrollment.swift */,
 				AF276C5C5CAA98BC82FE81BB /* NativeEnrollmentView.swift */,
@@ -779,6 +790,7 @@
 				5F26CFB69F4746D76BED852B /* SubmissionFailureTestSeed.swift */,
 				8286E1FCE4892900854DCF31 /* UIDiagnostics.swift */,
 				874281633921320D66759600 /* App */,
+				4D67BD5F86BDB04B8E67856B /* Store */,
 				4428F0CDB67D573F19FBF246 /* Detail */,
 				2F56B85C01DDA228F6BABBE1 /* Settings */,
 				85074BE9D6CFD742ADAF0E55 /* Inbox */,
@@ -1127,6 +1139,7 @@
 				B978B3055DB55ECCC2749C94 /* InboxRows.swift in Sources */,
 				F5DFDA08A3D0AE451D3A1E94 /* InboxSettingsViews.swift in Sources */,
 				6542336B781188726BE9B06B /* InboxSubmissionProgress.swift in Sources */,
+				3867705FDEE5BEBDC0461CCA /* LivePresentationStore.swift in Sources */,
 				9731F052215382A3DE705514 /* LiveAnswerControls.swift in Sources */,
 				17E285A14661DC9A0908B92E /* LiveContentView.swift in Sources */,
 				C75852C15BB228278A4E10F0 /* LiveInboxSettings.swift in Sources */,
@@ -1135,7 +1148,7 @@
 				7D97933A2C04DC38A7E26471 /* MessageHeading.swift in Sources */,
 				3423F76502DFA829E622666A /* InboxWorkspaceSupport.swift in Sources */,
 				843E3AFB1BD02FEC405438C0 /* MessageMetadataPresentation.swift in Sources */,
-				78CBE0A1F4BC73DE17C9F271 /* NativeAppLaunch.swift in Sources */,
+				23CFE9AA042BD594A04A7ACD /* NativeAppLaunch.swift in Sources */,
 				AE4F3DDAE591865D84D685E0 /* NativeClientDiagnostics.swift in Sources */,
 				5557A9F9F180F64E0EC99108 /* NativeEnrollment.swift in Sources */,
 				F1317BCFF0AEE23CF8A4DF01 /* NativeEnrollmentView.swift in Sources */,
@@ -1216,6 +1229,7 @@
 				DCDD1E4C3DDAB9FC01C5ACCE /* InboxRows.swift in Sources */,
 				3140D8FEC19D18E54E9BDCCA /* InboxSettingsViews.swift in Sources */,
 				176B5D33819DCA54822128A9 /* InboxSubmissionProgress.swift in Sources */,
+				CB5D1AEBA83CB4935C4C26AB /* LivePresentationStore.swift in Sources */,
 				8B85539F0DF366A59DF4F166 /* LiveAnswerControls.swift in Sources */,
 				EB333D9B495F2EC061A71158 /* LiveContentView.swift in Sources */,
 				B91980749EF68835FDD5DFB7 /* LiveInboxSettings.swift in Sources */,
@@ -1224,7 +1238,7 @@
 				9673BCE4C53F7E9514A33504 /* MessageHeading.swift in Sources */,
 				70BC777F7BE383EC9C420B43 /* InboxWorkspaceSupport.swift in Sources */,
 				91F4C2477F61CC4779FB93BB /* MessageMetadataPresentation.swift in Sources */,
-				9D262F1A9341068BB8EFA25E /* NativeAppLaunch.swift in Sources */,
+				3E8F80284468F8E66AC3E0B2 /* NativeAppLaunch.swift in Sources */,
 				FE9A2435E3DEEA8115BA04B5 /* NativeClientDiagnostics.swift in Sources */,
 				54976060574B865FBF118C4A /* NativeEnrollment.swift in Sources */,
 				D115595E684D1EA54457AEF2 /* NativeEnrollmentView.swift in Sources */,
