@@ -110,39 +110,9 @@ struct HarklightApp: App {
                     listMotionFixture
                 } else if showsTierReference {
                     InboxTierReferenceScreen()
-                } else if case .reenrolmentRequired = launch.state {
-                    NativeSharedSignInView(launch: launch)
-                } else if let archive = launch.selectedArchivedPresentation,
-                   let departure = launch.selectedArchivedAccount {
-                    LiveContentView(store: archive, samples: samples, launch: launch,
-                                    archiveDeparture: departure)
-                } else if launch.showsEnrollment {
-                    NativeEnrollmentView(launch: launch)
-                } else if launch.canOpenDisconnectedArchive && launch.isShowingDisconnectedArchive,
-                          let archive = launch.disconnectedArchive {
-                    LiveContentView(store: archive, samples: samples, launch: launch,
-                                    archiveDeparture: launch.disconnectedAccount)
-                } else if let store = launch.inboxPresentation {
-                    LiveContentView(store: store, samples: samples, launch: launch,
-                                    archiveDeparture: launch.displayedArchiveDeparture)
                 } else {
-                    switch launch.state {
-                    case .enrollmentRequired:
-                        NativeSharedSignInView(launch: launch)
-                    case .reenrolmentRequired:
-                        NativeSharedSignInView(launch: launch)
-                    case let .fixture(store):
-                        if let presentation = store.presentationStore {
-                            LiveContentView(store: presentation, samples: samples,
-                                            launch: diagnosticsFixtureLaunch, fixtureStore: store)
-                        } else {
-                            ContentUnavailableView(
-                                store.loadError ?? "The local example could not be opened.",
-                                systemImage: "exclamationmark.triangle")
-                        }
-                    case .live, .disconnected:
-                        DisconnectedAccountRecoveryView(launch: launch)
-                    }
+                    AppRouteContent(launch: launch, samples: samples,
+                                    diagnosticsFixtureLaunch: diagnosticsFixtureLaunch)
                 }
             }
             // Every screen sits on the design's page and takes its amber accent,
@@ -156,6 +126,10 @@ struct HarklightApp: App {
             .foregroundChatNotificationLayer()
             .task {
                 if loadsSampleMessages { samples.populate() }
+            }
+            .task(id: launch.accountOpenRetryID) {
+                guard launch.accountOpenRetryID != nil else { return }
+                await launch.retryAccountOpening()
             }
             .task {
                 await launch.restoreInstallation()
@@ -273,6 +247,64 @@ private struct DisconnectedAccountRecoveryView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(HarklightColor(token: .inverse))
                     .disabled(launch.disconnectedAccount.map { launch.isDisconnectBusy(for: $0) } ?? false)
+            }
+        }
+    }
+}
+
+@MainActor
+private struct AccountOpenRecoveryView: View {
+    let launch: NativeAppLaunch
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Your account could not be opened", systemImage: "exclamationmark.triangle")
+        } description: {
+            Text("Your signed-in account is still saved on this device. Try opening it again.")
+        } actions: {
+            Button("Try again") { launch.requestAccountOpeningRetry() }
+                .buttonStyle(.borderedProminent)
+        }
+    }
+}
+
+@MainActor
+private struct AppRouteContent: View {
+    let launch: NativeAppLaunch
+    let samples: SampleLibrary
+    let diagnosticsFixtureLaunch: NativeAppLaunch?
+
+    var body: some View {
+        switch launch.route {
+        case .restoring:
+            ProgressView("Opening Harklight…")
+        case .signIn:
+            NativeSharedSignInView(launch: launch)
+        case .enrolment:
+            NativeEnrollmentView(launch: launch)
+        case .archive:
+            if let store = launch.selectedArchivedPresentation ?? launch.disconnectedArchive {
+                LiveContentView(store: store, samples: samples, launch: launch,
+                                archiveDeparture: launch.displayedArchiveDeparture)
+            }
+        case .inbox:
+            if let store = launch.inboxPresentation {
+                LiveContentView(store: store, samples: samples, launch: launch,
+                                archiveDeparture: launch.displayedArchiveDeparture)
+            } else if case let .fixture(store) = launch.state,
+                      let presentation = store.presentationStore {
+                LiveContentView(store: presentation, samples: samples,
+                                launch: diagnosticsFixtureLaunch, fixtureStore: store)
+            }
+        case .recovery:
+            if case let .fixture(store) = launch.state {
+                ContentUnavailableView(
+                    store.loadError ?? "The local example could not be opened.",
+                    systemImage: "exclamationmark.triangle")
+            } else if launch.accountOpenFailed {
+                AccountOpenRecoveryView(launch: launch)
+            } else {
+                DisconnectedAccountRecoveryView(launch: launch)
             }
         }
     }
