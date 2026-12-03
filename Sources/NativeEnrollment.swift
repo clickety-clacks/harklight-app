@@ -219,6 +219,7 @@ struct NativeEnrollmentStore {
             record.v2Revoked = nil
         }
         record.signedInOrigin = origin
+        if let name = result.displayName, !name.isEmpty { record.accountDisplayName = name }
         record.sessionMigration = .active(origin: origin, proof: proof)
         if addingAccount {
             try retainAccount(record)

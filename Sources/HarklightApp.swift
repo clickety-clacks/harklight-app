@@ -168,6 +168,7 @@ struct HarklightApp: App {
             .onChange(of: launch.notificationRouter.pendingV2Tap) { _, payload in
                 if payload != nil { Task { await launch.handleNotification() } }
             }
+            .modifier(HostedSignInLinkHandler(launch: launch))
             .onOpenURL { url in
                 guard NativeMessageDeepLink.recognizes(url) || (url.scheme == "harklight" && url.host == "join") else {
                     return

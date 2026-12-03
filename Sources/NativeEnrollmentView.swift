@@ -380,6 +380,13 @@ struct NativeSharedSignInView: View {
     @State private var message: String?
     @State private var sheet = NativeSignInSheet()
 
+    init(launch: NativeAppLaunch, addingAccount: Bool = false,
+         server: String = "https://app.harklight.net") {
+        self.launch = launch
+        self.addingAccount = addingAccount
+        _server = State(initialValue: server)
+    }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
@@ -557,6 +564,7 @@ struct NativeSharedSignInView: View {
         case .emailCode: "Use an emailed code"
         case .ownerCode: "Sign in with code"
         case .passkey: "Use a passkey"
+        case .linkToken: "Open a link from Setup"
         }
     }
 }

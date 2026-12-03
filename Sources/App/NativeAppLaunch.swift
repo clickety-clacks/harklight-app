@@ -96,7 +96,7 @@ final class NativeAppLaunch {
     @ObservationIgnored private var notificationSynchronized = false
     @ObservationIgnored private var handledNotificationSerial: UInt64?
     @ObservationIgnored private var pendingMessageDeepLink: NativeMessageDeepLink?
-    @ObservationIgnored private var didFinishRestoring = false
+    private(set) var didFinishRestoring = false
     @ObservationIgnored private var foregroundActivationPushCheckPending = false
     @ObservationIgnored private let refreshOperation: @MainActor (Bool) async -> NativeRelayRefreshResult
 
@@ -1283,6 +1283,17 @@ final class NativeAppLaunch {
         } else {
             try await connectSignedInSession(selected)
         }
+    }
+
+    func acceptHostedSignIn(origin: URL, session: NativeSignInAPI.HostedSession) async throws {
+        guard !signingOutSession, disconnectRemovalBusyIDs.isEmpty else { throw NativeJoinError.superseded }
+        try persistDraftsBeforeChangingAccounts()
+        let record = try enrollment.retainSignedInSession(origin: origin, proof: session.proof,
+            result: session.result, label: UIDevice.current.name, attachedLegacy: nil, addingAccount: true)
+        try enrollment.clearPendingSignIn()
+        selectedArchivedAccount = nil
+        selectedArchivedPresentation = nil
+        try await connectSignedInSession(record)
     }
 
     func beginSharedSignIn(origin: URL, rememberMethod: Bool, allowsLegacyRecovery: Bool,

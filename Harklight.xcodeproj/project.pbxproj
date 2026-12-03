@@ -33,6 +33,7 @@
 		22DDB77EA028F97652A80979 /* NativeJoinInvitation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ED26A646F6AA8DA27E84067 /* NativeJoinInvitation.swift */; };
 		231120D6FDD545EEA17CC60A /* MessageBodyUpdateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5E0EA6A63411F8F0E070F3E /* MessageBodyUpdateTests.swift */; };
 		23166F9652ECA7FE554A4525 /* ConversationReturnTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 339E15F97694A217F778CAC0 /* ConversationReturnTextView.swift */; };
+		235D31B26DDB45AAAF858C50 /* NativeHostedSignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71C13C4DFA3C64F29052657 /* NativeHostedSignInView.swift */; };
 		23CFE9AA042BD594A04A7ACD /* NativeAppLaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23EA15647A2A23F96C465746 /* NativeAppLaunch.swift */; };
 		241106BE1CF58DD3731FBDB9 /* NativeFocusSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 165E851D0BCFD2B21FD91893 /* NativeFocusSelection.swift */; };
 		24AF2D1D431E5F809038D772 /* ConversationCameraPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 388CD7D853BA3A768B534661 /* ConversationCameraPicker.swift */; };
@@ -170,6 +171,7 @@
 		A633968774AF49ECD2385C61 /* ConversationPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70CB8B5332A9351FEA4DE078 /* ConversationPresentationTests.swift */; };
 		A6457F0EE8A011633FEC695F /* HarklightDesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A1BCFA69E2D128C79C15DCF /* HarklightDesignTokens.swift */; };
 		A6C58264E6DB954FE00E279A /* AdaptiveDuoNavigationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F8F742CE377C4E71F4C4844 /* AdaptiveDuoNavigationUITests.swift */; };
+		A71A9AD924363690ED1CF5B7 /* NativeHostedSignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71C13C4DFA3C64F29052657 /* NativeHostedSignInView.swift */; };
 		A8A82F2E084BCC3707DB3DCA /* MessageProgressTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 596E91EDE76D4915DD481022 /* MessageProgressTests.swift */; };
 		AA155EE708EDFA1CD6C9FC25 /* PrototypeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEC8516B5AF186CD58914057 /* PrototypeStore.swift */; };
 		AE6AF11D3D9954200571D903 /* guided-local-tls.pem in Resources */ = {isa = PBXBuildFile; fileRef = 3164F49B43CFC112CA59EEC1 /* guided-local-tls.pem */; };
@@ -464,6 +466,7 @@
 		F54DF1642676FFC2DDD59474 /* NativeClientDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeClientDiagnostics.swift; sourceTree = "<group>"; };
 		F5E2BC4525431749810EFE0C /* ChoiceNotesUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChoiceNotesUITests.swift; sourceTree = "<group>"; };
 		F68B30BAF95249EB48C166A9 /* ConversationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationView.swift; sourceTree = "<group>"; };
+		F71C13C4DFA3C64F29052657 /* NativeHostedSignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeHostedSignInView.swift; sourceTree = "<group>"; };
 		F7E418881B8F6E863D558004 /* OperationRecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OperationRecoveryTests.swift; sourceTree = "<group>"; };
 		F9337B557BF496432842C126 /* HarklightTypography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HarklightTypography.swift; sourceTree = "<group>"; };
 		F964802A427A3BAA14507A0B /* PreviousDeviceUnsentTextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviousDeviceUnsentTextView.swift; sourceTree = "<group>"; };
@@ -767,6 +770,7 @@
 				DE51C53B68223C60A037650A /* NativeFocusVisibleTurnTracker.swift */,
 				DFAD8343BC6B04735955C91E /* NativeGuidedJoin.swift */,
 				F233FE6DF42A345529BFBCB9 /* NativeGuidedJoinCoordinator.swift */,
+				F71C13C4DFA3C64F29052657 /* NativeHostedSignInView.swift */,
 				7C4F9E78BF2506606ABA7742 /* NativeInstallationIdentity.swift */,
 				9ED26A646F6AA8DA27E84067 /* NativeJoinInvitation.swift */,
 				EEA39F969EDE1E6B2FA7678C /* NativeNotificationPermission.swift */,
@@ -1158,6 +1162,7 @@
 				D6915EDAAA9EA966E43ED0D8 /* NativeFocusVisibleTurnTracker.swift in Sources */,
 				FC59D2E238B12E619897AF1C /* NativeGuidedJoin.swift in Sources */,
 				D806EBE7DE30D227ED11206E /* NativeGuidedJoinCoordinator.swift in Sources */,
+				A71A9AD924363690ED1CF5B7 /* NativeHostedSignInView.swift in Sources */,
 				8F92F083F4EC747848ADD5E8 /* NativeInstallationIdentity.swift in Sources */,
 				68E5DA318170672675F2F3F0 /* NativeJoinInvitation.swift in Sources */,
 				C0E907D35A2BE0D76A5389AE /* NativeNotificationPermission.swift in Sources */,
@@ -1248,6 +1253,7 @@
 				054BD0B29831FD5E88D0C6E8 /* NativeFocusVisibleTurnTracker.swift in Sources */,
 				4B06047B37C597023BA94175 /* NativeGuidedJoin.swift in Sources */,
 				D3AB5F8C10715ACB5A57BA91 /* NativeGuidedJoinCoordinator.swift in Sources */,
+				235D31B26DDB45AAAF858C50 /* NativeHostedSignInView.swift in Sources */,
 				1322B5DC49375AD84FFCF888 /* NativeInstallationIdentity.swift in Sources */,
 				22DDB77EA028F97652A80979 /* NativeJoinInvitation.swift in Sources */,
 				0F5D4EECAC00D18DDC00A2B6 /* NativeNotificationPermission.swift in Sources */,
