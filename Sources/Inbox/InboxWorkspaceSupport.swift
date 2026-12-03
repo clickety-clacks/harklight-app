@@ -887,6 +887,28 @@ struct InboxNavigationContext {
     var currentItem: (InboxSelection) -> InboxItem?
 }
 
+/// Queries stay lazy so the view's current values are read at the same point
+/// as their original tab and notification transitions.
+@MainActor
+struct InboxTabNavigationContext {
+    var navigation: InboxNavigationContext
+    var isCompact: () -> Bool
+    var activeFYIsOnly: () -> Bool
+    var isSelectionAvailable: (InboxSelection, InboxWorkspaceTab) -> Bool
+    var containsFYI: (RequestKey, InboxWorkspaceTab) -> Bool
+    var detailRequest: (InboxSelection?, [RelatedMessageTarget]) -> RequestKey?
+    var clearFYISeenError: () -> Void
+    var reportVisibleDetailFocus: () -> Void
+}
+
+@MainActor
+struct InboxNotificationNavigationContext {
+    var navigation: InboxNavigationContext
+    var dismissSettings: () -> Void
+    var destination: (NativeInboxNavigation) -> InboxNotificationDestination
+    var routeDidApply: (UInt64) -> Void
+}
+
 /// Inbox selection and return state. Initialization performs no external work;
 /// navigation runs synchronously with a context supplied by the current view.
 @MainActor
@@ -1000,6 +1022,186 @@ final class InboxNavigationModel {
         }
         lastViewedRestore.begin(in: workspaceTab)
         context.recordDiagnostic("inbox.restorePosition lastViewed=\(UIDiagnostics.describe(lastViewedSelection)) tab=\(selectedTab.rawValue)")
+    }
+
+    func switchBrowsingTab(to tab: InboxWorkspaceTab, context: InboxTabNavigationContext) {
+        guard workspaceTab != tab else { return }
+        lastViewedRestore.changeTab(to: tab)
+        let previous = selection
+        let oldPath = relatedMessageNavigationPath
+        rememberedTabDetails[workspaceTab] = previous.flatMap { item in
+            if case .notificationPending = item { return nil }
+            return TabDetail(selection: item, path: oldPath)
+        }
+        let stored = rememberedTabDetails[tab]
+        let next: InboxSelection?
+        var nextPath: [RelatedMessageTarget] = []
+        if !context.isCompact(), previous == .fyis, oldPath.isEmpty, context.activeFYIsOnly() {
+            next = .fyis
+        } else if let stored, context.isSelectionAvailable(stored.selection, tab) {
+            next = stored.selection
+            if case let .fyi(key)? = stored.path.first {
+                if context.containsFYI(key, tab) { nextPath = stored.path }
+            } else {
+                nextPath = stored.path
+            }
+        } else {
+            next = nil
+        }
+
+        let oldKey = context.detailRequest(previous, oldPath)
+        let newKey = context.detailRequest(next, nextPath)
+        if let oldKey, oldKey != newKey { context.navigation.flushPendingDraft(oldKey) }
+        context.navigation.navigateMessage(oldKey, newKey)
+        if let newKey { context.navigation.selectRequest(newKey) }
+        workspaceTab = tab
+        selection = next
+        restoringTabPath = oldPath != nextPath
+        relatedMessageNavigationPath = nextPath
+        context.clearFYISeenError()
+        replyChatRoute = nil
+        inlineChatScrollTarget = nil
+        preferredCompactColumn = next == nil ? .sidebar : .detail
+        context.navigation.rememberFYIRestoration(previous)
+        context.reportVisibleDetailFocus()
+    }
+
+    func openReplyItem(parent: RequestKey,
+                       targetTurnID: ExactText?,
+                       targetConversationSequence: UInt64?,
+                       context: InboxNavigationContext) {
+        replyChatRouteSerial &+= 1
+        replyChatRoute = ReplyChatRoute(serial: replyChatRouteSerial, key: parent,
+                                        targetTurnID: targetTurnID,
+                                        targetConversationSequence: targetConversationSequence)
+        navigate(from: selection, to: .request(parent), context: context)
+    }
+
+    func applyNotification(_ route: NativeInboxNavigation?,
+                           context: InboxNotificationNavigationContext) {
+        guard let route,
+              InboxNotificationNavigationPolicy.shouldApply(
+                route, afterDismissedSerial: dismissedNotificationSerial) else { return }
+        // Retain presentation only for this Inbox lifetime. The launch
+        // model releases its one-shot route after this view applies it.
+        lastViewedRestore.cancel()
+        appliedNotificationNavigation = route
+        if dismissedNotificationSerial != route.serial { dismissedNotificationSerial = nil }
+        context.dismissSettings()
+        retainedCardNavigationIDs = nil
+        // Notification routing changes presentation only. Keep it out
+        // of ordinary navigation cleanup so a tap cannot mutate the domain.
+        let destination = context.destination(route)
+        if workspaceTab != destination.workspaceTab {
+            if let selection, case .notificationPending = selection {
+                rememberedTabDetails[workspaceTab] = nil
+            } else if let selection {
+                rememberedTabDetails[workspaceTab] = TabDetail(selection: selection,
+                    path: relatedMessageNavigationPath)
+            }
+        }
+        let previous = selection
+        relatedMessageNavigationPath.removeAll()
+        workspaceTab = destination.workspaceTab
+        search = destination.search
+        // A routed message closes list search, as leaving the old
+        // Search tab did, so the list returns unfiltered.
+        if destination.search.isEmpty { searchPresented = false }
+        selection = destination.selection
+        context.navigation.rememberFYIRestoration(previous)
+        if let key = route.request {
+            lastViewedSelection = .request(key)
+            context.navigation.selectRequest(key)
+        }
+        context.routeDidApply(route.serial)
+    }
+
+    func workspaceTabDidChange(_ newTab: InboxWorkspaceTab, activeRoute: () -> NativeInboxNavigation?,
+                               context: InboxNavigationContext) {
+        lastViewedRestore.changeTab(to: newTab)
+        retainedCardNavigationIDs = nil
+        guard newTab != .inbox,
+              let route = activeRoute(), route.isPending,
+              case let .notificationPending(serial)? = selection,
+              serial == route.serial else { return }
+        dismissPendingNotification(context: context)
+    }
+
+    func searchDidChange(_ newSearch: String, activeRoute: () -> NativeInboxNavigation?,
+                               context: InboxNavigationContext) {
+        retainedCardNavigationIDs = nil
+        guard !newSearch.isEmpty,
+              let route = activeRoute(), route.isPending,
+              case let .notificationPending(serial)? = selection,
+              serial == route.serial else { return }
+        dismissPendingNotification(context: context)
+    }
+
+    func relatedPathDidChange(from oldPath: [RelatedMessageTarget],
+                              to newPath: [RelatedMessageTarget],
+                             context: InboxNavigationContext, reportFocus: () -> Void) {
+        if restoringTabPath {
+            restoringTabPath = false
+            reportFocus()
+            return
+        }
+        let oldFYI: RequestKey? = if case let .fyi(key)? = oldPath.first { key } else { nil }
+        let newFYI: RequestKey? = if case let .fyi(key)? = newPath.first { key } else { nil }
+        if oldFYI != newFYI {
+            if selection == .fyis {
+                context.navigateMessage(oldFYI, newFYI)
+            } else if let oldFYI {
+                context.flushPendingDraft(oldFYI)
+            }
+            if let newFYI {
+                context.userOpenedMessage()
+                context.selectRequest(newFYI)
+            }
+        }
+        if case .supersedesLookup? = newPath.last { return }
+        if newPath.count > oldPath.count {
+            context.recordOwnOpen()
+        }
+        reportFocus()
+    }
+
+    func dismissInlineChat(for key: RequestKey) {
+        dismissedInlineChatRequests.insert(key)
+        if inlineChatScrollTarget?.request == key { inlineChatScrollTarget = nil }
+    }
+
+    func reopenInlineChat(for key: RequestKey, context: InboxNavigationContext) {
+        if let route = context.visibleNotificationNavigation(), route.request == key, route.showsMessageOnly {
+            dismissedNotificationSerial = route.serial
+        }
+        dismissedInlineChatRequests.remove(key)
+    }
+
+    private func dismissPendingNotification(context: InboxNavigationContext) {
+        guard let selection, case .notificationPending = selection else { return }
+        navigate(from: selection, to: nil, context: context)
+    }
+
+    func notificationChatDidOpen(_ route: NativeInboxNavigation, key: RequestKey,
+                                 target: ConversationScrollTarget?, inlineChat: Bool,
+                                 didOpen: (UInt64) -> Void) {
+        if inlineChat { inlineChatScrollTarget = target }
+        dismissedInlineChatRequests.remove(key)
+        if testNotificationNavigation?.serial == route.serial {
+            testNotificationNavigation?.opensChat = false
+        }
+        if appliedNotificationNavigation?.serial == route.serial {
+            appliedNotificationNavigation?.opensChat = false
+        }
+        didOpen(route.serial)
+    }
+
+    func replyChatDidOpen(_ route: ReplyChatRoute, key: RequestKey,
+                         target: ConversationScrollTarget?, inlineChat: Bool) {
+        guard replyChatRoute?.serial == route.serial else { return }
+        if inlineChat { inlineChatScrollTarget = target }
+        dismissedInlineChatRequests.remove(key)
+        replyChatRoute = nil
     }
 
 }
