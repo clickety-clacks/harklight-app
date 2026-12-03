@@ -765,6 +765,32 @@ enum LastViewedRestorePlan {
         }
     }
 
+    /// Use staged membership, not a thread header's newer desired members.
+    /// A collapsed thread must first expand before its member is a target.
+    @MainActor
+    static func renderedScrollTarget(_ target: InboxSelection?, in tab: InboxWorkspaceTab,
+                                     entries: [InboxNormalListDisplayEntry],
+                                     threadMembers: [InboxListEntryID: [InboxItem]],
+                                     expandedGroups: Set<InboxListEntryID>) -> InboxSortScrollTarget? {
+        guard let target else { return nil }
+        for entry in entries {
+            switch entry {
+            case let .message(.row(item)) where item.id == target:
+                return .row(.init(tab: tab, selection: target))
+            case let .message(message):
+                guard case .thread = message, expandedGroups.contains(message.id),
+                      let members = threadMembers[message.id],
+                      let first = members.first, members.contains(where: { $0.id == target }) else { continue }
+                return .thread(group: .init(tab: tab, selection: first.id, placement: .threadGroup),
+                               member: .init(tab: tab, selection: target))
+            case let .reply(reply) where target == .request(reply.key):
+                return .row(.init(tab: tab, selection: target, placement: .normalReplyItem))
+            default: continue
+            }
+        }
+        return nil
+    }
+
     enum Step: Equatable {
         /// Nothing more to do; stop restoring.
         case finish

@@ -1393,6 +1393,46 @@ final class InboxVisualRulesTests: XCTestCase {
                        .scrollToRow(asReplyItem: false))
     }
 
+    @MainActor
+    func testFailedRowRestoreWaitsForDisplayedInsertion() {
+        let key = RequestKey(accountScope: ExactText("account"), senderID: ExactText("sender"),
+                             messageID: ExactText("returned"))
+        let row = InboxItem.request(InboxRequestRow(key: key, title: "Returned", sender: "Sender", status: ""))
+        let desired: [InboxNormalListDisplayEntry] = [.message(.row(row))]
+        XCTAssertTrue(LastViewedRestorePlan.targetIsListed(.request(key), in: desired))
+        // The data has returned, but the outgoing animation still owns the list.
+        XCTAssertNil(LastViewedRestorePlan.renderedScrollTarget(.request(key), in: .inbox,
+            entries: [], threadMembers: [:], expandedGroups: []))
+        // Only staged insertion supplies a scroll opportunity.
+        XCTAssertEqual(LastViewedRestorePlan.renderedScrollTarget(.request(key), in: .inbox,
+            entries: desired, threadMembers: [:], expandedGroups: []),
+            .row(.init(tab: .inbox, selection: .request(key))))
+    }
+
+    @MainActor
+    func testFailedThreadMemberRestoreWaitsForDisplayedMemberAndExpansion() {
+        func item(_ id: String) -> InboxItem {
+            .request(InboxRequestRow(key: RequestKey(accountScope: ExactText("account"),
+                senderID: ExactText("sender"), messageID: ExactText(id)), title: id, sender: "Sender", status: ""))
+        }
+        let a = item("a"), b = item("b"), c = item("c")
+        let group = InboxListEntry.thread(thread: ExactText("thread"), members: [a, b, c])
+        let headers: [InboxNormalListDisplayEntry] = [.message(group)]
+        XCTAssertTrue(LastViewedRestorePlan.targetIsListed(c.id, in: headers))
+        // currentRows can replace the header before animated child membership changes.
+        XCTAssertNil(LastViewedRestorePlan.renderedScrollTarget(c.id, in: .inbox,
+            entries: headers, threadMembers: [group.id: [a, b]], expandedGroups: [group.id]))
+        // A freshly expanded group has no staged children yet.
+        XCTAssertNil(LastViewedRestorePlan.renderedScrollTarget(c.id, in: .inbox,
+            entries: headers, threadMembers: [:], expandedGroups: [group.id]))
+        XCTAssertNil(LastViewedRestorePlan.renderedScrollTarget(c.id, in: .inbox,
+            entries: headers, threadMembers: [group.id: [a, b, c]], expandedGroups: []))
+        XCTAssertEqual(LastViewedRestorePlan.renderedScrollTarget(c.id, in: .inbox,
+            entries: headers, threadMembers: [group.id: [a, b, c]], expandedGroups: [group.id]),
+            .thread(group: .init(tab: .inbox, selection: a.id, placement: .threadGroup),
+                    member: .init(tab: .inbox, selection: c.id)))
+    }
+
     func testPendingRestoreCannotFollowATabSwitchOrReviveOnReturn() {
         var restore = LastViewedRestoreSession()
         restore.begin(in: .inbox)
