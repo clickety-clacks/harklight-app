@@ -1497,3 +1497,122 @@ final class InboxVisualRulesTests: XCTestCase {
                                    answerInFlight: true), .finish)
     }
 }
+
+extension InboxVisualRulesTests {
+    @MainActor
+    private final class NavigationEffects {
+        var events: [String] = []
+        var passive = false
+        var route: NativeInboxNavigation?
+        var selectedSample: String? = "old-sample"
+        var selectionAtRemember: InboxSelection?
+        var selectionAtNavigate: InboxSelection?
+        var lastViewedAtSelect: InboxSelection?
+
+        func context(for model: InboxNavigationModel) -> InboxNavigationContext {
+            InboxNavigationContext(
+                clearPassiveContent: { _ in self.events.append("clear-passive") },
+                isPassive: { _ in self.events.append("is-passive"); return self.passive },
+                contentWasTouched: { _ in self.events.append("touch") },
+                recordOwnOpen: { self.events.append("own-open") },
+                cancelPendingNotification: { self.events.append("cancel-pending") },
+                userOpenedMessage: { self.events.append("user-open") },
+                visibleNotificationNavigation: { self.events.append("read-route"); return self.route },
+                recordDiagnostic: { _ in self.events.append("diagnostic") },
+                flushPendingDraft: { _ in self.events.append("flush-draft") },
+                rememberFYIRestoration: { _ in
+                    self.events.append("remember-fyi")
+                    self.selectionAtRemember = model.selection
+                    self.selectedSample = "sample-after-selection"
+                },
+                navigateMessage: { _, _ in
+                    self.events.append("navigate-message")
+                    self.selectionAtNavigate = model.selection
+                },
+                selectedSampleID: { self.events.append("read-sample"); return self.selectedSample },
+                selectRequest: { _ in
+                    self.events.append("select-request")
+                    self.lastViewedAtSelect = model.lastViewedSelection
+                },
+                selectSample: { next, old in
+                    self.events.append("select-sample:\(next ?? "nil"):\(old ?? "nil")")
+                },
+                currentItem: { selection in
+                    self.events.append("read-item")
+                    guard case let .request(key) = selection else { return nil }
+                    return .request(InboxRequestRow(key: key, title: "Message", sender: "Sender", status: ""))
+                })
+        }
+    }
+
+    private func navigationKey(_ id: String) -> RequestKey {
+        RequestKey(accountScope: ExactText("account"), senderID: ExactText("sender"),
+                   messageID: ExactText(id))
+    }
+
+    @MainActor
+    func testOpeningMessageRetainsSelectionAndSampleEffectOrder() {
+        let model = InboxNavigationModel()
+        let effects = NavigationEffects()
+        let target = InboxSelection.request(navigationKey("a"))
+        XCTAssertTrue(effects.events.isEmpty)
+        model.navigate(from: nil, to: target, context: effects.context(for: model))
+        XCTAssertEqual(effects.events, ["is-passive", "touch", "own-open", "user-open", "read-route",
+            "diagnostic", "remember-fyi", "navigate-message", "read-sample", "select-request",
+            "select-sample:nil:sample-after-selection"])
+        XCTAssertEqual(effects.selectionAtRemember, target)
+        XCTAssertEqual(effects.selectionAtNavigate, target)
+        XCTAssertEqual(effects.lastViewedAtSelect, target)
+        XCTAssertEqual(model.listTabOnMessageEntry, .inbox)
+        XCTAssertFalse(model.navigatedBetweenMessages)
+    }
+
+    @MainActor
+    func testSelectingTheSameMessageStillTouchesItsPassiveContent() {
+        let model = InboxNavigationModel()
+        let effects = NavigationEffects()
+        let target = InboxSelection.request(navigationKey("a"))
+        model.selection = target
+        model.retainedCardNavigationIDs = [target]
+        model.navigate(from: target, to: target, context: effects.context(for: model))
+        XCTAssertEqual(effects.events, ["is-passive", "touch", "own-open"])
+        XCTAssertEqual(model.retainedCardNavigationIDs, [target])
+    }
+
+    @MainActor
+    func testLeavingPendingNotificationCancelsItBeforeOpeningPassiveMessage() {
+        let model = InboxNavigationModel()
+        let effects = NavigationEffects()
+        effects.passive = true
+        let previous = InboxSelection.notificationPending(7)
+        let target = InboxSelection.request(navigationKey("a"))
+        model.selection = previous
+        model.navigate(from: previous, to: target, context: effects.context(for: model))
+        XCTAssertEqual(effects.events, ["is-passive", "touch", "own-open", "cancel-pending", "read-route",
+            "diagnostic", "remember-fyi", "navigate-message", "select-request", "select-sample:nil:nil"])
+        XCTAssertEqual(model.selection, target)
+    }
+
+    @MainActor
+    func testMovingBetweenMessagesFlushesDepartureBeforeReturningToList() {
+        let model = InboxNavigationModel()
+        let effects = NavigationEffects()
+        let first = InboxSelection.request(navigationKey("a"))
+        let second = InboxSelection.request(navigationKey("b"))
+        model.navigate(from: nil, to: first, context: effects.context(for: model))
+        effects.events.removeAll()
+        model.navigate(from: first, to: second, context: effects.context(for: model))
+        XCTAssertEqual(effects.events, ["clear-passive", "is-passive", "touch", "own-open", "user-open",
+            "read-route", "diagnostic", "flush-draft", "remember-fyi", "navigate-message",
+            "select-request", "select-sample:nil:nil"])
+        XCTAssertTrue(model.navigatedBetweenMessages)
+        effects.events.removeAll()
+        model.navigate(from: second, to: nil, context: effects.context(for: model))
+        XCTAssertEqual(effects.events, ["clear-passive", "read-route", "diagnostic", "flush-draft",
+            "remember-fyi", "navigate-message", "select-sample:nil:nil", "read-item", "diagnostic"])
+        XCTAssertNil(model.selection)
+        XCTAssertEqual(model.lastViewedSelection, second)
+        XCTAssertTrue(model.lastViewedRestore.isActive(in: .inbox))
+        XCTAssertFalse(model.lastViewedRestore.isActive(in: .replied))
+    }
+}
