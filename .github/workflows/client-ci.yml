@@ -162,7 +162,7 @@ jobs:
 
       # These jobs use synthetic fixtures; keep only test results and app crash reports.
       - name: Upload failed iOS test diagnostics
-        if: ${{ failure() }}
+        if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: ios-unit-tests-diagnostics-${{ github.run_attempt }}
@@ -207,7 +207,7 @@ jobs:
 
       # These jobs use synthetic fixtures; keep only test results and app crash reports.
       - name: Upload failed iOS test diagnostics
-        if: ${{ failure() }}
+        if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: ios-ui-tests-diagnostics-${{ github.run_attempt }}
@@ -244,7 +244,7 @@ jobs:
 
       # These jobs use synthetic fixtures; keep only test results and app crash reports.
       - name: Upload failed iOS test diagnostics
-        if: ${{ failure() }}
+        if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: ios-conversation-ui-tests-diagnostics-${{ github.run_attempt }}
@@ -308,7 +308,7 @@ jobs:
 
       # These jobs use synthetic fixtures; keep only test results and app crash reports.
       - name: Upload failed iOS test diagnostics
-        if: ${{ failure() }}
+        if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: ios-ipad-layout-tests-diagnostics-${{ github.run_attempt }}
