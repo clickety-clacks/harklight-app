@@ -719,6 +719,18 @@
           "symbol": "bubble.left",
           "title": "Pick up where you left off in Chat",
           "detail": "Reopen a conversation to return to the part of the chat you were reading. A reply in the messages list or a notification for a specific Chat message takes you straight to that message when it’s available."
+        },
+        {
+          "id": "stable-workspace-layout",
+          "symbol": "rectangle.split.2x1",
+          "title": "Keep your place when the window changes",
+          "detail": "Resizing a window keeps your place in the message list, and opening Search keeps its controls stable. Chat uses the full window size when the keyboard opens."
+        },
+        {
+          "id": "compact-message-warnings",
+          "symbol": "exclamationmark.triangle",
+          "title": "Keep message warnings within reach",
+          "detail": "When a message has both loading and response-delivery warnings, one Message warnings menu opens either set of details and keeps the finish or Seen action visible."
         }
       ]
     }

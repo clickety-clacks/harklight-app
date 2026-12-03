@@ -3800,7 +3800,7 @@ extension LivePresentationStore {
     func applyFYIProgressTestSnapshot(percent: Int?, seen: Bool, revision: Int,
                                       requestRevision: Int? = nil,
                                       title: String = "Progress with a Seen response",
-                                      wireType: MessageTypeValue = .fyi) throws {
+                                      wireType: MessageTypeValue = .progress) throws {
         let model = ServerModelV2Store(fileURL: nil)
         let page = NativeAppLaunch.fyiProgressTestPage(progressPercent: percent, progressSeen: seen,
                                                         revision: revision, requestRevision: requestRevision,

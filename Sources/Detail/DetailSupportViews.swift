@@ -303,13 +303,12 @@ private struct ChatPopoverNavigationGestures: UIViewControllerRepresentable {
 /// full-height sheet; anything taller keeps the anchored popover. Regular
 /// width (iPad, unfolded Duo) always keeps the popover.
 enum ChatPresentationLayout {
-    /// Tall enough for the popover to show the latest messages and the
-    /// composer above the keyboard. Ordinary iPhones are 812 points or taller.
-    static let minimumPopoverHeight: CGFloat = 740
+    static let minimumPopoverHeight = WorkspaceLayout.minimumPopoverHeight
 
     static func fillsScreen(sceneSize: CGSize, horizontalSizeClass: UserInterfaceSizeClass?) -> Bool {
-        guard horizontalSizeClass == .compact, sceneSize.height > 0 else { return false }
-        return sceneSize.height < minimumPopoverHeight
+        WorkspaceLayout(windowSize: sceneSize, horizontalSizeClass: horizontalSizeClass,
+                        compatibility: .init(supportsInlineChat: false, usesPortraitOverlayChrome: false))
+            .chatPresentation() == .fullScreen
     }
 }
 
@@ -524,5 +523,26 @@ private struct ChatPopoverTransition: UIViewControllerRepresentable {
                                shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
             true
         }
+    }
+}
+
+/// Two warnings share one toolbar slot, leaving the finish/Seen check visible.
+struct DetailMessageWarningsMenu: View {
+    let showMessageLoadWarning: () -> Void
+    let showResponseWarning: () -> Void
+
+    var body: some View {
+        Menu {
+            Section("Message warnings") {
+                Button("Message not loaded", action: showMessageLoadWarning)
+                Button("Response not delivered", action: showResponseWarning)
+            }
+        } label: {
+            Label("Message warnings", systemImage: "exclamationmark.triangle.fill")
+                .labelStyle(.iconOnly)
+        }
+        .tint(HarklightColor(token: .coral))
+        .accessibilityLabel("Message warnings")
+        .accessibilityIdentifier("request-message-warnings")
     }
 }

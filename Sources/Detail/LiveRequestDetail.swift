@@ -28,6 +28,7 @@ struct LiveRequestDetail: View {
         noCommentUnavailableOverride ?? request.noCommentUnavailable
     }
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.workspaceLayout) private var workspaceLayout
     @ScaledMetric(relativeTo: .body) private var savedConversationHeight: CGFloat = 320
     @Environment(\.colorScheme) private var colorScheme
     private struct DetailPresentationState {
@@ -164,7 +165,20 @@ struct LiveRequestDetail: View {
         return store.failedResponseWarning(for: request.key, revision: request.requestRevision)
     }
 
+    #if DEBUG
+    private static var skippedWarningFixtureID: UUID {
+        UUID(uuid: (0, 0, 0, 0, 0, 0, 64, 0, 128, 0, 0, 0, 0, 0, 0, 1))
+    }
+    #endif
+
     private var skippedMessageWarning: LivePresentationStore.SkippedMessageWarning? {
+        #if DEBUG
+        if request.key.messageID.rawValue == "facilities-01",
+           ProcessInfo.processInfo.arguments.contains("--harklight-test-skipped-warning") {
+            return .init(eventID: Self.skippedWarningFixtureID,
+                         requestRevision: request.requestRevision, conversationSequence: 0)
+        }
+        #endif
         guard localExample == nil, fixtureStore == nil else { return nil }
         return store.skippedMessageWarning(for: request.key)
     }
@@ -1041,16 +1055,23 @@ struct LiveRequestDetail: View {
             .tint(detailColors.text)
         }
         .toolbar {
-            if skippedMessageWarning != nil {
+            if skippedMessageWarning != nil, failedResponseWarning != nil {
                 ToolbarItem(placement: .topBarTrailing) {
-                    skippedMessageWarningButton
+                    DetailMessageWarningsMenu(
+                        showMessageLoadWarning: { warningDialog = .skippedMessage },
+                        showResponseWarning: { warningDialog = .failedResponse })
                 }
-            }
-            // Delivery details stay one tap away, beside the check rather than
-            // in its place: the check comes back after a failed send.
-            if failedResponseWarning != nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    failedResponseWarningButton
+            } else {
+                if skippedMessageWarning != nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        skippedMessageWarningButton
+                    }
+                }
+                // A single warning keeps its existing one-tap button.
+                if failedResponseWarning != nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        failedResponseWarningButton
+                    }
                 }
             }
             ToolbarSpacer(.flexible, placement: .bottomBar)
@@ -1128,16 +1149,15 @@ struct LiveRequestDetail: View {
             refreshRequestPresentation: refreshRequestPresentation,
             activateReplyFocus: activateReplyFocus,
             resetReplyForRequest: resetReplyForRequest))
-        .onGeometryChange(for: CGSize.self) { proxy in
-            CGSize(width: proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing,
-                   height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom)
-        } action: { size in
-            detailState.sceneSize = size
+        .background {
+            if workspaceLayout == nil {
+                WorkspaceWindowReader { detailState.sceneSize = $0 }
+            }
         }
         .uiDiagnostics("chat-layout-diagnostics",
                        "layout=\(chatFillsScreen ? "full-screen" : "popover") "
                        + "sizeClass=\(horizontalSizeClass == .compact ? "compact" : "regular") "
-                       + "scene=\(Int(detailState.sceneSize.width))x\(Int(detailState.sceneSize.height))")
+                       + "scene=\(Int(chatLayout.windowSize.width))x\(Int(chatLayout.windowSize.height))")
         .background {
             DetailSettleProbe(
                 settled: { detailDidSettle(windowSize: $0) },
@@ -1526,10 +1546,15 @@ struct LiveRequestDetail: View {
         }
     }
 
+    private var chatLayout: WorkspaceLayout {
+        workspaceLayout ?? WorkspaceLayout(windowSize: detailState.sceneSize,
+                                            horizontalSizeClass: horizontalSizeClass,
+                                            compatibility: .current)
+    }
+
     /// Whether Chat should take the whole screen instead of a popover.
     private var chatFillsScreen: Bool {
-        ChatPresentationLayout.fillsScreen(sceneSize: detailState.sceneSize,
-                                           horizontalSizeClass: horizontalSizeClass)
+        chatLayout.chatPresentation() == .fullScreen
     }
 
     private func activatePassivePushContent() {
