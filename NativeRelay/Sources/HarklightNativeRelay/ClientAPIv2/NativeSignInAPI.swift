@@ -7,6 +7,7 @@ public enum NativeSignInMethod: String, Codable, Sendable, CaseIterable {
     case emailCode = "email_code"
     case ownerCode = "owner_code"
     case passkey
+    case linkToken = "link_token"
 }
 
 public struct NativeSignInAPI: Sendable {
@@ -50,12 +51,16 @@ public struct NativeSignInAPI: Sendable {
         let duplicate: Bool
         public let method: NativeSignInMethod?
         public let oldDevice: OldDevice?
+        public let displayName: String?
+        public let email: String?
 
         enum CodingKeys: String, CodingKey {
             case personID = "person_id"
             case deviceID = "device_id"
             case duplicate, method
             case oldDevice = "old_device"
+            case displayName = "display_name"
+            case email
         }
     }
 
@@ -71,6 +76,7 @@ public struct NativeSignInAPI: Sendable {
             let response = try await transport.send(.get("/v2/auth/methods"))
             return try JSONDecoder().decode(Response.self, from: response.body).methods
                 .compactMap(NativeSignInMethod.init(rawValue:))
+                .filter { $0 != .linkToken }
         } catch let error as APIError where error.status == 404 && error.token == .notFound && !error.retryable {
             return []
         }

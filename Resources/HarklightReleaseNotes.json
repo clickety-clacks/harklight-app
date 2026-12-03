@@ -727,6 +727,12 @@
           "detail": "Reopen a conversation to return to the part of the chat you were reading. A reply in the messages list or a notification for a specific Chat message takes you straight to that message when it’s available."
         },
         {
+          "id": "hosted-setup-sign-in",
+          "symbol": "iphone",
+          "title": "Open your Hosted account in the app",
+          "detail": "When your server supports it, connect from a Hosted Setup link or QR code without typing. Reconnecting also recovers your unsent replies."
+          },
+          {
           "id": "push-registration-recovery",
           "symbol": "bell.badge",
           "title": "More reliable notifications",

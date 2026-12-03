@@ -99,6 +99,9 @@ public struct APIResponse: Equatable, Sendable {
 /// Error tokens are a closed list in the API contract; anything else is
 /// `other`, so no free-form server text is ever kept.
 public enum APIErrorToken: String, Equatable, Sendable, CaseIterable {
+    case linkExpired = "link_expired"
+    case linkUsed = "link_used"
+    case linkInvalid = "link_invalid"
     case notFound = "not_found"
     case invalidField = "invalid_field"
     case staleRequest = "stale_request"
