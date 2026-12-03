@@ -102,6 +102,8 @@ targets:
           - ConversationSampleUITests.swift
           - FreeRenderedUITests.swift
           - ProgressRenderedUITests.swift
+      - path: TestResources/guided-local-tls.p12
+        buildPhase: resources
     dependencies:
       - target: Harklight
       - package: AttentionDomain

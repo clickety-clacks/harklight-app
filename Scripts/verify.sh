@@ -52,6 +52,19 @@ if not devices:
 print(devices[0]["udid"])
 ')
 fi
+# The real sign-in UI test uses the platform HTTPS trust path against its
+# synthetic loopback server. Trust only the generated fixture CA on this
+# selected test simulator; the app has no certificate bypass.
+if [ "$ACTION" = test ]; then
+    case "${HARKLIGHT_ONLY_TESTING:-}" in
+        ""|*HarklightUITests*)
+            xcrun simctl boot "$DEVICE_ID" 2>/dev/null || true
+            xcrun simctl bootstatus "$DEVICE_ID" -b
+            xcrun simctl keychain "$DEVICE_ID" add-root-cert "$ROOT/TestResources/guided-local-tls.pem"
+            ;;
+    esac
+fi
+
 (cd "$ROOT" && xcodegen generate)
 
 PROJECT="$ROOT/Harklight.xcodeproj"

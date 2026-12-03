@@ -1087,11 +1087,11 @@ final class ConversationPresentationTests: XCTestCase {
             XCTAssertTrue(rejectedEdit.canEditDiscussionDraft(for: key))
             rejectedEdit.editRejectedDiscussion(for: key, revision: 1)
             XCTAssertEqual(try domain.conversationSnapshot(context: context).threads[key]?.drafts[1], before)
-            XCTAssertNotNil(rejectedEdit.conversationError)
+            XCTAssertNotNil(rejectedEdit.conversationError(for: key, revision: 1))
             XCTAssertFalse(directEdit.updateConversation(for: key, revision: 1, text: "Stale edit"))
             XCTAssertEqual(try domain.conversationSnapshot(context: context).threads[key]?.drafts[1], before,
                            "Neither a stale editor nor Edit can clear the saved operation on a closed request.")
-            XCTAssertNotNil(directEdit.conversationError)
+            XCTAssertNotNil(directEdit.conversationError(for: key, revision: 1))
         }
     }
 
@@ -1809,5 +1809,38 @@ extension ConversationPresentationTests {
         let edited = try XCTUnwrap(presentation.conversation(for: key))
         XCTAssertEqual(edited.drafts[1]?.text, ExactText("first\n\ntyping"), "Nothing typed is lost.")
         XCTAssertTrue(ConversationPendingSubmission.rows(in: edited).isEmpty)
+    }
+}
+
+
+extension ConversationPresentationTests {
+    func testFailedChatEditNoticeStaysInItsConversation() throws {
+        let context = ProfileContext(identity: ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+            personID: ExactText("chat-notices"), deviceID: ExactText("device")), transportMode: .fixture)
+        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let first = RequestKey(accountScope: context.identity.personID, senderID: ExactText("sender"), messageID: ExactText("first"))
+        let second = RequestKey(accountScope: context.identity.personID, senderID: ExactText("sender"), messageID: ExactText("second"))
+        let payload = try JSONValue.parse(Data(#"{"title":"Open chat"}"#.utf8))
+        try domain.registerFixtureRequests([first, second].map { StoredRequest(key: $0, originalPayload: payload) }, context: context)
+        for (index, key) in [first, second].enumerated() {
+            try domain.applyConversation(ConversationEvent(sequence: UInt64(index + 1),
+                binding: ConversationBinding(request: key, revision: 1),
+                fact: .request(sessionHandle: key.messageID, payload: payload)), context: context)
+        }
+        let live = try LivePresentationStore(localFixtureStore: domain, context: context)
+        try domain.applyConversation(ConversationEvent(sequence: 3, binding: ConversationBinding(request: first, revision: 1),
+            fact: .terminal(turn: ExactText("closed"), author: .server, state: .answered)), context: context)
+        XCTAssertFalse(live.updateConversation(for: first, revision: 1, text: "Unsent words"))
+        let notice = try XCTUnwrap(live.conversationError(for: first, revision: 1))
+        XCTAssertNil(live.conversationError(for: second, revision: 1), "Another chat must not display this failure.")
+        XCTAssertTrue(live.updateConversation(for: second, revision: 1, text: "Independent draft"))
+        XCTAssertEqual(live.conversationError(for: first, revision: 1), notice,
+                       "Saving another chat must not clear this chat's failure notice.")
+        live.sendDiscussion(for: first, revision: 1)
+        let sendNotice = try XCTUnwrap(live.conversationError(for: first, revision: 1))
+        XCTAssertTrue(sendNotice.hasPrefix("Not delivered:"))
+        XCTAssertNil(live.conversationError(for: second, revision: 1))
+        XCTAssertTrue(live.updateConversation(for: second, revision: 1, text: "Still independent"))
+        XCTAssertEqual(live.conversationError(for: first, revision: 1), sendNotice)
     }
 }

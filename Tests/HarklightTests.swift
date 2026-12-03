@@ -34,9 +34,18 @@ private final class V2ScenePushTransport: ClientAPITransport, @unchecked Sendabl
     private var fileReads: [String] = []
     private var showReads = 0
     private let holdShowLookup: AsyncStream<Void>?
+    private var holdBatch: AsyncStream<Void>?
+    private var batchFailure = false
+    private var nextBatch: FeedBatch?
+    func failBatches() { lock.withLock { batchFailure = true } }
+    func resumeBatches(_ gate: AsyncStream<Void>, returning batch: FeedBatch) {
+        lock.withLock { batchFailure = false; holdBatch = gate; nextBatch = batch }
+    }
 
-    init(holdShowLookup: AsyncStream<Void>? = nil) {
+
+    init(holdShowLookup: AsyncStream<Void>? = nil, holdBatch: AsyncStream<Void>? = nil) {
         self.holdShowLookup = holdShowLookup
+        self.holdBatch = holdBatch
     }
 
     var showLookupCount: Int { lock.withLock { showReads } }
@@ -113,6 +122,9 @@ private final class V2ScenePushTransport: ClientAPITransport, @unchecked Sendabl
 
     func changeBatch(after: Rev) async throws -> FeedBatch {
         lock.withLock { batches += 1 }
+        if let gate = lock.withLock({ holdBatch }) { for await _ in gate {} }
+        if lock.withLock({ batchFailure }) { throw URLError(.notConnectedToInternet) }
+        if let batch = lock.withLock({ nextBatch }) { return batch }
         return FeedBatch(changes: [], rev: after, more: false)
     }
 
@@ -437,6 +449,118 @@ final class HarklightTests: XCTestCase {
         XCTAssertEqual(transport.counts.batches, 1)
         XCTAssertEqual(transport.counts.opened, 0, "A background push fetches a batch without opening a feed.")
         await on.deactivate()
+    }
+
+    @MainActor
+    private func pushTapFixture(cached: Bool, transport: V2ScenePushTransport) async throws
+        -> (NativeAppLaunch, NativeRelayLifecycle, JSONValue, RequestKey, ClientAPIv2Connection, ClientRepository) {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+            personID: ExactText("person"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let connection = try ClientAPIv2Connection(transport: transport, repository: repository,
+            context: context, directory: nil, errors: NoopErrorLog())
+        try await connection.refreshMe()
+        _ = try await connection.push.status()
+        if cached {
+            try connection.model.apply([.init(rev: 1, kind: "item", data: Data(#"{"item_id":"item","rev":1,"sender":"sender","request_revision":1,"message":{"title":"Cached"},"files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":true,"started":true}}"#.utf8))], cursor: 1)
+        }
+        let presentation = try LivePresentationStore(store: repository, context: context)
+        let router = NativeNotificationRouter(defaults: try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString)))
+        let launch = NativeAppLaunch(initialState: .live(presentation), notificationRouter: router)
+        let lifecycle = NativeRelayLifecycle(v2NotificationPermission: NativeNotificationPermission(
+            status: { .authorized }, request: { true }, register: {}))
+        lifecycle.installV2Connection(connection, context: context)
+        let payload = try JSONValue.parse(Data(#"{"attention":{"v":2,"type":"sync","server":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","locator":{"v":2,"binding_id":"00000000-0000-0000-0000-000000000001","person_id":"person","device_id":"device","item_id":"item","rev":2,"target":"chat"}}}"#.utf8))
+        router.pendingV2Tap = payload
+        let key = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"), messageID: ExactText("item"))
+        return (launch, lifecycle, payload, key, connection, repository)
+    }
+
+    @MainActor
+    func testCachedNotificationNavigatesWhileNetworkCatchUpIsHeld() async throws {
+        let (batch, gate) = AsyncStream<Void>.makeStream()
+        defer { gate.finish() }
+        let transport = V2ScenePushTransport(holdBatch: batch)
+        let (launch, lifecycle, _, key, _, _) = try await pushTapFixture(cached: true, transport: transport)
+        let handling = Task { await launch.handleNotification(lifecycle: lifecycle) }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while transport.counts.batches == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(transport.counts.batches, 1)
+        XCTAssertEqual(launch.notificationNavigation?.request, key,
+                       "The cached message must open before the network catch-up completes.")
+        gate.finish()
+        await handling.value
+        await lifecycle.deactivate()
+    }
+
+    @MainActor
+    func testUncachedOfflineNotificationKeepsPendingDestinationWithRetryStatus() async throws {
+        let transport = V2ScenePushTransport()
+        transport.failBatches()
+        let (launch, lifecycle, _, key, connection, _) = try await pushTapFixture(cached: false, transport: transport)
+        await launch.handleNotification(lifecycle: lifecycle)
+        XCTAssertTrue(launch.notificationNavigation?.isPending == true,
+                      "An offline notification must show a pending destination instead of silently disappearing.")
+        XCTAssertEqual(launch.notificationNavigationMessage, "This notification's message has not loaded yet.")
+        try connection.model.apply([.init(rev: 2, kind: "item", data: Data(#"{"item_id":"item","rev":2,"sender":"sender","request_revision":1,"message":{"title":"Arrived"},"files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":true,"started":true}}"#.utf8))], cursor: 2)
+        await launch.retryPendingNotification()
+        XCTAssertEqual(launch.notificationNavigation?.request, key)
+        XCTAssertNil(launch.notificationNavigationMessage)
+        await lifecycle.deactivate()
+    }
+
+    @MainActor
+    func testPendingNotificationCannotReplaceANewerMessageLinkAfterCatchUp() async throws {
+        let (batch, gate) = AsyncStream<Void>.makeStream()
+        defer { gate.finish() }
+        let transport = V2ScenePushTransport(holdBatch: batch)
+        let (launch, lifecycle, _, _, _, repository) = try await pushTapFixture(cached: false, transport: transport)
+        let handling = Task { await launch.handleNotification(lifecycle: lifecycle) }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while transport.counts.batches == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let presentation = try XCTUnwrap(launch.inboxPresentation)
+        let key = RequestKey(accountScope: presentation.notificationContext.identity.personID,
+            senderID: ExactText("sender"), messageID: ExactText("newer"))
+        _ = try repository.apply(RelayEvent(sequence: 1, body: .delivery(
+            StoredRequest(key: key, originalPayload: JSONValue.parse(Data(#"{"title":"Newer"}"#.utf8))), .message)),
+            context: presentation.notificationContext)
+        try presentation.refreshFromDurableStore()
+        await launch.receiveInvitation(try XCTUnwrap(URL(string: "harklight://message/sender/newer")))
+        let newer = try XCTUnwrap(launch.notificationNavigation)
+        gate.finish()
+        await handling.value
+        XCTAssertEqual(launch.notificationNavigation?.request, key)
+        XCTAssertEqual(launch.notificationNavigation?.serial, newer.serial)
+        XCTAssertNil(launch.notificationNavigationMessage)
+        await lifecycle.deactivate()
+    }
+
+    @MainActor
+    func testUncachedNotificationRetryResolvesWhenCatchUpDeliversTheMessage() async throws {
+        let transport = V2ScenePushTransport()
+        transport.failBatches()
+        let (launch, lifecycle, _, key, _, _) = try await pushTapFixture(cached: false, transport: transport)
+        await launch.handleNotification(lifecycle: lifecycle)
+        let (batch, gate) = AsyncStream<Void>.makeStream()
+        defer { gate.finish() }
+        let change = FeedChange(rev: 2, kind: .item, data: Data(#"{"item_id":"item","rev":2,"sender":"sender","request_revision":1,"message":{"title":"Arrived"},"files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":true,"started":true}}"#.utf8))
+        transport.resumeBatches(batch, returning: FeedBatch(changes: [change], rev: 2, more: false))
+        let retry = Task { await launch.retryPendingNotification() }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while transport.counts.batches < 2, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(launch.notificationNavigation?.isPending == true)
+        gate.finish()
+        await retry.value
+        XCTAssertEqual(launch.notificationNavigation?.request, key)
+        XCTAssertNil(launch.notificationNavigationMessage)
+        await lifecycle.deactivate()
     }
 
     @MainActor

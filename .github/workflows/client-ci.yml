@@ -160,6 +160,18 @@ jobs:
             HarklightNativeRelayTests
         run: Scripts/verify.sh test
 
+      # These jobs use synthetic fixtures; keep only test results and app crash reports.
+      - name: Upload failed iOS test diagnostics
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-unit-tests-diagnostics-${{ github.run_attempt }}
+          retention-days: 7
+          path: |
+            DerivedData/Logs/Test/*.xcresult
+            ~/Library/Logs/DiagnosticReports/Harklight*.ips
+            ~/Library/Developer/CoreSimulator/Devices/*/data/Library/Logs/CrashReporter/Harklight*.ips
+
   # The two UI suites run one after the other in one concurrency group, so with
   # the iPad layout group this repository runs at most two long simulator jobs
   # at once. Each suite finishes well inside its limit on its own; together in
@@ -193,6 +205,18 @@ jobs:
           HARKLIGHT_BOOT_SIMULATOR_FIRST: "1"
         run: Scripts/verify.sh test
 
+      # These jobs use synthetic fixtures; keep only test results and app crash reports.
+      - name: Upload failed iOS test diagnostics
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-ui-tests-diagnostics-${{ github.run_attempt }}
+          retention-days: 7
+          path: |
+            DerivedData/Logs/Test/*.xcresult
+            ~/Library/Logs/DiagnosticReports/Harklight*.ips
+            ~/Library/Developer/CoreSimulator/Devices/*/data/Library/Logs/CrashReporter/Harklight*.ips
+
   ios-conversation-ui-tests:
     name: iOS conversation UI tests
     # Starts after iOS UI tests ends, whatever its result, in the same group.
@@ -217,6 +241,18 @@ jobs:
           HARKLIGHT_TEST_TIME_ALLOWANCE: "1020"
           HARKLIGHT_BOOT_SIMULATOR_FIRST: "1"
         run: Scripts/verify.sh test
+
+      # These jobs use synthetic fixtures; keep only test results and app crash reports.
+      - name: Upload failed iOS test diagnostics
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-conversation-ui-tests-diagnostics-${{ github.run_attempt }}
+          retention-days: 7
+          path: |
+            DerivedData/Logs/Test/*.xcresult
+            ~/Library/Logs/DiagnosticReports/Harklight*.ips
+            ~/Library/Developer/CoreSimulator/Devices/*/data/Library/Logs/CrashReporter/Harklight*.ips
 
   ios-ipad-layout-tests:
     name: iOS iPad layout tests
@@ -269,6 +305,18 @@ jobs:
             HarklightConversationUITests/ConversationSampleUITests/testPriorityRowsAndNewMessageAreaRenderIn250PointListColumn
           HARKLIGHT_BOOT_SIMULATOR_FIRST: "1"
         run: Scripts/verify.sh test
+
+      # These jobs use synthetic fixtures; keep only test results and app crash reports.
+      - name: Upload failed iOS test diagnostics
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipad-layout-tests-diagnostics-${{ github.run_attempt }}
+          retention-days: 7
+          path: |
+            DerivedData/Logs/Test/*.xcresult
+            ~/Library/Logs/DiagnosticReports/Harklight*.ips
+            ~/Library/Developer/CoreSimulator/Devices/*/data/Library/Logs/CrashReporter/Harklight*.ips
 
   native-host-tests:
     name: NativeHost tests

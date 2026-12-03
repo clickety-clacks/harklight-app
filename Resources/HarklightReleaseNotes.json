@@ -505,6 +505,18 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "brighter-dark-chat-background",
+          "symbol": "bubble.left.and.bubble.right",
+          "title": "See Chat more clearly in dark mode",
+          "detail": "Chat has a brighter background in dark mode so its edges stand out from the surrounding page."
+        },
+        {
+          "id": "offline-notification-opening",
+          "symbol": "bell",
+          "title": "Open notifications on a weak connection",
+          "detail": "Open cached messages without waiting for synchronization. Refresh a message that has not arrived yet, or leave its pending screen without being pulled back later."
+        },
+        {
           "id": "consume-notification-route",
           "symbol": "bell",
           "title": "Keep notification navigation in its moment",
@@ -520,7 +532,7 @@
           "id": "session-sign-in-inbox",
           "symbol": "tray",
           "title": "Go straight to Inbox after sign-in",
-          "detail": "Signing in and reopening a signed-in account now opens Inbox instead of the invitation screen."
+          "detail": "Signing in with a code and reopening that signed-in account open Inbox instead of the invitation screen."
         },
         {
           "id": "dismiss-chat-notifications",
@@ -743,6 +755,12 @@
           "symbol": "bell.badge",
           "title": "More reliable notifications",
           "detail": "Notification registration now recovers when your inbox loads at the same time, so notifications can reach your device."
+        },
+        {
+          "id": "chat-errors-per-conversation",
+          "symbol": "bubble.left.and.bubble.right",
+          "title": "Chat errors stay with their conversation",
+          "detail": "Failed Chat edits and sends keep their notice in the affected conversation, even while you work in another chat."
         },
         {
           "id": "answer-draft-revision",
