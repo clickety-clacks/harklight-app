@@ -570,55 +570,61 @@ struct InboxList: View {
 
     private func restoreLastViewed(using proxy: ScrollViewProxy, in tab: InboxWorkspaceTab) {
         guard restoreLastViewed else { return }
-        guard let lastViewedSelection else {
-            didRestoreLastViewed()
-            return
-        }
-        let requestedReplyTarget: RequestKey? = if case let .request(key) = lastViewedSelection,
+        let requestedReplyTarget: RequestKey? = if case let .request(key)? = lastViewedSelection,
                                                      lastViewedReplyTarget == key {
             key
         } else {
             nil
         }
-        if let requestedReplyTarget,
-           !normalListEntries.contains(where: { $0.id == .reply(requestedReplyTarget) }) {
+        let step = LastViewedRestorePlan.next(
+            hasLastViewed: lastViewedSelection != nil,
+            replyTargetRequested: requestedReplyTarget != nil,
+            replyEntryListed: requestedReplyTarget.map { key in
+                normalListEntries.contains(where: { $0.id == .reply(key) })
+            } ?? false,
+            otherReplyTargetPending: lastViewedReplyTarget != nil,
+            inRows: lastViewedSelection.map { selection in rows.contains(where: { $0.id == selection }) } ?? false,
+            inProgress: lastViewedSelection.map { selection in
+                projected.progressRows.contains(where: { InboxSelection.request($0.key) == selection })
+            } ?? false,
+            inTabRows: lastViewedSelection.map { selection in
+                filteredRows(in: tab).contains(where: { $0.id == selection })
+            } ?? false,
+            searchIsEmpty: search.isEmpty)
+        switch step {
+        case .wait:
             return
-        }
-        let replyTargetKey = requestedReplyTarget
-        guard rows.contains(where: { $0.id == lastViewedSelection }) || replyTargetKey != nil else {
-            if lastViewedReplyTarget != nil { return }
+        case .finish:
+            if lastViewedSelection != nil {
+                UIDiagnostics.shared.record("list.restoreGivesUp last=\(UIDiagnostics.describe(lastViewedSelection))")
+            }
             didRestoreLastViewed()
-            return
-        }
-        if projected.progressRows.contains(where: {
-               InboxSelection.request($0.key) == lastViewedSelection
-           }) {
+        case .revealProgress:
+            guard let lastViewedSelection else { return }
             isProgressExpanded = true
             proxy.scrollTo(InboxListRowScrollTarget(tab: tab, selection: lastViewedSelection), anchor: .center)
             didRestoreLastViewed()
-            return
-        }
-        if !filteredRows(in: tab).contains(where: { $0.id == lastViewedSelection }) {
-            if replyTargetKey != nil {
-                proxy.scrollTo(InboxListRowScrollTarget(tab: tab,
-                    selection: lastViewedSelection, placement: .normalReplyItem), anchor: .center)
-                lastViewedReplyTarget = nil
-                didRestoreLastViewed()
-                return
-            }
+        case .scrollToReplyItem:
+            guard let lastViewedSelection else { return }
+            proxy.scrollTo(InboxListRowScrollTarget(tab: tab,
+                selection: lastViewedSelection, placement: .normalReplyItem), anchor: .center)
+            lastViewedReplyTarget = nil
+            didRestoreLastViewed()
+        case .clearSearch:
             UIDiagnostics.shared.record("list.restoreClearsSearch search=\(search) last=\(UIDiagnostics.describe(lastViewedSelection))")
             search = ""
-            return
+        case let .scrollToRow(asReplyItem):
+            guard let lastViewedSelection else { return }
+            if !asReplyItem {
+                expandThreadContaining(lastViewedSelection, in: tab)
+            }
+            proxy.scrollTo(InboxListRowScrollTarget(
+                tab: tab,
+                selection: lastViewedSelection,
+                placement: asReplyItem ? .normalReplyItem : .normal), anchor: .center)
+            lastViewedReplyTarget = nil
+            didRestoreLastViewed()
         }
-        if replyTargetKey == nil {
-            expandThreadContaining(lastViewedSelection, in: tab)
-        }
-        proxy.scrollTo(InboxListRowScrollTarget(
-            tab: tab,
-            selection: lastViewedSelection,
-            placement: replyTargetKey == nil ? .normal : .normalReplyItem), anchor: .center)
-        lastViewedReplyTarget = nil
-        didRestoreLastViewed()
     }
 
     /// When a filter shrinks the list while it is scrolled down, the lazy stack
