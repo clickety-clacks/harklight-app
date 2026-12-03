@@ -181,8 +181,16 @@ final class NativeAppLaunch {
         #else
         let fixture = false
         #endif
-        let enrollment = enrollmentStore ?? NativeEnrollmentStore()
-        let joinStore = suppliedJoinStore ?? NativeGuidedJoinStore()
+        #if DEBUG
+        let signInTestNamespace = arguments.contains("--harklight-test-real-sign-in")
+            ? ProcessInfo.processInfo.environment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] : nil
+        #else
+        let signInTestNamespace: String? = nil
+        #endif
+        let enrollment = enrollmentStore ?? signInTestNamespace.map { NativeEnrollmentStore(service: $0) }
+            ?? NativeEnrollmentStore()
+        let joinStore = suppliedJoinStore ?? signInTestNamespace.map { NativeGuidedJoinStore(namespace: $0) }
+            ?? NativeGuidedJoinStore()
         self.enrollment = enrollment
         self.archivedPersistence = archivedPersistence
         self.accountPersistence = accountPersistence
