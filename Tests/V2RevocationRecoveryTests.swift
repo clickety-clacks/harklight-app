@@ -227,10 +227,27 @@ final class V2RevocationRecoveryTests: XCTestCase {
 
         let lifecycle = NativeRelayLifecycle(v2NotificationPermission: NativeNotificationPermission(
             status: { .authorized }, request: { true }, register: {}), enrollment: enrollment)
-        router.pendingV2Tap = try JSONValue.parse(Data(#"{"attention":{"v":2,"type":"sync","server":"\#(server)","locator":{"v":2,"binding_id":"\#(binding)","person_id":"\#(previousIdentity.personID.rawValue)","device_id":"\#(previousIdentity.deviceID.rawValue)","item_id":"item","rev":2,"target":"chat"}}}"#.utf8))
+        let previousContext = ProfileContext(identity: previousIdentity, transportMode: .relay)
+        let repository = try ClientRepository(context: previousContext, persistence: MemoryPendingActionPersistence())
+        let savedDirectory = try NativeRelayLifecycle.v2Directory(for: previousIdentity)
+        let deliveryDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: deliveryDirectory, withIntermediateDirectories: true)
+        directories.append(deliveryDirectory)
+        try FileManager.default.copyItem(at: savedDirectory.appendingPathComponent("server-model-v2.json"),
+                                        to: deliveryDirectory.appendingPathComponent("server-model-v2.json"))
+        let transport = V2ScenePushTransport()
+        let connection = try ClientAPIv2Connection(transport: transport, repository: repository,
+            context: previousContext, directory: deliveryDirectory, errors: NoopErrorLog())
+        lifecycle.installV2Connection(connection, context: previousContext)
+        router.pendingV2Tap = try JSONValue.parse(Data(#"{"attention":{"v":2,"type":"sync","server":"\#(server)","locator":{"v":2,"binding_id":"\#(binding)","person_id":"\#(previousIdentity.personID.rawValue)","device_id":"\#(previousIdentity.deviceID.rawValue)","item_id":"item","rev":2,"target":"chat","entry_id":"exact-entry"}}}"#.utf8))
         await launch.handleNotification(lifecycle: lifecycle)
         XCTAssertEqual(try enrollment.load()?.accountIdentity, previousIdentity)
         XCTAssertEqual(launch.inboxPresentation?.notificationContext.identity, previousIdentity)
+        XCTAssertEqual(launch.notificationNavigation?.request,
+            RequestKey(accountScope: previousIdentity.personID, senderID: ExactText("sender"), messageID: ExactText("item")))
+        XCTAssertEqual(launch.notificationNavigation?.opensChat, true)
+        XCTAssertEqual(launch.notificationNavigation?.chatEntryID, ExactText("exact-entry"))
+        await lifecycle.deactivate()
         await NativeRelayLifecycle.shared.deactivate()
     }
 

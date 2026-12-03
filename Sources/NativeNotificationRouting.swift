@@ -102,6 +102,7 @@ struct NativeMessageDeepLink: Equatable {
         case account(NativeEnrollmentRecord)
         case current
         case missing
+        case unverified
         case ambiguous
     }
 
@@ -160,13 +161,19 @@ struct NativeMessageDeepLink: Equatable {
                    snapshot: (ProfileIdentity) -> ServerModelV2?) -> Recipient {
         if isPushed { return .current }
         if let account {
-            let matches = accounts.filter { record in
-                guard let identity = record.accountIdentity, identity.personID == account.personID,
-                      let principal = snapshot(identity)?.pushPrincipal else { return false }
-                return principal.serverID == account.serverID && principal.personID == account.personID &&
-                    principal.deviceID == identity.deviceID
+            var matches: [NativeEnrollmentRecord] = []
+            var hasUnverifiedAccount = false
+            for record in accounts {
+                guard let identity = record.accountIdentity, identity.personID == account.personID else { continue }
+                guard let principal = snapshot(identity)?.pushPrincipal,
+                      principal.personID == account.personID, principal.deviceID == identity.deviceID else {
+                    hasUnverifiedAccount = true
+                    continue
+                }
+                if principal.serverID == account.serverID { matches.append(record) }
             }
             if matches.count > 1 { return .ambiguous }
+            if hasUnverifiedAccount { return .unverified }
             return matches.first.map(Recipient.account) ?? .missing
         }
         if accounts.isEmpty { return .current }

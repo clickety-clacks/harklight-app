@@ -3,7 +3,7 @@ import XCTest
 import AttentionDomain
 import HarklightNativeRelay
 
-private final class V2ScenePushTransport: ClientAPITransport, @unchecked Sendable {
+final class V2ScenePushTransport: ClientAPITransport, @unchecked Sendable {
     private let lock = NSLock()
     private var opened = 0
     private var closed = 0
@@ -1568,6 +1568,19 @@ final class HarklightTests: XCTestCase {
                       "server_id=\(server)&person_id=", "server_id=wrong&person_id=a"] {
             XCTAssertNil(NativeMessageDeepLink(url: URL(string: "harklight://chat/sender/message?\(query)")!))
         }
+    }
+
+    func testScopedLinkDistinguishesAnUnverifiedAccountFromAnUnenrolledAccount() throws {
+        let record = NativeEnrollmentRecord(
+            host: "relay.example", enrollmentPort: 18444, relayPort: 18443,
+            trustedRootDER: Data([1]), identityLabel: "test", deviceID: "device",
+            approvalCode: "TEST", statusSecret: "test", expiresAt: nil, statusExpiresAt: nil,
+            personID: "person")
+        let server = String(repeating: "a", count: 32)
+        let url = try XCTUnwrap(URL(string: "harklight://message/sender/item?server_id=\(server)&person_id=person"))
+        let link = try XCTUnwrap(NativeMessageDeepLink(url: url))
+        XCTAssertEqual(link.recipient(accounts: [record]) { _ in nil }, .unverified)
+        XCTAssertEqual(link.recipient(accounts: []) { _ in nil }, .missing)
     }
 
     func testNoCommentDraftSelectionRoundTripsAndLegacyDraftsDefaultToUnselected() throws {

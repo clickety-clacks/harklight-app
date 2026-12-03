@@ -689,6 +689,9 @@ final class NativeAppLaunch {
         case .missing:
             pendingMessageDeepLink = nil
             notificationNavigationMessage = "This link is for a Harklight account that isn't on this device."
+        case .unverified:
+            pendingMessageDeepLink = nil
+            notificationNavigationMessage = "Harklight couldn't verify which account this link belongs to."
         case .ambiguous:
             pendingMessageDeepLink = nil
             notificationNavigationMessage = "This link could match more than one Harklight account."
