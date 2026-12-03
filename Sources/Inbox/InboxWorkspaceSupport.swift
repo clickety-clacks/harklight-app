@@ -750,6 +750,47 @@ enum InboxRowAction: Hashable {
 /// list calls again whenever its rows or search change until the plan
 /// finishes.
 enum LastViewedRestorePlan {
+    /// A returning member can leave a thread's outer ID unchanged. Observe
+    /// whether the actual target is rendered, including collapsed members.
+    @MainActor
+    static func targetIsListed(_ target: InboxSelection?,
+                               in entries: [InboxNormalListDisplayEntry]) -> Bool {
+        guard let target else { return false }
+        return entries.contains { entry in
+            switch entry {
+            case let .message(message): message.members.contains { $0.id == target }
+            case let .reply(reply): target == .request(reply.key)
+            case .heading: false
+            }
+        }
+    }
+
+    /// Use staged membership, not a thread header's newer desired members.
+    /// A collapsed thread must first expand before its member is a target.
+    @MainActor
+    static func renderedScrollTarget(_ target: InboxSelection?, in tab: InboxWorkspaceTab,
+                                     entries: [InboxNormalListDisplayEntry],
+                                     threadMembers: [InboxListEntryID: [InboxItem]],
+                                     expandedGroups: Set<InboxListEntryID>) -> InboxSortScrollTarget? {
+        guard let target else { return nil }
+        for entry in entries {
+            switch entry {
+            case let .message(.row(item)) where item.id == target:
+                return .row(.init(tab: tab, selection: target))
+            case let .message(message):
+                guard case .thread = message, expandedGroups.contains(message.id),
+                      let members = threadMembers[message.id],
+                      let first = members.first, members.contains(where: { $0.id == target }) else { continue }
+                return .thread(group: .init(tab: tab, selection: first.id, placement: .threadGroup),
+                               member: .init(tab: tab, selection: target))
+            case let .reply(reply) where target == .request(reply.key):
+                return .row(.init(tab: tab, selection: target, placement: .normalReplyItem))
+            default: continue
+            }
+        }
+        return nil
+    }
+
     enum Step: Equatable {
         /// Nothing more to do; stop restoring.
         case finish
@@ -761,6 +802,10 @@ enum LastViewedRestorePlan {
         case scrollToReplyItem
         /// Search hides the target; clear search and try again.
         case clearSearch
+        /// The target left the list because its answer is still sending. Keep
+        /// the restore armed: if the send fails the row returns and the next
+        /// list change scrolls to it.
+        case waitForAnswer
         /// Scroll to the target row (as a reply item, or as a message row
         /// after expanding its thread).
         case scrollToRow(asReplyItem: Bool)
@@ -773,20 +818,49 @@ enum LastViewedRestorePlan {
                      inRows: Bool,
                      inProgress: Bool,
                      inTabRows: Bool,
-                     searchIsEmpty: Bool) -> Step {
+                     searchIsEmpty: Bool,
+                     answerInFlight: Bool = false,
+                     waitedForAnswer: Bool = false) -> Step {
         guard hasLastViewed else { return .finish }
         if replyTargetRequested, !replyEntryListed { return .wait }
         guard inRows || replyTargetRequested else {
-            return otherReplyTargetPending ? .wait : .finish
+            if otherReplyTargetPending { return .wait }
+            // Search cannot reveal a row that is missing from all rows, so
+            // only wait for a sending answer.
+            return answerInFlight && searchIsEmpty ? .waitForAnswer : .finish
         }
         if inProgress { return .revealProgress }
         guard inTabRows else {
             if replyTargetRequested { return .scrollToReplyItem }
-            // Clearing search can only reveal the row once. When search is
-            // already empty the message has left this tab (for example it was
-            // answered), so stop instead of clearing every later search.
-            return searchIsEmpty ? .finish : .clearSearch
+            return absentStep(searchIsEmpty: searchIsEmpty, answerInFlight: answerInFlight,
+                              waitedForAnswer: waitedForAnswer)
         }
         return .scrollToRow(asReplyItem: replyTargetRequested)
+    }
+
+    /// The target is not in this tab's list.
+    /// - While waiting for an answer, typing in search ends the restore: it
+    ///   never clears what the user types (B5).
+    /// - Otherwise search may be cleared once to reveal the row.
+    /// - With search empty, wait only while the answer is still sending; a
+    ///   failed send brings the row back. Anything else means the message
+    ///   left this tab for good (for example the answer was accepted).
+    private static func absentStep(searchIsEmpty: Bool, answerInFlight: Bool,
+                                   waitedForAnswer: Bool) -> Step {
+        guard searchIsEmpty else { return waitedForAnswer ? .finish : .clearSearch }
+        return answerInFlight ? .waitForAnswer : .finish
+    }
+}
+
+/// A return to the list belongs to the tab that requested it. Replacement
+/// navigation ends that return; coming back to the old tab cannot revive it.
+struct LastViewedRestoreSession {
+    private var tab: InboxWorkspaceTab?
+
+    func isActive(in tab: InboxWorkspaceTab) -> Bool { self.tab == tab }
+    mutating func begin(in tab: InboxWorkspaceTab) { self.tab = tab }
+    mutating func cancel() { tab = nil }
+    mutating func changeTab(to tab: InboxWorkspaceTab) {
+        if self.tab != tab { cancel() }
     }
 }

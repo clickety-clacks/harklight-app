@@ -1284,7 +1284,9 @@ final class InboxVisualRulesTests: XCTestCase {
                              inRows: Bool = true,
                              inProgress: Bool = false,
                              inTabRows: Bool = true,
-                             searchIsEmpty: Bool = true) -> LastViewedRestorePlan.Step {
+                             searchIsEmpty: Bool = true,
+                             answerInFlight: Bool = false,
+                             waitedForAnswer: Bool = false) -> LastViewedRestorePlan.Step {
         LastViewedRestorePlan.next(hasLastViewed: hasLastViewed,
                                    replyTargetRequested: replyTargetRequested,
                                    replyEntryListed: replyEntryListed,
@@ -1292,7 +1294,9 @@ final class InboxVisualRulesTests: XCTestCase {
                                    inRows: inRows,
                                    inProgress: inProgress,
                                    inTabRows: inTabRows,
-                                   searchIsEmpty: searchIsEmpty)
+                                   searchIsEmpty: searchIsEmpty,
+                                   answerInFlight: answerInFlight,
+                                   waitedForAnswer: waitedForAnswer)
     }
 
     func testRestoreScrollsToAListedMessage() {
@@ -1342,5 +1346,154 @@ final class InboxVisualRulesTests: XCTestCase {
         XCTAssertEqual(clears, 1)
         XCTAssertFalse(restoring)
         XCTAssertEqual(search, "inv")
+    }
+
+    /// After #536 a message whose answer was still sending, and so had left
+    /// the list, was never scrolled back into view when the send failed and
+    /// the row returned. The restore now waits for the answer instead.
+    func testPendingAnswerRestoreScrollsBackAfterFailedSend() {
+        // The answer is sending and the row has left this tab.
+        XCTAssertEqual(restoreStep(inTabRows: false, answerInFlight: true), .waitForAnswer)
+        // The row has left all rows while sending.
+        XCTAssertEqual(restoreStep(inRows: false, inTabRows: false, answerInFlight: true), .waitForAnswer)
+        // The send failed: the row is back, so the list scrolls to it.
+        XCTAssertEqual(restoreStep(inTabRows: true, answerInFlight: false, waitedForAnswer: true),
+                       .scrollToRow(asReplyItem: false))
+    }
+
+    @MainActor
+    func testFailedAnswerReturnsInsideAnExistingThread() {
+        func row(_ id: String) -> InboxRequestRow {
+            InboxRequestRow(key: RequestKey(accountScope: ExactText("account"),
+                senderID: ExactText("sender"), messageID: ExactText(id)),
+                title: "Message \(id)", sender: "Sender", status: "",
+                thread: ExactText("thread"), hasInboxViewEntry: true)
+        }
+        let a = row("a"), b = row("b")
+        var c = row("c")
+        let target = InboxSelection.request(c.key)
+        c.hasUserAction = true
+        c.hidesDuringInboxSubmission = true
+        let sending = InboxNormalListProjection.entries(
+            rows: [.request(a), .request(b), .request(c)],
+            serverItems: nil, in: .inbox, search: "")
+        XCTAssertFalse(LastViewedRestorePlan.targetIsListed(target, in: sending))
+        XCTAssertEqual(restoreStep(inTabRows: false, answerInFlight: true), .waitForAnswer)
+
+        c.hidesDuringInboxSubmission = false
+        c.hasFailedResponse = true
+        let failed = InboxNormalListProjection.entries(
+            rows: [.request(a), .request(b), .request(c)],
+            serverItems: nil, in: .inbox, search: "")
+        XCTAssertEqual(sending.map(\.id), failed.map(\.id),
+                       "Returning C does not change the A,B thread's outer ID.")
+        let returned = LastViewedRestorePlan.targetIsListed(target, in: failed)
+        XCTAssertTrue(returned)
+        XCTAssertEqual(restoreStep(inTabRows: returned, waitedForAnswer: true),
+                       .scrollToRow(asReplyItem: false))
+    }
+
+    @MainActor
+    func testFailedRowRestoreWaitsForDisplayedInsertion() {
+        let key = RequestKey(accountScope: ExactText("account"), senderID: ExactText("sender"),
+                             messageID: ExactText("returned"))
+        let row = InboxItem.request(InboxRequestRow(key: key, title: "Returned", sender: "Sender", status: ""))
+        let desired: [InboxNormalListDisplayEntry] = [.message(.row(row))]
+        XCTAssertTrue(LastViewedRestorePlan.targetIsListed(.request(key), in: desired))
+        // The data has returned, but the outgoing animation still owns the list.
+        XCTAssertNil(LastViewedRestorePlan.renderedScrollTarget(.request(key), in: .inbox,
+            entries: [], threadMembers: [:], expandedGroups: []))
+        // Only staged insertion supplies a scroll opportunity.
+        XCTAssertEqual(LastViewedRestorePlan.renderedScrollTarget(.request(key), in: .inbox,
+            entries: desired, threadMembers: [:], expandedGroups: []),
+            .row(.init(tab: .inbox, selection: .request(key))))
+    }
+
+    @MainActor
+    func testFailedThreadMemberRestoreWaitsForDisplayedMemberAndExpansion() {
+        func item(_ id: String) -> InboxItem {
+            .request(InboxRequestRow(key: RequestKey(accountScope: ExactText("account"),
+                senderID: ExactText("sender"), messageID: ExactText(id)), title: id, sender: "Sender", status: ""))
+        }
+        let a = item("a"), b = item("b"), c = item("c")
+        let group = InboxListEntry.thread(thread: ExactText("thread"), members: [a, b, c])
+        let headers: [InboxNormalListDisplayEntry] = [.message(group)]
+        XCTAssertTrue(LastViewedRestorePlan.targetIsListed(c.id, in: headers))
+        // currentRows can replace the header before animated child membership changes.
+        XCTAssertNil(LastViewedRestorePlan.renderedScrollTarget(c.id, in: .inbox,
+            entries: headers, threadMembers: [group.id: [a, b]], expandedGroups: [group.id]))
+        // A freshly expanded group has no staged children yet.
+        XCTAssertNil(LastViewedRestorePlan.renderedScrollTarget(c.id, in: .inbox,
+            entries: headers, threadMembers: [:], expandedGroups: [group.id]))
+        XCTAssertNil(LastViewedRestorePlan.renderedScrollTarget(c.id, in: .inbox,
+            entries: headers, threadMembers: [group.id: [a, b, c]], expandedGroups: []))
+        XCTAssertEqual(LastViewedRestorePlan.renderedScrollTarget(c.id, in: .inbox,
+            entries: headers, threadMembers: [group.id: [a, b, c]], expandedGroups: [group.id]),
+            .thread(group: .init(tab: .inbox, selection: a.id, placement: .threadGroup),
+                    member: .init(tab: .inbox, selection: c.id)))
+    }
+
+    func testPendingRestoreCannotFollowATabSwitchOrReviveOnReturn() {
+        var restore = LastViewedRestoreSession()
+        restore.begin(in: .inbox)
+        XCTAssertTrue(restore.isActive(in: .inbox))
+        XCTAssertFalse(restore.isActive(in: .replied))
+        restore.changeTab(to: .inbox)
+        XCTAssertTrue(restore.isActive(in: .inbox))
+        restore.changeTab(to: .replied)
+        XCTAssertFalse(restore.isActive(in: .replied))
+        restore.changeTab(to: .inbox)
+        XCTAssertFalse(restore.isActive(in: .inbox))
+    }
+
+    func testNotificationReplacementCancelsRestoreEvenInTheSameTab() {
+        var restore = LastViewedRestoreSession()
+        restore.begin(in: .inbox)
+        restore.cancel() // The applied-notification path cancels before changing selection.
+        XCTAssertFalse(restore.isActive(in: .inbox))
+        restore.changeTab(to: .inbox)
+        XCTAssertFalse(restore.isActive(in: .inbox))
+        restore.begin(in: .replied) // A later ordinary return starts independently.
+        XCTAssertTrue(restore.isActive(in: .replied))
+    }
+
+    func testRestoreEndsWhenThePendingAnswerIsAccepted() {
+        XCTAssertEqual(restoreStep(inTabRows: false, answerInFlight: false, waitedForAnswer: true), .finish)
+        XCTAssertEqual(restoreStep(inRows: false, inTabRows: false, answerInFlight: false,
+                                   waitedForAnswer: true), .finish)
+    }
+
+    /// B5 must stay fixed while the restore waits for an answer: typing ends
+    /// the restore and never clears what was typed.
+    func testRestoreWaitingForAnswerNeverClearsTypedSearch() {
+        var search = ""
+        var restoring = true
+        var waited = false
+        var clears = 0
+        for typed in ["", "i", "in", "inv"] {
+            search = typed
+            guard restoring else { continue }
+            switch restoreStep(inTabRows: false, searchIsEmpty: search.isEmpty,
+                               answerInFlight: true, waitedForAnswer: waited) {
+            case .waitForAnswer:
+                waited = true
+            case .clearSearch:
+                clears += 1
+                search = ""
+            case .finish:
+                restoring = false
+            default:
+                XCTFail("unexpected step")
+            }
+        }
+        XCTAssertEqual(clears, 0)
+        XCTAssertFalse(restoring)
+        XCTAssertEqual(search, "inv")
+    }
+
+    func testSearchStillClearsOnceWhenNotWaitingForAnAnswer() {
+        XCTAssertEqual(restoreStep(inTabRows: false, searchIsEmpty: false, answerInFlight: true), .clearSearch)
+        XCTAssertEqual(restoreStep(inRows: false, inTabRows: false, searchIsEmpty: false,
+                                   answerInFlight: true), .finish)
     }
 }

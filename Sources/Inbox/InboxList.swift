@@ -273,6 +273,11 @@ struct InboxList: View {
     @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
     @State private var isRetractedExpanded = false
     @State private var lastViewedReplyTarget: RequestKey?
+    /// Set while the restore waits for the last viewed message's answer to
+    /// finish sending (see `LastViewedRestorePlan.Step.waitForAnswer`).
+    @State private var restoreWaitedForAnswer = false
+    @State private var restoreWaitingForMount = false
+    @State private var visibleThreadGroups: Set<InboxListRowScrollTarget> = []
     // A plain reference: keeping a result must not invalidate the view.
     @State private var entriesMemo = InboxListEntriesMemo()
 
@@ -590,26 +595,33 @@ struct InboxList: View {
             inTabRows: lastViewedSelection.map { selection in
                 filteredRows(in: tab).contains(where: { $0.id == selection })
             } ?? false,
-            searchIsEmpty: search.isEmpty)
+            searchIsEmpty: search.isEmpty,
+            answerInFlight: lastViewedAnswerInFlight,
+            waitedForAnswer: restoreWaitedForAnswer)
         switch step {
         case .wait:
             return
+        case .waitForAnswer:
+            if !restoreWaitedForAnswer {
+                restoreWaitedForAnswer = true
+                UIDiagnostics.shared.record("list.restoreWaitsForAnswer last=\(UIDiagnostics.describe(lastViewedSelection))")
+            }
         case .finish:
             if lastViewedSelection != nil {
                 UIDiagnostics.shared.record("list.restoreGivesUp last=\(UIDiagnostics.describe(lastViewedSelection))")
             }
-            didRestoreLastViewed()
+            finishLastViewedRestore()
         case .revealProgress:
             guard let lastViewedSelection else { return }
             isProgressExpanded = true
             proxy.scrollTo(InboxListRowScrollTarget(tab: tab, selection: lastViewedSelection), anchor: .center)
-            didRestoreLastViewed()
+            finishLastViewedRestore()
         case .scrollToReplyItem:
             guard let lastViewedSelection else { return }
             proxy.scrollTo(InboxListRowScrollTarget(tab: tab,
                 selection: lastViewedSelection, placement: .normalReplyItem), anchor: .center)
             lastViewedReplyTarget = nil
-            didRestoreLastViewed()
+            finishLastViewedRestore()
         case .clearSearch:
             UIDiagnostics.shared.record("list.restoreClearsSearch search=\(search) last=\(UIDiagnostics.describe(lastViewedSelection))")
             search = ""
@@ -618,13 +630,65 @@ struct InboxList: View {
             if !asReplyItem {
                 expandThreadContaining(lastViewedSelection, in: tab)
             }
+            if restoreWaitedForAnswer, !asReplyItem {
+                // Desired rows can lead the animated list. Its staged target
+                // task will scroll only after insertion and thread expansion.
+                restoreWaitingForMount = true
+                return
+            }
             proxy.scrollTo(InboxListRowScrollTarget(
                 tab: tab,
                 selection: lastViewedSelection,
                 placement: asReplyItem ? .normalReplyItem : .normal), anchor: .center)
             lastViewedReplyTarget = nil
-            didRestoreLastViewed()
+            finishLastViewedRestore()
         }
+    }
+
+    private func finishLastViewedRestore() {
+        restoreWaitedForAnswer = false
+        restoreWaitingForMount = false
+        didRestoreLastViewed()
+    }
+
+    private func scrollMountedRestore(_ target: InboxSortScrollTarget,
+                                      using proxy: ScrollViewProxy, in tab: InboxWorkspaceTab) async {
+        // Let the staged List install this data ID, as with scrolling after sort.
+        await Task.yield()
+        guard !Task.isCancelled, restoreLastViewed, restoreWaitingForMount,
+              workspaceTab == tab else { return }
+        switch target {
+        case let .row(row):
+            let displayID: InboxNormalListDisplayEntry.ID
+            if row.placement == .normalReplyItem, case let .request(key) = row.selection {
+                displayID = .reply(key)
+            } else {
+                displayID = .message(.row(row.selection))
+            }
+            proxy.scrollTo(displayID, anchor: .center)
+            lastViewedReplyTarget = nil
+            finishLastViewedRestore()
+        case let .thread(group, member):
+            if visibleThreadGroups.contains(group) {
+                proxy.scrollTo(member, anchor: .center)
+                lastViewedReplyTarget = nil
+                finishLastViewedRestore()
+            } else {
+                // Bring the expanded group into view first. Its first visible
+                // child finishes the scroll once the staged target is present.
+                proxy.scrollTo(group, anchor: .center)
+            }
+        }
+    }
+
+    /// Whether the last viewed message's answer (or no-comment reply) is still
+    /// sending. A sending answer can take the row out of the list briefly.
+    private var lastViewedAnswerInFlight: Bool {
+        guard case let .request(key)? = lastViewedSelection,
+              let phase = conversationStore?.submissionPhases[key],
+              phase.kind == .answer || phase.kind == .noComment,
+              case .sending = phase.phase else { return false }
+        return true
     }
 
     /// When a filter shrinks the list while it is scrolled down, the lazy stack
@@ -955,8 +1019,19 @@ struct InboxList: View {
                         listRow(for: member.item, in: tab)
                             .inboxRowMotion(shrinking: shrinking.contains(.member(messageEntry.id, member.item.id)))
                             .onScrollVisibilityChange(threshold: 0.001) { isVisible in
+                                guard member.item.id == members[0].id else { return }
+                                if isVisible { visibleThreadGroups.insert(group) }
+                                else { visibleThreadGroups.remove(group) }
+                                if isVisible, restoreLastViewed, restoreWaitingForMount,
+                                   workspaceTab == tab, let lastViewedSelection,
+                                   members.contains(where: { $0.id == lastViewedSelection }) {
+                                    proxy.scrollTo(InboxListRowScrollTarget(tab: tab, selection: lastViewedSelection),
+                                                   anchor: .center)
+                                    lastViewedReplyTarget = nil
+                                    finishLastViewedRestore()
+                                }
                                 // The children are ready to scroll once the first one is visible.
-                                guard isVisible, member.item.id == members[0].id,
+                                guard isVisible,
                                       let request, case let .thread(expectedGroup, target) = request.target,
                                       expectedGroup == group, sortScroll.accepts(request, in: sortScrollContext),
                                       members.contains(where: { $0.id == target.selection }),
@@ -1109,6 +1184,10 @@ struct InboxList: View {
             if case let .digest(row) = $0 { return row }
             return nil
         }.first
+        let pendingRestoreScroll = restoreLastViewed && restoreWaitingForMount
+            ? LastViewedRestorePlan.renderedScrollTarget(lastViewedSelection, in: tab,
+                entries: normalEntries, threadMembers: threadMembers, expandedGroups: expandedThreadGroups)
+            : nil
         let pendingSortScroll = sortScroll.pending
         let historyIDs = freeHistoryIDs
         return List(selection: listSelection) {
@@ -1279,6 +1358,12 @@ struct InboxList: View {
             }
         }
         .onChange(of: restoreLastViewed) { _, shouldRestore in
+            // Each tab's list keeps its own wait flag; drop it once any list
+            // finishes the restore, so a later restore starts fresh.
+            if !shouldRestore {
+                restoreWaitedForAnswer = false
+                restoreWaitingForMount = false
+            }
             if shouldRestore, workspaceTab == tab {
                 restoreLastViewed(using: proxy, in: tab)
             }
@@ -1289,6 +1374,10 @@ struct InboxList: View {
         }
         .onChange(of: search) { _, _ in
             guard workspaceTab == tab else { return }
+            if restoreLastViewed, restoreWaitedForAnswer {
+                finishLastViewedRestore()
+                return
+            }
             if restoreLastViewed {
                 restoreLastViewed(using: proxy, in: tab)
             } else {
@@ -1323,10 +1412,23 @@ struct InboxList: View {
             sortScroll.start(.row(.init(tab: tab, selection: selected, placement: placement)),
                              in: sortScrollContext)
         }
+        .task(id: pendingRestoreScroll) {
+            if let pendingRestoreScroll {
+                await scrollMountedRestore(pendingRestoreScroll, using: proxy, in: tab)
+            }
+        }
         .task(id: pendingSortScroll) {
             if let pendingSortScroll {
                 await scrollAfterSort(pendingSortScroll, using: proxy, in: tab)
             }
+        }
+        .onChange(of: restoreLastViewed && LastViewedRestorePlan.targetIsListed(lastViewedSelection, in: normalEntries)) { _, _ in
+            guard workspaceTab == tab, restoreLastViewed else { return }
+            restoreLastViewed(using: proxy, in: tab)
+        }
+        .onChange(of: restoreLastViewed && lastViewedAnswerInFlight) { _, sending in
+            guard !sending, restoreWaitedForAnswer, workspaceTab == tab, restoreLastViewed else { return }
+            restoreLastViewed(using: proxy, in: tab)
         }
         .onChange(of: normalEntries.map(\.id)) { _, _ in
             guard workspaceTab == tab, restoreLastViewed else { return }

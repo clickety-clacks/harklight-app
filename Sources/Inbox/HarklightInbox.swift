@@ -65,7 +65,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     @State private var listTabOnMessageEntry: InboxMessageTab?
     @State private var lastViewedSelection: InboxSelection?
     @State private var navigatedBetweenMessages = false
-    @State private var restoreLastViewedOnReturn = false
+    @State private var lastViewedRestore = LastViewedRestoreSession()
     @State private var replyChatRoute: ReplyChatRoute?
     @State private var replyChatRouteSerial = ReplyChatRoute.serialBase
     @State private var inlineChatScrollTarget: ConversationScrollTarget?
@@ -274,7 +274,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         UIDiagnostics.shared.record("inbox.navigate \(UIDiagnostics.describe(previous))->\(UIDiagnostics.describe(next))")
         if case let .request(key) = previous { conversationStore?.flushPendingDraft(for: key) }
         if next != nil {
-            restoreLastViewedOnReturn = false
+            lastViewedRestore.cancel()
             if previous == nil {
                 listTabOnMessageEntry = selectedTab
                 navigatedBetweenMessages = false
@@ -401,18 +401,18 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         let lastViewedItem = lastViewedSelection.flatMap(currentItem(for:))
         guard navigatedBetweenMessages else {
             listTabOnMessageEntry = nil
-            restoreLastViewedOnReturn = false
+            lastViewedRestore.cancel()
             UIDiagnostics.shared.record("inbox.restorePosition entryTab tab=\(selectedTab.rawValue)")
             return
         }
         navigatedBetweenMessages = false
         listTabOnMessageEntry = nil
         guard let lastViewedSelection, let lastViewedItem else {
-            restoreLastViewedOnReturn = false
+            lastViewedRestore.cancel()
             UIDiagnostics.shared.record("inbox.restorePosition missing last=\(UIDiagnostics.describe(lastViewedSelection))")
             return
         }
-        restoreLastViewedOnReturn = true
+        lastViewedRestore.begin(in: workspaceTab)
         UIDiagnostics.shared.record("inbox.restorePosition lastViewed=\(UIDiagnostics.describe(lastViewedSelection)) tab=\(selectedTab.rawValue)")
     }
 
@@ -423,7 +423,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
         return [
             "selection=\(UIDiagnostics.describe(selection)) tab=\(selectedTab.rawValue) entryTab=\(listTabOnMessageEntry?.rawValue ?? "nil") lastViewed=\(UIDiagnostics.describe(lastViewedSelection))",
-            "betweenMessages=\(navigatedBetweenMessages) restoreOnReturn=\(restoreLastViewedOnReturn)",
+            "betweenMessages=\(navigatedBetweenMessages) restoreOnReturn=\(lastViewedRestore.isActive(in: workspaceTab))",
             "sizeClass=\(horizontalSizeClass.map { "\($0)" } ?? "nil") landscape=\(landscape)",
             "samples.selected=\(samples.selectedID ?? "nil") samples.lastViewed=\(samples.lastViewedID ?? "nil") loadError=\(samples.loadError ?? "nil")",
             "rows=\(rowSummary)",
@@ -438,6 +438,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
 
     private func switchBrowsingTab(to tab: InboxWorkspaceTab) {
         guard workspaceTab != tab else { return }
+        lastViewedRestore.changeTab(to: tab)
         let previous = selection
         let oldPath = relatedMessageNavigationPath
         rememberedTabDetails[workspaceTab] = previous.flatMap { item in
@@ -773,8 +774,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                       workspaceTab: $workspaceTab,
                       search: $search,
                       lastViewedSelection: lastViewedSelection,
-                      restoreLastViewed: restoreLastViewedOnReturn,
-                      didRestoreLastViewed: { restoreLastViewedOnReturn = false },
+                      restoreLastViewed: workspaceTab == tab && lastViewedRestore.isActive(in: tab),
+                      didRestoreLastViewed: { lastViewedRestore.cancel() },
                       showSettings: { dismissPendingNotification(); settings = true },
                       markSeen: markSeen,
                       markNoComment: markNoComment,
@@ -987,6 +988,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             }
             .onChange(of: inboxOrder) { _, _ in retainedCardNavigationIDs = nil }
             .onChange(of: workspaceTab) { _, newTab in
+                lastViewedRestore.changeTab(to: newTab)
                 retainedCardNavigationIDs = nil
                 guard newTab != .inbox,
                       let route = activeNotificationNavigation, route.isPending,
@@ -1020,6 +1022,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                         route, afterDismissedSerial: dismissedNotificationSerial) else { return }
                 // Retain presentation only for this Inbox lifetime. The launch
                 // model releases its one-shot route after this view applies it.
+                lastViewedRestore.cancel()
                 appliedNotificationNavigation = route
                 if dismissedNotificationSerial != route.serial { dismissedNotificationSerial = nil }
                 settings = false
