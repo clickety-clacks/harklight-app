@@ -439,10 +439,15 @@ struct InboxNotificationPendingPresentation: Equatable {
         let matchingIntent = intent.flatMap { $0.serial == route.serial ? $0 : nil }
         serial = route.serial
         locator = matchingIntent?.locator
-        target = matchingIntent?.locator?.target == "chat" ? .chat : .message
-        state = Self.presentationState(for: statusMessage,
-                                       hasMatchingIntent: matchingIntent != nil,
-                                       hasLocator: matchingIntent?.locator != nil)
+        target = (matchingIntent?.locator?.target == "chat" || route.opensChat) ? .chat : .message
+        if route.isPushed && route.isPending {
+            state = statusMessage == "This notification's message has not loaded yet."
+                ? .messageUnavailable : .opening
+        } else {
+            state = Self.presentationState(for: statusMessage,
+                                           hasMatchingIntent: matchingIntent != nil,
+                                           hasLocator: matchingIntent?.locator != nil)
+        }
     }
 
     var listRowState: ListRowState {
