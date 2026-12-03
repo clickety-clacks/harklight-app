@@ -129,8 +129,17 @@ private struct WorkspaceViewportTraits: UIViewRepresentable {
             applyTraits()
         }
         func applyTraits() {
-            window?.rootViewController?.traitOverrides.horizontalSizeClass =
-                sizeClass == .compact ? .compact : .regular
+            // A presented panel has its own hosting controller. Its adaptive
+            // presentation must receive the same class as the logical window.
+            var responder: UIResponder? = self
+            while let current = responder {
+                if let controller = current as? UIViewController {
+                    controller.traitOverrides.horizontalSizeClass =
+                        sizeClass == .compact ? .compact : .regular
+                    return
+                }
+                responder = current.next
+            }
         }
     }
 }

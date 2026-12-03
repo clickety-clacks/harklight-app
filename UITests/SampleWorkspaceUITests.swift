@@ -1235,8 +1235,14 @@ final class SampleWorkspaceUITests: XCTestCase {
     private func showProgressFYIRow(in app: XCUIApplication) -> XCUIElement {
         let row = progressFYIRow(in: app)
         if !row.isHittable {
-            let back = workspaceBackButton(in: app)
-            if back.isHittable { back.tap() }
+            let sidebar = app.navigationBars.buttons["Show Sidebar"].allElementsBoundByIndex
+                .first { $0.isHittable }
+            if let sidebar {
+                sidebar.tap()
+            } else {
+                let back = workspaceBackButton(in: app)
+                if back.isHittable { back.tap() }
+            }
         }
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
         return row

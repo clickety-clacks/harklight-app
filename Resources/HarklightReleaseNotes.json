@@ -724,7 +724,7 @@
           "id": "stable-workspace-layout",
           "symbol": "rectangle.split.2x1",
           "title": "Keep your place when the window changes",
-          "detail": "Resizing a window keeps your place in the message list. Search controls stay stable while typing and opening the keyboard, and Chat uses the full window size."
+          "detail": "Resizing a window keeps your place in the message list. Search controls stay in place when the keyboard opens and while you type, and Chat uses the full window size."
         },
         {
           "id": "compact-message-warnings",
