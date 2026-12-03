@@ -110,38 +110,36 @@ struct HarklightApp: App {
                     listMotionFixture
                 } else if showsTierReference {
                     InboxTierReferenceScreen()
-                } else if case .reenrolmentRequired = launch.state {
-                    NativeSharedSignInView(launch: launch)
-                } else if let archive = launch.selectedArchivedPresentation,
-                   let departure = launch.selectedArchivedAccount {
-                    LiveContentView(store: archive, samples: samples, launch: launch,
-                                    archiveDeparture: departure)
-                } else if launch.showsEnrollment {
-                    NativeEnrollmentView(launch: launch)
-                } else if launch.canOpenDisconnectedArchive && launch.isShowingDisconnectedArchive,
-                          let archive = launch.disconnectedArchive {
-                    LiveContentView(store: archive, samples: samples, launch: launch,
-                                    archiveDeparture: launch.disconnectedAccount)
-                } else if let store = launch.inboxPresentation {
-                    LiveContentView(store: store, samples: samples, launch: launch,
-                                    archiveDeparture: launch.displayedArchiveDeparture)
                 } else {
-                    switch launch.state {
-                    case .enrollmentRequired:
+                    switch launch.route {
+                    case .restoring:
+                        ProgressView("Opening Harklight…")
+                    case .signIn:
                         NativeSharedSignInView(launch: launch)
-                    case .reenrolmentRequired:
-                        NativeSharedSignInView(launch: launch)
-                    case let .fixture(store):
-                        if let presentation = store.presentationStore {
+                    case .enrolment:
+                        NativeEnrollmentView(launch: launch)
+                    case .archive:
+                        if let store = launch.selectedArchivedPresentation ?? launch.disconnectedArchive {
+                            LiveContentView(store: store, samples: samples, launch: launch,
+                                            archiveDeparture: launch.displayedArchiveDeparture)
+                        }
+                    case .inbox:
+                        if let store = launch.inboxPresentation {
+                            LiveContentView(store: store, samples: samples, launch: launch,
+                                            archiveDeparture: launch.displayedArchiveDeparture)
+                        } else if case let .fixture(store) = launch.state,
+                                  let presentation = store.presentationStore {
                             LiveContentView(store: presentation, samples: samples,
                                             launch: diagnosticsFixtureLaunch, fixtureStore: store)
-                        } else {
+                        }
+                    case .recovery:
+                        if case let .fixture(store) = launch.state {
                             ContentUnavailableView(
                                 store.loadError ?? "The local example could not be opened.",
                                 systemImage: "exclamationmark.triangle")
+                        } else {
+                            DisconnectedAccountRecoveryView(launch: launch)
                         }
-                    case .live, .disconnected:
-                        DisconnectedAccountRecoveryView(launch: launch)
                     }
                 }
             }

@@ -6,6 +6,40 @@ import XCTest
 @testable import Harklight
 
 final class V2RevocationRecoveryTests: XCTestCase {
+    func testRootWaitsForRestorationInsteadOfFlashingSignIn() {
+        XCTAssertEqual(AppRoute.resolve(.init(state: .enrollmentRequired, isRestoring: true)), .restoring)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .enrollmentRequired)), .signIn)
+    }
+
+    func testFailedSignedInOpeningOffersRecoveryInsteadOfSignInOrWelcome() {
+        XCTAssertEqual(AppRoute.resolve(.init(state: .enrollmentRequired,
+            accountOpenFailed: true, showsEnrollment: true)), .recovery)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .enrollmentRequired,
+            isOpeningAccount: true)), .restoring)
+    }
+
+    func testRootPreservesArchiveInvitationAndInboxPrecedence() {
+        XCTAssertEqual(AppRoute.resolve(.init(state: .reenrolmentRequired,
+            hasSelectedArchive: true, showsEnrollment: true)), .signIn)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .live,
+            hasSelectedArchive: true, showsEnrollment: true, hasInbox: true)), .archive)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .live,
+            showsEnrollment: true, hasInbox: true)), .enrolment)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .disconnected,
+            hasDisconnectedArchive: true, hasInbox: true)), .archive)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .live, hasInbox: true)), .inbox)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .fixture, fixtureCanOpen: true)), .inbox)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .fixture)), .recovery)
+    }
+
+    @MainActor
+    func testOrdinaryLaunchStoresRestoringRouteBeforeAnyAsyncWork() {
+        let namespace = "app-route-test-" + UUID().uuidString
+        let launch = NativeAppLaunch(arguments: [], enrollmentStore: NativeEnrollmentStore(service: namespace),
+            joinStore: NativeGuidedJoinStore(namespace: namespace))
+        XCTAssertEqual(launch.route, .restoring)
+    }
+
     @MainActor
     func testSessionSignInAndColdRestoreOpenInboxInsteadOfWelcome() async throws {
         let namespace = "session-landing-test-" + UUID().uuidString
