@@ -6,12 +6,6 @@
       "testFlightBuildNumber": 144,
       "highlights": [
         {
-          "id": "session-sign-in-inbox",
-          "symbol": "tray",
-          "title": "Go straight to Inbox after sign-in",
-          "detail": "Signing in and reopening a signed-in account now opens Inbox instead of the invitation screen."
-        },
-        {
           "id": "superseded-chat-history",
           "symbol": "bubble.left.and.bubble.right",
           "title": "Read chats after a request is replaced",
@@ -510,6 +504,12 @@
       "marketingVersion": "0.2.0",
       "testFlightBuildNumber": null,
       "highlights": [
+        {
+          "id": "session-sign-in-inbox",
+          "symbol": "tray",
+          "title": "Go straight to Inbox after sign-in",
+          "detail": "Signing in and reopening a signed-in account now opens Inbox instead of the invitation screen."
+        },
         {
           "id": "dismiss-chat-notifications",
           "symbol": "xmark.circle",
