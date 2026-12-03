@@ -130,11 +130,13 @@ final class NativeAppLaunch {
     var errorLog: ErrorLogStore { v2ErrorLog?.store ?? legacyErrorLog }
     var errorLogModel: ErrorLogModel { v2ErrorLog?.model ?? legacyErrorLogModel }
     let notificationRouter: NativeNotificationRouter
+    @ObservationIgnored private var notificationNavigationSerial: UInt64 = 0
     private(set) var notificationNavigation: NativeInboxNavigation?
     private(set) var notificationNavigationMessage: String?
     private(set) var pushedViewUnavailableMessage: String?
     @ObservationIgnored private var notificationSynchronized = false
     @ObservationIgnored private var handledNotificationSerial: UInt64?
+    @ObservationIgnored private var pendingMessageDeepLinkIssuedKey: RequestKey?
     @ObservationIgnored private var pendingMessageDeepLink: NativeMessageDeepLink?
     @ObservationIgnored private var didFinishRestoring = false { didSet { updateRoute() } }
     @ObservationIgnored private var foregroundActivationPushCheckPending = false
@@ -643,10 +645,13 @@ final class NativeAppLaunch {
            departure.replacement == nil {
             guidedJoin.beginReconnect()
         }
+        notificationNavigation = nil
+        pendingMessageDeepLink = nil
         await guidedJoin.receive(url)
     }
 
     private func receiveMessageDeepLink(_ deepLink: NativeMessageDeepLink) async {
+        pendingMessageDeepLinkIssuedKey = nil
         pendingMessageDeepLink = deepLink
         notificationSynchronized = false
         notificationNavigationMessage = nil
@@ -715,8 +720,8 @@ final class NativeAppLaunch {
 
     private func navigateToMessage(_ key: RequestKey, in presentation: LivePresentationStore,
                                    from deepLink: NativeMessageDeepLink) {
-        let serial = max(notificationNavigation?.serial ?? 0,
-                         notificationRouter.intent?.serial ?? 0) &+ 1
+        pendingMessageDeepLinkIssuedKey = key
+        let serial = nextNotificationNavigationSerial(atLeast: (notificationRouter.intent?.serial ?? 0) &+ 1)
         // A one-way notice never opens Chat; its link shows the message.
         // Other Chat links stay open through presentation (the popover
         // acknowledges once its content appears).
@@ -790,6 +795,8 @@ final class NativeAppLaunch {
         do {
             let presentation = try makeDisconnectedPresentation(for: departure)
             presentation.enterReadOnlyMode()
+            notificationNavigation = nil
+            pendingMessageDeepLink = nil
             selectedArchivedAccount = departure
             selectedArchivedPresentation = presentation
             isShowingDisconnectedArchive = false
@@ -826,6 +833,8 @@ final class NativeAppLaunch {
 
     func showCurrentAccount() {
         guard activeEnrollmentRecord != nil else { return }
+        notificationNavigation = nil
+        pendingMessageDeepLink = nil
         selectedArchivedAccount = nil
         selectedArchivedPresentation = nil
         isShowingDisconnectedArchive = false
@@ -1677,7 +1686,7 @@ final class NativeAppLaunch {
             notificationNavigationMessage = nil
             pendingMessageDeepLink = nil
         } else {
-            if notificationNavigation?.request != key {
+            if pendingMessageDeepLinkIssuedKey != key {
                 navigateToMessage(key, in: presentation, from: deepLink)
             }
             notificationNavigationMessage = synchronized
@@ -1696,6 +1705,16 @@ final class NativeAppLaunch {
         guard let indicator = notificationRouter.consumeForegroundChatIndicator(id: id) else { return }
         notificationRouter.pendingV2Tap = indicator.payload
         await handleNotification()
+    }
+
+    private func nextNotificationNavigationSerial(atLeast serial: UInt64) -> UInt64 {
+        notificationNavigationSerial = max(notificationNavigationSerial &+ 1, serial)
+        return notificationNavigationSerial
+    }
+
+    func notificationRouteWasApplied(serial: UInt64) {
+        guard notificationNavigation?.serial == serial else { return }
+        notificationNavigation = nil
     }
 
     func notificationChatRouteWasOpened(serial: UInt64) {
@@ -1740,7 +1759,7 @@ final class NativeAppLaunch {
         isShowingDisconnectedArchive = false
         presentation.selectRequest(locator?.request)
         // URL and notification intents share the workspace's navigation serial.
-        let serial = max((notificationNavigation?.serial ?? 0) &+ 1, intent.serial)
+        let serial = nextNotificationNavigationSerial(atLeast: intent.serial)
         notificationNavigation = NativeInboxNavigation(serial: serial, request: locator?.request,
             opensChat: locator?.target == "chat", chatEntryID: locator?.entryID, opensInbox: locator == nil)
         notificationNavigationMessage = nil
