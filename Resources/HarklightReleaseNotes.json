@@ -1,18 +1,6 @@
 {
   "entries": [
     {
-      "id": "push-registration-recovery",
-      "marketingVersion": "0.1.0",
-      "highlights": [
-        {
-          "id": "push-registration-recovery",
-          "symbol": "bell.badge",
-          "title": "More reliable notifications",
-          "detail": "Notification registration now recovers when your inbox loads at the same time, so notifications can reach your device."
-        }
-      ]
-    },
-    {
       "id": "post-139-inbox-and-chat-updates",
       "marketingVersion": "0.1.0",
       "testFlightBuildNumber": 144,
@@ -725,6 +713,12 @@
           "symbol": "bubble.left",
           "title": "Pick up where you left off in Chat",
           "detail": "Reopen a conversation to return to the part of the chat you were reading. A reply in the messages list or a notification for a specific Chat message takes you straight to that message when it’s available."
+        },
+        {
+          "id": "push-registration-recovery",
+          "symbol": "bell.badge",
+          "title": "More reliable notifications",
+          "detail": "Notification registration now recovers when your inbox loads at the same time, so notifications can reach your device."
         }
       ]
     }
