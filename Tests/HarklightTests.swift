@@ -1359,6 +1359,17 @@ final class HarklightTests: XCTestCase {
         launch.notificationChatRouteWasOpened(serial: route.serial)
         XCTAssertEqual(launch.notificationNavigation?.opensChat, false)
         XCTAssertEqual(launch.notificationNavigation?.request, target)
+        launch.notificationRouteWasApplied(serial: route.serial)
+        XCTAssertNil(launch.notificationNavigation, "An applied route must not replay when Inbox is recreated.")
+
+        await launch.receiveInvitation(try XCTUnwrap(URL(string: "harklight://chat/sender/answered")))
+        let next = try XCTUnwrap(launch.notificationNavigation)
+        XCTAssertGreaterThan(next.serial, route.serial, "Repeating a tap after consumption is a new route.")
+        launch.notificationRouteWasApplied(serial: route.serial)
+        XCTAssertEqual(launch.notificationNavigation?.serial, next.serial,
+                       "An older Inbox acknowledgment cannot consume a later tap.")
+        launch.notificationRouteWasApplied(serial: next.serial)
+        XCTAssertNil(launch.notificationNavigation)
     }
 
     func testMessageDeepLinkDecodesEachIdentityAsOnePathSegment() {

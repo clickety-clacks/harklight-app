@@ -1607,6 +1607,10 @@ final class NativeAppLaunch {
         await handleNotification()
     }
 
+    func notificationRouteWasApplied(serial: UInt64) {
+        // The Inbox acknowledges presentation separately from opening Chat.
+    }
+
     func notificationChatRouteWasOpened(serial: UInt64) {
         guard let route = notificationNavigation, route.serial == serial, route.opensChat,
               route.request != nil else { return }
