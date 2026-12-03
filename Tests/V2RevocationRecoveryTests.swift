@@ -164,6 +164,77 @@ final class V2RevocationRecoveryTests: XCTestCase {
     }
 
     @MainActor
+    func testColdAccountLinkRoutesCachedCollisionAndInactivePushSwitchesBack() async throws {
+        let namespace = "account-routing-test-" + UUID().uuidString
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        let router = NativeNotificationRouter(defaults: try XCTUnwrap(UserDefaults(suiteName: namespace)))
+        let server = String(repeating: "a", count: 32)
+        let binding = "00000000-0000-0000-0000-000000000001"
+        var directories: [URL] = []
+        defer {
+            for directory in directories { try? FileManager.default.removeItem(at: directory) }
+            UserDefaults.standard.removePersistentDomain(forName: namespace)
+            _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                               kSecAttrService as String: namespace] as CFDictionary)
+        }
+
+        func enroll(_ name: String) throws -> NativeEnrollmentRecord {
+            let origin = try XCTUnwrap(URL(string: "https://\(name).example"))
+            let person = "\(namespace)/\(name)"
+            let result = try JSONDecoder().decode(NativeSignInAPI.Result.self, from:
+                Data(#"{"person_id":"\#(person)","device_id":"\#(name)-device","duplicate":false}"#.utf8))
+            let record = try enrollment.retainSignedInSession(origin: origin, proof: NativeSessionProof(),
+                result: result, label: "Phone", attachedLegacy: nil, addingAccount: true)
+            let identity = try XCTUnwrap(record.accountIdentity)
+            let directory = try NativeRelayLifecycle.v2Directory(for: identity)
+            directories.append(directory)
+            let cache = ServerModelV2Store(fileURL: directory.appendingPathComponent("server-model-v2.json"))
+            try cache.savePushPrincipal(APIPushPrincipal(serverID: ExactText(server),
+                personID: identity.personID, deviceID: identity.deviceID))
+            try cache.apply([
+                .init(rev: 1, kind: "item", data: Data(#"{"item_id":"item","rev":1,"sender":"sender","request_revision":1,"message":{"title":"Cached"},"files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":true,"started":true}}"#.utf8)),
+                .init(rev: 2, kind: "settings", data: Data(#"{"rev":2,"priority_levels":[],"push":{"state":"ready","revision":2,"environment":"sandbox","binding_id":"\#(binding)"}}"#.utf8))
+            ], cursor: 2)
+            return record
+        }
+
+        let target = try enroll("target")
+        let previouslySelected = try enroll("previous")
+        let targetIdentity = try XCTUnwrap(target.accountIdentity)
+        let previousIdentity = try XCTUnwrap(previouslySelected.accountIdentity)
+        let launch = NativeAppLaunch(arguments: [], enrollmentStore: enrollment,
+            joinStore: NativeGuidedJoinStore(namespace: namespace), notificationRouter: router)
+        var link = try XCTUnwrap(URLComponents(string: "harklight://chat/sender/item"))
+        link.queryItems = [URLQueryItem(name: "server_id", value: server),
+                           URLQueryItem(name: "person_id", value: targetIdentity.personID.rawValue)]
+        await launch.receiveInvitation(try XCTUnwrap(link.url))
+        XCTAssertNil(launch.notificationNavigation)
+        await launch.restoreInstallation()
+        XCTAssertEqual(try enrollment.load()?.accountIdentity, targetIdentity)
+        XCTAssertEqual(launch.inboxPresentation?.notificationContext.identity, targetIdentity)
+        XCTAssertEqual(launch.notificationNavigation?.request,
+            RequestKey(accountScope: targetIdentity.personID, senderID: ExactText("sender"), messageID: ExactText("item")))
+        XCTAssertEqual(launch.notificationNavigation?.opensChat, true)
+
+        await launch.receiveInvitation(try XCTUnwrap(URL(string: "harklight://message/sender/item")))
+        XCTAssertEqual(try enrollment.load()?.accountIdentity, targetIdentity)
+        XCTAssertEqual(launch.notificationNavigationMessage, "This link could match more than one Harklight account.")
+
+        link.queryItems?[1].value = "unenrolled"
+        await launch.receiveInvitation(try XCTUnwrap(link.url))
+        XCTAssertEqual(try enrollment.load()?.accountIdentity, targetIdentity)
+        XCTAssertEqual(launch.notificationNavigationMessage, "This link is for a Harklight account that isn't on this device.")
+
+        let lifecycle = NativeRelayLifecycle(v2NotificationPermission: NativeNotificationPermission(
+            status: { .authorized }, request: { true }, register: {}), enrollment: enrollment)
+        router.pendingV2Tap = try JSONValue.parse(Data(#"{"attention":{"v":2,"type":"sync","server":"\#(server)","locator":{"v":2,"binding_id":"\#(binding)","person_id":"\#(previousIdentity.personID.rawValue)","device_id":"\#(previousIdentity.deviceID.rawValue)","item_id":"item","rev":2,"target":"chat"}}}"#.utf8))
+        await launch.handleNotification(lifecycle: lifecycle)
+        XCTAssertEqual(try enrollment.load()?.accountIdentity, previousIdentity)
+        XCTAssertEqual(launch.inboxPresentation?.notificationContext.identity, previousIdentity)
+        await NativeRelayLifecycle.shared.deactivate()
+    }
+
+    @MainActor
     func testStartupRetainsSelectedAccountWithUnavailableCertificate() async throws {
         let namespace = "account-restore-test-" + UUID().uuidString
         let enrollment = NativeEnrollmentStore(service: namespace)

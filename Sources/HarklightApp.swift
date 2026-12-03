@@ -276,6 +276,19 @@ private struct AppRouteContent: View {
     let diagnosticsFixtureLaunch: NativeAppLaunch?
 
     var body: some View {
+        content.alert("Could not open link or notification", isPresented: Binding(
+            get: { launch.route != .inbox && launch.route != .archive && launch.route != .restoring &&
+                launch.notificationNavigationMessage != nil },
+            set: { if !$0 { launch.dismissNotificationNavigationMessage() } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(launch.notificationNavigationMessage ?? "")
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         switch launch.route {
         case .restoring:
             ProgressView("Opening Harklight…")
