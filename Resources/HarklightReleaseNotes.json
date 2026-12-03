@@ -505,6 +505,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "account-opening-recovery",
+          "symbol": "arrow.clockwise",
+          "title": "Clearer account opening",
+          "detail": "Harklight shows when your saved account is opening, keeps locally ready screens available during synchronization, and lets you retry if local data cannot be opened."
+        },
+        {
           "id": "session-sign-in-inbox",
           "symbol": "tray",
           "title": "Go straight to Inbox after sign-in",

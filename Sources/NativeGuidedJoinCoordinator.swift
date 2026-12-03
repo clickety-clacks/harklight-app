@@ -11,7 +11,7 @@ final class NativeGuidedJoinCoordinator {
         case approvedFinishing, connected, notifications, existingAccount, replacementConfirmation
     }
 
-    private(set) var screen: Screen = .welcome
+    private(set) var screen: Screen = .welcome { didSet { routingDidChange?() } }
     private(set) var invitation: NativeJoinInvitation?
     private(set) var attempt: NativeJoinAttempt?
     private(set) var currentAccount: NativeEnrollmentRecord?
@@ -19,7 +19,8 @@ final class NativeGuidedJoinCoordinator {
     private(set) var busy = false
     private(set) var isApprovedConnectBusy = false
     private var approvalObservationCurrent = false
-    private(set) var isShowing: Bool
+    private(set) var isShowing: Bool { didSet { routingDidChange?() } }
+    @ObservationIgnored var routingDidChange: (() -> Void)?
     var deviceName: String
 
     @ObservationIgnored private let store: NativeGuidedJoinStore

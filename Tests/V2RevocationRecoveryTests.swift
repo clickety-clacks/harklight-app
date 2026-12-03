@@ -6,6 +6,77 @@ import XCTest
 @testable import Harklight
 
 final class V2RevocationRecoveryTests: XCTestCase {
+    func testRootWaitsForRestorationInsteadOfFlashingSignIn() {
+        XCTAssertEqual(AppRoute.resolve(.init(state: .enrollmentRequired, isRestoring: true)), .restoring)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .enrollmentRequired)), .signIn)
+    }
+
+    func testFailedSignedInOpeningOffersRecoveryInsteadOfSignInOrWelcome() {
+        XCTAssertEqual(AppRoute.resolve(.init(state: .enrollmentRequired,
+            accountOpenFailed: true, showsEnrollment: true)), .recovery)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .enrollmentRequired,
+            isOpeningAccount: true)), .restoring)
+    }
+
+    func testLocallyReadyInboxAndJoinProgressStayVisibleWhileNetworkRestorationIsPending() {
+        // Activation has published the local Inbox, but foreground network
+        // confirmation still holds restoreInstallation open.
+        XCTAssertEqual(AppRoute.resolve(.init(state: .live, isRestoring: true,
+            hasInbox: true)), .inbox)
+        // A pending join likewise retains its progress and cancel controls
+        // while its network restore operation is still outstanding.
+        XCTAssertEqual(AppRoute.resolve(.init(state: .enrollmentRequired, isRestoring: true,
+            showsEnrollment: true, hasJoinProgress: true)), .enrolment)
+    }
+
+    func testRootPreservesArchiveInvitationAndInboxPrecedence() {
+        XCTAssertEqual(AppRoute.resolve(.init(state: .reenrolmentRequired,
+            hasSelectedArchive: true, showsEnrollment: true)), .signIn)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .live,
+            hasSelectedArchive: true, showsEnrollment: true, hasInbox: true)), .archive)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .live,
+            showsEnrollment: true, hasInbox: true)), .enrolment)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .disconnected,
+            hasDisconnectedArchive: true, hasInbox: true)), .archive)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .live, hasInbox: true)), .inbox)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .fixture, fixtureCanOpen: true)), .inbox)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .fixture)), .recovery)
+    }
+
+    @MainActor
+    func testOrdinaryLaunchStoresRestoringRouteBeforeAnyAsyncWork() {
+        let namespace = "app-route-test-" + UUID().uuidString
+        let launch = NativeAppLaunch(arguments: [], enrollmentStore: NativeEnrollmentStore(service: namespace),
+            joinStore: NativeGuidedJoinStore(namespace: namespace))
+        XCTAssertEqual(launch.route, .restoring)
+    }
+
+    @MainActor
+    func testUnreadableSavedActionsRetainSignedInAccountAndOfferRetry() async throws {
+        let namespace = "account-open-failure-test-" + UUID().uuidString
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        defer { _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                                  kSecAttrService as String: namespace] as CFDictionary) }
+        let origin = try XCTUnwrap(URL(string: "https://session.example"))
+        let result = try JSONDecoder().decode(NativeSignInAPI.Result.self, from:
+            Data("{\"person_id\":\"\(namespace)\",\"device_id\":\"device\",\"duplicate\":false}".utf8))
+        let record = try enrollment.retainSignedInSession(origin: origin, proof: NativeSessionProof(),
+            result: result, label: "Phone", attachedLegacy: nil)
+        let launch = NativeAppLaunch(arguments: [], enrollmentStore: enrollment,
+            joinStore: NativeGuidedJoinStore(namespace: namespace),
+            accountPersistence: { throw CocoaError(.fileReadCorruptFile) })
+        XCTAssertEqual(launch.route, .restoring)
+        await launch.restoreInstallation()
+        XCTAssertTrue(launch.accountOpenFailed)
+        XCTAssertEqual(launch.route, .recovery)
+        XCTAssertEqual(launch.activeEnrollmentRecord, record)
+        XCTAssertEqual(try enrollment.load(), record)
+        await launch.retryAccountOpening()
+        XCTAssertEqual(launch.route, .recovery, "A failed retry keeps an explanation and the retry action.")
+        XCTAssertEqual(try enrollment.load(), record)
+        await NativeRelayLifecycle.shared.deactivate()
+    }
+
     @MainActor
     func testSessionSignInAndColdRestoreOpenInboxInsteadOfWelcome() async throws {
         let namespace = "session-landing-test-" + UUID().uuidString
