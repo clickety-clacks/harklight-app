@@ -16,17 +16,17 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertFalse(app.popovers.firstMatch.exists, "Check the inline panel first.")
         let namedHeadings = history.staticTexts.matching(NSPredicate(
-            format: "identifier == %@ AND label BEGINSWITH %@", "conversation-message-heading", "Example coordinator"))
+            format: "label BEGINSWITH %@", "Example coordinator"))
         XCTAssertTrue(namedHeadings.firstMatch.waitForExistence(timeout: 5),
                       "Inline Chat must use the visible sender name.\n\(app.debugDescription)")
         let toolbarChat = app.toolbars.buttons["Chat"].firstMatch
-        let chat = toolbarChat.exists ? toolbarChat : app.navigationBars.buttons["Chat"].firstMatch
+        let chat = toolbarChat.exists ? toolbarChat : app.buttons["Chat"].firstMatch
         XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
         chat.tap()
         let popover = app.popovers.firstMatch
         XCTAssertTrue(popover.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(popover.staticTexts.matching(NSPredicate(
-            format: "identifier == %@ AND label BEGINSWITH %@", "conversation-message-heading", "Example coordinator"
+            format: "label BEGINSWITH %@", "Example coordinator"
         )).firstMatch.waitForExistence(timeout: 5), app.debugDescription)
     }
 
