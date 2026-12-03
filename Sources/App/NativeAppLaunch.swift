@@ -1288,6 +1288,10 @@ final class NativeAppLaunch {
     func acceptHostedSignIn(origin: URL, session: NativeSignInAPI.HostedSession) async throws {
         guard !signingOutSession, disconnectRemovalBusyIDs.isEmpty else { throw NativeJoinError.superseded }
         try persistDraftsBeforeChangingAccounts()
+        if session.result.oldDevice != .attached {
+            try await restoreAuthorizedOutboxes(origin: origin, result: session.result,
+                proof: session.proof, provedDeviceID: nil)
+        }
         let record = try enrollment.retainSignedInSession(origin: origin, proof: session.proof,
             result: session.result, label: UIDevice.current.name, attachedLegacy: nil, addingAccount: true)
         try enrollment.clearPendingSignIn()

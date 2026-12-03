@@ -724,7 +724,7 @@
           "id": "hosted-setup-sign-in",
           "symbol": "iphone",
           "title": "Open your Hosted account in the app",
-          "detail": "When enabled by your server, open a sign-in link or scan the QR code from Hosted Setup to connect without typing."
+          "detail": "When your server supports it, connect from a Hosted Setup link or QR code without typing. Reconnecting also recovers your unsent replies."
         }
       ]
     }

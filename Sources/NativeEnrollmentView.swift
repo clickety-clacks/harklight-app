@@ -366,6 +366,7 @@ struct UnconfirmedAccountRemovalNotice: View {
 struct NativeSharedSignInView: View {
     let launch: NativeAppLaunch
     var addingAccount = false
+    private let onSignIn: (() -> Void)?
     @State private var server = "https://app.harklight.net"
     @State private var origin: URL?
     @State private var methods: [NativeSignInMethod] = []
@@ -381,9 +382,10 @@ struct NativeSharedSignInView: View {
     @State private var sheet = NativeSignInSheet()
 
     init(launch: NativeAppLaunch, addingAccount: Bool = false,
-         server: String = "https://app.harklight.net") {
+         server: String = "https://app.harklight.net", onSignIn: (() -> Void)? = nil) {
         self.launch = launch
         self.addingAccount = addingAccount
+        self.onSignIn = onSignIn
         _server = State(initialValue: server)
     }
 
@@ -515,7 +517,10 @@ struct NativeSharedSignInView: View {
         rememberedMethod = nil
         let transport = try HTTPSClientAPITransport(origin: selected)
         defer { transport.close() }
-        if try await launch.retrySharedSignIn(origin: selected, addingAccount: addingAccount) { return }
+        if try await launch.retrySharedSignIn(origin: selected, addingAccount: addingAccount) {
+            onSignIn?()
+            return
+        }
         methods = try await NativeSignInAPI(transport: transport).methods()
         guard !methods.isEmpty else {
             showingInvitation = true
@@ -531,6 +536,7 @@ struct NativeSharedSignInView: View {
                                                         addingAccount: addingAccount)
         if method == .ownerCode {
             try await launch.finishSharedSignIn(pending, code: code.trimmingCharacters(in: .whitespacesAndNewlines))
+            onSignIn?()
             return
         }
         guard let url = pending.transaction.sheetURL(origin: origin, method: method) else {
@@ -539,6 +545,7 @@ struct NativeSharedSignInView: View {
         let callback = try await sheet.authenticate(url)
         guard pending.transaction.matchesCallback(callback) else { throw URLError(.badServerResponse) }
         try await launch.finishSharedSignIn(pending)
+        onSignIn?()
     }
 
     private func run(_ operation: @escaping @MainActor () async throws -> Void) {

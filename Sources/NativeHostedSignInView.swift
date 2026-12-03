@@ -115,8 +115,9 @@ private struct HostedSignInSheet: View {
         NavigationStack {
             Group {
                 if pending.stage == .fallback {
-                    NativeSharedSignInView(launch: launch, addingAccount: true,
-                        server: pending.origin?.absoluteString ?? "https://app.harklight.net")
+                    NativeSharedSignInView(launch: launch, addingAccount: pending.previousAccount != nil,
+                        server: pending.origin?.absoluteString ?? "https://app.harklight.net",
+                        onSignIn: { dismiss() })
                 } else {
                     HostedSignInContent(pending: pending, dismiss: { dismiss() })
                 }

@@ -7,6 +7,62 @@ import XCTest
 
 final class V2RevocationRecoveryTests: XCTestCase {
     @MainActor
+    func testHostedSetupSignInRecoversOnlyTheRevokedAccountsAuthorizedReplies() async throws {
+        let namespace = "hosted-recovery-" + UUID().uuidString
+        let origin = try XCTUnwrap(URL(string: "https://hosted-recovery.example"))
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        defer { _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                                  kSecAttrService as String: namespace] as CFDictionary) }
+        func archived(_ device: String, person: String, signedOut: Bool) -> NativeAccountDeparture {
+            var record = NativeEnrollmentRecord(host: "hosted-recovery.example", enrollmentPort: 443,
+                relayPort: 443, trustedRootDER: Data(), identityLabel: "", deviceID: device,
+                approvalCode: "", statusSecret: "", expiresAt: nil, statusExpiresAt: nil, personID: person,
+                localProfileAuthority: origin.absoluteString)
+            record.signedInOrigin = origin
+            record.v2Revoked = true
+            return NativeAccountDeparture(record: record, replacement: nil, removed: true, v2SignOut: signedOut)
+        }
+        let recoverable = archived("revoked", person: namespace, signedOut: false)
+        let signedOut = archived("signed-out", person: namespace, signedOut: true)
+        let otherPerson = archived("other", person: namespace + "-other", signedOut: false)
+        let archives = [recoverable, signedOut, otherPerson]
+        let destination = ProfileIdentity(trustedRelayAuthority: ExactText(origin.absoluteString),
+            personID: ExactText(namespace), deviceID: ExactText("new-device"))
+        let identities = try archives.map { try XCTUnwrap($0.record.accountIdentity) } + [destination]
+        let directories = try identities.map { try NativeRelayLifecycle.v2Directory(for: $0) }
+        defer { for directory in directories { try? FileManager.default.removeItem(at: directory) } }
+        let entryID = UUID()
+        let body = Data(#"{"text":"Unsent reply"}"#.utf8)
+        let encoded: [String: Any] = ["idempotencyKey": entryID.uuidString, "target": "item:question",
+            "operation": "reply", "write": ["method": "POST", "path": "/v2/items/question/replies",
+                "body": body.base64EncodedString(), "contentType": "application/json"],
+            "createdAt": Date().timeIntervalSinceReferenceDate, "outcomeUnknown": false, "attempts": 0]
+        let entry = try JSONDecoder().decode(OutboxEntry.self,
+            from: JSONSerialization.data(withJSONObject: encoded))
+        let queues = directories.map { FileOutboxPersistence(url: $0.appendingPathComponent("outbox-v2.json")) }
+        for queue in queues.dropLast() { try queue.save([entry]) }
+
+        let transport = HostedRecoveryExchange(personID: namespace)
+        let session = try await NativeSignInAPI(transport: transport).redeemHostedLink(
+            NativeHostedSignInLink(url: XCTUnwrap(URL(string:
+                "harklight://hosted-signin?server=https%3A%2F%2Fhosted-recovery.example&token=setup-fixture"))),
+            label: "Phone")
+        let launch = NativeAppLaunch(arguments: [], enrollmentStore: enrollment,
+            joinStore: NativeGuidedJoinStore(namespace: namespace), initialState: .enrollmentRequired,
+            initialArchivedDepartures: archives)
+        try await launch.acceptHostedSignIn(origin: origin, session: session)
+        await NativeRelayLifecycle.shared.deactivate()
+
+        XCTAssertTrue(try queues[0].load().isEmpty, "The authorized revoked queue moves into the new session.")
+        XCTAssertEqual(try queues[3].load().map(\.id), [entryID])
+        XCTAssertEqual(try queues[3].load().first?.write.body, body)
+        XCTAssertEqual(try queues[1].load().map(\.id), [entryID], "Explicit sign-out keeps its recovery queue.")
+        XCTAssertEqual(try queues[2].load().map(\.id), [entryID], "Another person's replies must stay separate.")
+        XCTAssertEqual(try enrollment.load()?.deviceID, "new-device")
+        XCTAssertFalse(launch.showsEnrollment)
+    }
+
+    @MainActor
     func testSessionSignInAndColdRestoreOpenInboxInsteadOfWelcome() async throws {
         let namespace = "session-landing-test-" + UUID().uuidString
         let enrollment = NativeEnrollmentStore(service: namespace)
@@ -248,4 +304,18 @@ final class V2RevocationRecoveryTests: XCTestCase {
         let replacementStore = try ClientRepository(context: replacementContext, persistence: persistence)
         XCTAssertEqual(try replacementStore.unsentText(context: replacementContext), [])
     }
+}
+
+private struct HostedRecoveryExchange: ClientAPITransport {
+    let personID: String
+    func send(_ request: APIRequest) async throws -> APIResponse {
+        guard request.path == "/v2/auth/sign-in" else { throw URLError(.unsupportedURL) }
+        let fields: [String: Any] = ["person_id": personID, "device_id": "new-device",
+            "duplicate": false, "method": "link_token", "display_name": "Recovered account", "email": ""]
+        return APIResponse(status: 200, requestID: nil, body: try JSONSerialization.data(withJSONObject: fields))
+    }
+    func changeFeed(after: Rev) -> AsyncThrowingStream<FeedEvent, any Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+    func changeBatch(after: Rev) async throws -> FeedBatch { throw URLError(.unsupportedURL) }
 }
