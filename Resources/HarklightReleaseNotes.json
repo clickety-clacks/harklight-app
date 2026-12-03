@@ -755,6 +755,12 @@
           "symbol": "bell.badge",
           "title": "More reliable notifications",
           "detail": "Notification registration now recovers when your inbox loads at the same time, so notifications can reach your device."
+        },
+        {
+          "id": "chat-errors-per-conversation",
+          "symbol": "bubble.left.and.bubble.right",
+          "title": "Chat errors stay with their conversation",
+          "detail": "Failed Chat edits and sends keep their notice in the affected conversation, even while you work in another chat."
         }
       ]
     }
