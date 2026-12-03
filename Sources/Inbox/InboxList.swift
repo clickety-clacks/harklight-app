@@ -1352,6 +1352,14 @@ struct InboxList: View {
                 await scrollAfterSort(pendingSortScroll, using: proxy, in: tab)
             }
         }
+        .onChange(of: restoreLastViewed && LastViewedRestorePlan.targetIsListed(lastViewedSelection, in: normalEntries)) { _, _ in
+            guard workspaceTab == tab, restoreLastViewed else { return }
+            restoreLastViewed(using: proxy, in: tab)
+        }
+        .onChange(of: restoreLastViewed && lastViewedAnswerInFlight) { _, sending in
+            guard !sending, restoreWaitedForAnswer, workspaceTab == tab, restoreLastViewed else { return }
+            restoreLastViewed(using: proxy, in: tab)
+        }
         .onChange(of: normalEntries.map(\.id)) { _, _ in
             guard workspaceTab == tab, restoreLastViewed else { return }
             restoreLastViewed(using: proxy, in: tab)

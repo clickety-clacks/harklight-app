@@ -750,6 +750,21 @@ enum InboxRowAction: Hashable {
 /// list calls again whenever its rows or search change until the plan
 /// finishes.
 enum LastViewedRestorePlan {
+    /// A returning member can leave a thread's outer ID unchanged. Observe
+    /// whether the actual target is rendered, including collapsed members.
+    @MainActor
+    static func targetIsListed(_ target: InboxSelection?,
+                               in entries: [InboxNormalListDisplayEntry]) -> Bool {
+        guard let target else { return false }
+        return entries.contains { entry in
+            switch entry {
+            case let .message(message): message.members.contains { $0.id == target }
+            case let .reply(reply): target == .request(reply.key)
+            case .heading: false
+            }
+        }
+    }
+
     enum Step: Equatable {
         /// Nothing more to do; stop restoring.
         case finish
@@ -808,5 +823,18 @@ enum LastViewedRestorePlan {
                                    waitedForAnswer: Bool) -> Step {
         guard searchIsEmpty else { return waitedForAnswer ? .finish : .clearSearch }
         return answerInFlight ? .waitForAnswer : .finish
+    }
+}
+
+/// A return to the list belongs to the tab that requested it. Replacement
+/// navigation ends that return; coming back to the old tab cannot revive it.
+struct LastViewedRestoreSession {
+    private var tab: InboxWorkspaceTab?
+
+    func isActive(in tab: InboxWorkspaceTab) -> Bool { self.tab == tab }
+    mutating func begin(in tab: InboxWorkspaceTab) { self.tab = tab }
+    mutating func cancel() { tab = nil }
+    mutating func changeTab(to tab: InboxWorkspaceTab) {
+        if self.tab != tab { cancel() }
     }
 }

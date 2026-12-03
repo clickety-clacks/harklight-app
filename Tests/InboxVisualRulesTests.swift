@@ -1361,6 +1361,62 @@ final class InboxVisualRulesTests: XCTestCase {
                        .scrollToRow(asReplyItem: false))
     }
 
+    @MainActor
+    func testFailedAnswerReturnsInsideAnExistingThread() {
+        func row(_ id: String) -> InboxRequestRow {
+            InboxRequestRow(key: RequestKey(accountScope: ExactText("account"),
+                senderID: ExactText("sender"), messageID: ExactText(id)),
+                title: "Message \(id)", sender: "Sender", status: "",
+                thread: ExactText("thread"), hasInboxViewEntry: true)
+        }
+        let a = row("a"), b = row("b")
+        var c = row("c")
+        let target = InboxSelection.request(c.key)
+        c.hasUserAction = true
+        c.hidesDuringInboxSubmission = true
+        let sending = InboxNormalListProjection.entries(
+            rows: [.request(a), .request(b), .request(c)],
+            serverItems: nil, in: .inbox, search: "")
+        XCTAssertFalse(LastViewedRestorePlan.targetIsListed(target, in: sending))
+        XCTAssertEqual(restoreStep(inTabRows: false, answerInFlight: true), .waitForAnswer)
+
+        c.hidesDuringInboxSubmission = false
+        c.hasFailedResponse = true
+        let failed = InboxNormalListProjection.entries(
+            rows: [.request(a), .request(b), .request(c)],
+            serverItems: nil, in: .inbox, search: "")
+        XCTAssertEqual(sending.map(\.id), failed.map(\.id),
+                       "Returning C does not change the A,B thread's outer ID.")
+        let returned = LastViewedRestorePlan.targetIsListed(target, in: failed)
+        XCTAssertTrue(returned)
+        XCTAssertEqual(restoreStep(inTabRows: returned, waitedForAnswer: true),
+                       .scrollToRow(asReplyItem: false))
+    }
+
+    func testPendingRestoreCannotFollowATabSwitchOrReviveOnReturn() {
+        var restore = LastViewedRestoreSession()
+        restore.begin(in: .inbox)
+        XCTAssertTrue(restore.isActive(in: .inbox))
+        XCTAssertFalse(restore.isActive(in: .replied))
+        restore.changeTab(to: .inbox)
+        XCTAssertTrue(restore.isActive(in: .inbox))
+        restore.changeTab(to: .replied)
+        XCTAssertFalse(restore.isActive(in: .replied))
+        restore.changeTab(to: .inbox)
+        XCTAssertFalse(restore.isActive(in: .inbox))
+    }
+
+    func testNotificationReplacementCancelsRestoreEvenInTheSameTab() {
+        var restore = LastViewedRestoreSession()
+        restore.begin(in: .inbox)
+        restore.cancel() // The applied-notification path cancels before changing selection.
+        XCTAssertFalse(restore.isActive(in: .inbox))
+        restore.changeTab(to: .inbox)
+        XCTAssertFalse(restore.isActive(in: .inbox))
+        restore.begin(in: .replied) // A later ordinary return starts independently.
+        XCTAssertTrue(restore.isActive(in: .replied))
+    }
+
     func testRestoreEndsWhenThePendingAnswerIsAccepted() {
         XCTAssertEqual(restoreStep(inTabRows: false, answerInFlight: false, waitedForAnswer: true), .finish)
         XCTAssertEqual(restoreStep(inRows: false, inTabRows: false, answerInFlight: false,
