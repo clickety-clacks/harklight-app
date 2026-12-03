@@ -148,6 +148,12 @@ final class NativeGuidedJoinCoordinator {
         await restore()
     }
 
+    /// Session sign-in has no invitation or notification-explanation step to finish.
+    func signedInSessionDidConnect() {
+        guard screen == .welcome else { return }
+        isShowing = false
+    }
+
     func beginReconnect() {
         guard !busy else { return }
         generation = UUID()

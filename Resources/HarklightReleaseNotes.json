@@ -505,6 +505,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "session-sign-in-inbox",
+          "symbol": "tray",
+          "title": "Go straight to Inbox after sign-in",
+          "detail": "Signing in and reopening a signed-in account now opens Inbox instead of the invitation screen."
+        },
+        {
           "id": "dismiss-chat-notifications",
           "symbol": "xmark.circle",
           "title": "Close a Chat notification without opening it",

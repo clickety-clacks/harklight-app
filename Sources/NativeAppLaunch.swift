@@ -48,6 +48,12 @@ final class NativeAppLaunch {
         case disconnected(LivePresentationStore?)
     }
 
+    /// Whether the join flow currently owns the root screen.
+    var showsEnrollment: Bool {
+        guidedJoin.isShowing &&
+            (activeEnrollmentRecord != nil || guidedJoin.screen != .welcome)
+    }
+
     private(set) var state: State
     private(set) var enrollmentMessage: String?
     private(set) var revokedRecoveryText: [ExactText] = []
@@ -1402,6 +1408,7 @@ final class NativeAppLaunch {
         try await activate(context: context) {
             try HTTPSClientAPITransport(origin: origin, bearer: proof.bearer)
         }
+        guidedJoin.signedInSessionDidConnect()
     }
 
     private func migrateSessionIfAvailable() async throws {
