@@ -1235,7 +1235,7 @@ final class SampleWorkspaceUITests: XCTestCase {
     private func showProgressFYIRow(in app: XCUIApplication) -> XCUIElement {
         let row = progressFYIRow(in: app)
         if !row.isHittable {
-            let sidebar = app.navigationBars.buttons["Show Sidebar"].allElementsBoundByIndex
+            let sidebar = app.navigationBars.buttons.matching(identifier: "Show Sidebar").allElementsBoundByIndex
                 .first { $0.isHittable }
             if let sidebar {
                 sidebar.tap()
