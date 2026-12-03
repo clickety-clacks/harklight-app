@@ -505,6 +505,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "consume-notification-route",
+          "symbol": "bell",
+          "title": "Keep notification navigation in its moment",
+          "detail": "Returning from a saved account or invitation no longer reopens a notification you already viewed. Waiting for a message also keeps your current navigation until it arrives or you tap again."
+        },
+        {
           "id": "account-opening-recovery",
           "symbol": "arrow.clockwise",
           "title": "Clearer account opening",

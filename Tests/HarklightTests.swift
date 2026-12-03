@@ -1359,6 +1359,51 @@ final class HarklightTests: XCTestCase {
         launch.notificationChatRouteWasOpened(serial: route.serial)
         XCTAssertEqual(launch.notificationNavigation?.opensChat, false)
         XCTAssertEqual(launch.notificationNavigation?.request, target)
+        launch.notificationRouteWasApplied(serial: route.serial)
+        XCTAssertNil(launch.notificationNavigation, "An applied route must not replay when Inbox is recreated.")
+
+        await launch.receiveInvitation(try XCTUnwrap(URL(string: "harklight://chat/sender/answered")))
+        let next = try XCTUnwrap(launch.notificationNavigation)
+        XCTAssertGreaterThan(next.serial, route.serial, "Repeating a tap after consumption is a new route.")
+        launch.notificationRouteWasApplied(serial: route.serial)
+        XCTAssertEqual(launch.notificationNavigation?.serial, next.serial,
+                       "An older Inbox acknowledgment cannot consume a later tap.")
+        launch.notificationRouteWasApplied(serial: next.serial)
+        XCTAssertNil(launch.notificationNavigation)
+    }
+
+    @MainActor
+    func testConsumedMissingDeepLinkDoesNotReissueUntilArrivalOrNewTap() async throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+            personID: ExactText("person"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let presentation = try LivePresentationStore(store: repository, context: context)
+        let launch = NativeAppLaunch(initialState: .live(presentation), refreshOperation: { _ in .unavailable })
+        let url = try XCTUnwrap(URL(string: "harklight://chat/sender/not-arrived"))
+        await launch.receiveInvitation(url)
+        let first = try XCTUnwrap(launch.notificationNavigation)
+        launch.notificationRouteWasApplied(serial: first.serial)
+        await launch.refreshLive()
+        await launch.refreshLive()
+        XCTAssertNil(launch.notificationNavigation,
+                     "Unchanged pending resolution must not replay selection after the Inbox acknowledges it.")
+
+        let key = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"),
+                             messageID: ExactText("not-arrived"))
+        let payload = try JSONValue.parse(Data(#"{"title":"Arrived"}"#.utf8))
+        _ = try repository.apply(RelayEvent(sequence: 1,
+            body: .delivery(StoredRequest(key: key, originalPayload: payload), .message)), context: context)
+        try presentation.refreshFromDurableStore()
+        await launch.refreshLive()
+        let arrival = try XCTUnwrap(launch.notificationNavigation)
+        XCTAssertEqual(arrival.request, key)
+        XCTAssertGreaterThan(arrival.serial, first.serial)
+        launch.notificationRouteWasApplied(serial: arrival.serial)
+        await launch.refreshLive()
+        XCTAssertNil(launch.notificationNavigation)
+        await launch.receiveInvitation(url)
+        XCTAssertGreaterThan(try XCTUnwrap(launch.notificationNavigation).serial, arrival.serial)
     }
 
     func testMessageDeepLinkDecodesEachIdentityAsOnePathSegment() {

@@ -167,6 +167,9 @@ struct LiveContentView: View {
                 showsLocalExamples: showsSampleMessages && !store.isReadOnly,
                 notificationNavigation: testNotificationNavigation ??
                     (store.isReadOnly ? nil : launch?.notificationNavigation),
+                notificationRouteDidApply: { serial in
+                    launch?.notificationRouteWasApplied(serial: serial)
+                },
                 notificationChatRouteDidOpen: { serial in
                     if let testNotificationChatRouteDidOpen {
                         testNotificationChatRouteDidOpen(serial)
