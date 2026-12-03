@@ -6,6 +6,12 @@
       "testFlightBuildNumber": 144,
       "highlights": [
         {
+          "id": "brighter-dark-chat-background",
+          "symbol": "bubble.left.and.bubble.right",
+          "title": "See Chat more clearly in dark mode",
+          "detail": "Chat has a brighter background in dark mode so its edges stand out from the surrounding page."
+        },
+        {
           "id": "superseded-chat-history",
           "symbol": "bubble.left.and.bubble.right",
           "title": "Read chats after a request is replaced",

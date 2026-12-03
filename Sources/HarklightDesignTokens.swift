@@ -125,6 +125,7 @@ struct HarklightDesignSource: Decodable, Sendable {
         let raised: String
         let field: String
         let panel: String
+        let chatBackground: String
         let group: String
         let amber: String
         let teal: String
@@ -178,6 +179,7 @@ struct HarklightDesignSource: Decodable, Sendable {
         var raised: Color { Color(harklightToken: color.raised) }
         var field: Color { Color(harklightToken: color.field) }
         var panel: Color { Color(harklightToken: color.panel) }
+        var chatBackground: Color { Color(harklightToken: color.chatBackground) }
         var group: Color { Color(harklightToken: color.group) }
         var amber: Color { Color(harklightToken: color.amber) }
         var teal: Color { Color(harklightToken: color.teal) }
@@ -392,7 +394,7 @@ extension HarklightDesignSource.Appearance {
 /// views can use tokens wherever a shape style is accepted.
 struct HarklightColor: ShapeStyle {
     enum Token: Sendable {
-        case background, text, secondary, label, line, raised, field, panel, group
+        case background, text, secondary, label, line, raised, field, panel, chatBackground, group
         case amber, teal, sky, violet, coral, onBeam, inverse, onInverse, accentFill, onAccent
     }
 
@@ -409,6 +411,7 @@ struct HarklightColor: ShapeStyle {
         case .raised: palette.raised
         case .field: palette.field
         case .panel: palette.panel
+        case .chatBackground: palette.chatBackground
         case .group: palette.group
         case .amber: palette.amber
         case .teal: palette.teal
@@ -433,6 +436,7 @@ extension ShapeStyle where Self == HarklightColor {
     static var hkRaised: HarklightColor { HarklightColor(token: .raised) }
     static var hkField: HarklightColor { HarklightColor(token: .field) }
     static var hkPanel: HarklightColor { HarklightColor(token: .panel) }
+    static var hkChatBackground: HarklightColor { HarklightColor(token: .chatBackground) }
     static var hkGroup: HarklightColor { HarklightColor(token: .group) }
     static var hkAmber: HarklightColor { HarklightColor(token: .amber) }
     static var hkTeal: HarklightColor { HarklightColor(token: .teal) }
