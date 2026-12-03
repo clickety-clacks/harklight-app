@@ -488,17 +488,23 @@ final class ConversationSampleUITests: XCTestCase {
             XCTFail("The reply row must open Chat.\n\(app.debugDescription)")
             return
         }
-        let earliestReply = history.staticTexts["conversation-turn-reply-area-earliest"]
+        // The turn identifier is inherited by its author, quote and body.
+        // Select the body whose visibility establishes the read position.
+        func turnBody(_ id: String, startingWith text: String) -> XCUIElement {
+            history.staticTexts.matching(identifier: "conversation-turn-\(id)")
+                .matching(NSPredicate(format: "label BEGINSWITH %@", text)).firstMatch
+        }
+        let earliestReply = turnBody("reply-area-earliest", startingWith: "Earliest unseen chat reply:")
         XCTAssertTrue(earliestReply.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(earliestReply.label,
                        "Earliest unseen chat reply: the middle section of the draft now reads better.")
         XCTAssertTrue(earliestReply.isHittable,
                       "The chat must open scrolled to the earliest unseen reply, past the long earlier history.\n\(app.debugDescription)")
-        XCTAssertFalse(history.staticTexts["conversation-turn-reply-area-history-1"].isHittable,
+        XCTAssertFalse(turnBody("reply-area-history-1", startingWith: "Earlier local discussion turn 1 ").isHittable,
                        "The top of the long history must be off screen when the chat lands on the reply.\n\(app.debugDescription)")
         capture("reply-item-tap-landed-on-earliest-unseen-reply", app)
 
-        let newestReply = history.staticTexts["conversation-turn-reply-area-newest"]
+        let newestReply = turnBody("reply-area-newest", startingWith: "Newest unseen chat reply:")
         XCTAssertFalse(newestReply.isHittable,
                        "The later reply must remain offscreen when the earliest unseen reply opens.")
 
