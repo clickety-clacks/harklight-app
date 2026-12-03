@@ -586,7 +586,7 @@
           "id": "search-keeps-text",
           "symbol": "magnifyingglass",
           "title": "Search keeps what you type",
-          "detail": "After you answer a message and go back to the list, the search field no longer clears itself while you type."
+          "detail": "After you answer a message and go back to the list, the search field no longer clears itself while you type, and if your answer fails to send, the list still brings you back to that message."
         },
         {
           "id": "faster-screens-groundwork",

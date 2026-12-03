@@ -761,6 +761,10 @@ enum LastViewedRestorePlan {
         case scrollToReplyItem
         /// Search hides the target; clear search and try again.
         case clearSearch
+        /// The target left the list because its answer is still sending. Keep
+        /// the restore armed: if the send fails the row returns and the next
+        /// list change scrolls to it.
+        case waitForAnswer
         /// Scroll to the target row (as a reply item, or as a message row
         /// after expanding its thread).
         case scrollToRow(asReplyItem: Bool)
@@ -773,20 +777,36 @@ enum LastViewedRestorePlan {
                      inRows: Bool,
                      inProgress: Bool,
                      inTabRows: Bool,
-                     searchIsEmpty: Bool) -> Step {
+                     searchIsEmpty: Bool,
+                     answerInFlight: Bool = false,
+                     waitedForAnswer: Bool = false) -> Step {
         guard hasLastViewed else { return .finish }
         if replyTargetRequested, !replyEntryListed { return .wait }
         guard inRows || replyTargetRequested else {
-            return otherReplyTargetPending ? .wait : .finish
+            if otherReplyTargetPending { return .wait }
+            // Search cannot reveal a row that is missing from all rows, so
+            // only wait for a sending answer.
+            return answerInFlight && searchIsEmpty ? .waitForAnswer : .finish
         }
         if inProgress { return .revealProgress }
         guard inTabRows else {
             if replyTargetRequested { return .scrollToReplyItem }
-            // Clearing search can only reveal the row once. When search is
-            // already empty the message has left this tab (for example it was
-            // answered), so stop instead of clearing every later search.
-            return searchIsEmpty ? .finish : .clearSearch
+            return absentStep(searchIsEmpty: searchIsEmpty, answerInFlight: answerInFlight,
+                              waitedForAnswer: waitedForAnswer)
         }
         return .scrollToRow(asReplyItem: replyTargetRequested)
+    }
+
+    /// The target is not in this tab's list.
+    /// - While waiting for an answer, typing in search ends the restore: it
+    ///   never clears what the user types (B5).
+    /// - Otherwise search may be cleared once to reveal the row.
+    /// - With search empty, wait only while the answer is still sending; a
+    ///   failed send brings the row back. Anything else means the message
+    ///   left this tab for good (for example the answer was accepted).
+    private static func absentStep(searchIsEmpty: Bool, answerInFlight: Bool,
+                                   waitedForAnswer: Bool) -> Step {
+        guard searchIsEmpty else { return waitedForAnswer ? .finish : .clearSearch }
+        return answerInFlight ? .waitForAnswer : .finish
     }
 }

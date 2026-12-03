@@ -1284,7 +1284,9 @@ final class InboxVisualRulesTests: XCTestCase {
                              inRows: Bool = true,
                              inProgress: Bool = false,
                              inTabRows: Bool = true,
-                             searchIsEmpty: Bool = true) -> LastViewedRestorePlan.Step {
+                             searchIsEmpty: Bool = true,
+                             answerInFlight: Bool = false,
+                             waitedForAnswer: Bool = false) -> LastViewedRestorePlan.Step {
         LastViewedRestorePlan.next(hasLastViewed: hasLastViewed,
                                    replyTargetRequested: replyTargetRequested,
                                    replyEntryListed: replyEntryListed,
@@ -1292,7 +1294,9 @@ final class InboxVisualRulesTests: XCTestCase {
                                    inRows: inRows,
                                    inProgress: inProgress,
                                    inTabRows: inTabRows,
-                                   searchIsEmpty: searchIsEmpty)
+                                   searchIsEmpty: searchIsEmpty,
+                                   answerInFlight: answerInFlight,
+                                   waitedForAnswer: waitedForAnswer)
     }
 
     func testRestoreScrollsToAListedMessage() {
@@ -1342,5 +1346,58 @@ final class InboxVisualRulesTests: XCTestCase {
         XCTAssertEqual(clears, 1)
         XCTAssertFalse(restoring)
         XCTAssertEqual(search, "inv")
+    }
+
+    /// After #536 a message whose answer was still sending, and so had left
+    /// the list, was never scrolled back into view when the send failed and
+    /// the row returned. The restore now waits for the answer instead.
+    func testPendingAnswerRestoreScrollsBackAfterFailedSend() {
+        // The answer is sending and the row has left this tab.
+        XCTAssertEqual(restoreStep(inTabRows: false, answerInFlight: true), .waitForAnswer)
+        // The row has left all rows while sending.
+        XCTAssertEqual(restoreStep(inRows: false, inTabRows: false, answerInFlight: true), .waitForAnswer)
+        // The send failed: the row is back, so the list scrolls to it.
+        XCTAssertEqual(restoreStep(inTabRows: true, answerInFlight: false, waitedForAnswer: true),
+                       .scrollToRow(asReplyItem: false))
+    }
+
+    func testRestoreEndsWhenThePendingAnswerIsAccepted() {
+        XCTAssertEqual(restoreStep(inTabRows: false, answerInFlight: false, waitedForAnswer: true), .finish)
+        XCTAssertEqual(restoreStep(inRows: false, inTabRows: false, answerInFlight: false,
+                                   waitedForAnswer: true), .finish)
+    }
+
+    /// B5 must stay fixed while the restore waits for an answer: typing ends
+    /// the restore and never clears what was typed.
+    func testRestoreWaitingForAnswerNeverClearsTypedSearch() {
+        var search = ""
+        var restoring = true
+        var waited = false
+        var clears = 0
+        for typed in ["", "i", "in", "inv"] {
+            search = typed
+            guard restoring else { continue }
+            switch restoreStep(inTabRows: false, searchIsEmpty: search.isEmpty,
+                               answerInFlight: true, waitedForAnswer: waited) {
+            case .waitForAnswer:
+                waited = true
+            case .clearSearch:
+                clears += 1
+                search = ""
+            case .finish:
+                restoring = false
+            default:
+                XCTFail("unexpected step")
+            }
+        }
+        XCTAssertEqual(clears, 0)
+        XCTAssertFalse(restoring)
+        XCTAssertEqual(search, "inv")
+    }
+
+    func testSearchStillClearsOnceWhenNotWaitingForAnAnswer() {
+        XCTAssertEqual(restoreStep(inTabRows: false, searchIsEmpty: false, answerInFlight: true), .clearSearch)
+        XCTAssertEqual(restoreStep(inRows: false, inTabRows: false, searchIsEmpty: false,
+                                   answerInFlight: true), .finish)
     }
 }

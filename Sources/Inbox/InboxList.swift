@@ -273,6 +273,9 @@ struct InboxList: View {
     @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
     @State private var isRetractedExpanded = false
     @State private var lastViewedReplyTarget: RequestKey?
+    /// Set while the restore waits for the last viewed message's answer to
+    /// finish sending (see `LastViewedRestorePlan.Step.waitForAnswer`).
+    @State private var restoreWaitedForAnswer = false
     // A plain reference: keeping a result must not invalidate the view.
     @State private var entriesMemo = InboxListEntriesMemo()
 
@@ -590,10 +593,18 @@ struct InboxList: View {
             inTabRows: lastViewedSelection.map { selection in
                 filteredRows(in: tab).contains(where: { $0.id == selection })
             } ?? false,
-            searchIsEmpty: search.isEmpty)
+            searchIsEmpty: search.isEmpty,
+            answerInFlight: lastViewedAnswerInFlight,
+            waitedForAnswer: restoreWaitedForAnswer)
+        if step != .waitForAnswer, step != .wait { restoreWaitedForAnswer = false }
         switch step {
         case .wait:
             return
+        case .waitForAnswer:
+            if !restoreWaitedForAnswer {
+                restoreWaitedForAnswer = true
+                UIDiagnostics.shared.record("list.restoreWaitsForAnswer last=\(UIDiagnostics.describe(lastViewedSelection))")
+            }
         case .finish:
             if lastViewedSelection != nil {
                 UIDiagnostics.shared.record("list.restoreGivesUp last=\(UIDiagnostics.describe(lastViewedSelection))")
@@ -625,6 +636,16 @@ struct InboxList: View {
             lastViewedReplyTarget = nil
             didRestoreLastViewed()
         }
+    }
+
+    /// Whether the last viewed message's answer (or no-comment reply) is still
+    /// sending. A sending answer can take the row out of the list briefly.
+    private var lastViewedAnswerInFlight: Bool {
+        guard case let .request(key)? = lastViewedSelection,
+              let phase = conversationStore?.submissionPhases[key],
+              phase.kind == .answer || phase.kind == .noComment,
+              case .sending = phase.phase else { return false }
+        return true
     }
 
     /// When a filter shrinks the list while it is scrolled down, the lazy stack
@@ -1279,6 +1300,9 @@ struct InboxList: View {
             }
         }
         .onChange(of: restoreLastViewed) { _, shouldRestore in
+            // Each tab's list keeps its own wait flag; drop it once any list
+            // finishes the restore, so a later restore starts fresh.
+            if !shouldRestore { restoreWaitedForAnswer = false }
             if shouldRestore, workspaceTab == tab {
                 restoreLastViewed(using: proxy, in: tab)
             }
