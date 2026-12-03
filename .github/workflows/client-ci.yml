@@ -193,6 +193,15 @@ jobs:
           HARKLIGHT_BOOT_SIMULATOR_FIRST: "1"
         run: Scripts/verify.sh test
 
+
+      - name: Preserve UI review evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-ui-results
+          path: DerivedData/Logs/Test/*.xcresult
+          retention-days: 1
+          compression-level: 0
   ios-conversation-ui-tests:
     name: iOS conversation UI tests
     # Starts after iOS UI tests ends, whatever its result, in the same group.
@@ -218,6 +227,15 @@ jobs:
           HARKLIGHT_BOOT_SIMULATOR_FIRST: "1"
         run: Scripts/verify.sh test
 
+
+      - name: Preserve UI review evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conversation-ui-results
+          path: DerivedData/Logs/Test/*.xcresult
+          retention-days: 1
+          compression-level: 0
   ios-ipad-layout-tests:
     name: iOS iPad layout tests
     # Measured about 21 minutes. Nightly or on request, one at a time.
@@ -277,6 +295,15 @@ jobs:
           HARKLIGHT_BOOT_SIMULATOR_FIRST: "1"
         run: Scripts/verify.sh test
 
+
+      - name: Preserve UI review evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipad-layout-results
+          path: DerivedData/Logs/Test/*.xcresult
+          retention-days: 1
+          compression-level: 0
   native-host-tests:
     name: NativeHost tests
     needs: changes
