@@ -44,12 +44,16 @@
     "points": "466×678"
   },
   {
-    "case": "duo-outer-landscape",
-    "title": "Duo outer display landscape",
+    "case": "duo-outer-rotation-requested",
+    "title": "Duo outer display: landscape requested, portrait window",
     "kind": "device simulator",
-    "before": "duo-outer-landscape-before.png",
-    "after": "duo-outer-landscape-after.png",
-    "points": "466×678"
+    "before": "duo-outer-rotation-requested-before.png",
+    "after": "duo-outer-rotation-requested-after.png",
+    "points": "466×678",
+    "requestedOrientation": "landscapeLeft",
+    "actualWindowOrientation": "portrait",
+    "rotationChangedWindow": false,
+    "limitation": "The native outer display remained 466×678 in both captures; this is not landscape-window proof."
   },
   {
     "case": "ipad-full-portrait",
