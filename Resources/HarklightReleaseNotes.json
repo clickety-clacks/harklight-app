@@ -34,12 +34,6 @@
           "symbol": "tray.full",
           "title": "A more compact New section",
           "detail": "There’s less extra space around the New section."
-        },
-        {
-          "id": "hosted-setup-sign-in",
-          "symbol": "iphone",
-          "title": "Open your Hosted account in the app",
-          "detail": "When enabled by your server, open a sign-in link or scan the QR code from Hosted Setup to connect without typing."
         }
       ]
     },
@@ -725,6 +719,12 @@
           "symbol": "bubble.left",
           "title": "Pick up where you left off in Chat",
           "detail": "Reopen a conversation to return to the part of the chat you were reading. A reply in the messages list or a notification for a specific Chat message takes you straight to that message when it’s available."
+        },
+        {
+          "id": "hosted-setup-sign-in",
+          "symbol": "iphone",
+          "title": "Open your Hosted account in the app",
+          "detail": "When enabled by your server, open a sign-in link or scan the QR code from Hosted Setup to connect without typing."
         }
       ]
     }
