@@ -505,6 +505,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "brighter-dark-chat-background",
+          "symbol": "bubble.left.and.bubble.right",
+          "title": "See Chat more clearly in dark mode",
+          "detail": "Chat has a brighter background in dark mode so its edges stand out from the surrounding page."
+        },
+        {
           "id": "offline-notification-opening",
           "symbol": "bell",
           "title": "Open notifications on a weak connection",

@@ -616,7 +616,11 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                             ? ConversationPanelText.supersededReadOnlyReason
                             : nil)
                         .frame(width: min(360, geometry.size.width * 0.34))
-                        .background { Rectangle().fill(.hkBackground).ignoresSafeArea() }
+                        .background {
+                            Rectangle()
+                                .fill(colorScheme == .dark ? .hkChatBackground : .hkBackground)
+                                .ignoresSafeArea()
+                        }
                 }
                 .transition(.move(edge: .trailing))
             }
@@ -626,7 +630,11 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 Rectangle().fill(.hkLine).frame(width: 1).ignoresSafeArea()
                 SampleChatView(sender: message.sender, title: message.title, response: response)
                     .frame(width: min(360, geometry.size.width * 0.34))
-                    .background { Rectangle().fill(.hkBackground).ignoresSafeArea() }
+                    .background {
+                        Rectangle()
+                            .fill(colorScheme == .dark ? .hkChatBackground : .hkBackground)
+                            .ignoresSafeArea()
+                    }
             }
         }
         .navigationDestination(for: RelatedMessageTarget.self) { target in
