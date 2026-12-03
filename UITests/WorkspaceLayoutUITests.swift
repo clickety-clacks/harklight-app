@@ -115,6 +115,10 @@ final class WorkspaceLayoutUITests: XCTestCase {
         XCTAssertEqual(search.value as? String, "library review")
     }
 
+    func testFoldedLandscapeViewportBaseline() throws {
+        try captureViewport("duo-folded-landscape", size: CGSize(width: 678, height: 466))
+    }
+
     func testUnfoldedPortraitViewportBaseline() throws {
         try captureViewport("duo-unfolded-portrait", size: CGSize(width: 669, height: 951))
     }
