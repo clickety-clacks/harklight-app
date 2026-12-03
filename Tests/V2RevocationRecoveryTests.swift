@@ -31,6 +31,8 @@ final class V2RevocationRecoveryTests: XCTestCase {
         await cold.restoreInstallation()
         XCTAssertNotNil(cold.inboxPresentation)
         XCTAssertFalse(cold.showsEnrollment, "Cold restore of a signed-in session must reveal the Inbox.")
+        cold.guidedJoin.beginReconnect()
+        XCTAssertTrue(cold.showsEnrollment, "Explicitly starting a join must still show Welcome.")
         await NativeRelayLifecycle.shared.deactivate()
     }
 

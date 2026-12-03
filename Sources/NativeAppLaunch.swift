@@ -1408,6 +1408,7 @@ final class NativeAppLaunch {
         try await activate(context: context) {
             try HTTPSClientAPITransport(origin: origin, bearer: proof.bearer)
         }
+        guidedJoin.signedInSessionDidConnect()
     }
 
     private func migrateSessionIfAvailable() async throws {
