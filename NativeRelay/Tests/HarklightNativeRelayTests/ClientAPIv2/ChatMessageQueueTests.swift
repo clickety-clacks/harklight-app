@@ -444,15 +444,20 @@ final class ChatMessageQueueTests: XCTestCase {
         let persistence = MemoryOutboxPersistence()
         server.persistedKeys = { persistence.keys }
         let box = try ActionOutbox(persistence: persistence, transport: server, outcomes: RecordingOutcomes(),
-                                   errors: RecordingErrorLogV2(), waitBeforeRetry: { _, _ in try await Task.sleep(for: .seconds(3600)) })
+                                   errors: RecordingErrorLogV2(), startsPaused: true, waitBeforeRetry: { _, _ in try await Task.sleep(for: .seconds(3600)) })
         let id = UUID()
         let write = FrozenWrite(method: .post, path: "/v2/items/i/replies", body: Data(#"{"text":"one"}"#.utf8))
         let entry = try await box.submit(target: "i", operation: "reply", write: write, idempotencyKey: id)
         let again = try await box.submit(target: "i", operation: "reply", write: write, idempotencyKey: id)
         XCTAssertEqual(entry.idempotencyKey, id)
         XCTAssertEqual(again.idempotencyKey, id, "Handing the same message over twice queues it once.")
-        let deadline = ContinuousClock.now + .seconds(2)
-        while ContinuousClock.now < deadline, server.received.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        // Both handoffs must happen while the message is still pending. A
+        // successful send removes it, so a later handoff may legitimately send
+        // the same server-idempotent request again.
+        let pending = await box.pending
+        XCTAssertEqual(pending.map(\.idempotencyKey), [id])
+        await box.resumeSending()
+        await box.flush()
         XCTAssertEqual(server.received.map(\.idempotencyKey), [id])
     }
 
