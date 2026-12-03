@@ -1241,6 +1241,14 @@ final class NativeRelayLifecycle {
             try connection.model.setPushRoutingEnabled(stillAllowed)
             if !stillAllowed { v2PushRegistrationRequested = true }
             return stillAllowed
+        } catch is ServerModelV2Store.SupersededGeneration {
+            // A cold inbox baseline can replace the model while the PUT is in
+            // flight. Keep the saved intent and replay it against the new
+            // generation; a successful server receipt then reads current settings.
+            if !Task.isCancelled, v2Connection === connection {
+                v2PushRegistrationRequested = true
+            }
+            return false
         } catch {
             if !Task.isCancelled, v2Connection === connection {
                 if (error as? APIError)?.token == .internalError {
