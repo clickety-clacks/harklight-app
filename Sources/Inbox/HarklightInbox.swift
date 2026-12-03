@@ -62,6 +62,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     @State private var navigatedBetweenMessages = false
     @State private var restoreLastViewedOnReturn = false
     @State private var replyChatRoute: ReplyChatRoute?
+    @State private var replyChatRouteSerial = ReplyChatRoute.serialBase
+    @State private var inlineChatScrollTarget: ConversationScrollTarget?
     @State private var dismissedNotificationSerial: UInt64?
     @State private var dismissedInlineChatRequests: Set<RequestKey> = []
     @State private var windowSize: CGSize?
@@ -202,8 +204,13 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         guard let key = target?.key else { return }
         let serial = max(notificationNavigation?.serial ?? 0,
                          testNotificationNavigation?.serial ?? 0) &+ 1
+        let entryPrefix = "--harklight-test-notification-entry="
+        let entryID = notificationChatTestIsEnabled
+            ? ProcessInfo.processInfo.arguments.first { $0.hasPrefix(entryPrefix) }
+                .map { ExactText(String($0.dropFirst(entryPrefix.count))) }
+            : nil
         testNotificationNavigation = NativeInboxNavigation(serial: serial, request: key,
-                                                            opensChat: notificationChatTestIsEnabled)
+            opensChat: notificationChatTestIsEnabled, chatEntryID: entryID)
     }
 
     private func currentItem(for selection: InboxSelection) -> InboxItem? {
@@ -221,6 +228,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     private func dismissInlineChat(for key: RequestKey) {
         withAnimation(.easeInOut(duration: 0.22)) {
             dismissedInlineChatRequests.insert(key)
+            if inlineChatScrollTarget?.request == key { inlineChatScrollTarget = nil }
         }
     }
 
@@ -285,6 +293,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         conversationStore?.navigateMessage(from: oldRequest, to: newRequest)
 
         if let route = replyChatRoute, newRequest != route.key { replyChatRoute = nil }
+        if inlineChatScrollTarget?.request != newRequest { inlineChatScrollTarget = nil }
 
         let oldSampleID: String? = if case let .sample(id) = previous { id }
             else if previous == nil { samples.selectedID }
@@ -306,22 +315,25 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     private func openReplyItem(parent: RequestKey,
                                targetTurnID: ExactText?,
                                targetConversationSequence: UInt64?) {
-        let serial = max(replyChatRoute?.serial ?? 0, ReplyChatRoute.serialBase) &+ 1
-        replyChatRoute = ReplyChatRoute(serial: serial, key: parent,
+        replyChatRouteSerial &+= 1
+        replyChatRoute = ReplyChatRoute(serial: replyChatRouteSerial, key: parent,
                                         targetTurnID: targetTurnID,
                                         targetConversationSequence: targetConversationSequence)
         navigate(to: .request(parent))
     }
 
-    private func replyRouteTargetTurnID(for key: RequestKey) -> ExactText? {
-        guard let route = replyChatRoute, route.key == key else { return nil }
-        if let targetTurnID = route.targetTurnID { return targetTurnID }
-        guard let targetSequence = route.targetConversationSequence,
-              let thread = conversationStore?.conversation(for: key) else { return nil }
-        return thread.turns.first { turn in
-            turn.conversationSequence == targetSequence &&
-                turn.kind == .reply && turn.author == .origin
-        }?.id
+    private func notificationScrollTarget(for key: RequestKey) -> ConversationScrollTarget? {
+        guard let route = visibleNotificationNavigation, route.opensChat, route.request == key,
+              let entryID = route.chatEntryID else { return nil }
+        return ConversationScrollTarget(serial: route.serial, request: key,
+                                        turnID: entryID, replySequence: nil)
+    }
+
+    private func replyRouteScrollTarget(for key: RequestKey) -> ConversationScrollTarget? {
+        guard let route = replyChatRoute, route.key == key,
+              route.targetTurnID != nil || route.targetConversationSequence != nil else { return nil }
+        return ConversationScrollTarget(serial: route.serial, request: key,
+                                        turnID: route.targetTurnID, replySequence: route.targetConversationSequence)
     }
 
     private func markSeen(_ id: InboxSelection) {
@@ -453,6 +465,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         relatedMessageNavigationPath = nextPath
         fyiSeenActionError = nil
         replyChatRoute = nil
+        inlineChatScrollTarget = nil
         preferredCompactColumn = next == nil ? .sidebar : .detail
         rememberFYIRestoration(from: previous)
         reportVisibleDetailFocus()
@@ -593,7 +606,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     Rectangle().fill(.hkLine).frame(width: 1).ignoresSafeArea()
                     ConversationPanel(store: conversationStore, key: key,
                         sender: key.senderID.rawValue, title: request.title?.rawValue ?? "",
-                        initialScrollTurnID: replyRouteTargetTurnID(for: key),
+                        initialScrollTarget: notificationScrollTarget(for: key) ?? replyRouteScrollTarget(for: key)
+                            ?? inlineChatScrollTarget.flatMap { $0.request == key ? $0 : nil },
                         onDismissChat: { dismissInlineChat(for: key) },
                         discussionUnavailableReason: request.lifecycleStatus == .superseded
                             ? ConversationPanelText.supersededReadOnlyReason
@@ -857,13 +871,16 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         let chatTargetFallsBack = InboxNotificationNavigationPolicy.excludesInlineChat(
             for: id, route: visibleNotificationNavigation)
         let chatRouteSerial: UInt64?
-        var chatScrollTargetTurnID: ExactText? = nil
+        var chatScrollTarget: ConversationScrollTarget? = nil
         var chatRouteDidOpen: (() -> Void)? = nil
         if case let .request(key) = id,
            let route = visibleNotificationNavigation,
            route.opensChat, route.request == key {
             chatRouteSerial = route.serial
+            let target = notificationScrollTarget(for: key)
+            chatScrollTarget = target
             chatRouteDidOpen = { [self] in
+                if inlineChat { self.inlineChatScrollTarget = target }
                 self.dismissedInlineChatRequests.remove(key)
                 if self.testNotificationNavigation?.serial == route.serial {
                     self.testNotificationNavigation?.opensChat = false
@@ -873,9 +890,11 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         } else if case let .request(key) = id,
                   let route = replyChatRoute, route.key == key {
             chatRouteSerial = route.serial
-            chatScrollTargetTurnID = replyRouteTargetTurnID(for: key)
+            let target = replyRouteScrollTarget(for: key)
+            chatScrollTarget = target
             chatRouteDidOpen = { [self] in
                 guard self.replyChatRoute?.serial == route.serial else { return }
+                if inlineChat { self.inlineChatScrollTarget = target }
                 self.dismissedInlineChatRequests.remove(key)
                 self.replyChatRoute = nil
             }
@@ -896,7 +915,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             chatTargetFallsBackToMessage: chatTargetFallsBack,
             notificationChatRouteSerial: chatRouteSerial,
             notificationChatRouteDidOpen: chatRouteDidOpen,
-            chatScrollTargetTurnID: chatScrollTargetTurnID,
+            chatScrollTarget: chatScrollTarget,
             dismissToList: dismissToList ?? { navigate(to: nil) },
             messageType: rows.first(where: { $0.id == id })?.resolvedMessageType ?? .request) { direction in
                 let currentIDs = detailCardNavigationIDs

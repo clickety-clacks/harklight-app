@@ -371,6 +371,90 @@ final class ConversationSampleUITests: XCTestCase {
         }
     }
 
+    func testNormalChatRestoresEarlierHistoryAfterCloseAndRelaunch() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        let arguments = ["--harklight-samples", "--harklight-test-reply-item-area",
+                         "--harklight-test-notification-navigation", "--harklight-test-notification-chat",
+                         "--harklight-test-notification-item=sample-information-0",
+                         "--harklight-test-notification-entry=reply-area-history-20"]
+        app.launchArguments = arguments
+        let history = app.scrollViews["conversation-history-scroll"]
+        let earlier = history.staticTexts["Earlier local discussion turn 9 keeps this example history long."]
+        let exact = history.staticTexts["Earlier local discussion turn 20 keeps this example history long."]
+        let newest = history.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Newest unseen chat reply:")
+        ).firstMatch
+
+        func openChatFromInbox() -> Bool {
+            guard app.buttons["inbox-settings"].waitForExistence(timeout: 10) else { return false }
+            enterSearch("Thursday", in: app)
+            let row = app.descendants(matching: .any)["request-row-sample-information-0"].firstMatch
+            guard row.waitForExistence(timeout: 5), row.isHittable else { return false }
+            row.tap()
+            let chat = app.buttons["Chat"]
+            guard chat.waitForExistence(timeout: 5) else { return false }
+            chat.tap()
+            return history.waitForExistence(timeout: 10)
+        }
+
+        func scrollToEarlierTurn() {
+            for _ in 0..<25 where !earlier.isHittable {
+                let start = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+                let end = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+                start.press(forDuration: 0.08, thenDragTo: end,
+                            withVelocity: .slow, thenHoldForDuration: 0.15)
+            }
+            XCTAssertTrue(earlier.isHittable, app.debugDescription)
+            XCTAssertFalse(exact.isHittable, "The saved position must differ from the notification target.")
+        }
+
+        app.launch()
+        guard openChatFromInbox() else { return XCTFail(app.debugDescription) }
+        for _ in 0..<12 where !newest.isHittable { history.swipeUp() }
+        XCTAssertTrue(newest.isHittable, app.debugDescription)
+        scrollToEarlierTurn()
+        XCTAssertFalse(newest.isHittable)
+        capture("chat-position-before-dismissal", app)
+
+        dismissSampleChat(in: app, history: history)
+        app.buttons["Chat"].tap()
+        XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(earlier.isHittable, app.debugDescription)
+        XCTAssertFalse(newest.isHittable)
+        capture("chat-position-reopened", app)
+
+        app.terminate()
+        app.launch()
+        guard openChatFromInbox() else { return XCTFail(app.debugDescription) }
+        XCTAssertTrue(earlier.isHittable, app.debugDescription)
+        XCTAssertFalse(newest.isHittable)
+        capture("chat-position-after-relaunch", app)
+
+        dismissSampleChat(in: app, history: history)
+        showInbox(app)
+        let notification = app.buttons["harklight-test-notification"]
+        let list = app.collectionViews.firstMatch
+        for _ in 0..<5 where !notification.isHittable { list.swipeUp() }
+        XCTAssertTrue(notification.isHittable, app.debugDescription)
+        notification.tap()
+        XCTAssertTrue(exact.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(exact.isHittable, app.debugDescription)
+        XCTAssertFalse(earlier.isHittable)
+        capture("chat-position-synthetic-warm-push-target", app)
+
+        scrollToEarlierTurn()
+        dismissSampleChat(in: app, history: history)
+        app.terminate()
+        app.launchArguments = arguments + ["--harklight-test-notification-at-launch"]
+        app.launch()
+        XCTAssertTrue(exact.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(exact.isHittable, app.debugDescription)
+        XCTAssertFalse(earlier.isHittable)
+        capture("chat-position-synthetic-cold-push-target", app)
+    }
+
     func testReplyItemOpensParentChatScrolledToEarliestUnseenReply() {
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
@@ -419,9 +503,7 @@ final class ConversationSampleUITests: XCTestCase {
                        "The later reply must remain offscreen when the earliest unseen reply opens.")
 
         func returnToInbox() {
-            let close = app.buttons["conversation-close"]
-            XCTAssertTrue(close.isHittable, app.debugDescription)
-            close.tap()
+            dismissSampleChat(in: app, history: history)
             let back = workspaceBackButton(in: app)
             XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
             back.tap()
@@ -449,6 +531,30 @@ final class ConversationSampleUITests: XCTestCase {
         if !isPad { returnToInbox() }
         XCTAssertTrue(normalReply.waitForNonExistence(timeout: 5),
                       "The sample reply row should clear after both replies have been visible.\n\(app.debugDescription)")
+    }
+
+    private func dismissSampleChat(in app: XCUIApplication, history: XCUIElement) {
+        let close = app.buttons["conversation-close"]
+        let popover = app.popovers.firstMatch
+        let window = app.windows.firstMatch
+        let frame = window.frame
+        if close.isHittable {
+            close.tap()
+        } else if popover.exists {
+            let y = popover.frame.maxY + 16 < frame.maxY
+                ? popover.frame.maxY + 16 : popover.frame.minY - 16
+            guard y > frame.minY && y < frame.maxY else { return XCTFail(app.debugDescription) }
+            window.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.width / 2, dy: y - frame.minY)).tap()
+        } else {
+            // Short phones present Chat as a full-height sheet with a native grabber.
+            let top = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+                .withOffset(CGVector(dx: 0, dy: frame.height * 0.12))
+            top.press(forDuration: 0.05,
+                      thenDragTo: top.withOffset(CGVector(dx: 0, dy: frame.height * 0.7)),
+                      withVelocity: .fast, thenHoldForDuration: 0)
+        }
+        XCTAssertTrue(history.waitForNonExistence(timeout: 5), app.debugDescription)
     }
 
     func testScrollToBottomPreservesKeyboardAndDraft() {

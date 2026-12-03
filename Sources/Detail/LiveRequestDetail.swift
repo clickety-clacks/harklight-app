@@ -39,7 +39,7 @@ struct LiveRequestDetail: View {
         var savedHistoryExpanded = false
         /// Full scene size, including safe areas, for choosing how Chat presents.
         var sceneSize: CGSize = .zero
-        var pendingChatScrollTarget: ExactText? = nil
+        var pendingChatScrollTarget: ConversationScrollTarget? = nil
         var enlargedPicture: SampleOption? = nil
         var fixtureOutcomePresented: Bool = false
         var requestDetailsPresented: Bool = false
@@ -57,7 +57,7 @@ struct LiveRequestDetail: View {
         get { detailState.chatPresented }
         nonmutating set { detailState.chatPresented = newValue }
     }
-    private var pendingChatScrollTarget: ExactText? {
+    private var pendingChatScrollTarget: ConversationScrollTarget? {
         get { detailState.pendingChatScrollTarget }
         nonmutating set { detailState.pendingChatScrollTarget = newValue }
     }
@@ -823,7 +823,7 @@ struct LiveRequestDetail: View {
                     DisclosureGroup("Saved conversation", isExpanded: $detailState.savedHistoryExpanded) {
                         ConversationPanel(store: store, key: request.key,
                             sender: detailSenderLabel, title: request.title?.rawValue ?? "",
-                            initialScrollTurnID: pendingChatScrollTarget,
+                            initialScrollTarget: pendingChatScrollTarget,
                             showsSavedHistoryOnly: true)
                         .frame(minHeight: savedConversationHeight)
                     }
@@ -1204,7 +1204,7 @@ struct LiveRequestDetail: View {
         @Binding var requestDetailsPresented: Bool
         @Binding var warningDialog: WarningDialogKind?
         @Binding var chatPresented: Bool
-        @Binding var pendingChatScrollTarget: ExactText?
+        @Binding var pendingChatScrollTarget: ConversationScrollTarget?
         let requestKey: RequestKey
         let store: LivePresentationStore
         let failedResponseWarning: LivePresentationStore.FailedResponseWarning?
@@ -1321,7 +1321,7 @@ struct LiveRequestDetail: View {
 
     private func openNotificationChat() {
         guard !request.isProcessNotice else {
-            if let target = context.chatScrollTargetTurnID {
+            if let target = context.chatScrollTarget {
                 pendingChatScrollTarget = target
                 detailState.savedHistoryExpanded = true
             }
@@ -1329,7 +1329,7 @@ struct LiveRequestDetail: View {
             return
         }
         // Capture the scroll target before didOpen, which may clear the route.
-        pendingChatScrollTarget = context.chatScrollTargetTurnID
+        pendingChatScrollTarget = context.chatScrollTarget
         if context.inlineChat, context.reopenInlineChat != nil {
             context.notificationChatRouteDidOpen?()
         } else if chatPresented {
@@ -1556,7 +1556,7 @@ struct LiveRequestDetail: View {
     private var conversationPanel: ConversationPanel {
         ConversationPanel(store: store, key: request.key,
             sender: detailSenderLabel, title: request.title?.rawValue ?? "",
-            initialScrollTurnID: pendingChatScrollTarget,
+            initialScrollTarget: pendingChatScrollTarget,
             testNotificationRouter: testNotificationRouter,
             testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
             testConversationSheetDidAppear: testConversationSheetDidAppear,

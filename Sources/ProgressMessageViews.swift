@@ -152,7 +152,7 @@ struct ProgressMessageDetail: View {
     /// A route asked for Chat before the detail settled.
     @State private var chatOpenAwaitingSettle = false
     @State private var savedHistoryExpanded = false
-    @State private var chatScrollTargetTurnID: ExactText?
+    @State private var chatScrollTarget: ConversationScrollTarget?
 
     private var title: String { request.title?.rawValue ?? "Message" }
     private var sender: String { request.senderDisplayName?.rawValue ?? request.key.senderID.rawValue }
@@ -198,7 +198,7 @@ struct ProgressMessageDetail: View {
                 if !offersChat, store.conversation(for: request.key)?.hasSavedDiscussion == true {
                     DisclosureGroup("Saved conversation", isExpanded: $savedHistoryExpanded) {
                         ConversationPanel(store: store, key: request.key, sender: sender, title: title,
-                                          initialScrollTurnID: chatScrollTargetTurnID, showsSavedHistoryOnly: true)
+                                          initialScrollTarget: chatScrollTarget, showsSavedHistoryOnly: true)
                             .frame(minHeight: savedConversationHeight)
                     }
                     .accessibilityIdentifier("progress-saved-history")
@@ -282,12 +282,17 @@ struct ProgressMessageDetail: View {
         }
         .onChange(of: context.notificationChatRouteSerial, initial: true) { _, serial in
             guard serial != nil else { return }
-            chatScrollTargetTurnID = context.chatScrollTargetTurnID
+            chatScrollTarget = context.chatScrollTarget
             if offersChat {
-                // The popover acknowledges the route once its content appears.
-                if detailSettled { chatPresented = true } else { chatOpenAwaitingSettle = true }
+                if chatPresented {
+                    context.notificationChatRouteDidOpen?()
+                } else if detailSettled {
+                    chatPresented = true
+                } else {
+                    chatOpenAwaitingSettle = true
+                }
             } else {
-                savedHistoryExpanded = chatScrollTargetTurnID != nil
+                savedHistoryExpanded = chatScrollTarget != nil
                 context.notificationChatRouteDidOpen?()
             }
         }
@@ -328,13 +333,13 @@ struct ProgressMessageDetail: View {
             chatPresented = true
         } panel: {
             ConversationPanel(store: store, key: request.key, sender: sender, title: title,
-                initialScrollTurnID: chatScrollTargetTurnID, testNotificationRouter: testNotificationRouter,
+                initialScrollTarget: chatScrollTarget, testNotificationRouter: testNotificationRouter,
                 testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
                 testConversationSheetDidAppear: testConversationSheetDidAppear)
                 .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
                                                  testOpen: testOpenForegroundChatIndicator)
                 .onAppear { context.notificationChatRouteDidOpen?() }
-                .onDisappear { chatScrollTargetTurnID = nil }
+                .onDisappear { chatScrollTarget = nil }
         }
     }
 

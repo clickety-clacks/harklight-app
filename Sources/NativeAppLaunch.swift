@@ -1651,7 +1651,7 @@ final class NativeAppLaunch {
         // URL and notification intents share the workspace's navigation serial.
         let serial = max((notificationNavigation?.serial ?? 0) &+ 1, intent.serial)
         notificationNavigation = NativeInboxNavigation(serial: serial, request: locator?.request,
-            opensChat: locator?.target == "chat", opensInbox: locator == nil)
+            opensChat: locator?.target == "chat", chatEntryID: locator?.entryID, opensInbox: locator == nil)
         notificationNavigationMessage = nil
         notificationRouter.consumed()
     }
@@ -2899,6 +2899,11 @@ final class LivePresentationStore {
     func loadDiscussionOnOpen(_ key: RequestKey) async -> Bool {
         guard permitsDelivery else { return true }
         return await NativeRelayLifecycle.shared.loadV2EntriesOnOpen(key, expected: profileContext)
+    }
+
+    func refreshCompletedDiscussionLoad(_ key: RequestKey) -> Bool {
+        guard NativeRelayLifecycle.shared.hasLoadedV2Entries(key, expected: profileContext) else { return false }
+        return (try? refreshFromDurableStore()) != nil
     }
 
     func refreshDiscussionHistory() async {

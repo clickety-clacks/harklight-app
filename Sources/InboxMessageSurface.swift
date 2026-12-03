@@ -27,7 +27,7 @@ struct InboxCardContext {
     var notificationChatRouteDidOpen: (() -> Void)? = nil
     /// Turn the chat should scroll to when the chat route opens it, such as
     /// the earliest unseen reply of a tapped reply item.
-    var chatScrollTargetTurnID: ExactText? = nil
+    var chatScrollTarget: ConversationScrollTarget? = nil
     var dismissToList: (() -> Void)? = nil
     var messageType: HarklightMessageType = .request
     let move: (Int) -> Void

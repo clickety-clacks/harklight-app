@@ -25,13 +25,16 @@ struct NativeNotificationLocator: Codable, Equatable {
     let deviceID: ExactText
     let request: RequestKey
     let target: String?
+    let entryID: ExactText?
 
-    init(v2Request: RequestKey, bindingID: ExactText, deviceID: ExactText, serverID: String, target: String?) {
+    init(v2Request: RequestKey, bindingID: ExactText, deviceID: ExactText, serverID: String,
+         target: String?, entryID: ExactText? = nil) {
         self.serverID = serverID
         self.bindingID = bindingID
         self.deviceID = deviceID
         request = v2Request
         self.target = target
+        self.entryID = entryID
     }
 
 }
@@ -55,6 +58,7 @@ struct NativeInboxNavigation: Equatable {
     let serial: UInt64
     let request: RequestKey?
     var opensChat = false
+    var chatEntryID: ExactText? = nil
     var chatTargetFallsBackToMessage = false
     var isPushed = false
     var showsMessageOnly = false
@@ -65,7 +69,7 @@ struct NativeInboxNavigation: Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         // Consuming the one-shot chat presentation must not replay workspace
         // selection or its existing Seen/unread-related presentation effects.
-        lhs.serial == rhs.serial && lhs.request == rhs.request &&
+        lhs.serial == rhs.serial && lhs.request == rhs.request && lhs.chatEntryID == rhs.chatEntryID &&
             lhs.chatTargetFallsBackToMessage == rhs.chatTargetFallsBackToMessage &&
             lhs.isPushed == rhs.isPushed && lhs.showsMessageOnly == rhs.showsMessageOnly &&
             lhs.opensInbox == rhs.opensInbox

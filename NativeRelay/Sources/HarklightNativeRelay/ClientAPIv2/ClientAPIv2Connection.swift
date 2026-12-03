@@ -570,9 +570,11 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         guard let item = locator.uniqueValue(named: "item_id")?.stringValue, !item.rawValue.isEmpty,
               case let .number(rev)? = locator.uniqueValue(named: "rev"),
               let revision = Rev(rev.lexeme), revision > 0 else { return nil }
+        let target = locator.uniqueValue(named: "target")?.stringValue?.rawValue
+        let entryID = locator.uniqueValue(named: "entry_id")?.stringValue
         return .located(ClientAPIPushHint(serverID: principal.serverID, personID: principal.personID,
             deviceID: device, bindingID: binding, itemID: item, revision: revision,
-            target: locator.uniqueValue(named: "target")?.stringValue?.rawValue))
+            target: target, entryID: target == "chat" && entryID?.rawValue.isEmpty == false ? entryID : nil))
     }
 
     private func reportPushIdentityMismatch() {

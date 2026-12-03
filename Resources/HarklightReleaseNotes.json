@@ -707,6 +707,12 @@
           "symbol": "chart.bar.fill",
           "title": "A clearer Progress colour key",
           "detail": "Progress shows a colour key only for multiple coloured phases. Status updates stay beside the percentage without adding old status lines to the key."
+        },
+        {
+          "id": "chat-viewing-position",
+          "symbol": "bubble.left",
+          "title": "Pick up where you left off in Chat",
+          "detail": "Reopen a conversation to return to the part of the chat you were reading. A reply in the messages list or a notification for a specific Chat message takes you straight to that message when it’s available."
         }
       ]
     }
