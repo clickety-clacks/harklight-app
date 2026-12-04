@@ -134,6 +134,8 @@ jobs:
 
       - name: Check in-app release notes
         if: github.event_name != 'workflow_dispatch'
+        env:
+          HARKLIGHT_RELEASE_NOTES_HEAD_COMMIT: ${{ github.event.pull_request.head.sha }}
         run: python3 ci_scripts/check_release_notes_archive.py --repo . --commit "$GITHUB_SHA"
 
   # Runner budget: the two short macOS jobs below run on main pushes and on
