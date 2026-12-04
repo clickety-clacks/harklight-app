@@ -26,6 +26,19 @@ struct HarklightConversationUITestHost: App {
             do {
                 let fixture = try SampleFixtureDomain()
                 try fixture.populate()
+                if arguments.contains("--harklight-test-inline-chat-sender") {
+                    let message = SampleCatalog.messages.first { $0.id == "sample-information-0" }!
+                    let key = fixture.key(for: message)
+                    let payload = try JSONValue.parse(Data(#"{"title":"Named sender chat","display_name":"Example coordinator"}"#.utf8))
+                    let sequence = try fixture.domain.conversationSnapshot(context: fixture.context).cursor + 1
+                    try fixture.domain.applyConversation(ConversationEvent(sequence: sequence,
+                        binding: ConversationBinding(request: key, revision: 2),
+                        fact: .request(sessionHandle: ExactText("local-session-" + message.id), payload: payload)),
+                        context: fixture.context)
+                    try fixture.viewModel.refreshFromDurableStore()
+                    precondition(fixture.viewModel.request(for: key)?.senderDisplayName == ExactText("Example coordinator"),
+                                 "The sender-name fixture must expose a display name distinct from its ID.")
+                }
                 _conversationFixture = State(initialValue: fixture)
                 _prototypeFixture = State(initialValue: nil)
             } catch {
@@ -119,6 +132,12 @@ struct HarklightConversationUITestHost: App {
         didPrepareNotificationFixture = true
 
         let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("--harklight-test-inline-chat-sender"), let conversationFixture {
+            let message = SampleCatalog.messages.first { $0.id == "sample-information-0" }!
+            testNotificationNavigation = NativeInboxNavigation(
+                serial: 1, request: conversationFixture.key(for: message), opensChat: false)
+            return
+        }
         if arguments.contains("--harklight-test-foreground-chat-indicator-over-chat") {
             guard let conversationFixture,
                   let message = SampleCatalog.messages.first(where: { $0.id == "sample-information-2" }) else {

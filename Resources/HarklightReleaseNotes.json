@@ -773,6 +773,12 @@
           "symbol": "person.2",
           "title": "Open messages in the right account",
           "detail": "Account-aware message and Chat links and notifications open in the account they belong to. Harklight tells you if that account is missing or the link is ambiguous."
+        },
+        {
+          "id": "inline-chat-sender-name",
+          "symbol": "person.text.rectangle",
+          "title": "See sender names in inline Chat",
+          "detail": "Inline Chat on a wide screen shows the same sender name as the message and Chat popover."
         }
       ]
     }
