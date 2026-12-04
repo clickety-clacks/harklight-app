@@ -778,7 +778,7 @@
           "id": "cached-chat-first-open-latest",
           "symbol": "bubble.left",
           "title": "Open new Chat history at the latest message",
-          "detail": "A cached conversation opens at its latest message when there is no saved reading position. Saved positions and exact message targets still take precedence."
+          "detail": "A cached conversation opens at its latest message once the history layout is ready when there is no saved reading position. Saved positions and exact message targets still take precedence."
         },
         {
           "id": "inline-chat-sender-name",
