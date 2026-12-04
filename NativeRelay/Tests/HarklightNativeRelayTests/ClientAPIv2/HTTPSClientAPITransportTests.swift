@@ -40,6 +40,46 @@ private final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+/// Holds a focus write after the access check and before HTTPS admission.
+/// Cancellation deliberately cannot release it: teardown must return while held.
+private final class EnteringFocusTransport: ClientAPITransport, @unchecked Sendable {
+    let resume = AsyncGate()
+    private let https: HTTPSClientAPITransport
+    private let entered: XCTestExpectation
+    private let finished: XCTestExpectation
+    private let lock = NSLock()
+    private var outcome: (request: APIRequest?, cancelled: Bool, finished: Bool) = (nil, false, false)
+
+    init(https: HTTPSClientAPITransport, entered: XCTestExpectation, finished: XCTestExpectation) {
+        self.https = https
+        self.entered = entered
+        self.finished = finished
+    }
+
+    var result: (request: APIRequest?, cancelled: Bool, finished: Bool) { lock.withLock { outcome } }
+
+    func send(_ request: APIRequest) async throws -> APIResponse {
+        lock.withLock { outcome.request = request }
+        entered.fulfill()
+        await resume.wait()
+        defer {
+            lock.withLock { outcome.finished = true }
+            finished.fulfill()
+        }
+        do { return try await https.send(request) }
+        catch {
+            lock.withLock { outcome.cancelled = error is CancellationError }
+            throw error
+        }
+    }
+
+    func close() { https.close() }
+    func changeFeed(after: Rev) -> AsyncThrowingStream<FeedEvent, any Error> {
+        https.changeFeed(after: after)
+    }
+    func changeBatch(after: Rev) async throws -> FeedBatch { try await https.changeBatch(after: after) }
+}
+
 private actor SignInFixture: ClientAPITransport {
     private(set) var requests: [APIRequest] = []
 
@@ -100,6 +140,33 @@ final class HTTPSClientAPITransportTests: XCTestCase {
         configuration.protocolClasses = [StubURLProtocol.self]
         return HTTPSClientAPITransport(baseURL: URL(string: "https://server.example:8443")!,
                                        configuration: configuration, delegate: nil, feedIdleInterval: feedIdleInterval, bearer: bearer)
+    }
+
+    func testAccountDeactivationDoesNotWaitForOrCrashAnEnteringFocusWrite() async throws {
+        let entered = expectation(description: "Focus passed the account access check")
+        let finished = expectation(description: "The entering focus write unwound")
+        let https = transport { _ in
+            XCTFail("A focus write entering after account teardown must not reach the network.")
+            return .init(status: 200, chunks: [Data(#"{"rev":1}"#.utf8)])
+        }
+        let entering = EnteringFocusTransport(https: https, entered: entered, finished: finished)
+        defer { entering.resume.release() }
+        let access = ClientAPIAccess(transport: entering)
+        let focus = ClientAPIFocusChannel(transport: access, errors: RecordingErrorLogV2()) { _, _ in }
+        await focus.enqueue(.inbox)
+        await fulfillment(of: [entered], timeout: 2)
+
+        // Match account deactivation: close access, then stop focus. Neither may
+        // wait for the request that has already passed the outer access gate.
+        access.close()
+        await focus.stop()
+        XCTAssertFalse(entering.result.finished, "Deactivation returns while the write is still held.")
+        XCTAssertEqual(entering.result.request?.path, "/v2/devices/me/focus")
+        XCTAssertEqual(entering.result.request?.method, .put)
+
+        entering.resume.release()
+        await fulfillment(of: [finished], timeout: 2)
+        XCTAssertTrue(entering.result.cancelled, "The late write is cancelled without creating a session task.")
     }
 
     func testClosedAccountTransportRejectsRequestsWithoutReusingItsSession() async throws {
