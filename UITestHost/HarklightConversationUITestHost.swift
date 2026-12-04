@@ -26,6 +26,19 @@ struct HarklightConversationUITestHost: App {
             do {
                 let fixture = try SampleFixtureDomain()
                 try fixture.populate()
+                if arguments.contains("--harklight-test-inline-chat-sender") {
+                    let message = SampleCatalog.messages.first { $0.id == "sample-information-0" }!
+                    let key = fixture.key(for: message)
+                    let payload = try JSONValue.parse(Data(#"{"title":"Named sender chat","display_name":"Example coordinator"}"#.utf8))
+                    let sequence = try fixture.domain.conversationSnapshot(context: fixture.context).cursor + 1
+                    try fixture.domain.applyConversation(ConversationEvent(sequence: sequence,
+                        binding: ConversationBinding(request: key, revision: 2),
+                        fact: .request(sessionHandle: ExactText("local-session-" + message.id), payload: payload)),
+                        context: fixture.context)
+                    try fixture.viewModel.refreshFromDurableStore()
+                    precondition(fixture.viewModel.request(for: key)?.senderDisplayName == ExactText("Example coordinator"),
+                                 "The sender-name fixture must expose a display name distinct from its ID.")
+                }
                 _conversationFixture = State(initialValue: fixture)
                 _prototypeFixture = State(initialValue: nil)
             } catch {
@@ -37,7 +50,11 @@ struct HarklightConversationUITestHost: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if ProcessInfo.processInfo.arguments.contains("--progress-rendered") {
+                if ProcessInfo.processInfo.arguments.contains("--harklight-test-revised-answer") {
+                    RevisedAnswerTestHost()
+                } else if ProcessInfo.processInfo.arguments.contains("--harklight-test-chat-scroll") {
+                    ConversationScrollTestHost()
+                } else if ProcessInfo.processInfo.arguments.contains("--progress-rendered") {
                     ProgressRenderedHost()
                 } else if ProcessInfo.processInfo.arguments.contains("--message-icon-comparison") {
                     MessageIconComparisonCaptureHost()
@@ -118,6 +135,12 @@ struct HarklightConversationUITestHost: App {
         didPrepareNotificationFixture = true
 
         let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("--harklight-test-inline-chat-sender"), let conversationFixture {
+            let message = SampleCatalog.messages.first { $0.id == "sample-information-0" }!
+            testNotificationNavigation = NativeInboxNavigation(
+                serial: 1, request: conversationFixture.key(for: message), opensChat: false)
+            return
+        }
         if arguments.contains("--harklight-test-foreground-chat-indicator-over-chat") {
             guard let conversationFixture,
                   let message = SampleCatalog.messages.first(where: { $0.id == "sample-information-2" }) else {
@@ -175,5 +198,113 @@ struct HarklightConversationUITestHost: App {
         guard let route = testNotificationNavigation, route.serial == serial,
               route.opensChat, let request = route.request else { return }
         testNotificationNavigation = NativeInboxNavigation(serial: serial, request: request)
+    }
+}
+
+
+@MainActor
+private struct RevisedAnswerTestHost: View {
+    private let domain: ClientRepository
+    private let context: ProfileContext
+    private let store: LivePresentationStore
+    private let key: RequestKey
+    @State private var revised = false
+
+    init() {
+        do {
+            let context = ProfileContext(identity: ProfileIdentity(trustedRelayAuthority: ExactText("fixture.example"),
+                personID: ExactText("example"), deviceID: ExactText("device")), transportMode: .fixture)
+            let key = RequestKey(accountScope: context.identity.personID, senderID: ExactText("sender"), messageID: ExactText("revision"))
+            let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+            let payload = try Self.payload(label: "Reply")
+            try domain.registerFixtureRequests([StoredRequest(key: key, originalPayload: payload)], context: context)
+            try domain.applyConversation(ConversationEvent(sequence: 1, binding: ConversationBinding(request: key, revision: 1),
+                fact: .request(sessionHandle: ExactText("example-session"), payload: payload)), context: context)
+            self.context = context
+            self.domain = domain
+            self.key = key
+            store = try LivePresentationStore(localFixtureStore: domain, context: context)
+        } catch { preconditionFailure("Cannot prepare revised-answer fixture: \(error)") }
+    }
+
+    private static func payload(label: String) throws -> JSONValue {
+        try JSONValue.parse(Data("{\"title\":\"A question\",\"answer_ui\":{\"schema\":\"attention-client.actions/1\",\"actions\":[{\"id\":\"reply\",\"label\":\"\(label)\",\"kind\":\"text\"}]}}".utf8))
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack {
+                Button(revised ? "Sender revised" : "Revise question") {
+                    do {
+                        try domain.applyConversation(ConversationEvent(sequence: 2,
+                            binding: ConversationBinding(request: key, revision: 2),
+                            fact: .request(sessionHandle: ExactText("example-session"),
+                                           payload: try Self.payload(label: "New wording"))), context: context)
+                        try store.refreshFromDurableStore()
+                        revised = true
+                    } catch { preconditionFailure("Cannot revise question: \(error)") }
+                }.disabled(revised)
+                if let request = store.request(for: key) {
+                    LiveRequestDetail(request: request, store: store)
+                }
+            }
+        }
+    }
+}
+
+/// Exercises the production transcript with cached history and deterministic arrivals.
+@MainActor
+private struct ConversationScrollTestHost: View {
+    @State private var fixture: SampleFixtureDomain
+    private let key: RequestKey
+    @State private var arrivals = 0
+
+    init() {
+        do {
+            let fixture = try SampleFixtureDomain()
+            try fixture.populate()
+            let message = SampleCatalog.messages.first { $0.id == "sample-information-0" }!
+            let key = fixture.key(for: message)
+            let binding = ConversationBinding(request: key, revision: 1)
+            for index in 1...40 {
+                let sequence = try fixture.domain.conversationSnapshot(context: fixture.context).cursor + 1
+                let turn = ConversationTurn(id: ExactText("scroll-history-\(index)"), binding: binding,
+                    author: .origin, sessionHandle: ExactText("local-session-" + message.id),
+                    text: ExactText("Cached history row \(index). A message to read before the next reply arrives."),
+                    kind: .reply)
+                try fixture.domain.applyConversation(ConversationEvent(sequence: sequence,
+                    binding: binding, fact: .turn(turn)), context: fixture.context)
+            }
+            try fixture.viewModel.refreshFromDurableStore()
+            // This scenario tests a first opening, independently of earlier UI launches.
+            let authority = fixture.context.identity.trustedRelayAuthority
+            let scope = [authority, key.accountScope, key.senderID, key.messageID]
+                .map { Data($0.rawValue.utf8).base64EncodedString() }.joined(separator: ".")
+            UserDefaults.standard.removeObject(forKey: "harklight.chat.viewingPosition.\(scope)")
+            precondition(ConversationViewingPosition(authority: authority, request: key).turnID == nil,
+                         "The cached-opening fixture must have no saved reading position.")
+            _fixture = State(initialValue: fixture)
+            self.key = key
+        } catch { preconditionFailure("Cannot prepare scroll fixture: \(error)") }
+    }
+
+    var body: some View {
+        VStack {
+            Button("Receive reply \(arrivals + 1)") {
+                do {
+                    let sequence = try fixture.domain.conversationSnapshot(context: fixture.context).cursor + 1
+                    let binding = ConversationBinding(request: key, revision: 1)
+                    let turn = ConversationTurn(id: ExactText("scroll-arrival-\(arrivals + 1)"), binding: binding,
+                        author: .origin, sessionHandle: ExactText("local-session-sample-information-0"),
+                        text: ExactText("New arrival \(arrivals + 1)"), kind: .reply)
+                    try fixture.domain.applyConversation(ConversationEvent(sequence: sequence,
+                        binding: binding, fact: .turn(turn)), context: fixture.context)
+                    try fixture.viewModel.refreshFromDurableStore()
+                    arrivals += 1
+                } catch { preconditionFailure("Cannot receive reply: \(error)") }
+            }
+            .accessibilityIdentifier("receive-scroll-reply")
+            ConversationPanel(store: fixture.viewModel, key: key, sender: "Example sender", title: "Scroll history")
+        }
     }
 }

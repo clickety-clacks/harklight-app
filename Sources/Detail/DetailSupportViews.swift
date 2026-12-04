@@ -220,7 +220,7 @@ struct DetailChatPopoverButton<Panel: View>: View {
         .accessibilityHint(hasUnreadReply ? "Unread conversation" : "")
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             panel()
-                .harklightSheetSurface()
+                .presentationBackground(.hkChatBackground)
                 .frame(idealWidth: 420, idealHeight: 640)
                 .modifier(WorkspaceViewportChatPresentation(fillsScreen: fillsScreen))
                 .presentationCompactAdaptation(fillsScreen ? .sheet : .popover)

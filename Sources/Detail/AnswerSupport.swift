@@ -326,9 +326,12 @@ final class ReplyEditorDraftSession {
     private(set) var draft: RequestDraft
     private(set) var noCommentSelected: Bool
     private(set) var hasLocalChanges = false
+    private(set) var earlierDraftText: String? = nil
+    @ObservationIgnored private var projection: AdmittedRequestProjection
 
     init(request: PresentedRequest, canSubmitFromSnapshot: Bool) {
         requestKey = request.key
+        projection = request.projection
         requestRevision = request.requestRevision
         self.canSubmitFromSnapshot = canSubmitFromSnapshot
         let initialDraft = Self.initialDraft(for: request)
@@ -387,12 +390,88 @@ final class ReplyEditorDraftSession {
         store(sent)
     }
 
-    func adoptUneditedRequest(_ request: PresentedRequest, canSubmit: Bool) {
-        guard request.key == requestKey, !hasLocalChanges else { return }
+    /// A revision changes the form, never ownership of the person's words.
+    func adoptRequest(_ request: PresentedRequest, canSubmit: Bool) {
+        guard request.key == requestKey else { return }
+        if request.requestRevision != requestRevision, hasLocalChanges {
+            let previousText = Self.savedText(draft, projection: projection)
+            if !previousText.isEmpty {
+                earlierDraftText = [earlierDraftText, previousText].compactMap { $0 }.joined(separator: "\n\n")
+            }
+            var updated = Self.initialDraft(for: request)
+            switch (projection, request.projection) {
+            case let (.compatibility(old), .compatibility(new)):
+                let carried = Self.carryActions(InputDraft(selectedActionID: draft.compatibility.selectedActionID,
+                    textByActionID: draft.compatibility.textByActionID), from: old, to: new)
+                updated.compatibility = CompatibilityDraft(selectedActionID: carried.selectedActionID,
+                    textByActionID: carried.textByActionID)
+            case let (.sender(old), .sender(new)):
+                for input in new.inputs {
+                    guard let previous = old.inputs.first(where: { $0.id == input.id && $0.label == input.label }),
+                          let value = draft.inputs[input.id] else { continue }
+                    switch (previous.kind, input.kind) {
+                    case let (.response(oldActions), .response(newActions)):
+                        updated.inputs[input.id] = Self.carryActions(value, from: oldActions, to: newActions)
+                    case (.text, .text): updated.inputs[input.id] = value
+                    case (.point, .point) where previous.kind == input.kind:
+                        updated.inputs[input.id] = value
+                    default: break
+                    }
+                }
+            default: break
+            }
+            draft = updated
+            noCommentSelected = updated.noCommentSelected
+        } else if !hasLocalChanges {
+            draft = Self.initialDraft(for: request)
+            noCommentSelected = draft.noCommentSelected
+        }
         requestRevision = request.requestRevision
+        projection = request.projection
         canSubmitFromSnapshot = canSubmit
-        draft = Self.initialDraft(for: request)
-        noCommentSelected = draft.noCommentSelected
+    }
+
+    private static func carryActions(_ value: InputDraft, from old: [ProjectedAction],
+                                     to new: [ProjectedAction]) -> InputDraft {
+        var result = InputDraft()
+        for action in new {
+            guard old.contains(where: { $0.id == action.id && $0.label == action.label && $0.kind == action.kind }) else { continue }
+            if value.selectedActionID == action.id { result.selectedActionID = action.id }
+            if let text = value.textByActionID[action.id] { result.textByActionID[action.id] = text }
+        }
+        return result
+    }
+
+    private static func savedText(_ value: RequestDraft, projection: AdmittedRequestProjection) -> String {
+        func actionLines(_ input: InputDraft, actions: [ProjectedAction]) -> [String] {
+            actions.compactMap { action in
+                if let text = input.textByActionID[action.id], !text.rawValue.isEmpty {
+                    return "\(action.label.rawValue)\n\(text.rawValue)"
+                }
+                return input.selectedActionID == action.id ? action.label.rawValue : nil
+            }
+        }
+        var lines: [String] = []
+        switch projection {
+        case let .compatibility(actions):
+            lines = actionLines(InputDraft(selectedActionID: value.compatibility.selectedActionID,
+                textByActionID: value.compatibility.textByActionID), actions: actions)
+        case let .sender(sender):
+            for input in sender.inputs {
+                guard let draft = value.inputs[input.id] else { continue }
+                let text: String
+                switch input.kind {
+                case .text: text = draft.text?.rawValue ?? ""
+                case let .response(actions): text = actionLines(draft, actions: actions).joined(separator: "\n")
+                case .point:
+                    text = [draft.horizontalText?.rawValue, draft.verticalText?.rawValue].compactMap { $0 }.joined(separator: ", ")
+                }
+                if !text.isEmpty { lines.append("\(input.label.rawValue)\n\(text)") }
+            }
+        case .unsupported: break
+        }
+        if value.noCommentSelected { lines.append(String(localized: "No comment")) }
+        return lines.joined(separator: "\n\n")
     }
 
     private func store(_ updated: RequestDraft) {
@@ -606,5 +685,27 @@ struct ReplyChoiceCard: View {
                 summary
             }
         }
+    }
+}
+
+
+struct RevisedAnswerDraftNotice: View {
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("This message changed", systemImage: "exclamationmark.triangle")
+                .font(.headline)
+            Text("Your earlier draft is saved below. Review the revised form before sending.")
+                .font(.caption)
+            Text(verbatim: text)
+                .textSelection(.enabled)
+                .accessibilityIdentifier("earlier-answer-draft-text")
+            Button("Copy earlier draft", systemImage: "doc.on.doc") {
+                UIPasteboard.general.string = text
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("revised-answer-draft-notice")
     }
 }

@@ -6,6 +6,133 @@ import XCTest
 @testable import Harklight
 
 final class V2RevocationRecoveryTests: XCTestCase {
+    func testRootWaitsForRestorationInsteadOfFlashingSignIn() {
+        XCTAssertEqual(AppRoute.resolve(.init(state: .enrollmentRequired, isRestoring: true)), .restoring)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .enrollmentRequired)), .signIn)
+    }
+
+    func testFailedSignedInOpeningOffersRecoveryInsteadOfSignInOrWelcome() {
+        XCTAssertEqual(AppRoute.resolve(.init(state: .enrollmentRequired,
+            accountOpenFailed: true, showsEnrollment: true)), .recovery)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .enrollmentRequired,
+            isOpeningAccount: true)), .restoring)
+    }
+
+    func testLocallyReadyInboxAndJoinProgressStayVisibleWhileNetworkRestorationIsPending() {
+        // Activation has published the local Inbox, but foreground network
+        // confirmation still holds restoreInstallation open.
+        XCTAssertEqual(AppRoute.resolve(.init(state: .live, isRestoring: true,
+            hasInbox: true)), .inbox)
+        // A pending join likewise retains its progress and cancel controls
+        // while its network restore operation is still outstanding.
+        XCTAssertEqual(AppRoute.resolve(.init(state: .enrollmentRequired, isRestoring: true,
+            showsEnrollment: true, hasJoinProgress: true)), .enrolment)
+    }
+
+    func testRootPreservesArchiveInvitationAndInboxPrecedence() {
+        XCTAssertEqual(AppRoute.resolve(.init(state: .reenrolmentRequired,
+            hasSelectedArchive: true, showsEnrollment: true)), .signIn)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .live,
+            hasSelectedArchive: true, showsEnrollment: true, hasInbox: true)), .archive)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .live,
+            showsEnrollment: true, hasInbox: true)), .enrolment)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .disconnected,
+            hasDisconnectedArchive: true, hasInbox: true)), .archive)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .live, hasInbox: true)), .inbox)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .fixture, fixtureCanOpen: true)), .inbox)
+        XCTAssertEqual(AppRoute.resolve(.init(state: .fixture)), .recovery)
+    }
+
+    @MainActor
+    func testOrdinaryLaunchStoresRestoringRouteBeforeAnyAsyncWork() {
+        let namespace = "app-route-test-" + UUID().uuidString
+        let launch = NativeAppLaunch(arguments: [], enrollmentStore: NativeEnrollmentStore(service: namespace),
+            joinStore: NativeGuidedJoinStore(namespace: namespace))
+        XCTAssertEqual(launch.route, .restoring)
+    }
+
+    @MainActor
+    func testUnreadableSavedActionsRetainSignedInAccountAndOfferRetry() async throws {
+        let namespace = "account-open-failure-test-" + UUID().uuidString
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        defer { _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                                  kSecAttrService as String: namespace] as CFDictionary) }
+        let origin = try XCTUnwrap(URL(string: "https://session.example"))
+        let result = try JSONDecoder().decode(NativeSignInAPI.Result.self, from:
+            Data("{\"person_id\":\"\(namespace)\",\"device_id\":\"device\",\"duplicate\":false}".utf8))
+        let record = try enrollment.retainSignedInSession(origin: origin, proof: NativeSessionProof(),
+            result: result, label: "Phone", attachedLegacy: nil)
+        let launch = NativeAppLaunch(arguments: [], enrollmentStore: enrollment,
+            joinStore: NativeGuidedJoinStore(namespace: namespace),
+            accountPersistence: { throw CocoaError(.fileReadCorruptFile) })
+        XCTAssertEqual(launch.route, .restoring)
+        await launch.restoreInstallation()
+        XCTAssertTrue(launch.accountOpenFailed)
+        XCTAssertEqual(launch.route, .recovery)
+        XCTAssertEqual(launch.activeEnrollmentRecord, record)
+        XCTAssertEqual(try enrollment.load(), record)
+        await launch.retryAccountOpening()
+        XCTAssertEqual(launch.route, .recovery, "A failed retry keeps an explanation and the retry action.")
+        XCTAssertEqual(try enrollment.load(), record)
+        await NativeRelayLifecycle.shared.deactivate()
+    }
+
+    @MainActor
+    func testHostedSetupSignInRecoversOnlyTheRevokedAccountsAuthorizedReplies() async throws {
+        let namespace = "hosted-recovery-" + UUID().uuidString
+        let origin = try XCTUnwrap(URL(string: "https://hosted-recovery.example"))
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        defer { _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                                  kSecAttrService as String: namespace] as CFDictionary) }
+        func archived(_ device: String, person: String, signedOut: Bool) -> NativeAccountDeparture {
+            var record = NativeEnrollmentRecord(host: "hosted-recovery.example", enrollmentPort: 443,
+                relayPort: 443, trustedRootDER: Data(), identityLabel: "", deviceID: device,
+                approvalCode: "", statusSecret: "", expiresAt: nil, statusExpiresAt: nil, personID: person,
+                localProfileAuthority: origin.absoluteString)
+            record.signedInOrigin = origin
+            record.v2Revoked = true
+            return NativeAccountDeparture(record: record, replacement: nil, removed: true, v2SignOut: signedOut)
+        }
+        let recoverable = archived("revoked", person: namespace, signedOut: false)
+        let signedOut = archived("signed-out", person: namespace, signedOut: true)
+        let otherPerson = archived("other", person: namespace + "-other", signedOut: false)
+        let archives = [recoverable, signedOut, otherPerson]
+        let destination = ProfileIdentity(trustedRelayAuthority: ExactText(origin.absoluteString),
+            personID: ExactText(namespace), deviceID: ExactText("new-device"))
+        let identities = try archives.map { try XCTUnwrap($0.record.accountIdentity) } + [destination]
+        let directories = try identities.map { try NativeRelayLifecycle.v2Directory(for: $0) }
+        defer { for directory in directories { try? FileManager.default.removeItem(at: directory) } }
+        let entryID = UUID()
+        let body = Data(#"{"text":"Unsent reply"}"#.utf8)
+        let encoded: [String: Any] = ["idempotencyKey": entryID.uuidString, "target": "item:question",
+            "operation": "reply", "write": ["method": "POST", "path": "/v2/items/question/replies",
+                "body": body.base64EncodedString(), "contentType": "application/json"],
+            "createdAt": Date().timeIntervalSinceReferenceDate, "outcomeUnknown": false, "attempts": 0]
+        let entry = try JSONDecoder().decode(OutboxEntry.self,
+            from: JSONSerialization.data(withJSONObject: encoded))
+        let queues = directories.map { FileOutboxPersistence(url: $0.appendingPathComponent("outbox-v2.json")) }
+        for queue in queues.dropLast() { try queue.save([entry]) }
+
+        let transport = HostedRecoveryExchange(personID: namespace)
+        let session = try await NativeSignInAPI(transport: transport).redeemHostedLink(
+            NativeHostedSignInLink(url: XCTUnwrap(URL(string:
+                "harklight://hosted-signin?server=https%3A%2F%2Fhosted-recovery.example&token=setup-fixture"))),
+            label: "Phone")
+        let launch = NativeAppLaunch(arguments: [], enrollmentStore: enrollment,
+            joinStore: NativeGuidedJoinStore(namespace: namespace), initialState: .enrollmentRequired,
+            initialArchivedDepartures: archives)
+        try await launch.acceptHostedSignIn(origin: origin, session: session)
+        await NativeRelayLifecycle.shared.deactivate()
+
+        XCTAssertTrue(try queues[0].load().isEmpty, "The authorized revoked queue moves into the new session.")
+        XCTAssertEqual(try queues[3].load().map(\.id), [entryID])
+        XCTAssertEqual(try queues[3].load().first?.write.body, body)
+        XCTAssertEqual(try queues[1].load().map(\.id), [entryID], "Explicit sign-out keeps its recovery queue.")
+        XCTAssertEqual(try queues[2].load().map(\.id), [entryID], "Another person's replies must stay separate.")
+        XCTAssertEqual(try enrollment.load()?.deviceID, "new-device")
+        XCTAssertFalse(launch.showsEnrollment)
+    }
+
     @MainActor
     func testSessionSignInAndColdRestoreOpenInboxInsteadOfWelcome() async throws {
         let namespace = "session-landing-test-" + UUID().uuidString
@@ -34,6 +161,83 @@ final class V2RevocationRecoveryTests: XCTestCase {
         cold.guidedJoin.beginReconnect()
         XCTAssertTrue(cold.showsEnrollment, "Explicitly starting a join must still show Welcome.")
         await NativeRelayLifecycle.shared.deactivate()
+    }
+
+    @MainActor
+    func testColdAccountLinkRoutesCachedCollisionAndInactivePushSwitchesBack() async throws {
+        let namespace = "account-routing-test-" + UUID().uuidString
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        let router = NativeNotificationRouter(defaults: try XCTUnwrap(UserDefaults(suiteName: namespace)))
+        let server = String(repeating: "a", count: 32)
+        let binding = "00000000-0000-0000-0000-000000000001"
+        var directories: [URL] = []
+        defer {
+            for directory in directories { try? FileManager.default.removeItem(at: directory) }
+            UserDefaults.standard.removePersistentDomain(forName: namespace)
+            _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                               kSecAttrService as String: namespace] as CFDictionary)
+        }
+
+        func enroll(_ name: String) throws -> NativeEnrollmentRecord {
+            let origin = try XCTUnwrap(URL(string: "https://\(name).example"))
+            let person = "\(namespace)/\(name)"
+            let result = try JSONDecoder().decode(NativeSignInAPI.Result.self, from:
+                Data(#"{"person_id":"\#(person)","device_id":"\#(name)-device","duplicate":false}"#.utf8))
+            let record = try enrollment.retainSignedInSession(origin: origin, proof: NativeSessionProof(),
+                result: result, label: "Phone", attachedLegacy: nil, addingAccount: true)
+            let identity = try XCTUnwrap(record.accountIdentity)
+            let directory = try NativeRelayLifecycle.v2Directory(for: identity)
+            directories.append(directory)
+            let cache = ServerModelV2Store(fileURL: directory.appendingPathComponent("server-model-v2.json"))
+            try cache.savePushPrincipal(APIPushPrincipal(serverID: ExactText(server),
+                personID: identity.personID, deviceID: identity.deviceID))
+            try cache.apply([
+                .init(rev: 1, kind: "item", data: Data(#"{"item_id":"item","rev":1,"sender":"sender","request_revision":1,"message":{"title":"Cached"},"files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":true,"started":true}}"#.utf8)),
+                .init(rev: 2, kind: "settings", data: Data(#"{"rev":2,"priority_levels":[],"push":{"state":"ready","revision":2,"environment":"sandbox","binding_id":"\#(binding)"}}"#.utf8))
+            ], cursor: 2)
+            return record
+        }
+
+        let target = try enroll("target")
+        let previouslySelected = try enroll("previous")
+        let targetIdentity = try XCTUnwrap(target.accountIdentity)
+        let previousIdentity = try XCTUnwrap(previouslySelected.accountIdentity)
+        let launch = NativeAppLaunch(arguments: [], enrollmentStore: enrollment,
+            joinStore: NativeGuidedJoinStore(namespace: namespace), notificationRouter: router,
+            refreshOperation: { _ in .unavailable })
+        var link = try XCTUnwrap(URLComponents(string: "harklight://chat/sender/item"))
+        link.queryItems = [URLQueryItem(name: "server_id", value: server),
+                           URLQueryItem(name: "person_id", value: targetIdentity.personID.rawValue)]
+        await launch.receiveInvitation(try XCTUnwrap(link.url))
+        XCTAssertNil(launch.notificationNavigation)
+        await launch.restoreInstallation()
+        XCTAssertEqual(try enrollment.load()?.accountIdentity, targetIdentity)
+        XCTAssertEqual(launch.inboxPresentation?.notificationContext.identity, targetIdentity)
+        XCTAssertEqual(launch.notificationNavigation?.request,
+            RequestKey(accountScope: targetIdentity.personID, senderID: ExactText("sender"), messageID: ExactText("item")))
+        XCTAssertEqual(launch.notificationNavigation?.opensChat, true)
+
+        await launch.receiveInvitation(try XCTUnwrap(URL(string: "harklight://message/sender/item")))
+        XCTAssertEqual(try enrollment.load()?.accountIdentity, targetIdentity)
+        XCTAssertEqual(launch.notificationNavigationMessage, "This link could match more than one Harklight account.")
+
+        link.queryItems?[1].value = "unenrolled"
+        await launch.receiveInvitation(try XCTUnwrap(link.url))
+        XCTAssertEqual(try enrollment.load()?.accountIdentity, targetIdentity)
+        XCTAssertEqual(launch.notificationNavigationMessage, "This link is for a Harklight account that isn't on this device.")
+
+        await NativeRelayLifecycle.shared.deactivate()
+        let lifecycle = NativeRelayLifecycle(v2NotificationPermission: NativeNotificationPermission(
+            status: { .authorized }, request: { true }, register: {}), enrollment: enrollment)
+        router.pendingV2Tap = try JSONValue.parse(Data(#"{"attention":{"v":2,"type":"sync","server":"\#(server)","locator":{"v":2,"binding_id":"\#(binding)","person_id":"\#(previousIdentity.personID.rawValue)","device_id":"\#(previousIdentity.deviceID.rawValue)","item_id":"item","rev":2,"target":"chat","entry_id":"exact-entry"}}}"#.utf8))
+        await launch.handleNotification(lifecycle: lifecycle)
+        XCTAssertEqual(try enrollment.load()?.accountIdentity, previousIdentity)
+        XCTAssertEqual(launch.inboxPresentation?.notificationContext.identity, previousIdentity)
+        XCTAssertEqual(launch.notificationNavigation?.request,
+            RequestKey(accountScope: previousIdentity.personID, senderID: ExactText("sender"), messageID: ExactText("item")))
+        XCTAssertEqual(launch.notificationNavigation?.opensChat, true)
+        XCTAssertEqual(launch.notificationNavigation?.chatEntryID, ExactText("exact-entry"))
+        await lifecycle.deactivate()
     }
 
     @MainActor
@@ -248,4 +452,18 @@ final class V2RevocationRecoveryTests: XCTestCase {
         let replacementStore = try ClientRepository(context: replacementContext, persistence: persistence)
         XCTAssertEqual(try replacementStore.unsentText(context: replacementContext), [])
     }
+}
+
+private struct HostedRecoveryExchange: ClientAPITransport {
+    let personID: String
+    func send(_ request: APIRequest) async throws -> APIResponse {
+        guard request.path == "/v2/auth/sign-in" else { throw URLError(.unsupportedURL) }
+        let fields: [String: Any] = ["person_id": personID, "device_id": "new-device",
+            "duplicate": false, "method": "link_token", "display_name": "Recovered account", "email": ""]
+        return APIResponse(status: 200, requestID: nil, body: try JSONSerialization.data(withJSONObject: fields))
+    }
+    func changeFeed(after: Rev) -> AsyncThrowingStream<FeedEvent, any Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+    func changeBatch(after: Rev) async throws -> FeedBatch { throw URLError(.unsupportedURL) }
 }

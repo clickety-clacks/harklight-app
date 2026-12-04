@@ -25,8 +25,11 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     var diagnostics: NativeClientDiagnosticJournal? = nil
     var fetchOlderInboxPage: (() async -> Bool)? = nil
     var refreshInbox: (@MainActor () async -> Void)? = nil
+    var retryNotification: (@MainActor () async -> Void)? = nil
+    var cancelPendingNotification: () -> Void = {}
     var showsLocalExamples = false
     var notificationNavigation: NativeInboxNavigation? = nil
+    var notificationRouteDidApply: (UInt64) -> Void = { _ in }
     var notificationChatRouteDidOpen: (UInt64) -> Void = { _ in }
     var userOpenedMessage: () -> Void = {}
     var testNotificationRouter: NativeNotificationRouter? = nil
@@ -34,38 +37,145 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
-    @State private var selection: InboxSelection?
-    @State private var retainedCardNavigationIDs: [InboxSelection]?
-    @State private var preferredCompactColumn: NavigationSplitViewColumn = .sidebar
+    @State private var navigation = InboxNavigationModel()
+    @State private var notificationRetryID: UUID?
     @State private var splitPresentation = InboxSplitPresentation()
-    @State private var relatedMessageNavigationPath: [RelatedMessageTarget] = []
-    @State private var rememberedTabDetails: [InboxWorkspaceTab: TabDetail] = [:]
-    @State private var restoringTabPath = false
     @State private var settings = false
     @AppStorage(MessageTextSize.preferenceKey) private var messageTextSize = MessageTextSize.standard
     @State private var fyiDigest = FYIDigest()
     // A plain reference: keeping a result must not invalidate the view.
-    @State private var cardNavigationMemo = CardNavigationMemo()
+    @State private var listModel = InboxListModel()
     @State private var fyiSeenActionError: String?
     @AppStorage("harklight.fyi-list-account") private var restoredFYIAccount: Data?
     @AppStorage("harklight.fyi-list-replied") private var restoredFYIWasReplied = false
     @State private var checkedFYIRestoration = false
     @State private var inboxOrder = InboxOrder.priority
     private var selectedTab: InboxMessageTab { workspaceTab.messageTab }
-    @State private var workspaceTab: InboxWorkspaceTab = .inbox
-    @State private var search = ""
-    @State private var searchPresented = false
-    @State private var testNotificationNavigation: NativeInboxNavigation?
-    @State private var listTabOnMessageEntry: InboxMessageTab?
-    @State private var lastViewedSelection: InboxSelection?
-    @State private var navigatedBetweenMessages = false
-    @State private var restoreLastViewedOnReturn = false
-    @State private var replyChatRoute: ReplyChatRoute?
-    @State private var replyChatRouteSerial = ReplyChatRoute.serialBase
-    @State private var inlineChatScrollTarget: ConversationScrollTarget?
-    @State private var dismissedNotificationSerial: UInt64?
-    @State private var dismissedInlineChatRequests: Set<RequestKey> = []
     @State private var windowSize: CGSize?
+
+    private var navigationContext: InboxNavigationContext {
+        let pushes = NativePushedViewCoordinator.shared
+        return InboxNavigationContext(
+            clearPassiveContent: { pushes.clearPassiveContent($0) },
+            isPassive: { pushes.isPassive($0) },
+            contentWasTouched: { pushes.contentWasTouched($0) },
+            recordOwnOpen: { pushes.recordOwnOpen() },
+            cancelPendingNotification: cancelPendingNotification,
+            userOpenedMessage: userOpenedMessage,
+            visibleNotificationNavigation: { visibleNotificationNavigation },
+            recordDiagnostic: { UIDiagnostics.shared.record($0) },
+            flushPendingDraft: { conversationStore?.flushPendingDraft(for: $0) },
+            rememberFYIRestoration: { rememberFYIRestoration(from: $0) },
+            navigateMessage: { conversationStore?.navigateMessage(from: $0, to: $1) },
+            selectedSampleID: { samples.selectedID },
+            selectRequest: selectRequest,
+            selectSample: { samples.select($0, departingFrom: $1) },
+            currentItem: { currentItem(for: $0) })
+    }
+
+    private var tabNavigationContext: InboxTabNavigationContext {
+        InboxTabNavigationContext(navigation: navigationContext,
+            isCompact: { horizontalSizeClass == .compact },
+            activeFYIsOnly: { activeFYIsOnly },
+            isSelectionAvailable: { isSelection($0, availableIn: $1) },
+            containsFYI: { key, tab in fyis(for: tab).contains(where: { $0.key == key }) },
+            detailRequest: { detailRequest(selection: $0, path: $1) },
+            clearFYISeenError: { fyiSeenActionError = nil },
+            reportVisibleDetailFocus: reportVisibleDetailFocus)
+    }
+
+    private var notificationNavigationContext: InboxNotificationNavigationContext {
+        InboxNotificationNavigationContext(navigation: navigationContext,
+            dismissSettings: { settings = false },
+            destination: { InboxNotificationDestination(route: $0, rows: rows, usesFreeOrder: usesFreeOrder) },
+            routeDidApply: notificationRouteDidApply)
+    }
+
+    private func navigate(from previous: InboxSelection?, to next: InboxSelection?) {
+        navigation.navigate(from: previous, to: next, context: navigationContext)
+    }
+
+    // Forward the state read by the view; synchronous transitions belong to the model.
+    private var appliedNotificationNavigation: NativeInboxNavigation? {
+        get { navigation.appliedNotificationNavigation }
+        nonmutating set { navigation.appliedNotificationNavigation = newValue }
+    }
+    private var selection: InboxSelection? {
+        get { navigation.selection }
+        nonmutating set { navigation.selection = newValue }
+    }
+    private var retainedCardNavigationIDs: [InboxSelection]? {
+        get { navigation.retainedCardNavigationIDs }
+        nonmutating set { navigation.retainedCardNavigationIDs = newValue }
+    }
+    private var preferredCompactColumn: NavigationSplitViewColumn {
+        get { navigation.preferredCompactColumn }
+        nonmutating set { navigation.preferredCompactColumn = newValue }
+    }
+    private var relatedMessageNavigationPath: [RelatedMessageTarget] {
+        get { navigation.relatedMessageNavigationPath }
+        nonmutating set { navigation.relatedMessageNavigationPath = newValue }
+    }
+    private var rememberedTabDetails: [InboxWorkspaceTab: TabDetail] {
+        get { navigation.rememberedTabDetails }
+        nonmutating set { navigation.rememberedTabDetails = newValue }
+    }
+    private var restoringTabPath: Bool {
+        get { navigation.restoringTabPath }
+        nonmutating set { navigation.restoringTabPath = newValue }
+    }
+    private var workspaceTab: InboxWorkspaceTab {
+        get { navigation.workspaceTab }
+        nonmutating set { navigation.workspaceTab = newValue }
+    }
+    private var search: String {
+        get { navigation.search }
+        nonmutating set { navigation.search = newValue }
+    }
+    private var searchPresented: Bool {
+        get { navigation.searchPresented }
+        nonmutating set { navigation.searchPresented = newValue }
+    }
+    private var testNotificationNavigation: NativeInboxNavigation? {
+        get { navigation.testNotificationNavigation }
+        nonmutating set { navigation.testNotificationNavigation = newValue }
+    }
+    private var listTabOnMessageEntry: InboxMessageTab? {
+        get { navigation.listTabOnMessageEntry }
+        nonmutating set { navigation.listTabOnMessageEntry = newValue }
+    }
+    private var lastViewedSelection: InboxSelection? {
+        get { navigation.lastViewedSelection }
+        nonmutating set { navigation.lastViewedSelection = newValue }
+    }
+    private var navigatedBetweenMessages: Bool {
+        get { navigation.navigatedBetweenMessages }
+        nonmutating set { navigation.navigatedBetweenMessages = newValue }
+    }
+    private var lastViewedRestore: LastViewedRestoreSession {
+        get { navigation.lastViewedRestore }
+        nonmutating set { navigation.lastViewedRestore = newValue }
+    }
+    private var replyChatRoute: ReplyChatRoute? {
+        get { navigation.replyChatRoute }
+        nonmutating set { navigation.replyChatRoute = newValue }
+    }
+    private var replyChatRouteSerial: UInt64 {
+        get { navigation.replyChatRouteSerial }
+        nonmutating set { navigation.replyChatRouteSerial = newValue }
+    }
+    private var inlineChatScrollTarget: ConversationScrollTarget? {
+        get { navigation.inlineChatScrollTarget }
+        nonmutating set { navigation.inlineChatScrollTarget = newValue }
+    }
+    private var dismissedNotificationSerial: UInt64? {
+        get { navigation.dismissedNotificationSerial }
+        nonmutating set { navigation.dismissedNotificationSerial = newValue }
+    }
+    private var dismissedInlineChatRequests: Set<RequestKey> {
+        get { navigation.dismissedInlineChatRequests }
+        nonmutating set { navigation.dismissedInlineChatRequests = newValue }
+    }
 
     private var rows: [InboxItem] {
         showsLocalExamples ? samples.inboxItems(appendingTo: requests) : requests.map { .request($0) }
@@ -119,40 +229,15 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     /// until the rows or the list settings change.
     private func cardNavigationIDs(for tab: InboxWorkspaceTab, query: String,
                                    order: InboxOrder = .priority) -> [InboxSelection] {
-        guard let requestsBuild, !showsLocalExamples else {
-            return computeCardNavigationIDs(for: tab, query: query, order: order)
-        }
-        let key = CardNavigationMemo.Key(rowsBuild: requestsBuild, activeFYIsOnly: activeFYIsOnly,
-            tab: tab, query: query, order: order,
+        let key = InboxListModel.CardKey(rowsBuild: showsLocalExamples ? nil : requestsBuild,
+            activeFYIsOnly: activeFYIsOnly, tab: tab, query: query, order: order,
             serverItems: conversationStore?.presentation.inboxViewListItems,
             freeOrderVersion: conversationStore?.presentation.inboxFreeOrderVersion)
-        if let kept = cardNavigationMemo.ids(for: key) { return kept }
-        let ids = computeCardNavigationIDs(for: tab, query: query, order: order)
-        cardNavigationMemo.keep(ids, for: key)
-        return ids
-    }
-
-    private func computeCardNavigationIDs(for tab: InboxWorkspaceTab, query: String,
-                                          order: InboxOrder) -> [InboxSelection] {
-        let visibleRows = rows.filter { item in
-            guard query.isEmpty, case let .request(row) = item, !row.isRetracted else { return true }
-            return activeFYIsOnly ? !row.isBundledFYI(in: tab.messageTab) :
-                (tab != .inbox || !row.isFYI)
-        }
-        let entries = InboxNormalListProjection.entries(rows: visibleRows,
-            serverItems: conversationStore?.presentation.inboxViewListItems,
-            freeOrderVersion: conversationStore?.presentation.inboxFreeOrderVersion,
-            in: tab, search: query, order: order)
-        let sections = tab == .inbox ? InboxNormalListProjection.inboxSections(entries) : (mixed: entries, retracted: [])
-        let mixedIDs = sections.mixed.flatMap { entry -> [InboxSelection] in
-            guard case let .message(message) = entry else { return [] }
-            return message.members.map(\.id)
-        }
-        return mixedIDs + sections.retracted.map(\.id)
+        return listModel.cardNavigationIDs(rows: rows, key: key)
     }
 
     private var activeNotificationNavigation: NativeInboxNavigation? {
-        notificationNavigation ?? testNotificationNavigation
+        notificationNavigation ?? testNotificationNavigation ?? appliedNotificationNavigation
     }
     private var visibleNotificationNavigation: NativeInboxNavigation? {
         guard let route = activeNotificationNavigation,
@@ -226,84 +311,19 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
 
     private func dismissInlineChat(for key: RequestKey) {
         withAnimation(.easeInOut(duration: 0.22)) {
-            dismissedInlineChatRequests.insert(key)
-            if inlineChatScrollTarget?.request == key { inlineChatScrollTarget = nil }
+            navigation.dismissInlineChat(for: key)
         }
     }
 
     private func reopenInlineChat(for key: RequestKey) {
         withAnimation(.easeInOut(duration: 0.22)) {
-            if let route = visibleNotificationNavigation, route.request == key, route.showsMessageOnly {
-                dismissedNotificationSerial = route.serial
-            }
-            dismissedInlineChatRequests.remove(key)
+            navigation.reopenInlineChat(for: key, context: navigationContext)
         }
     }
 
     private func dismissPendingNotification() {
         guard let selection, case .notificationPending = selection else { return }
         navigate(to: nil)
-    }
-
-    private func navigate(from previous: InboxSelection?, to next: InboxSelection?) {
-        let nextRequest: RequestKey? = if case let .request(key)? = next { key } else { nil }
-        if case let .request(previousKey)? = previous, nextRequest != previousKey {
-            NativePushedViewCoordinator.shared.clearPassiveContent(previousKey)
-        }
-        var openedPassivePush = false
-        if case let .request(key)? = next {
-            let pushes = NativePushedViewCoordinator.shared
-            openedPassivePush = pushes.isPassive(key)
-            pushes.contentWasTouched(key)
-            pushes.recordOwnOpen()
-        }
-        guard previous != next else { return }
-        retainedCardNavigationIDs = nil
-        if nextRequest != nil, !openedPassivePush { userOpenedMessage() }
-        if let serial = InboxNotificationNavigationPolicy.dismissalSerial(
-            from: previous, to: next, route: visibleNotificationNavigation) {
-            dismissedNotificationSerial = serial
-        }
-        UIDiagnostics.shared.record("inbox.navigate \(UIDiagnostics.describe(previous))->\(UIDiagnostics.describe(next))")
-        if case let .request(key) = previous { conversationStore?.flushPendingDraft(for: key) }
-        if next != nil {
-            restoreLastViewedOnReturn = false
-            if previous == nil {
-                listTabOnMessageEntry = selectedTab
-                navigatedBetweenMessages = false
-            } else {
-                navigatedBetweenMessages = true
-            }
-        }
-        relatedMessageNavigationPath.removeAll()
-        selection = next
-        rememberFYIRestoration(from: previous)
-        // Keep departure cleanup bound to the explicit identity transition;
-        // split-view adaptation changes columns without leaving this message.
-        selectionDidChange(from: previous, to: next)
-        if previous != nil, next == nil {
-            restoreLastViewedListPosition()
-        }
-    }
-
-    private func selectionDidChange(from previous: InboxSelection?, to next: InboxSelection?) {
-        let oldRequest: RequestKey? = if case let .request(key) = previous { key } else { nil }
-        let newRequest: RequestKey? = if case let .request(key) = next { key } else { nil }
-        conversationStore?.navigateMessage(from: oldRequest, to: newRequest)
-
-        if let route = replyChatRoute, newRequest != route.key { replyChatRoute = nil }
-        if inlineChatScrollTarget?.request != newRequest { inlineChatScrollTarget = nil }
-
-        let oldSampleID: String? = if case let .sample(id) = previous { id }
-            else if previous == nil { samples.selectedID }
-            else { nil }
-        let newSampleID: String? = if case let .sample(id) = next { id } else { nil }
-
-        if let next { lastViewedSelection = next }
-        if let newRequest {
-            selectRequest(newRequest)
-        }
-        samples.select(newSampleID, departingFrom: oldSampleID)
     }
 
     private func activatePassivePushContent(for key: RequestKey) {
@@ -314,11 +334,9 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     private func openReplyItem(parent: RequestKey,
                                targetTurnID: ExactText?,
                                targetConversationSequence: UInt64?) {
-        replyChatRouteSerial &+= 1
-        replyChatRoute = ReplyChatRoute(serial: replyChatRouteSerial, key: parent,
-                                        targetTurnID: targetTurnID,
-                                        targetConversationSequence: targetConversationSequence)
-        navigate(to: .request(parent))
+        navigation.openReplyItem(parent: parent, targetTurnID: targetTurnID,
+                                 targetConversationSequence: targetConversationSequence,
+                                 context: navigationContext)
     }
 
     private func notificationScrollTarget(for key: RequestKey) -> ConversationScrollTarget? {
@@ -390,25 +408,6 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
     }
 
-    private func restoreLastViewedListPosition() {
-        let lastViewedItem = lastViewedSelection.flatMap(currentItem(for:))
-        guard navigatedBetweenMessages else {
-            listTabOnMessageEntry = nil
-            restoreLastViewedOnReturn = false
-            UIDiagnostics.shared.record("inbox.restorePosition entryTab tab=\(selectedTab.rawValue)")
-            return
-        }
-        navigatedBetweenMessages = false
-        listTabOnMessageEntry = nil
-        guard let lastViewedSelection, let lastViewedItem else {
-            restoreLastViewedOnReturn = false
-            UIDiagnostics.shared.record("inbox.restorePosition missing last=\(UIDiagnostics.describe(lastViewedSelection))")
-            return
-        }
-        restoreLastViewedOnReturn = true
-        UIDiagnostics.shared.record("inbox.restorePosition lastViewed=\(UIDiagnostics.describe(lastViewedSelection)) tab=\(selectedTab.rawValue)")
-    }
-
     private func diagnosticSummary(landscape: Bool) -> String {
         let rowSummary = rows.map { row -> String in
             let missingRow: Bool = if case let .example(_, response) = row { response.inboxRow == nil } else { false }
@@ -416,7 +415,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
         return [
             "selection=\(UIDiagnostics.describe(selection)) tab=\(selectedTab.rawValue) entryTab=\(listTabOnMessageEntry?.rawValue ?? "nil") lastViewed=\(UIDiagnostics.describe(lastViewedSelection))",
-            "betweenMessages=\(navigatedBetweenMessages) restoreOnReturn=\(restoreLastViewedOnReturn)",
+            "betweenMessages=\(navigatedBetweenMessages) restoreOnReturn=\(lastViewedRestore.isActive(in: workspaceTab))",
             "sizeClass=\(horizontalSizeClass.map { "\($0)" } ?? "nil") landscape=\(landscape)",
             "samples.selected=\(samples.selectedID ?? "nil") samples.lastViewed=\(samples.lastViewedID ?? "nil") loadError=\(samples.loadError ?? "nil")",
             "rows=\(rowSummary)",
@@ -424,50 +423,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         ].joined(separator: " | ")
     }
 
-    private struct TabDetail {
-        let selection: InboxSelection
-        let path: [RelatedMessageTarget]
-    }
+    private typealias TabDetail = InboxNavigationModel.TabDetail
 
     private func switchBrowsingTab(to tab: InboxWorkspaceTab) {
-        guard workspaceTab != tab else { return }
-        let previous = selection
-        let oldPath = relatedMessageNavigationPath
-        rememberedTabDetails[workspaceTab] = previous.flatMap { item in
-            if case .notificationPending = item { return nil }
-            return TabDetail(selection: item, path: oldPath)
-        }
-        let stored = rememberedTabDetails[tab]
-        let next: InboxSelection?
-        var nextPath: [RelatedMessageTarget] = []
-        if horizontalSizeClass != .compact, previous == .fyis, oldPath.isEmpty, activeFYIsOnly {
-            next = .fyis
-        } else if let stored, isSelection(stored.selection, availableIn: tab) {
-            next = stored.selection
-            if case let .fyi(key)? = stored.path.first {
-                if fyis(for: tab).contains(where: { $0.key == key }) { nextPath = stored.path }
-            } else {
-                nextPath = stored.path
-            }
-        } else {
-            next = nil
-        }
-
-        let oldKey = detailRequest(selection: previous, path: oldPath)
-        let newKey = detailRequest(selection: next, path: nextPath)
-        if let oldKey, oldKey != newKey { conversationStore?.flushPendingDraft(for: oldKey) }
-        conversationStore?.navigateMessage(from: oldKey, to: newKey)
-        if let newKey { selectRequest(newKey) }
-        workspaceTab = tab
-        selection = next
-        restoringTabPath = oldPath != nextPath
-        relatedMessageNavigationPath = nextPath
-        fyiSeenActionError = nil
-        replyChatRoute = nil
-        inlineChatScrollTarget = nil
-        preferredCompactColumn = next == nil ? .sidebar : .detail
-        rememberFYIRestoration(from: previous)
-        reportVisibleDetailFocus()
+        navigation.switchBrowsingTab(to: tab, context: tabNavigationContext)
     }
 
     private func isSelection(_ item: InboxSelection, availableIn tab: InboxWorkspaceTab) -> Bool {
@@ -581,11 +540,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     if let presentation = notificationPendingPresentation(for: serial) {
                         InboxNotificationPendingDetail(
                             presentation: presentation,
-                            canRefreshInbox: refreshInbox != nil,
-                            onRefreshInbox: {
-                                guard let refreshInbox else { return }
-                                Task { await refreshInbox() }
-                            },
+                            canRefreshInbox: retryNotification != nil || refreshInbox != nil,
+                            onRefreshInbox: { notificationRetryID = UUID() },
                             onReturnToInbox: { navigate(to: nil) })
                     } else {
                         ContentUnavailableView("Notification no longer available",
@@ -604,7 +560,9 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 Group {
                     Rectangle().fill(.hkLine).frame(width: 1).ignoresSafeArea()
                     ConversationPanel(store: conversationStore, key: key,
-                        sender: key.senderID.rawValue, title: request.title?.rawValue ?? "",
+                        sender: InboxSenderDisplay.detailLabel(displayName: request.senderDisplayName?.rawValue,
+                                                               senderID: key.senderID.rawValue),
+                        title: request.title?.rawValue ?? "",
                         initialScrollTarget: notificationScrollTarget(for: key) ?? replyRouteScrollTarget(for: key)
                             ?? inlineChatScrollTarget.flatMap { $0.request == key ? $0 : nil },
                         onDismissChat: { dismissInlineChat(for: key) },
@@ -612,7 +570,11 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                             ? ConversationPanelText.supersededReadOnlyReason
                             : nil)
                         .frame(width: inlineChatWidth)
-                        .background { Rectangle().fill(.hkBackground).ignoresSafeArea() }
+                        .background {
+                            Rectangle()
+                                .fill(colorScheme == .dark ? .hkChatBackground : .hkBackground)
+                                .ignoresSafeArea()
+                        }
                 }
                 .transition(.move(edge: .trailing))
             }
@@ -622,7 +584,11 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 Rectangle().fill(.hkLine).frame(width: 1).ignoresSafeArea()
                 SampleChatView(sender: message.sender, title: message.title, response: response)
                     .frame(width: inlineChatWidth)
-                    .background { Rectangle().fill(.hkBackground).ignoresSafeArea() }
+                    .background {
+                        Rectangle()
+                            .fill(colorScheme == .dark ? .hkChatBackground : .hkBackground)
+                            .ignoresSafeArea()
+                    }
             }
         }
         .navigationDestination(for: RelatedMessageTarget.self) { target in
@@ -671,28 +637,6 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
     }
 
-    private func relatedPathChanged(from oldPath: [RelatedMessageTarget],
-                                    to newPath: [RelatedMessageTarget]) {
-        let oldFYI: RequestKey? = if case let .fyi(key)? = oldPath.first { key } else { nil }
-        let newFYI: RequestKey? = if case let .fyi(key)? = newPath.first { key } else { nil }
-        if oldFYI != newFYI {
-            if selection == .fyis {
-                conversationStore?.navigateMessage(from: oldFYI, to: newFYI)
-            } else if let oldFYI {
-                conversationStore?.flushPendingDraft(for: oldFYI)
-            }
-            if let newFYI {
-                userOpenedMessage()
-                selectRequest(newFYI)
-            }
-        }
-        if case .supersedesLookup? = newPath.last { return }
-        if newPath.count > oldPath.count {
-            NativePushedViewCoordinator.shared.recordOwnOpen()
-        }
-        reportVisibleDetailFocus()
-    }
-
     private struct FYIRoutePresentation: Equatable {
         let store: ObjectIdentifier
         let isReadOnly: Bool
@@ -733,7 +677,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         // column only as an overlay. There Search stays a normal system field
         // without placeholder text, beside icon tabs, inside the panel.
         let isPortraitOverlay = layout.usesPortraitOverlayChrome
-        let splitView = NavigationSplitView(preferredCompactColumn: $preferredCompactColumn) {
+        let splitView = NavigationSplitView(preferredCompactColumn: $navigation.preferredCompactColumn) {
             InboxList(tab: tab, rows: rows,
                   rowsBuild: showsLocalExamples ? nil : requestsBuild,
                   warnings: visibleWarnings,
@@ -746,11 +690,11 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                   replyItemAreaStore: conversationStore?.replyItemAreaStore,
                   openReplyItem: openReplyItem,
                   selected: navigationSelection,
-                      workspaceTab: $workspaceTab,
-                      search: $search,
+                      workspaceTab: $navigation.workspaceTab,
+                      search: $navigation.search,
                       lastViewedSelection: lastViewedSelection,
-                      restoreLastViewed: restoreLastViewedOnReturn,
-                      didRestoreLastViewed: { restoreLastViewedOnReturn = false },
+                      restoreLastViewed: workspaceTab == tab && lastViewedRestore.isActive(in: tab),
+                      didRestoreLastViewed: { lastViewedRestore.cancel() },
                       showSettings: { dismissPendingNotification(); settings = true },
                       markSeen: markSeen,
                       markNoComment: markNoComment,
@@ -762,7 +706,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                           ? { triggerNotificationTestAction() } : nil,
                       showsNotificationTestActionWithRows: notificationChatTestIsEnabled,
                       isRegularSidebar: layout.isRegularSidebar)
-            .modifier(InboxSearchChrome(text: searchTextBinding, presented: $searchPresented,
+            .modifier(InboxSearchChrome(text: searchTextBinding, presented: $navigation.searchPresented,
                                        usesPortraitOverlayChrome: isPortraitOverlay))
             .toolbar {
                 ToolbarItem(placement: .bottomBar) {
@@ -801,7 +745,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     .allowsHitTesting(false)
             }
         } detail: {
-            NavigationStack(path: $relatedMessageNavigationPath) {
+            NavigationStack(path: $navigation.relatedMessageNavigationPath) {
                 detailContent(for: selection, tab: tab, inlineChat: inlineChat,
                               inlineChatWidth: layout.inlineChatWidth)
             }
@@ -865,12 +809,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             let target = notificationScrollTarget(for: key)
             chatScrollTarget = target
             chatRouteDidOpen = { [self] in
-                if inlineChat { self.inlineChatScrollTarget = target }
-                self.dismissedInlineChatRequests.remove(key)
-                if self.testNotificationNavigation?.serial == route.serial {
-                    self.testNotificationNavigation?.opensChat = false
-                }
-                self.notificationChatRouteDidOpen(route.serial)
+                self.navigation.notificationChatDidOpen(route, key: key, target: target,
+                    inlineChat: inlineChat, didOpen: self.notificationChatRouteDidOpen)
             }
         } else if case let .request(key) = id,
                   let route = replyChatRoute, route.key == key {
@@ -878,10 +818,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             let target = replyRouteScrollTarget(for: key)
             chatScrollTarget = target
             chatRouteDidOpen = { [self] in
-                guard self.replyChatRoute?.serial == route.serial else { return }
-                if inlineChat { self.inlineChatScrollTarget = target }
-                self.dismissedInlineChatRequests.remove(key)
-                self.replyChatRoute = nil
+                self.navigation.replyChatDidOpen(route, key: key, target: target, inlineChat: inlineChat)
             }
         } else {
             chatRouteSerial = nil
@@ -971,20 +908,12 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
         .onChange(of: inboxOrder) { _, _ in retainedCardNavigationIDs = nil }
         .onChange(of: workspaceTab) { _, newTab in
-            retainedCardNavigationIDs = nil
-            guard newTab != .inbox,
-                  let route = activeNotificationNavigation, route.isPending,
-                  case let .notificationPending(serial)? = selection,
-                  serial == route.serial else { return }
-            dismissPendingNotification()
+            navigation.workspaceTabDidChange(newTab, activeRoute: { activeNotificationNavigation },
+                                              context: navigationContext)
         }
         .onChange(of: search) { _, newSearch in
-            retainedCardNavigationIDs = nil
-            guard !newSearch.isEmpty,
-                  let route = activeNotificationNavigation, route.isPending,
-                  case let .notificationPending(serial)? = selection,
-                  serial == route.serial else { return }
-            dismissPendingNotification()
+            navigation.searchDidChange(newSearch, activeRoute: { activeNotificationNavigation },
+                                              context: navigationContext)
         }
         return split
         .task {
@@ -994,38 +923,12 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 triggerNotificationTestAction()
             }
         }
+        .task(id: notificationRetryID) {
+            guard notificationRetryID != nil, let refresh = retryNotification ?? refreshInbox else { return }
+            await refresh()
+        }
         .onChange(of: activeNotificationNavigation, initial: true) { _, route in
-            guard let route,
-                  InboxNotificationNavigationPolicy.shouldApply(
-                    route, afterDismissedSerial: dismissedNotificationSerial) else { return }
-            if dismissedNotificationSerial != route.serial { dismissedNotificationSerial = nil }
-            settings = false
-            retainedCardNavigationIDs = nil
-            // Notification routing changes presentation only. Keep it out
-            // of ordinary navigation cleanup so a tap cannot mutate the domain.
-            let destination = InboxNotificationDestination(route: route, rows: rows,
-                                                           usesFreeOrder: usesFreeOrder)
-            if workspaceTab != destination.workspaceTab {
-                if let selection, case .notificationPending = selection {
-                    rememberedTabDetails[workspaceTab] = nil
-                } else if let selection {
-                    rememberedTabDetails[workspaceTab] = TabDetail(selection: selection,
-                        path: relatedMessageNavigationPath)
-                }
-            }
-            let previous = selection
-            relatedMessageNavigationPath.removeAll()
-            workspaceTab = destination.workspaceTab
-            search = destination.search
-            // A routed message closes list search, as leaving the old
-            // Search tab did, so the list returns unfiltered.
-            if destination.search.isEmpty { searchPresented = false }
-            selection = destination.selection
-            rememberFYIRestoration(from: previous)
-            if let key = route.request {
-                lastViewedSelection = .request(key)
-                selectRequest(key)
-            }
+            navigation.applyNotification(route, context: notificationNavigationContext)
         }
         .onChange(of: selection, initial: true) { _, next in
             preferredCompactColumn = next == nil ? .sidebar : .detail
@@ -1065,12 +968,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             fyiSeenActionError = nil
         }
         .onChange(of: relatedMessageNavigationPath) { oldPath, newPath in
-            if restoringTabPath {
-                restoringTabPath = false
-                reportVisibleDetailFocus()
-            } else {
-                relatedPathChanged(from: oldPath, to: newPath)
-            }
+            navigation.relatedPathDidChange(from: oldPath, to: newPath,
+                context: navigationContext, reportFocus: reportVisibleDetailFocus)
         }
         // Archived presentations share the view and have no persistence key.
         .onChange(of: fyiRoutePresentation) { _, _ in

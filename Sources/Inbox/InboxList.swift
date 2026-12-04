@@ -225,11 +225,89 @@ struct InboxListMotionTestFixture: View {
 }
 #endif
 
+/// A single value supplies Progress swipe commands without retaining the parent view.
+@MainActor
+struct InboxProgressActions {
+    let store: LivePresentationStore?
+
+    func buttons(for row: InboxRequestRow, in tab: InboxWorkspaceTab) -> some View {
+        InboxRowActionButtons(
+            actions: row.progressRowActions(isLive: store?.isReadOnly == false, isReplied: tab == .replied),
+            markSeen: { _ = store?.markProgressSeen(row.key, requestRevision: row.requestRevision) },
+            retrySeen: { _ = store?.retrySeen(row.key, requestRevision: row.requestRevision) },
+            dismiss: { store?.dismissProgressFromUser(row.key, revision: row.requestRevision) })
+    }
+}
+
+struct InboxProgressSection: View {
+    let rows: [InboxRequestRow]
+    let totalCount: Int
+    let tab: InboxWorkspaceTab
+    let shrinking: Set<RequestKey>
+    let rowSurface: Color
+    let actions: InboxProgressActions
+    @Binding var isExpanded: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var designPalette: HarklightDesignSource.Appearance {
+        HarklightDesignSystem.palette(for: colorScheme)
+    }
+
+    var body: some View {
+        Section {
+            ForEach(rows) { row in
+                NavigationLink(value: InboxSelection.request(row.key)) {
+                    ProgressMessageRow(title: row.title, progress: row.progress!,
+                                       messageType: row.resolvedMessageType, metadata: row.messageMetadata,
+                                       seenMark: row.seenSubmissionMark)
+                        .padding(.horizontal, HarklightDesignSystem.shape(.rowHorizontalPadding))
+                        .overlay(alignment: .bottom) {
+                            Rectangle().fill(designPalette.line).frame(height: 1)
+                        }
+                }
+                .buttonStyle(.plain)
+                .navigationLinkIndicatorVisibility(.hidden)
+                .tag(InboxSelection.request(row.key))
+                .id(InboxListRowScrollTarget(tab: tab, selection: .request(row.key)))
+                .accessibilityValue(row.seenSubmissionMark.map { Text($0.label) } ?? Text(""))
+                .accessibilityIdentifier("progress-row-\(row.key.messageID.rawValue)")
+                .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                    actions.buttons(for: row, in: tab)
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    actions.buttons(for: row, in: tab)
+                }
+                .inboxRowMotion(shrinking: shrinking.contains(row.id))
+            }
+            if totalCount > 5 && !isExpanded {
+                Button("More…") { isExpanded = true }
+                    .harklightType(.more)
+                    .foregroundStyle(designPalette.text)
+                    .padding(.horizontal, HarklightDesignSystem.shape(.rowHorizontalPadding))
+                    .padding(.vertical, HarklightDesignSystem.shape(.rowVerticalPadding))
+                    .accessibilityIdentifier("progress-more")
+            }
+        } header: {
+            Text("Progress · \(rows.count) of \(totalCount)")
+                .harklightType(.sectionHeading)
+                .foregroundStyle(designPalette.label)
+                .textCase(nil)
+                .padding(.horizontal, HarklightDesignSystem.shape(.rowHorizontalPadding))
+                .padding(.vertical, 8)
+                .accessibilityIdentifier("progress-header")
+        }
+        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+        .listRowSeparator(.hidden)
+        .listRowBackground(rowSurface)
+        .listSectionMargins(.vertical, 0)
+    }
+}
+
 struct InboxList: View {
     let tab: InboxWorkspaceTab
     let rows: [InboxItem]
     /// The store build behind `rows` (`inboxRowsBuild`); nil for local
-    /// examples. It keys the list projections kept in `entriesMemo`.
+    /// examples. It keys the list projections kept in `listModel`.
     var rowsBuild: UInt64? = nil
     let warnings: [String]
     var fyiInboxRow: FYIInboxRow? = nil
@@ -273,8 +351,13 @@ struct InboxList: View {
     @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
     @State private var isRetractedExpanded = false
     @State private var lastViewedReplyTarget: RequestKey?
+    /// Set while the restore waits for the last viewed message's answer to
+    /// finish sending (see `LastViewedRestorePlan.Step.waitForAnswer`).
+    @State private var restoreWaitedForAnswer = false
+    @State private var restoreWaitingForMount = false
+    @State private var visibleThreadGroups: Set<InboxListRowScrollTarget> = []
     // A plain reference: keeping a result must not invalidate the view.
-    @State private var entriesMemo = InboxListEntriesMemo()
+    @State private var listModel = InboxListModel()
 
     private enum AnimatedRow: Identifiable {
         case progress(InboxRequestRow)
@@ -367,11 +450,9 @@ struct InboxList: View {
     }
 
     private var freeHistoryIDs: Set<InboxNormalListDisplayEntry.ID> {
-        guard showsFreeOrder else { return [] }
-        return Set((conversationStore?.presentation.inboxViewListItems ?? []).compactMap { item in
-            guard item.freeSection?.state == .history else { return nil }
-            return item.kind == .reply ? .reply(item.key) : .message(.row(.request(item.key)))
-        })
+        InboxListModel.freeHistoryIDs(tab: tab,
+            serverItems: conversationStore?.presentation.inboxViewListItems,
+            freeOrderVersion: conversationStore?.presentation.inboxFreeOrderVersion)
     }
 
     private var showsInboxSort: Bool {
@@ -395,80 +476,16 @@ struct InboxList: View {
     /// replies or the Progress flag change.
     private var projected: InboxListProjected {
         let progressEnabled = NativeRelayLifecycle.shared.featureFlags.isEnabled(.progressInbox)
-        guard let rowsBuild else { return computeProjected(progressEnabled: progressEnabled) }
-        let key = InboxListEntriesMemo.Key(rowsBuild: rowsBuild, tab: tab, search: search,
+        let key = InboxListModel.ListKey(rowsBuild: rowsBuild, tab: tab, search: search,
             activeFYIsOnly: activeFYIsOnly, hasFYIInboxRow: fyiInboxRow != nil, order: normalOrder,
             serverItems: conversationStore?.presentation.inboxViewListItems,
             freeOrderVersion: conversationStore?.presentation.inboxFreeOrderVersion,
             replyEntries: tab == .inbox ? replyItemAreaStore?.entries ?? [] : [],
             progressEnabled: progressEnabled)
-        if let kept = entriesMemo.value(for: key) { return kept }
-        let value = computeProjected(progressEnabled: progressEnabled)
-        entriesMemo.keep(value, for: key)
-        return value
-    }
-
-    private func computeProjected(progressEnabled: Bool) -> InboxListProjected {
-        let localReplies = localReplyEntries
-        return InboxListProjected(
-            progressRows: ProgressInboxProjection.rows(rows, search: search, in: tab.messageTab,
-                                                       enabled: progressEnabled),
-            localReplies: localReplies,
-            entries: normalListEntries(localReplies: localReplies))
-    }
-
-    private func normalListEntries(localReplies: [ReplyItemEntry]) -> [InboxNormalListDisplayEntry] {
-        let dates = Dictionary(uniqueKeysWithValues: localReplies.map { ($0.parent, $0.receivedAt) })
-        let historyIDs = freeHistoryIDs
-        return InboxNormalListProjection.entries(
-            rows: rows.filter { item in
-                guard !isBundledFYI(item) else { return false }
-                guard tab.messageTab == .inbox, case let .request(row) = item else { return true }
-                // Free order can retain an answered row under History. Hide
-                // the active row while its response is still being recorded.
-                return !row.hidesDuringInboxSubmission ||
-                    historyIDs.contains(.message(.row(item.id)))
-            },
-            serverItems: conversationStore?.presentation.inboxViewListItems,
-            freeOrderVersion: conversationStore?.presentation.inboxFreeOrderVersion,
-            in: tab,
-            search: search,
-            order: normalOrder,
-            localReplies: localReplies.map(\.reference),
-            locallyReadThrough: { key in
-                conversationStore?.conversation(for: key)?.accountReadThroughConversationSequence
-            },
-            replyReceiptDate: { reference in
-                normalReplyProjection(for: reference)?.receivedAt ??
-                    dates[reference.key]
-            })
-    }
-
-    /// Older or partial snapshots may not carry a normal server reference for
-    /// an unread reply yet. Keep its local quote reachable in the normal list.
-    private var localReplyEntries: [ReplyItemEntry] {
-        guard tab == .inbox, let replyItemAreaStore else { return [] }
-        let serverReplyKeys = Set((conversationStore?.presentation.inboxViewListItems ?? [])
-            .filter { $0.kind == .reply }.map(\.key))
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let requests = Dictionary(rows.compactMap { item -> (RequestKey, InboxRequestRow)? in
-            if case let .request(row) = item { return (row.key, row) }
-            return nil
-        }, uniquingKeysWith: { current, _ in current })
-        return replyItemAreaStore.entries.filter { entry in
-            guard !serverReplyKeys.contains(entry.parent),
-                  let row = conversationStore?.inboxRow(for: entry.parent) ?? requests[entry.parent],
-                  row.progress == nil, !row.isSettledFYI else { return false }
-            return query.isEmpty || InboxItem.request(row).matchesSearch(query) ||
-                entry.unseenReplies.contains { $0.text.localizedCaseInsensitiveContains(query) }
-        }
-    }
-
-    private func isBundledFYI(_ item: InboxItem) -> Bool {
-        guard search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              case let .request(row) = item, row.isFYI, !row.isRetracted else { return false }
-        if activeFYIsOnly { return row.isBundledFYI(in: tab.messageTab) }
-        return tab == .inbox && fyiInboxRow != nil
+        return listModel.projected(rows: rows, key: key,
+            rowForReply: { conversationStore?.inboxRow(for: $0) },
+            locallyReadThrough: { conversationStore?.conversation(for: $0)?.accountReadThroughConversationSequence },
+            replyReceiptDate: { normalReplyProjection(for: $0)?.receivedAt })
     }
 
     private var matchingExpiredRetractionRows: [InboxRequestRow] {
@@ -590,26 +607,33 @@ struct InboxList: View {
             inTabRows: lastViewedSelection.map { selection in
                 filteredRows(in: tab).contains(where: { $0.id == selection })
             } ?? false,
-            searchIsEmpty: search.isEmpty)
+            searchIsEmpty: search.isEmpty,
+            answerInFlight: lastViewedAnswerInFlight,
+            waitedForAnswer: restoreWaitedForAnswer)
         switch step {
         case .wait:
             return
+        case .waitForAnswer:
+            if !restoreWaitedForAnswer {
+                restoreWaitedForAnswer = true
+                UIDiagnostics.shared.record("list.restoreWaitsForAnswer last=\(UIDiagnostics.describe(lastViewedSelection))")
+            }
         case .finish:
             if lastViewedSelection != nil {
                 UIDiagnostics.shared.record("list.restoreGivesUp last=\(UIDiagnostics.describe(lastViewedSelection))")
             }
-            didRestoreLastViewed()
+            finishLastViewedRestore()
         case .revealProgress:
             guard let lastViewedSelection else { return }
             isProgressExpanded = true
             proxy.scrollTo(InboxListRowScrollTarget(tab: tab, selection: lastViewedSelection), anchor: .center)
-            didRestoreLastViewed()
+            finishLastViewedRestore()
         case .scrollToReplyItem:
             guard let lastViewedSelection else { return }
             proxy.scrollTo(InboxListRowScrollTarget(tab: tab,
                 selection: lastViewedSelection, placement: .normalReplyItem), anchor: .center)
             lastViewedReplyTarget = nil
-            didRestoreLastViewed()
+            finishLastViewedRestore()
         case .clearSearch:
             UIDiagnostics.shared.record("list.restoreClearsSearch search=\(search) last=\(UIDiagnostics.describe(lastViewedSelection))")
             search = ""
@@ -618,13 +642,65 @@ struct InboxList: View {
             if !asReplyItem {
                 expandThreadContaining(lastViewedSelection, in: tab)
             }
+            if restoreWaitedForAnswer, !asReplyItem {
+                // Desired rows can lead the animated list. Its staged target
+                // task will scroll only after insertion and thread expansion.
+                restoreWaitingForMount = true
+                return
+            }
             proxy.scrollTo(InboxListRowScrollTarget(
                 tab: tab,
                 selection: lastViewedSelection,
                 placement: asReplyItem ? .normalReplyItem : .normal), anchor: .center)
             lastViewedReplyTarget = nil
-            didRestoreLastViewed()
+            finishLastViewedRestore()
         }
+    }
+
+    private func finishLastViewedRestore() {
+        restoreWaitedForAnswer = false
+        restoreWaitingForMount = false
+        didRestoreLastViewed()
+    }
+
+    private func scrollMountedRestore(_ target: InboxSortScrollTarget,
+                                      using proxy: ScrollViewProxy, in tab: InboxWorkspaceTab) async {
+        // Let the staged List install this data ID, as with scrolling after sort.
+        await Task.yield()
+        guard !Task.isCancelled, restoreLastViewed, restoreWaitingForMount,
+              workspaceTab == tab else { return }
+        switch target {
+        case let .row(row):
+            let displayID: InboxNormalListDisplayEntry.ID
+            if row.placement == .normalReplyItem, case let .request(key) = row.selection {
+                displayID = .reply(key)
+            } else {
+                displayID = .message(.row(row.selection))
+            }
+            proxy.scrollTo(displayID, anchor: .center)
+            lastViewedReplyTarget = nil
+            finishLastViewedRestore()
+        case let .thread(group, member):
+            if visibleThreadGroups.contains(group) {
+                proxy.scrollTo(member, anchor: .center)
+                lastViewedReplyTarget = nil
+                finishLastViewedRestore()
+            } else {
+                // Bring the expanded group into view first. Its first visible
+                // child finishes the scroll once the staged target is present.
+                proxy.scrollTo(group, anchor: .center)
+            }
+        }
+    }
+
+    /// Whether the last viewed message's answer (or no-comment reply) is still
+    /// sending. A sending answer can take the row out of the list briefly.
+    private var lastViewedAnswerInFlight: Bool {
+        guard case let .request(key)? = lastViewedSelection,
+              let phase = conversationStore?.submissionPhases[key],
+              phase.kind == .answer || phase.kind == .noComment,
+              case .sending = phase.phase else { return false }
+        return true
     }
 
     /// When a filter shrinks the list while it is scrolled down, the lazy stack
@@ -955,8 +1031,19 @@ struct InboxList: View {
                         listRow(for: member.item, in: tab)
                             .inboxRowMotion(shrinking: shrinking.contains(.member(messageEntry.id, member.item.id)))
                             .onScrollVisibilityChange(threshold: 0.001) { isVisible in
+                                guard member.item.id == members[0].id else { return }
+                                if isVisible { visibleThreadGroups.insert(group) }
+                                else { visibleThreadGroups.remove(group) }
+                                if isVisible, restoreLastViewed, restoreWaitingForMount,
+                                   workspaceTab == tab, let lastViewedSelection,
+                                   members.contains(where: { $0.id == lastViewedSelection }) {
+                                    proxy.scrollTo(InboxListRowScrollTarget(tab: tab, selection: lastViewedSelection),
+                                                   anchor: .center)
+                                    lastViewedReplyTarget = nil
+                                    finishLastViewedRestore()
+                                }
                                 // The children are ready to scroll once the first one is visible.
-                                guard isVisible, member.item.id == members[0].id,
+                                guard isVisible,
                                       let request, case let .thread(expectedGroup, target) = request.target,
                                       expectedGroup == group, sortScroll.accepts(request, in: sortScrollContext),
                                       members.contains(where: { $0.id == target.selection }),
@@ -1033,14 +1120,6 @@ struct InboxList: View {
         }
     }
 
-    private func progressActions(for row: InboxRequestRow, in tab: InboxWorkspaceTab) -> some View {
-        InboxRowActionButtons(
-            actions: row.progressRowActions(isLive: conversationStore?.isReadOnly == false, isReplied: tab == .replied),
-            markSeen: { _ = conversationStore?.markProgressSeen(row.key, requestRevision: row.requestRevision) },
-            retrySeen: { _ = conversationStore?.retrySeen(row.key, requestRevision: row.requestRevision) },
-            dismiss: { conversationStore?.dismissProgressFromUser(row.key, revision: row.requestRevision) })
-    }
-
     @ViewBuilder
     private func listContent(for tab: InboxWorkspaceTab,
                              using proxy: ScrollViewProxy) -> some View {
@@ -1109,6 +1188,10 @@ struct InboxList: View {
             if case let .digest(row) = $0 { return row }
             return nil
         }.first
+        let pendingRestoreScroll = restoreLastViewed && restoreWaitingForMount
+            ? LastViewedRestorePlan.renderedScrollTarget(lastViewedSelection, in: tab,
+                entries: normalEntries, threadMembers: threadMembers, expandedGroups: expandedThreadGroups)
+            : nil
         let pendingSortScroll = sortScroll.pending
         let historyIDs = freeHistoryIDs
         return List(selection: listSelection) {
@@ -1143,52 +1226,13 @@ struct InboxList: View {
                 .accessibilityIdentifier("notification-pending-row")
             }
             if !shownProgressRows.isEmpty {
-                Section {
-                    ForEach(shownProgressRows) { row in
-                        NavigationLink(value: InboxSelection.request(row.key)) {
-                            ProgressMessageRow(title: row.title, progress: row.progress!,
-                                               messageType: row.resolvedMessageType, metadata: row.messageMetadata,
-                                               seenMark: row.seenSubmissionMark)
-                                .padding(.horizontal, HarklightDesignSystem.shape(.rowHorizontalPadding))
-                                .overlay(alignment: .bottom) {
-                                    Rectangle().fill(designPalette.line).frame(height: 1)
-                                }
-                        }
-                        .buttonStyle(.plain)
-                        .navigationLinkIndicatorVisibility(.hidden)
-                        .tag(InboxSelection.request(row.key))
-                        .id(InboxListRowScrollTarget(tab: tab, selection: .request(row.key)))
-                        .accessibilityValue(row.seenSubmissionMark.map { Text($0.label) } ?? Text(""))
-                        .accessibilityIdentifier("progress-row-\(row.key.messageID.rawValue)")
-                        .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                            progressActions(for: row, in: tab)
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            progressActions(for: row, in: tab)
-                        }
-                        .inboxRowMotion(shrinking: shrinking.contains(.progress(row.id)))
-                    }
-                    if progressRowCount > 5 && !isProgressExpanded {
-                        Button("More…") { isProgressExpanded = true }
-                            .harklightType(.more)
-                            .foregroundStyle(designPalette.text)
-                            .padding(.horizontal, HarklightDesignSystem.shape(.rowHorizontalPadding))
-                            .padding(.vertical, HarklightDesignSystem.shape(.rowVerticalPadding))
-                            .accessibilityIdentifier("progress-more")
-                    }
-                } header: {
-                    Text("Progress · \(shownProgressRows.count) of \(progressRowCount)")
-                        .harklightType(.sectionHeading)
-                        .foregroundStyle(designPalette.label)
-                        .textCase(nil)
-                        .padding(.horizontal, HarklightDesignSystem.shape(.rowHorizontalPadding))
-                        .padding(.vertical, 8)
-                        .accessibilityIdentifier("progress-header")
-                }
-                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                .listRowSeparator(.hidden)
-                .listRowBackground(rowSurface)
-                .listSectionMargins(.vertical, 0)
+                InboxProgressSection(rows: shownProgressRows, totalCount: progressRowCount, tab: tab,
+                    shrinking: Set(shrinking.compactMap { row in
+                        if case let .progress(key) = row { return key }
+                        return nil
+                    }),
+                    rowSurface: rowSurface, actions: InboxProgressActions(store: conversationStore),
+                    isExpanded: $isProgressExpanded)
             }
             if tab == .inbox && showsBasicOrderMarker && !showsFreeOrder && normalOrder == .priority {
                 Text("Basic order")
@@ -1279,6 +1323,12 @@ struct InboxList: View {
             }
         }
         .onChange(of: restoreLastViewed) { _, shouldRestore in
+            // Each tab's list keeps its own wait flag; drop it once any list
+            // finishes the restore, so a later restore starts fresh.
+            if !shouldRestore {
+                restoreWaitedForAnswer = false
+                restoreWaitingForMount = false
+            }
             if shouldRestore, workspaceTab == tab {
                 restoreLastViewed(using: proxy, in: tab)
             }
@@ -1289,6 +1339,10 @@ struct InboxList: View {
         }
         .onChange(of: search) { _, _ in
             guard workspaceTab == tab else { return }
+            if restoreLastViewed, restoreWaitedForAnswer {
+                finishLastViewedRestore()
+                return
+            }
             if restoreLastViewed {
                 restoreLastViewed(using: proxy, in: tab)
             } else {
@@ -1323,10 +1377,23 @@ struct InboxList: View {
             sortScroll.start(.row(.init(tab: tab, selection: selected, placement: placement)),
                              in: sortScrollContext)
         }
+        .task(id: pendingRestoreScroll) {
+            if let pendingRestoreScroll {
+                await scrollMountedRestore(pendingRestoreScroll, using: proxy, in: tab)
+            }
+        }
         .task(id: pendingSortScroll) {
             if let pendingSortScroll {
                 await scrollAfterSort(pendingSortScroll, using: proxy, in: tab)
             }
+        }
+        .onChange(of: restoreLastViewed && LastViewedRestorePlan.targetIsListed(lastViewedSelection, in: normalEntries)) { _, _ in
+            guard workspaceTab == tab, restoreLastViewed else { return }
+            restoreLastViewed(using: proxy, in: tab)
+        }
+        .onChange(of: restoreLastViewed && lastViewedAnswerInFlight) { _, sending in
+            guard !sending, restoreWaitedForAnswer, workspaceTab == tab, restoreLastViewed else { return }
+            restoreLastViewed(using: proxy, in: tab)
         }
         .onChange(of: normalEntries.map(\.id)) { _, _ in
             guard workspaceTab == tab, restoreLastViewed else { return }

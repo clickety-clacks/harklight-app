@@ -55,14 +55,15 @@ Points equal the page's CSS pixels. A percentage means that color mixed at that 
 
 | Token | Dark | Light | Used for |
 |---|---|---|---|
-| `background` | #070b14 | #e9edf5 | Page behind lists and the iPad chat column |
+| `background` | #070b14 | #e9edf5 | Page behind lists; iPad Chat column in light mode |
 | `text` | #e9edf5 | #070b14 | Main text, row titles, glass symbols |
 | `secondary` | #9aa4b8 | #3b444d | Senders, row bodies, choice descriptions, placeholders |
 | `label` | #9aa4b8 | #4f5a6e | Small labels: times, status lines, section and form headings, "Delivered" |
 | `line` | white 10% | #070b14 14% | 1 pt dividers and borders |
 | `raised` | white 2.5% | white 55% | Choices, the unpicked reply card, your chat turns |
 | `field` | white 4% | white 85% | Initials circles, attachment thumbnail fill |
-| `panel` | #101725 | #ffffff | Chat and Settings sheets |
+| `panel` | #101725 | #ffffff | Settings sheets |
+| `chatBackground` | #1b2434 | #ffffff | Chat (inline column and Chat sheet/popover) |
 | `group` | white 4.5% | #ffffff | Settings form groups |
 | `amber` | #ffc857 | #7d5100 | Warning type; selected tab; unread chat flag; High urgency |
 | `teal` | #5fd3bc | #0f6657 | Done type; Seen; the check on a Seen row |
@@ -175,9 +176,9 @@ WHEN an open message asks for nothing, THE screen SHALL show a normal-size stock
 
 Today: `ConversationPanel`.
 
-WHEN the chat button is tapped on iPhone, THE chat SHALL open in a stock sheet in `panel` with a grabber, the message dimmed behind it, no heading and no close button, closing when pulled down. The agent's turns SHALL have no fill and show the speaker name. Your turns SHALL sit on a `raised` card with a 1 pt `line` border and show "Delivered" with a small check under the text, kept after the agent replies. The composer SHALL be stock glass: the plus button, the message field with the placeholder "Write a message…" and Send tinted `accent-fill`, with the buttons no taller than a one-line field. An attached file SHALL show as a thumbnail with a remove control until sent. On iPad in landscape the chat SHALL be its own column on the right on `background`, with a 1 pt `line` at its leading edge and no heading. Serves: [A4]; [A6].
+WHEN the chat button is tapped on iPhone, THE chat SHALL open in a stock sheet in `chatBackground` with a grabber, the message dimmed behind it, no heading and no close button, closing when pulled down. The agent's turns SHALL have no fill and show the speaker name. Your turns SHALL sit on a `raised` card with a 1 pt `line` border and show "Delivered" with a small check under the text, kept after the agent replies. The composer SHALL be stock glass: the plus button, the message field with the placeholder "Write a message…" and Send tinted `accent-fill`, with the buttons no taller than a one-line field. An attached file SHALL show as a thumbnail with a remove control until sent. On iPad in landscape the chat SHALL be its own column on the right on `chatBackground` in dark mode and `background` in light mode, with a 1 pt `line` at its leading edge and no heading. Serves: [A4]; [A6].
 
-*Check*: tapping the chat button opens a sheet in #101725 (dark) or white (light) with a grabber and no title. "Does the Avenida have a desk in the room?" sits in a bordered card with "Delivered" under it in #9aa4b8 (dark) or #4f5a6e (light). Send is amber, and attaching a PDF shows a thumbnail with ×.
+*Check*: tapping the chat button opens a sheet in #1b2434 (dark) or white (light) with a grabber and no title. "Does the Avenida have a desk in the room?" sits in a bordered card with "Delivered" under it in #9aa4b8 (dark) or #4f5a6e (light). Send is amber, and attaching a PDF shows a thumbnail with ×.
 
 ### C9. Settings [A5]
 

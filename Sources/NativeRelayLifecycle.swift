@@ -1063,45 +1063,89 @@ final class NativeRelayLifecycle {
         await v2DestinationForPush(payload)?.locator
     }
 
-    func inactivePushRecipient(_ payload: JSONValue) async -> NativeEnrollmentRecord? {
+    enum PushRecipient: Equatable {
+        case unresolved
+        case account(NativeEnrollmentRecord)
+        case ambiguous
+        case missing
+    }
+
+    func pushRecipient(_ payload: JSONValue) async -> PushRecipient {
         guard NativeNotificationPermission.allowed(await v2NotificationPermission.status()),
-              let accounts = try? enrollment.accounts() else { return nil }
-        return Self.inactivePushRecipient(payload, accounts: accounts, active: context?.identity) { identity in
-            guard let directory = try? Self.v2Directory(for: identity) else { return nil }
-            return ServerModelV2Store(fileURL: directory.appendingPathComponent("server-model-v2.json")).snapshot
+              let accounts = try? enrollment.accounts() else { return .unresolved }
+        let active = context?.identity
+        let liveSnapshot = v2Connection?.model.snapshot
+        let recipient = Self.pushRecipient(payload, accounts: accounts) { identity in
+            if identity == active, let liveSnapshot { return liveSnapshot }
+            return Self.cachedNotificationSnapshot(identity)
         }
+        if case .missing = recipient, let active, let liveSnapshot,
+           case .located = ClientAPIv2Connection.matchPush(payload, snapshot: liveSnapshot, identity: active) {
+            return .unresolved
+        }
+        return recipient
     }
 
-    static func inactivePushRecipient(_ payload: JSONValue, accounts: [NativeEnrollmentRecord],
-                                      active: ProfileIdentity?,
-                                      snapshot: (ProfileIdentity) -> ServerModelV2?) -> NativeEnrollmentRecord? {
-        guard let locator = payload.uniqueValue(named: "attention")?.uniqueValue(named: "locator"),
-              let person = locator.uniqueValue(named: "person_id")?.stringValue,
-              let device = locator.uniqueValue(named: "device_id")?.stringValue else { return nil }
-        let recipients = accounts.filter { account in
-            guard account.v2Revoked != true, account.v2PushRegistration?.removalID == nil,
+    func inactivePushRecipient(_ payload: JSONValue) async -> NativeEnrollmentRecord? {
+        guard case let .account(record) = await pushRecipient(payload),
+              record.accountIdentity != context?.identity else { return nil }
+        return record
+    }
+
+    static func cachedNotificationSnapshot(_ identity: ProfileIdentity) -> ServerModelV2? {
+        guard let directory = try? v2Directory(for: identity) else { return nil }
+        let file = directory.appendingPathComponent("server-model-v2.json")
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        return ServerModelV2Store(fileURL: file).snapshot
+    }
+
+    static func pushRecipient(_ payload: JSONValue, accounts: [NativeEnrollmentRecord],
+                              snapshot: (ProfileIdentity) -> ServerModelV2?) -> PushRecipient {
+        guard let attention = payload.uniqueValue(named: "attention"),
+              attention.uniqueValue(named: "v")?.integerValue == 2,
+              attention.uniqueValue(named: "type")?.stringValue?.rawValue == "sync",
+              let server = attention.uniqueValue(named: "server")?.stringValue, !server.rawValue.isEmpty,
+              let locator = attention.uniqueValue(named: "locator"),
+              locator.uniqueValue(named: "v")?.integerValue == 2,
+              let person = locator.uniqueValue(named: "person_id")?.stringValue, !person.rawValue.isEmpty,
+              let device = locator.uniqueValue(named: "device_id")?.stringValue, !device.rawValue.isEmpty else {
+            return .unresolved
+        }
+
+        var knownAccount = false
+        var recipients: [NativeEnrollmentRecord] = []
+        for account in accounts {
+            guard account.v2Revoked != true, let identity = account.accountIdentity,
+                  identity.personID == person, identity.deviceID == device else { continue }
+            let saved = snapshot(identity)
+            if let principal = saved?.pushPrincipal,
+               principal.personID == person, principal.deviceID == device,
+               principal.serverID != server { continue }
+            knownAccount = true
+            guard account.v2PushRegistration?.removalID == nil,
                   account.v2PushRegistration?.permissionRemovalID == nil,
-                  let identity = account.accountIdentity, identity != active,
-                  identity.personID == person, identity.deviceID == device,
-                  let saved = snapshot(identity),
-                  case .located = ClientAPIv2Connection.matchPush(payload, snapshot: saved, identity: identity)
-            else { return false }
-            return true
+                  let saved, case .located = ClientAPIv2Connection.matchPush(payload, snapshot: saved, identity: identity)
+            else { continue }
+            recipients.append(account)
         }
-        return recipients.count == 1 ? recipients.first : nil
+        if recipients.count > 1 { return .ambiguous }
+        if let recipient = recipients.first { return .account(recipient) }
+        return knownAccount ? .unresolved : .missing
     }
 
-    func v2DestinationForPush(_ payload: JSONValue) async -> NativePushDestination? {
+    func v2DestinationForPush(_ payload: JSONValue, synchronize: Bool = true) async -> NativePushDestination? {
         guard let connection = v2Connection, let context,
               await allowsV2PushRouting(connection),
               let match = connection.matchPush(payload) else { return nil }
-        _ = try? await connection.catchUp(forPushRevision: match.revision)
+        if synchronize { _ = try? await connection.catchUp(forPushRevision: match.revision) }
         guard v2Connection === connection, connection.matchPush(payload) == match else { return nil }
         switch match {
         case .syncOnly:
             return .inbox
         case let .located(hint):
-            guard let item = connection.model.snapshot.items[hint.itemID] else { return nil }
+            guard let item = connection.model.snapshot.items[hint.itemID] else {
+                return synchronize ? nil : .pending(opensChat: hint.target == "chat")
+            }
             let request = ServerModelV2Projection.key(for: hint.itemID, sender: item.sender, identity: context.identity)
             return .item(NativeNotificationLocator(v2Request: request, bindingID: hint.bindingID,
                 deviceID: hint.deviceID, serverID: hint.serverID.rawValue,
@@ -1241,6 +1285,14 @@ final class NativeRelayLifecycle {
             try connection.model.setPushRoutingEnabled(stillAllowed)
             if !stillAllowed { v2PushRegistrationRequested = true }
             return stillAllowed
+        } catch is ServerModelV2Store.SupersededGeneration {
+            // A cold inbox baseline can replace the model while the PUT is in
+            // flight. Keep the saved intent and replay it against the new
+            // generation; a successful server receipt then reads current settings.
+            if !Task.isCancelled, v2Connection === connection {
+                v2PushRegistrationRequested = true
+            }
+            return false
         } catch {
             if !Task.isCancelled, v2Connection === connection {
                 if (error as? APIError)?.token == .internalError {

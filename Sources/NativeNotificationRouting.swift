@@ -42,6 +42,14 @@ struct NativeNotificationLocator: Codable, Equatable {
 enum NativePushDestination {
     case inbox
     case item(NativeNotificationLocator)
+    case pending(opensChat: Bool)
+
+    var isPending: Bool { if case .pending = self { true } else { false } }
+    var opensInbox: Bool { if case .inbox = self { true } else { false } }
+    var opensChat: Bool {
+        if case let .pending(opensChat) = self { return opensChat }
+        return locator?.target == "chat"
+    }
 
     var locator: NativeNotificationLocator? {
         guard case let .item(locator) = self else { return nil }
@@ -85,6 +93,20 @@ struct NativeForegroundChatIndicator: Identifiable {
 }
 
 struct NativeMessageDeepLink: Equatable {
+    struct Account: Equatable {
+        let serverID: ExactText
+        let personID: ExactText
+    }
+
+    enum Recipient: Equatable {
+        case account(NativeEnrollmentRecord)
+        case current
+        case missing
+        case unverified
+        case ambiguous
+    }
+
+    let account: Account?
     let senderID: String
     let messageID: String
     var opensChat = false
@@ -100,7 +122,7 @@ struct NativeMessageDeepLink: Equatable {
         guard Self.recognizes(url),
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.user == nil, components.password == nil, components.port == nil,
-              components.query == nil, components.fragment == nil,
+              components.fragment == nil,
               components.percentEncodedPath.first == "/" else { return nil }
 
         let segments = components.percentEncodedPath.dropFirst()
@@ -110,6 +132,17 @@ struct NativeMessageDeepLink: Equatable {
               let messageID = String(segments[1]).removingPercentEncoding, !messageID.isEmpty else {
             return nil
         }
+        if components.percentEncodedQuery != nil {
+            guard let query = components.queryItems, query.count == 2,
+                  let server = query.first(where: { $0.name == "server_id" })?.value,
+                  server.utf8.count == 32,
+                  server.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+                  let person = query.first(where: { $0.name == "person_id" })?.value,
+                  !person.isEmpty else { return nil }
+            account = Account(serverID: ExactText(server), personID: ExactText(person))
+        } else {
+            account = nil
+        }
         self.senderID = senderID
         self.messageID = messageID
         opensChat = components.host?.lowercased() == "chat"
@@ -117,10 +150,44 @@ struct NativeMessageDeepLink: Equatable {
 
     init(senderID: String, messageID: String,
          opensChat: Bool, isPushed: Bool = false) {
+        account = nil
         self.senderID = senderID
         self.messageID = messageID
         self.opensChat = opensChat
         self.isPushed = isPushed
+    }
+
+    func recipient(accounts: [NativeEnrollmentRecord],
+                   snapshot: (ProfileIdentity) -> ServerModelV2?) -> Recipient {
+        if isPushed { return .current }
+        if let account {
+            var matches: [NativeEnrollmentRecord] = []
+            var hasUnverifiedAccount = false
+            for record in accounts {
+                guard let identity = record.accountIdentity, identity.personID == account.personID else { continue }
+                guard let principal = snapshot(identity)?.pushPrincipal,
+                      principal.personID == account.personID, principal.deviceID == identity.deviceID else {
+                    hasUnverifiedAccount = true
+                    continue
+                }
+                if principal.serverID == account.serverID { matches.append(record) }
+            }
+            if matches.count > 1 { return .ambiguous }
+            if hasUnverifiedAccount { return .unverified }
+            return matches.first.map(Recipient.account) ?? .missing
+        }
+        if accounts.isEmpty { return .current }
+        if accounts.count == 1, let unique = accounts.first { return .account(unique) }
+
+        var matches: [NativeEnrollmentRecord] = []
+        for record in accounts {
+            guard let identity = record.accountIdentity, let saved = snapshot(identity) else { return .ambiguous }
+            if saved.items[ExactText(messageID)]?.sender == ExactText(senderID) {
+                matches.append(record)
+            }
+        }
+        guard matches.count == 1, let unique = matches.first else { return .ambiguous }
+        return .account(unique)
     }
 }
 

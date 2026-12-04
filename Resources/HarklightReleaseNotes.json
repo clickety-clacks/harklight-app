@@ -505,10 +505,34 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "brighter-dark-chat-background",
+          "symbol": "bubble.left.and.bubble.right",
+          "title": "See Chat more clearly in dark mode",
+          "detail": "Chat has a brighter background in dark mode so its edges stand out from the surrounding page."
+        },
+        {
+          "id": "offline-notification-opening",
+          "symbol": "bell",
+          "title": "Open notifications on a weak connection",
+          "detail": "Open cached messages without waiting for synchronization. Refresh a message that has not arrived yet, or leave its pending screen without being pulled back later."
+        },
+        {
+          "id": "consume-notification-route",
+          "symbol": "bell",
+          "title": "Keep notification navigation in its moment",
+          "detail": "Returning from a saved account or invitation no longer reopens a notification you already viewed. Waiting for a message also keeps your current navigation until it arrives or you tap again."
+        },
+        {
+          "id": "account-opening-recovery",
+          "symbol": "arrow.clockwise",
+          "title": "Clearer account opening",
+          "detail": "Harklight shows when your saved account is opening, keeps locally ready screens available during synchronization, and lets you retry if local data cannot be opened."
+        },
+        {
           "id": "session-sign-in-inbox",
           "symbol": "tray",
           "title": "Go straight to Inbox after sign-in",
-          "detail": "Signing in and reopening a signed-in account now opens Inbox instead of the invitation screen."
+          "detail": "Signing in with a code and reopening that signed-in account open Inbox instead of the invitation screen."
         },
         {
           "id": "dismiss-chat-notifications",
@@ -568,13 +592,13 @@
           "id": "search-keeps-text",
           "symbol": "magnifyingglass",
           "title": "Search keeps what you type",
-          "detail": "After you answer a message and go back to the list, the search field no longer clears itself while you type."
+          "detail": "After you answer a message and go back to the list, the search field no longer clears itself while you type, and if your answer fails to send, the list waits for that message to reappear before bringing you back, including inside a grouped thread. Switching tabs or opening a notification cancels that return."
         },
         {
           "id": "faster-screens-groundwork",
           "symbol": "hammer",
           "title": "Groundwork for a faster app",
-          "detail": "Behind the scenes, the message list, the message screens and the code that keeps them up to date are now built from smaller pieces, so later speed improvements are quicker to make."
+          "detail": "Behind the scenes, the message list, including sorting, filtering and the Progress section, message screens, navigation state, tab and notification handling, and message updates are now organized into smaller pieces, so later improvements are easier to make."
         },
         {
           "id": "chat-close-button",
@@ -719,6 +743,48 @@
           "symbol": "bubble.left",
           "title": "Pick up where you left off in Chat",
           "detail": "Reopen a conversation to return to the part of the chat you were reading. A reply in the messages list or a notification for a specific Chat message takes you straight to that message when it’s available."
+        },
+        {
+          "id": "hosted-setup-sign-in",
+          "symbol": "iphone",
+          "title": "Open your Hosted account in the app",
+          "detail": "When your server supports it, connect from a Hosted Setup link or QR code without typing. Reconnecting also recovers your unsent replies."
+        },
+        {
+          "id": "push-registration-recovery",
+          "symbol": "bell.badge",
+          "title": "More reliable notifications",
+          "detail": "Notification registration now recovers when your inbox loads at the same time, so notifications can reach your device."
+        },
+        {
+          "id": "chat-errors-per-conversation",
+          "symbol": "bubble.left.and.bubble.right",
+          "title": "Chat errors stay with their conversation",
+          "detail": "Failed Chat edits and sends keep their notice in the affected conversation, even while you work in another chat."
+        },
+        {
+          "id": "answer-draft-revision",
+          "symbol": "doc.on.doc",
+          "title": "Keep your answer when a message changes",
+          "detail": "A revised message keeps your earlier draft visible and copyable. Unchanged fields retain your answer; review the revised form before pressing Send."
+        },
+        {
+          "id": "account-aware-message-routing",
+          "symbol": "person.2",
+          "title": "Open messages in the right account",
+          "detail": "Account-aware message and Chat links and notifications open in the account they belong to. Harklight tells you if that account is missing or the link is ambiguous."
+        },
+        {
+          "id": "cached-chat-first-open-latest",
+          "symbol": "bubble.left",
+          "title": "Open new Chat history at the latest message",
+          "detail": "A cached conversation opens at its latest message when there is no saved reading position. Saved positions and exact message targets still take precedence."
+        },
+        {
+          "id": "inline-chat-sender-name",
+          "symbol": "person.text.rectangle",
+          "title": "See sender names in inline Chat",
+          "detail": "Inline Chat on a wide screen shows the same sender name as the message and Chat popover."
         },
         {
           "id": "stable-workspace-layout",

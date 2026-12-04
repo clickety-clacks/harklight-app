@@ -1284,7 +1284,9 @@ final class InboxVisualRulesTests: XCTestCase {
                              inRows: Bool = true,
                              inProgress: Bool = false,
                              inTabRows: Bool = true,
-                             searchIsEmpty: Bool = true) -> LastViewedRestorePlan.Step {
+                             searchIsEmpty: Bool = true,
+                             answerInFlight: Bool = false,
+                             waitedForAnswer: Bool = false) -> LastViewedRestorePlan.Step {
         LastViewedRestorePlan.next(hasLastViewed: hasLastViewed,
                                    replyTargetRequested: replyTargetRequested,
                                    replyEntryListed: replyEntryListed,
@@ -1292,7 +1294,9 @@ final class InboxVisualRulesTests: XCTestCase {
                                    inRows: inRows,
                                    inProgress: inProgress,
                                    inTabRows: inTabRows,
-                                   searchIsEmpty: searchIsEmpty)
+                                   searchIsEmpty: searchIsEmpty,
+                                   answerInFlight: answerInFlight,
+                                   waitedForAnswer: waitedForAnswer)
     }
 
     func testRestoreScrollsToAListedMessage() {
@@ -1342,5 +1346,436 @@ final class InboxVisualRulesTests: XCTestCase {
         XCTAssertEqual(clears, 1)
         XCTAssertFalse(restoring)
         XCTAssertEqual(search, "inv")
+    }
+
+    /// After #536 a message whose answer was still sending, and so had left
+    /// the list, was never scrolled back into view when the send failed and
+    /// the row returned. The restore now waits for the answer instead.
+    func testPendingAnswerRestoreScrollsBackAfterFailedSend() {
+        // The answer is sending and the row has left this tab.
+        XCTAssertEqual(restoreStep(inTabRows: false, answerInFlight: true), .waitForAnswer)
+        // The row has left all rows while sending.
+        XCTAssertEqual(restoreStep(inRows: false, inTabRows: false, answerInFlight: true), .waitForAnswer)
+        // The send failed: the row is back, so the list scrolls to it.
+        XCTAssertEqual(restoreStep(inTabRows: true, answerInFlight: false, waitedForAnswer: true),
+                       .scrollToRow(asReplyItem: false))
+    }
+
+    @MainActor
+    func testFailedAnswerReturnsInsideAnExistingThread() {
+        func row(_ id: String) -> InboxRequestRow {
+            InboxRequestRow(key: RequestKey(accountScope: ExactText("account"),
+                senderID: ExactText("sender"), messageID: ExactText(id)),
+                title: "Message \(id)", sender: "Sender", status: "",
+                thread: ExactText("thread"), hasInboxViewEntry: true)
+        }
+        let a = row("a"), b = row("b")
+        var c = row("c")
+        let target = InboxSelection.request(c.key)
+        c.hasUserAction = true
+        c.hidesDuringInboxSubmission = true
+        let sending = InboxNormalListProjection.entries(
+            rows: [.request(a), .request(b), .request(c)],
+            serverItems: nil, in: .inbox, search: "")
+        XCTAssertFalse(LastViewedRestorePlan.targetIsListed(target, in: sending))
+        XCTAssertEqual(restoreStep(inTabRows: false, answerInFlight: true), .waitForAnswer)
+
+        c.hidesDuringInboxSubmission = false
+        c.hasFailedResponse = true
+        let failed = InboxNormalListProjection.entries(
+            rows: [.request(a), .request(b), .request(c)],
+            serverItems: nil, in: .inbox, search: "")
+        XCTAssertEqual(sending.map(\.id), failed.map(\.id),
+                       "Returning C does not change the A,B thread's outer ID.")
+        let returned = LastViewedRestorePlan.targetIsListed(target, in: failed)
+        XCTAssertTrue(returned)
+        XCTAssertEqual(restoreStep(inTabRows: returned, waitedForAnswer: true),
+                       .scrollToRow(asReplyItem: false))
+    }
+
+    @MainActor
+    func testFailedRowRestoreWaitsForDisplayedInsertion() {
+        let key = RequestKey(accountScope: ExactText("account"), senderID: ExactText("sender"),
+                             messageID: ExactText("returned"))
+        let row = InboxItem.request(InboxRequestRow(key: key, title: "Returned", sender: "Sender", status: ""))
+        let desired: [InboxNormalListDisplayEntry] = [.message(.row(row))]
+        XCTAssertTrue(LastViewedRestorePlan.targetIsListed(.request(key), in: desired))
+        // The data has returned, but the outgoing animation still owns the list.
+        XCTAssertNil(LastViewedRestorePlan.renderedScrollTarget(.request(key), in: .inbox,
+            entries: [], threadMembers: [:], expandedGroups: []))
+        // Only staged insertion supplies a scroll opportunity.
+        XCTAssertEqual(LastViewedRestorePlan.renderedScrollTarget(.request(key), in: .inbox,
+            entries: desired, threadMembers: [:], expandedGroups: []),
+            .row(.init(tab: .inbox, selection: .request(key))))
+    }
+
+    @MainActor
+    func testFailedThreadMemberRestoreWaitsForDisplayedMemberAndExpansion() {
+        func item(_ id: String) -> InboxItem {
+            .request(InboxRequestRow(key: RequestKey(accountScope: ExactText("account"),
+                senderID: ExactText("sender"), messageID: ExactText(id)), title: id, sender: "Sender", status: ""))
+        }
+        let a = item("a"), b = item("b"), c = item("c")
+        let group = InboxListEntry.thread(thread: ExactText("thread"), members: [a, b, c])
+        let headers: [InboxNormalListDisplayEntry] = [.message(group)]
+        XCTAssertTrue(LastViewedRestorePlan.targetIsListed(c.id, in: headers))
+        // currentRows can replace the header before animated child membership changes.
+        XCTAssertNil(LastViewedRestorePlan.renderedScrollTarget(c.id, in: .inbox,
+            entries: headers, threadMembers: [group.id: [a, b]], expandedGroups: [group.id]))
+        // A freshly expanded group has no staged children yet.
+        XCTAssertNil(LastViewedRestorePlan.renderedScrollTarget(c.id, in: .inbox,
+            entries: headers, threadMembers: [:], expandedGroups: [group.id]))
+        XCTAssertNil(LastViewedRestorePlan.renderedScrollTarget(c.id, in: .inbox,
+            entries: headers, threadMembers: [group.id: [a, b, c]], expandedGroups: []))
+        XCTAssertEqual(LastViewedRestorePlan.renderedScrollTarget(c.id, in: .inbox,
+            entries: headers, threadMembers: [group.id: [a, b, c]], expandedGroups: [group.id]),
+            .thread(group: .init(tab: .inbox, selection: a.id, placement: .threadGroup),
+                    member: .init(tab: .inbox, selection: c.id)))
+    }
+
+    func testPendingRestoreCannotFollowATabSwitchOrReviveOnReturn() {
+        var restore = LastViewedRestoreSession()
+        restore.begin(in: .inbox)
+        XCTAssertTrue(restore.isActive(in: .inbox))
+        XCTAssertFalse(restore.isActive(in: .replied))
+        restore.changeTab(to: .inbox)
+        XCTAssertTrue(restore.isActive(in: .inbox))
+        restore.changeTab(to: .replied)
+        XCTAssertFalse(restore.isActive(in: .replied))
+        restore.changeTab(to: .inbox)
+        XCTAssertFalse(restore.isActive(in: .inbox))
+    }
+
+    func testNotificationReplacementCancelsRestoreEvenInTheSameTab() {
+        var restore = LastViewedRestoreSession()
+        restore.begin(in: .inbox)
+        restore.cancel() // The applied-notification path cancels before changing selection.
+        XCTAssertFalse(restore.isActive(in: .inbox))
+        restore.changeTab(to: .inbox)
+        XCTAssertFalse(restore.isActive(in: .inbox))
+        restore.begin(in: .replied) // A later ordinary return starts independently.
+        XCTAssertTrue(restore.isActive(in: .replied))
+    }
+
+    func testRestoreEndsWhenThePendingAnswerIsAccepted() {
+        XCTAssertEqual(restoreStep(inTabRows: false, answerInFlight: false, waitedForAnswer: true), .finish)
+        XCTAssertEqual(restoreStep(inRows: false, inTabRows: false, answerInFlight: false,
+                                   waitedForAnswer: true), .finish)
+    }
+
+    /// B5 must stay fixed while the restore waits for an answer: typing ends
+    /// the restore and never clears what was typed.
+    func testRestoreWaitingForAnswerNeverClearsTypedSearch() {
+        var search = ""
+        var restoring = true
+        var waited = false
+        var clears = 0
+        for typed in ["", "i", "in", "inv"] {
+            search = typed
+            guard restoring else { continue }
+            switch restoreStep(inTabRows: false, searchIsEmpty: search.isEmpty,
+                               answerInFlight: true, waitedForAnswer: waited) {
+            case .waitForAnswer:
+                waited = true
+            case .clearSearch:
+                clears += 1
+                search = ""
+            case .finish:
+                restoring = false
+            default:
+                XCTFail("unexpected step")
+            }
+        }
+        XCTAssertEqual(clears, 0)
+        XCTAssertFalse(restoring)
+        XCTAssertEqual(search, "inv")
+    }
+
+    func testSearchStillClearsOnceWhenNotWaitingForAnAnswer() {
+        XCTAssertEqual(restoreStep(inTabRows: false, searchIsEmpty: false, answerInFlight: true), .clearSearch)
+        XCTAssertEqual(restoreStep(inRows: false, inTabRows: false, searchIsEmpty: false,
+                                   answerInFlight: true), .finish)
+    }
+}
+
+extension InboxVisualRulesTests {
+    @MainActor
+    private final class NavigationEffects {
+        var events: [String] = []
+        var passive = false
+        var route: NativeInboxNavigation?
+        var selectedSample: String? = "old-sample"
+        var selectionAtRemember: InboxSelection?
+        var selectionAtNavigate: InboxSelection?
+        var lastViewedAtSelect: InboxSelection?
+
+        func context(for model: InboxNavigationModel) -> InboxNavigationContext {
+            InboxNavigationContext(
+                clearPassiveContent: { _ in self.events.append("clear-passive") },
+                isPassive: { _ in self.events.append("is-passive"); return self.passive },
+                contentWasTouched: { _ in self.events.append("touch") },
+                recordOwnOpen: { self.events.append("own-open") },
+                cancelPendingNotification: { self.events.append("cancel-pending") },
+                userOpenedMessage: { self.events.append("user-open") },
+                visibleNotificationNavigation: { self.events.append("read-route"); return self.route },
+                recordDiagnostic: { _ in self.events.append("diagnostic") },
+                flushPendingDraft: { _ in self.events.append("flush-draft") },
+                rememberFYIRestoration: { _ in
+                    self.events.append("remember-fyi")
+                    self.selectionAtRemember = model.selection
+                    self.selectedSample = "sample-after-selection"
+                },
+                navigateMessage: { _, _ in
+                    self.events.append("navigate-message")
+                    self.selectionAtNavigate = model.selection
+                },
+                selectedSampleID: { self.events.append("read-sample"); return self.selectedSample },
+                selectRequest: { _ in
+                    self.events.append("select-request")
+                    self.lastViewedAtSelect = model.lastViewedSelection
+                },
+                selectSample: { next, old in
+                    self.events.append("select-sample:\(next ?? "nil"):\(old ?? "nil")")
+                },
+                currentItem: { selection in
+                    self.events.append("read-item")
+                    guard case let .request(key) = selection else { return nil }
+                    return .request(InboxRequestRow(key: key, title: "Message", sender: "Sender", status: ""))
+                })
+        }
+    }
+
+    private func navigationKey(_ id: String) -> RequestKey {
+        RequestKey(accountScope: ExactText("account"), senderID: ExactText("sender"),
+                   messageID: ExactText(id))
+    }
+
+    @MainActor
+    func testOpeningMessageRetainsSelectionAndSampleEffectOrder() {
+        let model = InboxNavigationModel()
+        let effects = NavigationEffects()
+        let target = InboxSelection.request(navigationKey("a"))
+        XCTAssertTrue(effects.events.isEmpty)
+        model.navigate(from: nil, to: target, context: effects.context(for: model))
+        XCTAssertEqual(effects.events, ["is-passive", "touch", "own-open", "user-open", "read-route",
+            "diagnostic", "remember-fyi", "navigate-message", "read-sample", "select-request",
+            "select-sample:nil:sample-after-selection"])
+        XCTAssertEqual(effects.selectionAtRemember, target)
+        XCTAssertEqual(effects.selectionAtNavigate, target)
+        XCTAssertEqual(effects.lastViewedAtSelect, target)
+        XCTAssertEqual(model.listTabOnMessageEntry, .inbox)
+        XCTAssertFalse(model.navigatedBetweenMessages)
+    }
+
+    @MainActor
+    func testSelectingTheSameMessageStillTouchesItsPassiveContent() {
+        let model = InboxNavigationModel()
+        let effects = NavigationEffects()
+        let target = InboxSelection.request(navigationKey("a"))
+        model.selection = target
+        model.retainedCardNavigationIDs = [target]
+        model.navigate(from: target, to: target, context: effects.context(for: model))
+        XCTAssertEqual(effects.events, ["is-passive", "touch", "own-open"])
+        XCTAssertEqual(model.retainedCardNavigationIDs, [target])
+    }
+
+    @MainActor
+    func testLeavingPendingNotificationCancelsItBeforeOpeningPassiveMessage() {
+        let model = InboxNavigationModel()
+        let effects = NavigationEffects()
+        effects.passive = true
+        let previous = InboxSelection.notificationPending(7)
+        let target = InboxSelection.request(navigationKey("a"))
+        model.selection = previous
+        model.navigate(from: previous, to: target, context: effects.context(for: model))
+        XCTAssertEqual(effects.events, ["is-passive", "touch", "own-open", "cancel-pending", "read-route",
+            "diagnostic", "remember-fyi", "navigate-message", "select-request", "select-sample:nil:nil"])
+        XCTAssertEqual(model.selection, target)
+    }
+
+    @MainActor
+    func testMovingBetweenMessagesFlushesDepartureBeforeReturningToList() {
+        let model = InboxNavigationModel()
+        let effects = NavigationEffects()
+        let first = InboxSelection.request(navigationKey("a"))
+        let second = InboxSelection.request(navigationKey("b"))
+        model.navigate(from: nil, to: first, context: effects.context(for: model))
+        effects.events.removeAll()
+        model.navigate(from: first, to: second, context: effects.context(for: model))
+        XCTAssertEqual(effects.events, ["clear-passive", "is-passive", "touch", "own-open", "user-open",
+            "read-route", "diagnostic", "flush-draft", "remember-fyi", "navigate-message",
+            "select-request", "select-sample:nil:nil"])
+        XCTAssertTrue(model.navigatedBetweenMessages)
+        effects.events.removeAll()
+        model.navigate(from: second, to: nil, context: effects.context(for: model))
+        XCTAssertEqual(effects.events, ["clear-passive", "read-route", "diagnostic", "flush-draft",
+            "remember-fyi", "navigate-message", "select-sample:nil:nil", "read-item", "diagnostic"])
+        XCTAssertNil(model.selection)
+        XCTAssertEqual(model.lastViewedSelection, second)
+        XCTAssertTrue(model.lastViewedRestore.isActive(in: .inbox))
+        XCTAssertFalse(model.lastViewedRestore.isActive(in: .replied))
+    }
+}
+
+extension InboxVisualRulesTests {
+    @MainActor
+    func testNotificationAppliesPresentationBeforeConsumptionWithoutOrdinaryNavigation() {
+        let model = InboxNavigationModel()
+        let effects = NavigationEffects()
+        let old = InboxSelection.request(navigationKey("old"))
+        let key = navigationKey("notification")
+        let route = NativeInboxNavigation(serial: 9, request: key, opensChat: true,
+                                          chatEntryID: ExactText("chat-entry"))
+        model.workspaceTab = .replied
+        model.selection = old
+        model.search = "previous filter"
+        model.searchPresented = true
+        model.lastViewedRestore.begin(in: .replied)
+        model.retainedCardNavigationIDs = [old]
+        let context = InboxNotificationNavigationContext(navigation: effects.context(for: model),
+            dismissSettings: {
+                effects.events.append("dismiss-settings")
+                XCTAssertFalse(model.lastViewedRestore.isActive(in: .replied))
+                XCTAssertEqual(model.appliedNotificationNavigation, route)
+                XCTAssertEqual(model.selection, old)
+            }, destination: { route in
+                effects.events.append("destination")
+                XCTAssertNil(model.retainedCardNavigationIDs)
+                return InboxNotificationDestination(route: route, rows: [])
+            }, routeDidApply: { serial in
+                effects.events.append("consume:\(serial)")
+                XCTAssertEqual(model.selection, .request(key))
+                XCTAssertEqual(model.appliedNotificationNavigation?.chatEntryID, ExactText("chat-entry"))
+            })
+        model.applyNotification(route, context: context)
+        XCTAssertEqual(effects.events, ["dismiss-settings", "destination", "remember-fyi",
+                                       "select-request", "consume:9"])
+        XCTAssertEqual(model.workspaceTab, .inbox)
+        XCTAssertEqual(model.rememberedTabDetails[.replied]?.selection, old)
+        XCTAssertEqual(model.search, "")
+        XCTAssertFalse(model.searchPresented)
+        XCTAssertEqual(model.lastViewedSelection, .request(key))
+        model.dismissedNotificationSerial = route.serial
+        effects.events.removeAll()
+        model.applyNotification(route, context: context)
+        XCTAssertTrue(effects.events.isEmpty, "A dismissed notification must not reopen or be consumed again.")
+    }
+
+    @MainActor
+    func testTypingCancelsOnlyTheMatchingPendingNotificationAndKeepsSearch() {
+        let model = InboxNavigationModel()
+        let effects = NavigationEffects()
+        let pending = NativeInboxNavigation(serial: 17, request: nil)
+        effects.route = pending
+        model.selection = .notificationPending(17)
+        model.search = "typed words"
+        model.searchDidChange(model.search, activeRoute: {
+            NativeInboxNavigation(serial: 18, request: nil)
+        }, context: effects.context(for: model))
+        XCTAssertEqual(model.selection, .notificationPending(17))
+        XCTAssertTrue(effects.events.isEmpty)
+        model.searchDidChange(model.search, activeRoute: { pending }, context: effects.context(for: model))
+        XCTAssertEqual(effects.events.first, "cancel-pending")
+        XCTAssertNil(model.selection)
+        XCTAssertEqual(model.search, "typed words")
+        XCTAssertEqual(model.dismissedNotificationSerial, 17)
+    }
+
+    @MainActor
+    func testSwitchingTabsRestoresItsDetailAndCancelsThePreviousListReturn() {
+        let model = InboxNavigationModel()
+        let effects = NavigationEffects()
+        let oldKey = navigationKey("inbox")
+        let nextKey = navigationKey("replied-detail")
+        model.selection = .request(oldKey)
+        model.lastViewedRestore.begin(in: .inbox)
+        model.rememberedTabDetails[.replied] = .init(selection: .fyis, path: [.fyi(nextKey)])
+        let context = InboxTabNavigationContext(navigation: effects.context(for: model),
+            isCompact: { true }, activeFYIsOnly: { true },
+            isSelectionAvailable: { item, tab in item == .fyis && tab == .replied },
+            containsFYI: { key, tab in key == nextKey && tab == .replied },
+            detailRequest: { selection, path in
+                if case let .fyi(key)? = path.last { return key }
+                if case let .request(key)? = selection { return key }
+                return nil
+            }, clearFYISeenError: {
+                effects.events.append("clear-error")
+                XCTAssertEqual(model.selection, .fyis)
+                XCTAssertEqual(model.relatedMessageNavigationPath, [.fyi(nextKey)])
+            }, reportVisibleDetailFocus: { effects.events.append("focus") })
+        model.switchBrowsingTab(to: .replied, context: context)
+        XCTAssertEqual(effects.events, ["flush-draft", "navigate-message", "select-request",
+                                       "clear-error", "remember-fyi", "focus"])
+        XCTAssertEqual(effects.selectionAtNavigate, .request(oldKey))
+        XCTAssertEqual(effects.selectionAtRemember, .fyis)
+        XCTAssertEqual(model.rememberedTabDetails[.inbox]?.selection, .request(oldKey))
+        XCTAssertFalse(model.lastViewedRestore.isActive(in: .inbox))
+        XCTAssertFalse(model.lastViewedRestore.isActive(in: .replied))
+        XCTAssertEqual(model.preferredCompactColumn, .detail)
+        effects.events.removeAll()
+        model.relatedPathDidChange(from: [], to: [.fyi(nextKey)], context: effects.context(for: model),
+                                   reportFocus: { effects.events.append("focus") })
+        XCTAssertEqual(effects.events, ["focus"], "Restoring a remembered path must not open it a second time.")
+        XCTAssertFalse(model.restoringTabPath)
+    }
+
+    @MainActor
+    func testSwitchingTabsDropsAnUnavailableRememberedFYIMember() {
+        let model = InboxNavigationModel()
+        let effects = NavigationEffects()
+        let unavailable = navigationKey("removed")
+        model.rememberedTabDetails[.replied] = .init(selection: .fyis, path: [.fyi(unavailable)])
+        model.switchBrowsingTab(to: .replied, context: InboxTabNavigationContext(
+            navigation: effects.context(for: model), isCompact: { true }, activeFYIsOnly: { true },
+            isSelectionAvailable: { _, _ in true }, containsFYI: { _, _ in false },
+            detailRequest: { _, _ in nil }, clearFYISeenError: {}, reportVisibleDetailFocus: {}))
+        XCTAssertEqual(model.selection, .fyis)
+        XCTAssertTrue(model.relatedMessageNavigationPath.isEmpty)
+        XCTAssertFalse(effects.events.contains("select-request"))
+    }
+
+    @MainActor
+    func testNotificationChatConsumptionPreservesEntryAndNewerRoute() {
+        let model = InboxNavigationModel()
+        let key = navigationKey("chat")
+        let route = NativeInboxNavigation(serial: 21, request: key, opensChat: true,
+                                          chatEntryID: ExactText("entry"))
+        let newer = NativeInboxNavigation(serial: 22, request: key, opensChat: true,
+                                          chatEntryID: ExactText("newer-entry"))
+        model.testNotificationNavigation = newer
+        model.appliedNotificationNavigation = route
+        model.dismissedInlineChatRequests.insert(key)
+        let target = ConversationScrollTarget(serial: 21, request: key, turnID: ExactText("entry"),
+                                              replySequence: nil)
+        var consumed: UInt64?
+        model.notificationChatDidOpen(route, key: key, target: target, inlineChat: true) { serial in
+            consumed = serial
+            XCTAssertFalse(model.appliedNotificationNavigation?.opensChat ?? true)
+        }
+        XCTAssertEqual(consumed, 21)
+        XCTAssertEqual(model.inlineChatScrollTarget, target)
+        XCTAssertFalse(model.dismissedInlineChatRequests.contains(key))
+        XCTAssertEqual(model.appliedNotificationNavigation?.chatEntryID, ExactText("entry"))
+        XCTAssertTrue(model.testNotificationNavigation?.opensChat ?? false)
+        XCTAssertEqual(model.testNotificationNavigation?.serial, 22)
+    }
+
+    @MainActor
+    func testReplyChatRoutesAdvanceAndOldConsumptionCannotClearTheNewTarget() throws {
+        let model = InboxNavigationModel()
+        let effects = NavigationEffects()
+        let key = navigationKey("reply-parent")
+        model.openReplyItem(parent: key, targetTurnID: nil, targetConversationSequence: 5,
+                            context: effects.context(for: model))
+        let first = try XCTUnwrap(model.replyChatRoute)
+        model.openReplyItem(parent: key, targetTurnID: ExactText("second"), targetConversationSequence: 6,
+                            context: effects.context(for: model))
+        let second = try XCTUnwrap(model.replyChatRoute)
+        XCTAssertEqual(second.serial, first.serial &+ 1)
+        XCTAssertEqual(second.targetTurnID, ExactText("second"))
+        model.replyChatDidOpen(first, key: key, target: nil, inlineChat: true)
+        XCTAssertEqual(model.replyChatRoute, second)
+        model.replyChatDidOpen(second, key: key, target: nil, inlineChat: true)
+        XCTAssertNil(model.replyChatRoute)
     }
 }

@@ -3,6 +3,65 @@ import UIKit
 
 @MainActor
 final class ConversationSampleUITests: XCTestCase {
+    func testSenderRevisionPreservesEarlierAnswerAboveTheRevisedForm() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-revised-answer"]
+        app.launch()
+        let reply = app.buttons["Reply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10), app.debugDescription)
+        reply.tap()
+        let editor = app.textViews["request-compatibility-reply-response"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5), app.debugDescription)
+        editor.tap()
+        editor.typeText("Keep these exact words")
+        app.buttons["Revise question"].tap()
+        let saved = app.staticTexts.matching(NSPredicate(
+            format: "label == %@", "Reply\nKeep these exact words")).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(saved.label, "Reply\nKeep these exact words")
+        XCTAssertTrue(app.buttons["Copy earlier draft"].exists)
+    }
+
+    func testCachedChatOpensAtLatestMessage() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-chat-scroll"]
+        app.launch()
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
+        let latest = history.staticTexts["Cached history row 40. A message to read before the next reply arrives."]
+        XCTAssertTrue(latest.isHittable, "Cached Chat should open at its latest message.\n\(app.debugDescription)")
+    }
+
+    func testInlineChatUsesTheSameSenderNameAsThePopover() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("Inline Chat needs an iPad landscape workspace.")
+        }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-inline-chat-sender"]
+        app.launch()
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.popovers.firstMatch.exists, "Check the inline panel first.")
+        let namedHeadings = history.staticTexts.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Example coordinator"))
+        XCTAssertTrue(namedHeadings.firstMatch.waitForExistence(timeout: 5),
+                      "Inline Chat must use the visible sender name.\n\(app.debugDescription)")
+        // The landscape Chat action keeps the inline panel open. Portrait uses the popover path.
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(history.waitForNonExistence(timeout: 5), app.debugDescription)
+        let toolbarChat = app.toolbars.buttons["Chat"].firstMatch
+        let chat = toolbarChat.exists ? toolbarChat : app.buttons["Chat"].firstMatch
+        XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
+        chat.tap()
+        let popover = app.popovers.firstMatch
+        XCTAssertTrue(popover.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(popover.staticTexts.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Example coordinator"
+        )).firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    }
+
     func testPriorityAndReplyRowsRenderIn250PointListColumn() throws {
         // The capture host measures rows in a real 250 point split sidebar. On
         // iPhone the split collapses to one full-width stack even in landscape,
@@ -335,7 +394,7 @@ final class ConversationSampleUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let scenarios: [(String, String?)] = [
             ("now", "Urgent"), ("high", "High priority"), ("normal", nil), ("low", nil),
-            ("normal-score", nil), ("row-level", "High priority"), ("historical", "Previous priority: Urgent"),
+            ("normal-score", nil), ("row-level", "High priority"), ("historical", nil),
             ("history-scoreless", nil)
         ]
         for (scenario, label) in scenarios {
@@ -347,10 +406,19 @@ final class ConversationSampleUITests: XCTestCase {
             ]) + ["--harklight-test-reply-item-area",
                   "--harklight-test-normal-reply-priority=\(scenario)"]
             app.launch()
-            if historical { workspaceTab("Replied", in: app).tap() }
             let row = app.descendants(matching: .any)["normal-reply-item-sample-information-0"]
             let list = app.collectionViews.firstMatch
             XCTAssertTrue(list.waitForExistence(timeout: 10), app.debugDescription)
+            if historical {
+                // Seen Chat replies remain in Chat, never in either message list.
+                for tab in ["Inbox", "Replied"] {
+                    workspaceTab(tab, in: app).tap()
+                    XCTAssertTrue(row.waitForNonExistence(timeout: 5),
+                                  "Seen replies stay hidden in \(tab).\n\(app.debugDescription)")
+                }
+                app.terminate()
+                continue
+            }
             for _ in 0..<8 where !row.isHittable { list.swipeUp() }
             XCTAssertTrue(row.isHittable, app.debugDescription)
             let badges = row.staticTexts.matching(
@@ -488,17 +556,23 @@ final class ConversationSampleUITests: XCTestCase {
             XCTFail("The reply row must open Chat.\n\(app.debugDescription)")
             return
         }
-        let earliestReply = history.staticTexts["conversation-turn-reply-area-earliest"]
+        // The turn identifier is inherited by its author, quote and body.
+        // Select the body whose visibility establishes the read position.
+        func turnBody(_ id: String, startingWith text: String) -> XCUIElement {
+            history.staticTexts.matching(identifier: "conversation-turn-\(id)")
+                .matching(NSPredicate(format: "label BEGINSWITH %@", text)).firstMatch
+        }
+        let earliestReply = turnBody("reply-area-earliest", startingWith: "Earliest unseen chat reply:")
         XCTAssertTrue(earliestReply.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(earliestReply.label,
                        "Earliest unseen chat reply: the middle section of the draft now reads better.")
         XCTAssertTrue(earliestReply.isHittable,
                       "The chat must open scrolled to the earliest unseen reply, past the long earlier history.\n\(app.debugDescription)")
-        XCTAssertFalse(history.staticTexts["conversation-turn-reply-area-history-1"].isHittable,
+        XCTAssertFalse(turnBody("reply-area-history-1", startingWith: "Earlier local discussion turn 1 ").isHittable,
                        "The top of the long history must be off screen when the chat lands on the reply.\n\(app.debugDescription)")
         capture("reply-item-tap-landed-on-earliest-unseen-reply", app)
 
-        let newestReply = history.staticTexts["conversation-turn-reply-area-newest"]
+        let newestReply = turnBody("reply-area-newest", startingWith: "Newest unseen chat reply:")
         XCTAssertFalse(newestReply.isHittable,
                        "The later reply must remain offscreen when the earliest unseen reply opens.")
 
@@ -1750,6 +1824,12 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
         workspaceTab("Inbox", in: app).tap()
         enterSearch("Archive", in: app)
+        let retracted = app.buttons["inbox-retracted-section"]
+        guard retracted.waitForExistence(timeout: 5) else {
+            XCTFail("The retracted message must remain available in its disclosure.\n\(app.debugDescription)")
+            return
+        }
+        retracted.tap()
         let row = app.descendants(matching: .any)["request-row-sample-approval-1"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.tap()
