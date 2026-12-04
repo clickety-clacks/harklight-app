@@ -461,6 +461,72 @@ final class DetailChatButtonUITests: XCTestCase {
         try checkRotationKeepsChatAndDraft(app, composer: composer, draft: draft)
     }
 
+    /// A native presentation can adapt during rotation. Chat must still have a
+    /// working dismissal after returning to portrait, without losing the draft.
+    func testChatCanCloseAfterPortraitLandscapePortraitWithUnsentDraft() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else {
+            XCTFail("The reproduction requires the selected native iPhone simulator.")
+            return
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["--reset-attention-fixture", "--harklight-samples", "--harklight-ui-diagnostics"]
+        app.launch()
+        defer {
+            XCUIDevice.shared.orientation = .portrait
+            app.terminate()
+        }
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 5))
+        guard window.frame.height >= 740 else {
+            XCTFail("The selected iPhone must start with a portrait window at least 740 points tall.")
+            return
+        }
+        openConversationSample(in: app)
+        let chat = app.buttons["Chat"]
+        XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
+        chat.tap()
+        let composer = app.textViews["sample-chat-composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.popovers.firstMatch.exists, "Portrait starts with a native popover.")
+        let draft = "Keep this unsent note through both rotations."
+        composer.tap()
+        composer.typeText(draft)
+
+        // Keep this same presentation open across BOTH rotations.
+        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+            XCUIDevice.shared.orientation = orientation
+            let landscape = orientation.isLandscape
+            let oriented = NSPredicate { _, _ in
+                (window.frame.width > window.frame.height) == landscape
+            }
+            XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: oriented, evaluatedWith: nil)], timeout: 10),
+                           .completed, "The device completes the rotation.")
+            XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertEqual(composer.value as? String, draft, "Rotation keeps the unsent note.")
+            let name = landscape ? "landscape" : "portrait"
+            let metadata = XCTAttachment(string: "window=\(window.frame); \(chatLayout(in: app).label)\n\(app.debugDescription)")
+            metadata.name = "chat-round-trip-\(name)-hierarchy"
+            metadata.lifetime = .keepAlways
+            add(metadata)
+            attachScreenshot("chat-round-trip-\(name)")
+        }
+
+        if app.popovers.firstMatch.exists {
+            tapOutside(app.popovers.firstMatch, in: app)
+        } else {
+            // Use the actual native grabber, never a history drag.
+            swipeChatSheetDown(in: app)
+        }
+        XCTAssertTrue(composer.waitForNonExistence(timeout: 5),
+                      "Chat must remain dismissible after both rotations. \(app.debugDescription)")
+        XCTAssertTrue(chat.isHittable, "Dismissal returns to the same message.")
+        chat.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(composer.value as? String, draft, "Closing and reopening preserves the unsent note.")
+        XCTAssertTrue(app.popovers.firstMatch.exists, "A fresh portrait open uses the current popover layout.")
+        attachScreenshot("chat-round-trip-reopened-draft")
+    }
+
     /// Mike's folded-Duo report: a multi-line draft with the keyboard up squeezed
     /// the history to one line. Runs on every size: the composer caps its height
     /// and scrolls inside, and history keeps most of the space.

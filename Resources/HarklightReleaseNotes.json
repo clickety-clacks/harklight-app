@@ -803,6 +803,12 @@
           "symbol": "person.crop.circle",
           "title": "Keep Harklight open when switching accounts",
           "detail": "Switching accounts or signing out no longer risks a crash while a background update is finishing."
+        },
+        {
+          "id": "chat-dismissal-after-rotation",
+          "symbol": "rotate.right",
+          "title": "Close Chat after rotating",
+          "detail": "Chat keeps its swipe-down dismissal after rotating into a short screen and back. Closing and reopening keeps your unsent note."
         }
       ]
     }
