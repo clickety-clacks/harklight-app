@@ -75,7 +75,10 @@ func tapOutside(_ popover: XCUIElement, in app: XCUIApplication) {
     var usable = frame.insetBy(dx: frame.width > frame.height ? 64 : 3, dy: 72)
     let keyboard = app.keyboards.firstMatch
     if keyboard.exists {
-        usable.size.height = max(0, min(usable.maxY, keyboard.frame.minY) - usable.minY)
+        var inputTop = keyboard.frame.minY
+        let assistant = app.otherElements["SystemInputAssistantView"].firstMatch
+        if assistant.exists { inputTop = min(inputTop, assistant.frame.minY) }
+        usable.size.height = max(0, min(usable.maxY, inputTop) - usable.minY)
     }
     let arrowClearance: CGFloat = 12
     let candidates = [
