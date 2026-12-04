@@ -32,6 +32,36 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(latest.isHittable, "Cached Chat should open at its latest message.\n\(app.debugDescription)")
     }
 
+    func testInlineChatUsesTheSameSenderNameAsThePopover() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("Inline Chat needs an iPad landscape workspace.")
+        }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-inline-chat-sender"]
+        app.launch()
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.popovers.firstMatch.exists, "Check the inline panel first.")
+        let namedHeadings = history.staticTexts.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Example coordinator"))
+        XCTAssertTrue(namedHeadings.firstMatch.waitForExistence(timeout: 5),
+                      "Inline Chat must use the visible sender name.\n\(app.debugDescription)")
+        // The landscape Chat action keeps the inline panel open. Portrait uses the popover path.
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(history.waitForNonExistence(timeout: 5), app.debugDescription)
+        let toolbarChat = app.toolbars.buttons["Chat"].firstMatch
+        let chat = toolbarChat.exists ? toolbarChat : app.buttons["Chat"].firstMatch
+        XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
+        chat.tap()
+        let popover = app.popovers.firstMatch
+        XCTAssertTrue(popover.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(popover.staticTexts.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Example coordinator"
+        )).firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    }
+
     func testPriorityAndReplyRowsRenderIn250PointListColumn() throws {
         // The capture host measures rows in a real 250 point split sidebar. On
         // iPhone the split collapses to one full-width stack even in landscape,

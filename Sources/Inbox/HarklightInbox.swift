@@ -561,7 +561,9 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 Group {
                     Rectangle().fill(.hkLine).frame(width: 1).ignoresSafeArea()
                     ConversationPanel(store: conversationStore, key: key,
-                        sender: key.senderID.rawValue, title: request.title?.rawValue ?? "",
+                        sender: InboxSenderDisplay.detailLabel(displayName: request.senderDisplayName?.rawValue,
+                                                               senderID: key.senderID.rawValue),
+                        title: request.title?.rawValue ?? "",
                         initialScrollTarget: notificationScrollTarget(for: key) ?? replyRouteScrollTarget(for: key)
                             ?? inlineChatScrollTarget.flatMap { $0.request == key ? $0 : nil },
                         onDismissChat: { dismissInlineChat(for: key) },

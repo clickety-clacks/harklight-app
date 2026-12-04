@@ -779,6 +779,12 @@
           "symbol": "bubble.left",
           "title": "Open new Chat history at the latest message",
           "detail": "A cached conversation opens at its latest message when there is no saved reading position. Saved positions and exact message targets still take precedence."
+        },
+        {
+          "id": "inline-chat-sender-name",
+          "symbol": "person.text.rectangle",
+          "title": "See sender names in inline Chat",
+          "detail": "Inline Chat on a wide screen shows the same sender name as the message and Chat popover."
         }
       ]
     }
