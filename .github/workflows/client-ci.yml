@@ -195,6 +195,32 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
+      - name: Select an available tall iPhone Pro simulator
+        run: |
+          xcrun simctl list devices available --json | python3 -c '
+          import json, os, re, sys
+
+          devices = []
+          for runtime, entries in json.load(sys.stdin)["devices"].items():
+              version = re.search(r"iOS-(\d+)(?:-(\d+))?", runtime)
+              if not version or int(version.group(1)) < 27:
+                  continue
+              runtime_version = (int(version.group(1)), int(version.group(2) or 0))
+              for device in entries:
+                  name = device.get("name", "")
+                  if device.get("isAvailable") and name.startswith("iPhone") and "Pro" in name and "Max" not in name:
+                      devices.append((runtime_version, name, device.get("udid")))
+
+          devices.sort(key=lambda item: (item[0], item[1]), reverse=True)
+          if not devices or not devices[0][2]:
+              sys.exit("No available iPhone Pro simulator on iOS 27 or newer.")
+
+          runtime, name, device_id = devices[0]
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+              env_file.write(f"HARKLIGHT_SIMULATOR_ID={device_id}\n")
+          print(f"Selected {name} on iOS {runtime[0]}.{runtime[1]} for the portrait-landscape-portrait dismissal reproduction.")
+          '
+
       - name: Build and test iOS UI suite
         env:
           HARKLIGHT_ONLY_TESTING: HarklightUITests/DetailChatButtonUITests/testChatCanCloseAfterPortraitLandscapePortraitWithUnsentDraft

@@ -465,7 +465,8 @@ final class DetailChatButtonUITests: XCTestCase {
     /// working dismissal after returning to portrait, without losing the draft.
     func testChatCanCloseAfterPortraitLandscapePortraitWithUnsentDraft() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else {
-            throw XCTSkip("This regression exercises native iPhone presentation adaptation.")
+            XCTFail("The reproduction requires the selected native iPhone simulator.")
+            return
         }
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples", "--harklight-ui-diagnostics"]
@@ -477,7 +478,8 @@ final class DetailChatButtonUITests: XCTestCase {
         let window = app.windows.firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 5))
         guard window.frame.height >= 740 else {
-            throw XCTSkip("The reproduction starts with a tall portrait popover.")
+            XCTFail("The selected iPhone must start with a portrait window at least 740 points tall.")
+            return
         }
         openConversationSample(in: app)
         let chat = app.buttons["Chat"]
