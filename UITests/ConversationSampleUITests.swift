@@ -486,7 +486,7 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertFalse(newest.isHittable)
         capture("chat-position-before-dismissal", app)
 
-        dismissSampleChat(in: app, history: history)
+        dismissSampleChat(in: app, surface: history)
         app.buttons["Chat"].tap()
         XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(earlier.isHittable, app.debugDescription)
@@ -500,7 +500,7 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertFalse(newest.isHittable)
         capture("chat-position-after-relaunch", app)
 
-        dismissSampleChat(in: app, history: history)
+        dismissSampleChat(in: app, surface: history)
         showInbox(app)
         let notification = app.buttons["harklight-test-notification"]
         let list = app.collectionViews.firstMatch
@@ -513,7 +513,7 @@ final class ConversationSampleUITests: XCTestCase {
         capture("chat-position-synthetic-warm-push-target", app)
 
         scrollToEarlierTurn()
-        dismissSampleChat(in: app, history: history)
+        dismissSampleChat(in: app, surface: history)
         app.terminate()
         app.launchArguments = arguments + ["--harklight-test-notification-at-launch"]
         app.launch()
@@ -577,7 +577,7 @@ final class ConversationSampleUITests: XCTestCase {
                        "The later reply must remain offscreen when the earliest unseen reply opens.")
 
         func returnToInbox() {
-            dismissSampleChat(in: app, history: history)
+            dismissSampleChat(in: app, surface: history)
             let back = workspaceBackButton(in: app)
             XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
             back.tap()
@@ -607,7 +607,7 @@ final class ConversationSampleUITests: XCTestCase {
                       "The sample reply row should clear after both replies have been visible.\n\(app.debugDescription)")
     }
 
-    private func dismissSampleChat(in app: XCUIApplication, history: XCUIElement) {
+    private func dismissSampleChat(in app: XCUIApplication, surface: XCUIElement) {
         let close = app.buttons["conversation-close"]
         let popover = app.popovers.firstMatch
         let window = app.windows.firstMatch
@@ -628,7 +628,7 @@ final class ConversationSampleUITests: XCTestCase {
                       thenDragTo: top.withOffset(CGVector(dx: 0, dy: frame.height * 0.7)),
                       withVelocity: .fast, thenHoldForDuration: 0)
         }
-        XCTAssertTrue(history.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(surface.waitForNonExistence(timeout: 5), app.debugDescription)
     }
 
     func testScrollToBottomPreservesKeyboardAndDraft() {
@@ -1450,6 +1450,9 @@ final class ConversationSampleUITests: XCTestCase {
         let end = noChatDescription.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: end,
                     withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertTrue(noChatTitle.exists,
+                      "A sideways drag inside Chat keeps it open. \(app.debugDescription)")
+        dismissSampleChat(in: app, surface: noChatTitle)
         XCTAssertTrue(noChatTitle.waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(requestHeading.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(requestHeading.label, selectedRequestLabel,
