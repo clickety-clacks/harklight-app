@@ -486,7 +486,7 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertFalse(newest.isHittable)
         capture("chat-position-before-dismissal", app)
 
-        dismissSampleChat(in: app, history: history)
+        dismissSampleChat(in: app, surface: history)
         app.buttons["Chat"].tap()
         XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(earlier.isHittable, app.debugDescription)
@@ -500,7 +500,7 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertFalse(newest.isHittable)
         capture("chat-position-after-relaunch", app)
 
-        dismissSampleChat(in: app, history: history)
+        dismissSampleChat(in: app, surface: history)
         showInbox(app)
         let notification = app.buttons["harklight-test-notification"]
         let list = app.collectionViews.firstMatch
@@ -513,7 +513,7 @@ final class ConversationSampleUITests: XCTestCase {
         capture("chat-position-synthetic-warm-push-target", app)
 
         scrollToEarlierTurn()
-        dismissSampleChat(in: app, history: history)
+        dismissSampleChat(in: app, surface: history)
         app.terminate()
         app.launchArguments = arguments + ["--harklight-test-notification-at-launch"]
         app.launch()
@@ -577,7 +577,7 @@ final class ConversationSampleUITests: XCTestCase {
                        "The later reply must remain offscreen when the earliest unseen reply opens.")
 
         func returnToInbox() {
-            dismissSampleChat(in: app, history: history)
+            dismissSampleChat(in: app, surface: history)
             let back = workspaceBackButton(in: app)
             XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
             back.tap()
@@ -607,7 +607,7 @@ final class ConversationSampleUITests: XCTestCase {
                       "The sample reply row should clear after both replies have been visible.\n\(app.debugDescription)")
     }
 
-    private func dismissSampleChat(in app: XCUIApplication, history: XCUIElement) {
+    private func dismissSampleChat(in app: XCUIApplication, surface: XCUIElement) {
         let close = app.buttons["conversation-close"]
         let popover = app.popovers.firstMatch
         let window = app.windows.firstMatch
@@ -615,11 +615,7 @@ final class ConversationSampleUITests: XCTestCase {
         if close.isHittable {
             close.tap()
         } else if popover.exists {
-            let y = popover.frame.maxY + 16 < frame.maxY
-                ? popover.frame.maxY + 16 : popover.frame.minY - 16
-            guard y > frame.minY && y < frame.maxY else { return XCTFail(app.debugDescription) }
-            window.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: frame.width / 2, dy: y - frame.minY)).tap()
+            tapOutside(popover, in: app)
         } else {
             // Short phones present Chat as a full-height sheet with a native grabber.
             let top = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
@@ -628,7 +624,7 @@ final class ConversationSampleUITests: XCTestCase {
                       thenDragTo: top.withOffset(CGVector(dx: 0, dy: frame.height * 0.7)),
                       withVelocity: .fast, thenHoldForDuration: 0)
         }
-        XCTAssertTrue(history.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(surface.waitForNonExistence(timeout: 5), app.debugDescription)
     }
 
     func testScrollToBottomPreservesKeyboardAndDraft() {
@@ -1020,7 +1016,7 @@ final class ConversationSampleUITests: XCTestCase {
         capture("foreground-chat-indicator-opened-matching-chat", app)
     }
 
-    func testChatDismissGesturesReturnToRequestDetailAndPreserveState() {
+    func testChatGesturesAndDismissalPreserveRequestAndDraft() {
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
@@ -1059,6 +1055,8 @@ final class ConversationSampleUITests: XCTestCase {
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5),
                           "The dismissal starts with the keyboard up.")
 
+            let popoverWasOpen = app.popovers.firstMatch.exists
+            let dragClosesChat = gesture.deltaY > 0 && !popoverWasOpen
             let startElement = gesture.origin == "history" ? history : composer
             var start = startElement.coordinate(
                 withNormalizedOffset: CGVector(dx: gesture.startX, dy: gesture.startY))
@@ -1071,7 +1069,7 @@ final class ConversationSampleUITests: XCTestCase {
             let barBottom = bars.map(\.frame.maxY).filter { $0 > startElement.frame.minY }.max()
             // A side panel's zone counts from its visible content, below that bar;
             // a sheet keeps its drag from the top of the history.
-            let isSidePanel = history.frame.width < app.windows.firstMatch.frame.width * 0.5
+            let isSidePanel = app.buttons["conversation-close"].isHittable
             if gesture.deltaY > 0, isSidePanel, let barBottom {
                 start = startElement.coordinate(withNormalizedOffset: CGVector(dx: gesture.startX, dy: 0))
                     .withOffset(CGVector(dx: 0, dy: barBottom + 24 - startElement.frame.minY))
@@ -1080,8 +1078,15 @@ final class ConversationSampleUITests: XCTestCase {
             start.press(forDuration: 0.05, thenDragTo: end,
                         withVelocity: .fast, thenHoldForDuration: 0.1)
 
+            if !dragClosesChat {
+                XCTAssertFalse(history.waitForNonExistence(timeout: 1),
+                               "A \(gesture.name) drag keeps this Chat presentation open. \(app.debugDescription)")
+                XCTAssertEqual(composer.value as? String, draft,
+                               "Dragging inside Chat preserves the unsent draft.")
+                dismissSampleChat(in: app, surface: history)
+            }
             XCTAssertTrue(history.waitForNonExistence(timeout: 5),
-                          "One \(gesture.name) gesture must close Chat. \(app.debugDescription)")
+                          "Chat closes through its supported dismissal. \(app.debugDescription)")
             XCTAssertFalse(history.waitForExistence(timeout: 2),
                            "Closed Chat must stay closed during the two-second watch.")
             XCTAssertFalse(composer.exists, app.debugDescription)
@@ -1450,6 +1455,9 @@ final class ConversationSampleUITests: XCTestCase {
         let end = noChatDescription.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: end,
                     withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertFalse(noChatTitle.waitForNonExistence(timeout: 1),
+                       "A sideways drag inside Chat keeps it open. \(app.debugDescription)")
+        dismissSampleChat(in: app, surface: noChatTitle)
         XCTAssertTrue(noChatTitle.waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(requestHeading.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(requestHeading.label, selectedRequestLabel,
@@ -1696,11 +1704,11 @@ final class ConversationSampleUITests: XCTestCase {
         let composer = app.textViews["sample-chat-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         XCTAssertFalse(app.otherElements["conversation-upload-cleanup-status"].exists)
-        dismissChatSheet(app)
+        dismissChatPresentation(app)
         app.buttons["Chat"].tap()
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         XCTAssertFalse(app.otherElements["conversation-upload-cleanup-status"].exists, "Closing chat alone does not leave its message")
-        dismissChatSheet(app)
+        dismissChatPresentation(app)
         let back = workspaceBackButton(in: app)
         if UIDevice.current.userInterfaceIdiom != .pad || (back.exists && back.isHittable) {
             XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
@@ -1769,7 +1777,7 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         if exerciseSheetLifecycle {
-            dismissChatSheet(app)
+            dismissChatPresentation(app)
             XCTAssertTrue(composer.waitForNonExistence(timeout: 5), app.debugDescription)
         }
         // On iPad, the landscape rebuild moves Chat into the inline detail panel.
@@ -1879,7 +1887,7 @@ final class ConversationSampleUITests: XCTestCase {
         open("sample-approval-2", search: "Archive")
         XCTAssertTrue(app.staticTexts["Please review the sketches before archiving. The earlier answer draft is retained."].exists)
         capture("conversation-current-revision", app)
-        dismissChatSheet(app)
+        dismissChatPresentation(app)
         openOriginalVersionFromDetail(in: app)
         assertHistoricalQuestionAndSavedAnswer(in: app)
         capture("conversation-archived-answer", app)
@@ -1948,16 +1956,19 @@ final class ConversationSampleUITests: XCTestCase {
         add(hierarchy)
     }
 
-    private func dismissChatSheet(_ app: XCUIApplication) {
+    private func dismissChatPresentation(_ app: XCUIApplication) {
         let composer = app.textViews["sample-chat-composer"]
         let inputSurface = app.otherElements["sample-chat-input-surface"]
-        // The saved accessibility hierarchy exposes the native presentation's
-        // history and composer but has no Sheet node, so anchor the swipe to the history.
+        // Choose the actual presentation: dragging inside a native popover
+        // scrolls its content and must not be used as a dismissal.
         let history = app.scrollViews["conversation-history-scroll"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(inputSurface.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(history.exists, app.debugDescription)
-        if UIDevice.current.userInterfaceIdiom == .pad {
+        let popover = app.popovers.firstMatch
+        if popover.exists {
+            tapOutside(popover, in: app)
+        } else if UIDevice.current.userInterfaceIdiom == .pad {
             let window = app.windows.firstMatch
             let sheetLeft = history.frame.minX
             XCTAssertGreaterThan(sheetLeft, window.frame.minX,
@@ -2099,44 +2110,4 @@ final class ConversationSampleUITests: XCTestCase {
         }.map { $0.frame.minY }.min() ?? listFrame.maxY
         return min(listFrame.maxY, controlTop)
     }
-}
-
-@MainActor
-private func workspaceTab(_ title: String, in app: XCUIApplication) -> XCUIElement {
-    // Inbox and Replied are segments of the list's own switch.
-    let segment = app.segmentedControls["inbox-mailbox-picker"].buttons[title]
-    if segment.exists { return segment }
-    return app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
-}
-
-/// Search belongs to the list: a field, or a search button that raises it.
-@MainActor
-private func workspaceSearchField(in app: XCUIApplication) -> XCUIElement {
-    let field = app.searchFields.firstMatch
-    if field.exists { return field }
-    let searchTab = app.tabBars.buttons["Search"]
-    if searchTab.exists {
-        searchTab.tap()
-    } else {
-        let tab = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == %@", "Search")).firstMatch
-        if tab.exists { tab.tap() }
-    }
-    _ = field.waitForExistence(timeout: 3)
-    return field
-}
-
-@MainActor
-private func workspaceBackButton(in app: XCUIApplication) -> XCUIElement {
-    // The list and the message each have a toolbar; use a Back control that is on screen.
-    let toolbarBack = app.toolbars.buttons.matching(identifier: "BackButton")
-        .allElementsBoundByIndex.first { !$0.frame.isEmpty }
-    if let toolbarBack { return toolbarBack }
-
-    let navigationBack = app.navigationBars.buttons.matching(
-        NSPredicate(format: "identifier == 'BackButton' OR label == 'Back'")
-    ).firstMatch
-    if navigationBack.exists { return navigationBack }
-
-    return app.buttons["BackButton"]
 }
