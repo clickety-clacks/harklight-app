@@ -755,8 +755,9 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(museum.exists)
         capture("FYI hidden while Seen is pending", app)
 
-        let failure = list.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == %@", "Seen could not be confirmed.")).firstMatch
+        let failure = list.buttons.matching(NSPredicate(
+            format: "identifier == %@ AND label == %@",
+            "fyi-row-legacy/fyi-garden", "Did not send")).firstMatch
         XCTAssertTrue(failure.waitForExistence(timeout: 12), app.debugDescription)
         XCTAssertTrue(garden.waitForExistence(timeout: 5))
         XCTAssertLessThan(garden.frame.minY, museum.frame.minY)
@@ -1267,7 +1268,9 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(museum.waitForExistence(timeout: 5))
         museum.swipeLeft()
         XCTAssertTrue(seen.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["fyi-actions-i-204"].exists)
+        let actions = list.buttons.matching(NSPredicate(
+            format: "identifier == %@ AND label == %@", "fyi-row-i-204", "Message actions")).firstMatch
+        XCTAssertTrue(actions.exists, app.debugDescription)
     }
 
     private func fyiGardenBody(in app: XCUIApplication) -> XCUIElement {
