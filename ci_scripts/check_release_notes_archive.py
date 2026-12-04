@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
-"""Validate tracked release notes for an Xcode Cloud archive."""
+"""Validate tracked release notes for an Xcode Cloud archive.
+
+A head-commit trailer ``No-Whats-New: <reason>`` exempts a change from needing
+fresh highlights. Its reviewer must confirm the change is not user-visible.
+The workflow supplies the PR head when checkout is a synthetic merge commit.
+"""
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -107,6 +113,12 @@ def first_parent(repo: Path, head: str) -> str:
 
 
 def requires_release_note(repo: Path, parent: str, head: str) -> bool:
+    message_commit = os.environ.get("HARKLIGHT_RELEASE_NOTES_HEAD_COMMIT") or head
+    reason = git(repo, "show", "-s", "--format=%(trailers:key=No-Whats-New,valueonly)",
+                 message_commit).strip()
+    if reason:
+        print(f"No in-app What's New required: {reason}")
+        return False
     changed = git(repo, "diff", "--name-only", "--no-renames", "-z", parent, head, "--",
                   *APP_PATHS).split("\0")
     return any(path and path != NOTES_PATH for path in changed)
