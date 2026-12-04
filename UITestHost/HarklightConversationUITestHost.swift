@@ -106,6 +106,7 @@ struct HarklightConversationUITestHost: App {
             .task {
                 if ProcessInfo.processInfo.arguments.contains("--harklight-samples") { samples.populate() }
                 prepareTestChatIndicatorIfRequested()
+                await conversationFixture?.followReplyItemReadPositions()
             }
         }
     }
@@ -306,5 +307,47 @@ private struct ConversationScrollTestHost: View {
             .accessibilityIdentifier("receive-scroll-reply")
             ConversationPanel(store: fixture.viewModel, key: key, sender: "Example sender", title: "Scroll history")
         }
+    }
+}
+
+// Synthetic Server feedback belongs to the isolated test app.
+extension SampleFixtureDomain {
+    /// The isolated reply-item example has no Server feed to publish read results.
+    /// Follow committed read positions, rather than treating an open or tap as read.
+    func followReplyItemReadPositions() async {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard arguments.contains("--harklight-test-reply-item-area"),
+              !arguments.contains(where: { $0.hasPrefix("--harklight-test-normal-reply-priority=") }) else { return }
+        do {
+            for await _ in try domain.revisions(context: context, after: 0) {
+                try refreshReplyItemReadResult()
+            }
+        } catch {
+            UIDiagnostics.shared.record("reply-item fixture read feedback failed: \(error)")
+        }
+    }
+
+    private func refreshReplyItemReadResult() throws {
+        guard let view = try domain.snapshot(context: context).inboxView else { return }
+        let threads = try domain.conversationSnapshot(context: context).threads
+        let replies = view.replies?.filter { reply in
+            reply.conversationSequence > (threads[reply.key]?.accountReadThroughConversationSequence ?? 0)
+        }
+        let items = view.listItems?.compactMap { item -> InboxViewListItem? in
+            guard item.kind == .reply,
+                  threads[item.key]?.accountReadThroughConversationSequence != nil else { return item }
+            let unread = (replies ?? []).filter { $0.key == item.key }
+                .sorted { $0.conversationSequence < $1.conversationSequence }
+            guard let first = unread.first, let last = unread.last else { return nil }
+            return InboxViewListItem(kind: .reply, key: item.key,
+                conversationSequence: last.conversationSequence,
+                openAtConversationSequence: first.conversationSequence,
+                unseenCount: unread.count, score: item.score, scoreKind: item.scoreKind,
+                freeSection: item.freeSection, postedAtMilliseconds: item.postedAtMilliseconds,
+                priority: item.priority)
+        }
+        try domain.setFixtureInboxView(InboxView(revision: view.revision,
+            algorithm: view.algorithm, basis: view.basis, entries: view.entries,
+            replies: replies, listItems: items, freeOrderVersion: view.freeOrderVersion), context: context)
     }
 }
