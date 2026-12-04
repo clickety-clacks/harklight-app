@@ -108,12 +108,12 @@ struct ReplyItemNormalRowContent: View {
     }
 }
 
-/// Card-navigation results for the few recent (rows build, tab, search,
-/// order) combinations a list shows. Not observed: reading or keeping a
-/// result never re-renders anything.
-final class CardNavigationMemo {
-    struct Key: Equatable {
-        let rowsBuild: UInt64
+/// Owns Inbox projections and their existing bounded caches. Cache writes are
+/// deliberately unobserved; evaluating a projection never schedules a render.
+@MainActor
+final class InboxListModel {
+    struct CardKey: Equatable {
+        let rowsBuild: UInt64?
         let activeFYIsOnly: Bool
         let tab: InboxWorkspaceTab
         let query: String
@@ -122,31 +122,8 @@ final class CardNavigationMemo {
         let freeOrderVersion: Int?
     }
 
-    private var kept: [(key: Key, ids: [InboxSelection])] = []
-
-    func ids(for key: Key) -> [InboxSelection]? {
-        kept.first(where: { $0.key == key })?.ids
-    }
-
-    func keep(_ ids: [InboxSelection], for key: Key) {
-        // Older builds can never be asked for again.
-        kept.removeAll { $0.key.rowsBuild != key.rowsBuild }
-        if kept.count >= 6 { kept.removeFirst() }
-        kept.append((key, ids))
-    }
-}
-
-struct InboxListProjected {
-    let progressRows: [InboxRequestRow]
-    let localReplies: [ReplyItemEntry]
-    let entries: [InboxNormalListDisplayEntry]
-}
-
-/// InboxList projections for the few recent input combinations. Not
-/// observed: reading or keeping a result never re-renders anything.
-final class InboxListEntriesMemo {
-    struct Key: Equatable {
-        let rowsBuild: UInt64
+    struct ListKey: Equatable {
+        let rowsBuild: UInt64?
         let tab: InboxWorkspaceTab
         let search: String
         let activeFYIsOnly: Bool
@@ -158,18 +135,106 @@ final class InboxListEntriesMemo {
         let progressEnabled: Bool
     }
 
-    private var kept: [(key: Key, value: InboxListProjected)] = []
+    private var cards: [(key: CardKey, ids: [InboxSelection])] = []
+    private var lists: [(key: ListKey, value: InboxListProjected)] = []
 
-    func value(for key: Key) -> InboxListProjected? {
-        kept.first(where: { $0.key == key })?.value
+    func cardNavigationIDs(rows: [InboxItem], key: CardKey) -> [InboxSelection] {
+        if key.rowsBuild != nil, let kept = cards.first(where: { $0.key == key }) { return kept.ids }
+        let visibleRows = rows.filter { item in
+            guard key.query.isEmpty, case let .request(row) = item, !row.isRetracted else { return true }
+            return key.activeFYIsOnly ? !row.isBundledFYI(in: key.tab.messageTab) :
+                (key.tab != .inbox || !row.isFYI)
+        }
+        let entries = InboxNormalListProjection.entries(rows: visibleRows,
+            serverItems: key.serverItems, freeOrderVersion: key.freeOrderVersion,
+            in: key.tab, search: key.query, order: key.order)
+        let sections = key.tab == .inbox ? InboxNormalListProjection.inboxSections(entries) : (mixed: entries, retracted: [])
+        let mixedIDs = sections.mixed.flatMap { entry -> [InboxSelection] in
+            guard case let .message(message) = entry else { return [] }
+            return message.members.map(\.id)
+        }
+        let ids = mixedIDs + sections.retracted.map(\.id)
+        if key.rowsBuild != nil {
+            cards.removeAll { $0.key.rowsBuild != key.rowsBuild }
+            if cards.count >= 6 { cards.removeFirst() }
+            cards.append((key, ids))
+        }
+        return ids
     }
 
-    func keep(_ value: InboxListProjected, for key: Key) {
-        // Older builds can never be asked for again.
-        kept.removeAll { $0.key.rowsBuild != key.rowsBuild }
-        if kept.count >= 4 { kept.removeFirst() }
-        kept.append((key, value))
+    /// Lookup callbacks are evaluated only on a cache miss and never retained.
+    func projected(rows: [InboxItem], key: ListKey,
+                   rowForReply: (RequestKey) -> InboxRequestRow?,
+                   locallyReadThrough: (RequestKey) -> UInt64?,
+                   replyReceiptDate: (InboxViewListItem) -> Date?) -> InboxListProjected {
+        if key.rowsBuild != nil, let kept = lists.first(where: { $0.key == key }) { return kept.value }
+        let localReplies = localReplyEntries(rows: rows, key: key, rowForReply: rowForReply)
+        let progressRows = ProgressInboxProjection.rows(rows, search: key.search, in: key.tab.messageTab,
+                                                        enabled: key.progressEnabled)
+        let dates = Dictionary(uniqueKeysWithValues: localReplies.map { ($0.parent, $0.receivedAt) })
+        let historyIDs = Self.freeHistoryIDs(tab: key.tab, serverItems: key.serverItems,
+                                             freeOrderVersion: key.freeOrderVersion)
+        let entries = InboxNormalListProjection.entries(
+            rows: rows.filter { item in
+                guard !isBundledFYI(item, key: key) else { return false }
+                guard key.tab.messageTab == .inbox, case let .request(row) = item else { return true }
+                // Preserve a sending row only when free order retains it in History.
+                return !row.hidesDuringInboxSubmission || historyIDs.contains(.message(.row(item.id)))
+            },
+            serverItems: key.serverItems, freeOrderVersion: key.freeOrderVersion,
+            in: key.tab, search: key.search, order: key.order,
+            localReplies: localReplies.map(\.reference), locallyReadThrough: locallyReadThrough,
+            replyReceiptDate: { replyReceiptDate($0) ?? dates[$0.key] })
+        let value = InboxListProjected(
+            progressRows: progressRows,
+            localReplies: localReplies, entries: entries)
+        if key.rowsBuild != nil {
+            lists.removeAll { $0.key.rowsBuild != key.rowsBuild }
+            if lists.count >= 4 { lists.removeFirst() }
+            lists.append((key, value))
+        }
+        return value
     }
+
+    static func freeHistoryIDs(tab: InboxWorkspaceTab, serverItems: [InboxViewListItem]?,
+                               freeOrderVersion: Int?) -> Set<InboxNormalListDisplayEntry.ID> {
+        guard tab == .inbox, InboxFreeOrder.isSupported(version: freeOrderVersion, items: serverItems) else { return [] }
+        return Set((serverItems ?? []).compactMap { item in
+            guard item.freeSection?.state == .history else { return nil }
+            return item.kind == .reply ? .reply(item.key) : .message(.row(.request(item.key)))
+        })
+    }
+
+    private func localReplyEntries(rows: [InboxItem], key: ListKey,
+                                   rowForReply: (RequestKey) -> InboxRequestRow?) -> [ReplyItemEntry] {
+        guard key.tab == .inbox, !key.replyEntries.isEmpty else { return [] }
+        let serverReplyKeys = Set((key.serverItems ?? []).filter { $0.kind == .reply }.map(\.key))
+        let query = key.search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let requests = Dictionary(rows.compactMap { item -> (RequestKey, InboxRequestRow)? in
+            if case let .request(row) = item { return (row.key, row) }
+            return nil
+        }, uniquingKeysWith: { current, _ in current })
+        return key.replyEntries.filter { entry in
+            guard !serverReplyKeys.contains(entry.parent),
+                  let row = rowForReply(entry.parent) ?? requests[entry.parent],
+                  row.progress == nil, !row.isSettledFYI else { return false }
+            return query.isEmpty || InboxItem.request(row).matchesSearch(query) ||
+                entry.unseenReplies.contains { $0.text.localizedCaseInsensitiveContains(query) }
+        }
+    }
+
+    private func isBundledFYI(_ item: InboxItem, key: ListKey) -> Bool {
+        guard key.search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              case let .request(row) = item, row.isFYI, !row.isRetracted else { return false }
+        if key.activeFYIsOnly { return row.isBundledFYI(in: key.tab.messageTab) }
+        return key.tab == .inbox && key.hasFYIInboxRow
+    }
+}
+
+struct InboxListProjected {
+    let progressRows: [InboxRequestRow]
+    let localReplies: [ReplyItemEntry]
+    let entries: [InboxNormalListDisplayEntry]
 }
 
 enum InboxOrder: String, CaseIterable, Identifiable {

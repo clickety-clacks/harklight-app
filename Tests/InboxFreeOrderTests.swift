@@ -5,6 +5,93 @@ import XCTest
 @testable import Harklight
 
 final class InboxFreeOrderTests: XCTestCase {
+    @MainActor
+    func testListModelRebuildsCardsForAccountChangeAndUnversionedRows() {
+        func row(_ account: String, _ title: String) -> InboxItem {
+            .request(InboxRequestRow(key: .init(accountScope: ExactText(account), senderID: ExactText("sender"),
+                                               messageID: ExactText(title)), title: title, sender: "Sender", status: ""))
+        }
+        func key(_ build: UInt64?, _ query: String = "") -> InboxListModel.CardKey {
+            .init(rowsBuild: build, activeFYIsOnly: false, tab: .inbox, query: query,
+                  order: .priority, serverItems: nil, freeOrderVersion: nil)
+        }
+        let model = InboxListModel()
+        let first = row("first-account", "Alpha")
+        let second = row("second-account", "Beta")
+        XCTAssertEqual(model.cardNavigationIDs(rows: [first], key: key(1)), [first.id])
+        XCTAssertEqual(model.cardNavigationIDs(rows: [second], key: key(2)), [second.id])
+        XCTAssertEqual(model.cardNavigationIDs(rows: [first, second], key: key(3, "Beta")), [second.id])
+        XCTAssertEqual(model.cardNavigationIDs(rows: [first, second], key: key(3, "Alpha")), [first.id])
+        XCTAssertEqual(model.cardNavigationIDs(rows: [first], key: key(nil)), [first.id])
+        XCTAssertEqual(model.cardNavigationIDs(rows: [second], key: key(nil)), [second.id])
+    }
+
+    @MainActor
+    func testListModelKeepsSendingHistoryButHidesSendingActiveRows() throws {
+        let view = try decode([reference("sending-active"), reference("sending-history", state: "history")])
+        let rows = self.rows(for: view).map { item -> InboxItem in
+            guard case var .request(row) = item else { return item }
+            row.hidesDuringInboxSubmission = true
+            return .request(row)
+        }
+        let model = InboxListModel()
+        let key = modelListKey(build: 1, server: view.listItems, version: view.freeOrderVersion)
+        let result = model.projected(rows: rows, key: key, rowForReply: { _ in nil },
+                                     locallyReadThrough: { _ in nil }, replyReceiptDate: { _ in nil })
+        let history = try XCTUnwrap(view.listItems?.last)
+        XCTAssertEqual(rowIDs(result.entries), [.message(.row(.request(history.key)))])
+    }
+
+    @MainActor
+    func testListModelUpdatesLocalReplySearchAndRemovesReadReplies() {
+        let parent = RequestKey(accountScope: ExactText("account"), senderID: ExactText("sender"),
+                                messageID: ExactText("message"))
+        let row = InboxRequestRow(key: parent, title: "Message", sender: "Sender", status: "")
+        let reply = ReplyItemEntry(parent: parent,
+            unseenReplies: [.init(turnID: ExactText("reply"), conversationSequence: 10, text: "Needle")],
+            receivedAt: Date(timeIntervalSince1970: 100))
+        let model = InboxListModel()
+        func project(_ key: InboxListModel.ListKey, readThrough: UInt64? = nil) -> InboxListProjected {
+            model.projected(rows: [.request(row)], key: key, rowForReply: { _ in nil },
+                            locallyReadThrough: { _ in readThrough }, replyReceiptDate: { _ in nil })
+        }
+        let unseen = project(modelListKey(build: 1, search: "Needle", replies: [reply]))
+        XCTAssertEqual(unseen.localReplies.map(\.parent), [parent])
+        XCTAssertEqual(rowIDs(unseen.entries), [.reply(parent)])
+        XCTAssertTrue(project(modelListKey(build: 1, search: "absent", replies: [reply])).entries.isEmpty)
+        XCTAssertTrue(project(modelListKey(build: 1, search: "Needle", replies: [])).entries.isEmpty)
+        XCTAssertTrue(project(modelListKey(build: 2, search: "Needle", replies: [reply]), readThrough: 10).entries.isEmpty)
+        // Without a build token, each call must read the current conversation state.
+        XCTAssertEqual(rowIDs(project(modelListKey(build: nil, search: "Needle", replies: [reply])).entries), [.reply(parent)])
+        XCTAssertTrue(project(modelListKey(build: nil, search: "Needle", replies: [reply]), readThrough: 10).entries.isEmpty)
+    }
+
+    @MainActor
+    func testListModelUsesNewServerReplyOwnershipWithoutDuplicatingLocalReply() {
+        let parent = RequestKey(accountScope: ExactText("account"), senderID: ExactText("sender"),
+                                messageID: ExactText("message"))
+        let row = InboxRequestRow(key: parent, title: "Message", sender: "Sender", status: "")
+        let reply = ReplyItemEntry(parent: parent,
+            unseenReplies: [.init(turnID: ExactText("reply"), conversationSequence: 10, text: "Reply")],
+            receivedAt: Date(timeIntervalSince1970: 100))
+        let model = InboxListModel()
+        func project(_ server: [InboxViewListItem]?) -> InboxListProjected {
+            model.projected(rows: [.request(row)], key: modelListKey(build: 1, server: server, replies: [reply]),
+                            rowForReply: { _ in nil }, locallyReadThrough: { _ in nil }, replyReceiptDate: { _ in nil })
+        }
+        XCTAssertEqual(project(nil).localReplies.count, 1)
+        let result = project([reply.reference])
+        XCTAssertTrue(result.localReplies.isEmpty)
+        XCTAssertEqual(rowIDs(result.entries).filter { $0 == .reply(parent) }.count, 1)
+    }
+
+    private func modelListKey(build: UInt64?, search: String = "", server: [InboxViewListItem]? = nil,
+                              version: Int? = nil, replies: [ReplyItemEntry] = []) -> InboxListModel.ListKey {
+        .init(rowsBuild: build, tab: .inbox, search: search, activeFYIsOnly: false, hasFYIInboxRow: false,
+              order: .priority, serverItems: server, freeOrderVersion: version,
+              replyEntries: replies, progressEnabled: true)
+    }
+
     func testDelayedThreadSortScrollIsAbandonedWhenLeavingAndReturning() throws {
         let child = InboxSelection.sample("thread-child")
         let target = InboxSortScrollTarget.thread(
