@@ -2382,12 +2382,14 @@ final class SampleWorkspaceUITests: XCTestCase {
         let history = app.scrollViews["conversation-history-scroll"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
-        // Chat presents a native sheet on compact layouts. Anchor the dismissal
-        // gesture to its history instead of tapping an outside area that may
-        // not exist at small window sizes.
-        let start = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03))
-        let end = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
-        start.press(forDuration: 0.1, thenDragTo: end)
+        let popover = app.popovers.firstMatch
+        if popover.exists {
+            tapOutside(popover, in: app)
+        } else {
+            let start = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03))
+            let end = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+            start.press(forDuration: 0.1, thenDragTo: end)
+        }
         XCTAssertTrue(composer.waitForNonExistence(timeout: 5), app.debugDescription)
     }
 
