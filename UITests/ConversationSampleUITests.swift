@@ -692,8 +692,8 @@ final class ConversationSampleUITests: XCTestCase {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["--reset-attention-fixture", "--harklight-samples",
-                               "--harklight-test-reply-item-area", "--harklight-test-answered-long-chat"]
+        app.launchArguments = ["--harklight-samples", "--harklight-test-reply-item-area",
+                               "--harklight-test-answered-long-chat"]
         app.launch()
         let inbox = app.collectionViews.firstMatch
         XCTAssertTrue(inbox.waitForExistence(timeout: 5), app.debugDescription)
