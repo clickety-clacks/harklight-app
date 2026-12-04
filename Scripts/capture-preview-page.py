@@ -885,7 +885,7 @@ def main() -> int:
                 "setRequests": appearance_set_records,
                 "restoreStatus": restore_status,
             },
-            "captureWrapper": "Scripts/verify.sh test (unchanged), targeted through HARKLIGHT_ONLY_TESTING",
+            "captureWrapper": "Scripts/verify.sh test, targeted through HARKLIGHT_ONLY_TESTING with capture opt-in",
             "captureTest": TEST_ID,
             "tests": test_records,
             "captureMatrix": capture_records,
