@@ -256,6 +256,13 @@ private struct ConversationScrollTestHost: View {
                     binding: binding, fact: .turn(turn)), context: fixture.context)
             }
             try fixture.viewModel.refreshFromDurableStore()
+            // This scenario tests a first opening, independently of earlier UI launches.
+            let authority = fixture.context.identity.trustedRelayAuthority
+            let scope = [authority, key.accountScope, key.senderID, key.messageID]
+                .map { Data($0.rawValue.utf8).base64EncodedString() }.joined(separator: ".")
+            UserDefaults.standard.removeObject(forKey: "harklight.chat.viewingPosition.\(scope)")
+            precondition(ConversationViewingPosition(authority: authority, request: key).turnID == nil,
+                         "The cached-opening fixture must have no saved reading position.")
             _fixture = State(initialValue: fixture)
             self.key = key
         } catch { preconditionFailure("Cannot prepare scroll fixture: \(error)") }
