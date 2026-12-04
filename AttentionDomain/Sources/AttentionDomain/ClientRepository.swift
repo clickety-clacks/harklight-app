@@ -529,7 +529,9 @@ public final class ClientRepository: @unchecked Sendable {
             // user input restored from the pending-action file.
             refreshEditableDraft(for: request.key, in: &next)
             let draft = next.drafts[request.key] ?? RequestDraft(interface: request.interface(deliveredFileNames: [], rules: next.answerScreenRules))
-            next.fixtureSessions[request.key] = RequestSession(draft: draft)
+            let pending = next.intentByRequest[request.key].flatMap { next.intents[$0] }
+            next.fixtureSessions[request.key] = RequestSession(
+                draft: draft, lifecycle: pending.map(FixtureLifecycle.pending) ?? .open)
             next.remoteStates[request.key] = RemoteRequestState()
             changed = true
         }
