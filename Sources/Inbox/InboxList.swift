@@ -304,6 +304,77 @@ struct InboxProgressSection: View {
     }
 }
 
+/// Shared message content keeps history and active rows visually consistent.
+struct InboxMessageRowContent: View {
+    let row: InboxItem
+    let isSelected: Bool
+    let tab: InboxWorkspaceTab
+
+    var body: some View {
+        let renderedRow: InboxRequestRow? = {
+            var request: InboxRequestRow? = switch row {
+            case let .request(request): request
+            case let .example(_, response): response.inboxRow
+            }
+            request?.createdAt = row.postedAt
+            return request
+        }()
+        if let request = renderedRow {
+            NavigationLink(value: row.id) {
+                InboxRowContent(row: request, selected: isSelected, messageTab: tab.messageTab)
+            }
+            .buttonStyle(.plain)
+            .navigationLinkIndicatorVisibility(.hidden)
+        }
+    }
+}
+
+struct InboxRetractionHistoryRow: View {
+    let row: InboxRequestRow
+    let tab: InboxWorkspaceTab
+    let isSelected: Bool
+    let rowSurface: Color
+
+    var body: some View {
+        let item = InboxItem.request(row)
+        InboxMessageRowContent(row: item, isSelected: isSelected, tab: tab)
+            .tag(item.id)
+            .id(InboxListRowScrollTarget(tab: tab, selection: item.id))
+            .accessibilityIdentifier("expired-retraction-history-\(row.key.messageID.rawValue)")
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+            .listRowSeparator(.hidden)
+            .listRowBackground(rowSurface)
+    }
+}
+
+struct InboxRetractionHistorySection: View {
+    let rows: [InboxRequestRow]
+    let tab: InboxWorkspaceTab
+    let selected: InboxSelection?
+    let shrinking: Set<RequestKey>
+    let rowSurface: Color
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Section {
+            ForEach(rows) { row in
+                InboxRetractionHistoryRow(row: row, tab: tab, isSelected: selected == .request(row.key), rowSurface: rowSurface)
+                    .inboxRowMotion(shrinking: shrinking.contains(row.id))
+            }
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+            .listRowSeparator(.hidden)
+            .listRowBackground(rowSurface)
+        } header: {
+            Text("Retracted history")
+                .harklightType(.sectionHeading)
+                .foregroundStyle(HarklightDesignSystem.palette(for: colorScheme).label)
+                .textCase(nil)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("expired-retraction-history-header")
+        }
+    }
+}
+
 struct InboxList: View {
     let tab: InboxWorkspaceTab
     let rows: [InboxItem]
@@ -859,25 +930,6 @@ struct InboxList: View {
     }
 
     @ViewBuilder
-    private func rowContent(for row: InboxItem) -> some View {
-        let renderedRow: InboxRequestRow? = {
-            var request: InboxRequestRow? = switch row {
-            case let .request(request): request
-            case let .example(_, response): response.inboxRow
-            }
-            request?.createdAt = row.postedAt
-            return request
-        }()
-        if let request = renderedRow {
-            NavigationLink(value: row.id) {
-                InboxRowContent(row: request, selected: selected == row.id, messageTab: tab.messageTab)
-            }
-            .buttonStyle(.plain)
-            .navigationLinkIndicatorVisibility(.hidden)
-        }
-    }
-
-    @ViewBuilder
     private func messageSwipeActions(for row: InboxItem, in tab: InboxWorkspaceTab) -> some View {
         let canAct = tab.messageTab == .inbox && !row.belongsToReplied
         let clearButton = Button { clearRetracted(row.id) } label: {
@@ -932,7 +984,7 @@ struct InboxList: View {
     @ViewBuilder
     private func listRow(for row: InboxItem, in tab: InboxWorkspaceTab) -> some View {
         let allowsFullSwipe: Bool = if case let .request(request) = row { !request.canDismissProgress } else { true }
-        rowContent(for: row)
+        InboxMessageRowContent(row: row, isSelected: selected == row.id, tab: self.tab)
             .accessibilityAddTraits(selected == row.id ? .isSelected : [])
             .tag(row.id)
             .swipeActions(edge: .trailing, allowsFullSwipe: allowsFullSwipe) {
@@ -943,18 +995,6 @@ struct InboxList: View {
             }
             .id(InboxListRowScrollTarget(tab: tab, selection: row.id))
             .accessibilityIdentifier(row.accessibilityID)
-            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-            .listRowSeparator(.hidden)
-            .listRowBackground(rowSurface)
-    }
-
-    private func expiredRetractionHistoryRow(_ row: InboxRequestRow,
-                                             in tab: InboxWorkspaceTab) -> some View {
-        let item = InboxItem.request(row)
-        return rowContent(for: item)
-            .tag(item.id)
-            .id(InboxListRowScrollTarget(tab: tab, selection: item.id))
-            .accessibilityIdentifier("expired-retraction-history-\(row.key.messageID.rawValue)")
             .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
             .listRowSeparator(.hidden)
             .listRowBackground(rowSurface)
@@ -1113,7 +1153,7 @@ struct InboxList: View {
                             .id(InboxNormalListDisplayEntry.ID.message(.row(item.id)))
                             .inboxRowMotion(shrinking: shrinking.contains(.retraction(row.id)))
                     case let .history(item):
-                        expiredRetractionHistoryRow(item, in: .inbox)
+                        InboxRetractionHistoryRow(row: item, tab: .inbox, isSelected: selected == .request(item.key), rowSurface: rowSurface)
                             .inboxRowMotion(shrinking: shrinking.contains(.retraction(row.id)))
                     }
                 }
@@ -1257,22 +1297,11 @@ struct InboxList: View {
             if tab == .inbox {
                 retractedSection(rows: retractionRows, shrinking: shrinking)
             } else if !historyRows.isEmpty {
-                Section {
-                    ForEach(historyRows) { row in
-                        expiredRetractionHistoryRow(row, in: tab)
-                            .inboxRowMotion(shrinking: shrinking.contains(.history(row.id)))
-                    }
-                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(rowSurface)
-                } header: {
-                    Text("Retracted history")
-                        .harklightType(.sectionHeading)
-                        .foregroundStyle(designPalette.label)
-                        .textCase(nil)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityIdentifier("expired-retraction-history-header")
-                }
+                InboxRetractionHistorySection(rows: historyRows, tab: tab, selected: selected,
+                    shrinking: Set(shrinking.compactMap { row in
+                        if case let .history(key) = row { return key }
+                        return nil
+                    }), rowSurface: rowSurface)
             }
             if (showsNotificationTestActionWithRows
                 || (normalEntries.isEmpty && retractionRows.isEmpty && historyRows.isEmpty)),
