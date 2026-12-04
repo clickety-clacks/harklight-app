@@ -20,6 +20,66 @@ final class WorkspaceLayoutUITests: XCTestCase {
         }
     }
 
+    /// Synthetic existing-style comparisons only; no phase-two policy is installed.
+    func testExistingStylesForWorkspaceProposal() throws {
+        // One hosted job invokes this same selector once per simulator.
+        // Four launches on each host give eight distinct capture contexts.
+        let cases: [(String, CGSize)]
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            cases = [
+                ("preview-duo-landscape-before", CGSize(width: 951, height: 669)),
+                ("preview-duo-landscape-inline", CGSize(width: 951, height: 669)),
+                ("preview-ipad-portrait-before", CGSize(width: 669, height: 951)),
+                ("preview-ipad-portrait-icons", CGSize(width: 669, height: 951)),
+            ]
+        } else {
+            cases = [
+                ("preview-wide-phone-before", CGSize(width: 956, height: 440)),
+                ("preview-wide-phone-fullheight", CGSize(width: 956, height: 440)),
+                ("preview-short-ipad-inline", CGSize(width: 956, height: 440)),
+                ("preview-short-ipad-fullheight", CGSize(width: 956, height: 440)),
+            ]
+        }
+        for (name, size) in cases {
+            try XCTContext.runActivity(named: "Synthetic existing-style preview: " + name) { _ in
+                XCUIDevice.shared.orientation = size.width > size.height ? .landscapeLeft : .portrait
+                let app = try openViewport(name, size: size)
+                defer {
+                    XCUIDevice.shared.orientation = .portrait
+                    app.terminate()
+                }
+                let viewport = app.descendants(matching: .any)["workspace-test-viewport"].firstMatch
+                let physicalWindow = app.windows.firstMatch.frame
+                XCTAssertTrue(physicalWindow.insetBy(dx: -1, dy: -1).contains(viewport.frame),
+                              "The host must physically fit this preview: \(app.debugDescription)")
+                if UIDevice.current.userInterfaceIdiom == .phone {
+                    XCTAssertEqual(physicalWindow.width, size.width, accuracy: 1)
+                    XCTAssertEqual(physicalWindow.height, size.height, accuracy: 1,
+                                   "Popover comparisons must use a physically short window.")
+                }
+                let host = XCTAttachment(string: "preview=\(name) physicalWindow=\(physicalWindow) logicalWindow=\(viewport.frame) hostIdiom=\(UIDevice.current.userInterfaceIdiom.rawValue)")
+                host.name = name + "-host-before-presentation"
+                host.lifetime = .keepAlways
+                add(host)
+                capture(name + "-inbox", app)
+                if name == "preview-ipad-portrait-icons" {
+                    XCTAssertTrue(app.descendants(matching: .any)["inbox-mailbox-picker-icons"]
+                        .firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+                }
+                captureMessageAndChat(name, app, useExistingInline: name.hasSuffix("-inline"))
+                if name.hasSuffix("-fullheight") {
+                    let viewport = app.descendants(matching: .any)["workspace-test-chat-viewport"].firstMatch
+                    let surface = app.descendants(matching: .any)["workspace-test-chat-presentation"].firstMatch
+                    let composer = app.textViews["sample-chat-composer"].firstMatch
+                    XCTAssertTrue(viewport.exists && surface.exists, app.debugDescription)
+                    XCTAssertTrue(surface.frame.insetBy(dx: -1, dy: -1).contains(viewport.frame))
+                    XCTAssertTrue(composer.isHittable, app.debugDescription)
+                    XCTAssertLessThanOrEqual(composer.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
+                }
+            }
+        }
+    }
+
     func testMessageWarningsMenuKeepsBothDialogsReachable() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
@@ -209,7 +269,8 @@ final class WorkspaceLayoutUITests: XCTestCase {
         captureMessageAndChat("viewport-\(name)", app)
     }
 
-    private func captureMessageAndChat(_ name: String, _ app: XCUIApplication) {
+    private func captureMessageAndChat(_ name: String, _ app: XCUIApplication,
+                                       useExistingInline: Bool = false) {
         let row = app.descendants(matching: .any)["sample-information-2"].firstMatch
         if !row.isHittable {
             let search = workspaceSearchField(in: app)
@@ -242,7 +303,13 @@ final class WorkspaceLayoutUITests: XCTestCase {
             XCTAssertTrue(policy.label.contains("sizeClass=compact"), policy.label)
             XCTAssertTrue(policy.label.contains("scene=678x466"), policy.label)
         }
-        chat.tap()
+        if useExistingInline {
+            XCTAssertFalse(app.popovers.firstMatch.exists, app.debugDescription)
+            XCTAssertEqual(app.textViews.matching(identifier: "sample-chat-composer").count, 1,
+                           "The inline preview has one composer and opens no second Chat.")
+        } else {
+            chat.tap()
+        }
         let composer = app.textViews["sample-chat-composer"].firstMatch
         XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
         capture("\(name)-chat", app)
@@ -280,7 +347,9 @@ final class WorkspaceLayoutUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples", "--harklight-ui-diagnostics",
                                "--harklight-test-viewport=\(name)"]
-        if name == "duo-unfolded-portrait" { app.launchArguments.append("--harklight-test-overlay") }
+        if name == "duo-unfolded-portrait" || name == "preview-ipad-portrait-icons" {
+            app.launchArguments.append("--harklight-test-overlay")
+        }
         if let resizeTo { app.launchArguments.append("--harklight-test-resize-to=\(resizeTo)") }
         app.launch()
         let sized = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
