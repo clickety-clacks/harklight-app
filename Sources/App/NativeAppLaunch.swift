@@ -976,8 +976,8 @@ final class NativeAppLaunch {
     }
 
     /// Opens the signed-in account’s local store and connects it to the Client API v2 projection.
-    func activate(_ installation: NativeInstallationMaterial) async throws {
-        try await activate(context: installation.context, legacyMaterial: installation) {
+    func activate(_ installation: NativeInstallationMaterial, lifecycle: NativeRelayLifecycle = .shared) async throws {
+        try await activate(context: installation.context, legacyMaterial: installation, lifecycle: lifecycle) {
             if case let .active(origin, proof) = self.activeEnrollmentRecord?.sessionMigration {
                 return try HTTPSClientAPITransport(origin: origin, bearer: proof.bearer)
             }
@@ -988,6 +988,7 @@ final class NativeAppLaunch {
     }
 
     private func activate(context: ProfileContext, legacyMaterial: NativeInstallationMaterial? = nil,
+                          lifecycle: NativeRelayLifecycle,
                           makeTransport: () throws -> HTTPSClientAPITransport) async throws {
         guard context.transportMode == .relay else {
             throw AttentionStoreError.fixtureOnlyOperation
@@ -1017,7 +1018,7 @@ final class NativeAppLaunch {
             previous.stopObserving()
         }
         state = .enrollmentRequired
-        await NativeRelayLifecycle.shared.deactivate()
+        await lifecycle.deactivate()
         guard activationGeneration == generation else { return }
         closeV2ErrorLog()
         if let record = activeEnrollmentRecord,
@@ -1059,10 +1060,10 @@ final class NativeAppLaunch {
         let accountLabel = activeEnrollmentRecord?.errorLogAccountLabel(among: signedInAccounts)
             ?? context.identity.trustedRelayAuthority.rawValue
         v2ErrorLog = (log, ErrorLogModel(store: log, accountLabel: accountLabel))
-        NativeRelayLifecycle.shared.errorLog = errorLog
-        observeV2Connection(NativeRelayLifecycle.shared)
+        lifecycle.errorLog = errorLog
+        observeV2Connection(lifecycle)
         do {
-            try NativeRelayLifecycle.shared.activate(store: store, context: context,
+            try lifecycle.activate(store: store, context: context,
                 transport: makeTransport(), legacyReceiptCutoff: activeEnrollmentRecord?.receiptCutoffBeforeOpeningOutbox,
                 diagnostics: diagnostics)
         } catch {
@@ -1085,11 +1086,11 @@ final class NativeAppLaunch {
             self.clearForegroundConnectionDetails()
         }
         presentation.chatMessageQueued = { message in
-            Task { await NativeRelayLifecycle.shared.sendV2QueuedReply(message, expected: context) }
+            Task { await lifecycle.sendV2QueuedReply(message, expected: context) }
         }
         presentation.startObserving()
         state = .live(presentation)
-        if let access = NativeRelayLifecycle.shared.v2AccountAccess {
+        if let access = lifecycle.v2AccountAccess {
             applyV2AccountAccess(access, for: context)
             guard activationGeneration == generation else { return }
         }
@@ -1389,7 +1390,7 @@ final class NativeAppLaunch {
         }
     }
 
-    func switchAccount(to record: NativeEnrollmentRecord) async throws {
+    func switchAccount(to record: NativeEnrollmentRecord, lifecycle: NativeRelayLifecycle = .shared) async throws {
         guard !signingOutSession, disconnectRemovalBusyIDs.isEmpty else { throw NativeJoinError.superseded }
         guard let identity = record.accountIdentity else { throw NativeEnrollmentError.invalidIdentity }
         if activeEnrollmentRecord?.accountIdentity == identity, case .live = state { return }
@@ -1397,7 +1398,7 @@ final class NativeAppLaunch {
             throw NativeJoinError.superseded
         }
         try persistDraftsBeforeChangingAccounts()
-        try await switchToSelectedAccount(selected)
+        try await switchToSelectedAccount(selected, lifecycle: lifecycle)
     }
 
     private func persistDraftsBeforeChangingAccounts() throws {
@@ -1407,7 +1408,8 @@ final class NativeAppLaunch {
         }
     }
 
-    private func switchToSelectedAccount(_ selected: NativeEnrollmentRecord) async throws {
+    private func switchToSelectedAccount(_ selected: NativeEnrollmentRecord,
+                                        lifecycle: NativeRelayLifecycle = .shared) async throws {
         guard let identity = selected.accountIdentity else { throw NativeEnrollmentError.invalidIdentity }
         let material: NativeInstallationMaterial?
         if case .active = selected.sessionMigration {
@@ -1420,9 +1422,9 @@ final class NativeAppLaunch {
         selectedArchivedPresentation = nil
         if let material {
             activeEnrollmentRecord = selected
-            try await activate(material)
+            try await activate(material, lifecycle: lifecycle)
         } else {
-            try await connectSignedInSession(selected)
+            try await connectSignedInSession(selected, lifecycle: lifecycle)
         }
     }
 
@@ -1563,7 +1565,8 @@ final class NativeAppLaunch {
         }
     }
 
-    func connectSignedInSession(_ record: NativeEnrollmentRecord) async throws {
+    func connectSignedInSession(_ record: NativeEnrollmentRecord,
+                                lifecycle: NativeRelayLifecycle = .shared) async throws {
         guard let personID = record.personID,
               case let .active(origin, proof) = record.sessionMigration else {
             throw NativeEnrollmentError.invalidIdentity
@@ -1572,7 +1575,7 @@ final class NativeAppLaunch {
             trustedRelayAuthority: ExactText(record.profileAuthority), personID: ExactText(personID),
             deviceID: ExactText(record.deviceID)), transportMode: .relay)
         activeEnrollmentRecord = record
-        try await activate(context: context) {
+        try await activate(context: context, lifecycle: lifecycle) {
             try HTTPSClientAPITransport(origin: origin, bearer: proof.bearer)
         }
         guidedJoin.signedInSessionDidConnect()
@@ -1830,7 +1833,7 @@ final class NativeAppLaunch {
             notificationNavigationMessage = "This notification could match more than one Harklight account."
             return
         case let .account(account):
-            do { try await switchAccount(to: account) }
+            do { try await switchAccount(to: account, lifecycle: lifecycle) }
             catch {
                 notificationNavigationMessage = "Could not open the account for this notification."
                 return

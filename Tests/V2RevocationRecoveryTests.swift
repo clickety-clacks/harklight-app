@@ -203,7 +203,8 @@ final class V2RevocationRecoveryTests: XCTestCase {
         let targetIdentity = try XCTUnwrap(target.accountIdentity)
         let previousIdentity = try XCTUnwrap(previouslySelected.accountIdentity)
         let launch = NativeAppLaunch(arguments: [], enrollmentStore: enrollment,
-            joinStore: NativeGuidedJoinStore(namespace: namespace), notificationRouter: router)
+            joinStore: NativeGuidedJoinStore(namespace: namespace), notificationRouter: router,
+            refreshOperation: { _ in .unavailable })
         var link = try XCTUnwrap(URLComponents(string: "harklight://chat/sender/item"))
         link.queryItems = [URLQueryItem(name: "server_id", value: server),
                            URLQueryItem(name: "person_id", value: targetIdentity.personID.rawValue)]
@@ -225,20 +226,9 @@ final class V2RevocationRecoveryTests: XCTestCase {
         XCTAssertEqual(try enrollment.load()?.accountIdentity, targetIdentity)
         XCTAssertEqual(launch.notificationNavigationMessage, "This link is for a Harklight account that isn't on this device.")
 
+        await NativeRelayLifecycle.shared.deactivate()
         let lifecycle = NativeRelayLifecycle(v2NotificationPermission: NativeNotificationPermission(
             status: { .authorized }, request: { true }, register: {}), enrollment: enrollment)
-        let previousContext = ProfileContext(identity: previousIdentity, transportMode: .relay)
-        let repository = try ClientRepository(context: previousContext, persistence: MemoryPendingActionPersistence())
-        let savedDirectory = try NativeRelayLifecycle.v2Directory(for: previousIdentity)
-        let deliveryDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: deliveryDirectory, withIntermediateDirectories: true)
-        directories.append(deliveryDirectory)
-        try FileManager.default.copyItem(at: savedDirectory.appendingPathComponent("server-model-v2.json"),
-                                        to: deliveryDirectory.appendingPathComponent("server-model-v2.json"))
-        let transport = V2ScenePushTransport()
-        let connection = try ClientAPIv2Connection(transport: transport, repository: repository,
-            context: previousContext, directory: deliveryDirectory, errors: NoopErrorLog())
-        lifecycle.installV2Connection(connection, context: previousContext)
         router.pendingV2Tap = try JSONValue.parse(Data(#"{"attention":{"v":2,"type":"sync","server":"\#(server)","locator":{"v":2,"binding_id":"\#(binding)","person_id":"\#(previousIdentity.personID.rawValue)","device_id":"\#(previousIdentity.deviceID.rawValue)","item_id":"item","rev":2,"target":"chat","entry_id":"exact-entry"}}}"#.utf8))
         await launch.handleNotification(lifecycle: lifecycle)
         XCTAssertEqual(try enrollment.load()?.accountIdentity, previousIdentity)
@@ -248,7 +238,6 @@ final class V2RevocationRecoveryTests: XCTestCase {
         XCTAssertEqual(launch.notificationNavigation?.opensChat, true)
         XCTAssertEqual(launch.notificationNavigation?.chatEntryID, ExactText("exact-entry"))
         await lifecycle.deactivate()
-        await NativeRelayLifecycle.shared.deactivate()
     }
 
     @MainActor

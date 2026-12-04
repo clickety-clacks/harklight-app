@@ -3,7 +3,7 @@ import XCTest
 import AttentionDomain
 import HarklightNativeRelay
 
-final class V2ScenePushTransport: ClientAPITransport, @unchecked Sendable {
+private final class V2ScenePushTransport: ClientAPITransport, @unchecked Sendable {
     private let lock = NSLock()
     private var opened = 0
     private var closed = 0
