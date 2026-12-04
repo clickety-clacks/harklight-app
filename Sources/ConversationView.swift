@@ -787,6 +787,7 @@ private struct ConversationHistoryContent: View, Equatable {
             }
             .scrollDismissesKeyboard(.interactively)
             .scrollPosition($scrollPosition, anchor: .top)
+            .modifier(ConversationScrollDiagnostics(latestTurnID: thread.turns.last?.id.rawValue))
             .onScrollGeometryChange(for: BottomProximity.self) { geometry in
                 BottomProximity(geometry)
             } action: { _, proximity in

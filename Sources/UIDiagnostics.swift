@@ -65,6 +65,27 @@ extension View {
     }
 }
 
+/// Passive scroll measurements for the focused Chat UI checks.
+struct ConversationScrollDiagnostics: ViewModifier {
+    let latestTurnID: String?
+    @State private var geometrySummary = "geometry=not-measured"
+
+    func body(content: Content) -> some View {
+        if UIDiagnostics.shared.enabled {
+            content
+                .onScrollGeometryChange(for: String.self) { geometry in
+                    "offsetY=\(geometry.contentOffset.y) contentHeight=\(geometry.contentSize.height) viewportHeight=\(geometry.containerSize.height) insetTop=\(geometry.contentInsets.top) insetBottom=\(geometry.contentInsets.bottom)"
+                } action: { _, summary in
+                    geometrySummary = summary
+                }
+                .uiDiagnostics("conversation-scroll-diagnostics",
+                    "latestTurn=\(latestTurnID ?? "nil") | \(geometrySummary)")
+        } else {
+            content
+        }
+    }
+}
+
 extension LivePresentationStore {
     /// Cleanup, upload binding and composer readiness for one request.
     func uiDiagnosticSummary(for key: RequestKey, revision: UInt64) -> String {

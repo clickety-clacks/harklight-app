@@ -2688,7 +2688,7 @@ final class SampleWorkspaceUITests: XCTestCase {
     func testAdaptiveChatRemainsUsableInPortraitAndLandscape() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["--attention-fixture", "--harklight-samples"]
+        app.launchArguments = ["--attention-fixture", "--harklight-samples", "--harklight-ui-diagnostics"]
         app.launch()
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
         enterSearch("Thursday", in: app)
@@ -2717,8 +2717,35 @@ final class SampleWorkspaceUITests: XCTestCase {
         wait(for: [singleComposer], timeout: 5)
         composers.firstMatch.tap(); composers.firstMatch.typeText("Local landscape check")
         XCTAssertTrue(app.buttons["Send locally"].isHittable, "Landscape keyboard must leave the composer usable")
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        let scrollState = app.staticTexts["conversation-scroll-diagnostics"].firstMatch
+        XCTAssertTrue(scrollState.waitForExistence(timeout: 5), app.debugDescription)
+        let beforeSend = scrollState.label
+        XCTAssertTrue(beforeSend.contains("offsetY="), "The scroll measurement is ready before Send.")
+        print("CHAT_SEND_SCROLL before \(beforeSend) historyFrame=\(history.frame)")
         app.buttons["Send locally"].tap()
-        XCTAssertTrue(app.staticTexts["Local landscape check"].waitForExistence(timeout: 5))
+        let sent = app.staticTexts["Local landscape check"].firstMatch
+        XCTAssertTrue(sent.waitForExistence(timeout: 5), app.debugDescription)
+        let afterSend = scrollState.label
+        print("CHAT_SEND_SCROLL after \(afterSend) historyFrame=\(history.frame)")
+        let state = XCTAttachment(string: "Before Send: \(beforeSend)\nAfter Send: \(afterSend)")
+        state.name = "Landscape Chat Send scroll measurements"
+        state.lifetime = .keepAlways
+        add(state)
+        let latestID = afterSend.components(separatedBy: " | ").first?
+            .replacingOccurrences(of: "latestTurn=", with: "") ?? "nil"
+        XCTAssertNotEqual(latestID, "nil", "The rendered history identifies its latest turn.")
+        XCTAssertNotEqual(beforeSend.components(separatedBy: " | ").first,
+                          afterSend.components(separatedBy: " | ").first,
+                          "Send appends a new latest turn.")
+        if sent.exists {
+            print("CHAT_SEND_SCROLL sent latest=\(latestID) frame=\(sent.frame)")
+            XCTAssertEqual(sent.identifier, "conversation-turn-" + latestID,
+                           "The sent text is the latest rendered turn.")
+            XCTAssertTrue(sent.isHittable, "The just-sent message is visible without a manual jump.\n\(app.debugDescription)")
+            XCTAssertTrue(history.frame.intersects(sent.frame),
+                          "The latest turn intersects the history viewport after Send.")
+        }
         capture("adaptive-landscape-chat", app)
         XCUIDevice.shared.orientation = .portrait
     }
