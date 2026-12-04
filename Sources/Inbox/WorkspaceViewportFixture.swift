@@ -29,6 +29,19 @@ struct WorkspaceViewport: Equatable {
             return Self(name: name, size: CGSize(width: 507, height: 834), sizeClass: .compact, compatibility: tablet)
         case "ipad-split-wide":
             return Self(name: name, size: CGSize(width: 839, height: 834), sizeClass: .regular, compatibility: tablet)
+        // Private proposal captures reuse existing styles through explicit inputs.
+        // These are not the proposed production classifier or native-device proof.
+        case "preview-duo-landscape-before", "preview-duo-landscape-inline":
+            return Self(name: name, size: CGSize(width: 951, height: 669), sizeClass: .regular,
+                        compatibility: name.hasSuffix("-inline") ? tablet : phone)
+        case "preview-wide-phone-before", "preview-wide-phone-fullheight",
+             "preview-short-ipad-inline", "preview-short-ipad-fullheight":
+            return Self(name: name, size: CGSize(width: 956, height: 440),
+                        sizeClass: name.hasSuffix("-fullheight") ? .compact : .regular,
+                        compatibility: name == "preview-short-ipad-inline" ? tablet : phone)
+        case "preview-ipad-portrait-before", "preview-ipad-portrait-icons":
+            return Self(name: name, size: CGSize(width: 669, height: 951), sizeClass: .regular,
+                        compatibility: name.hasSuffix("-icons") ? phone : tablet)
         default:
             return nil
         }

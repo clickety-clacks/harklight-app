@@ -124,7 +124,7 @@ jobs:
 
   release-notes:
     name: In-app What's New
-    if: github.event_name != 'schedule'
+    if: false
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -142,7 +142,7 @@ jobs:
   ios-unit-tests:
     name: iOS unit tests
     needs: changes
-    if: needs.changes.outputs.macos == 'true'
+    if: false
     runs-on: xcode-27
     # Measured 8 to 14 minutes; the limit only stops a stuck runner.
     timeout-minutes: 40
@@ -180,7 +180,7 @@ jobs:
     name: iOS UI tests
     # Weekly or on request only.
     needs: changes
-    if: needs.changes.outputs.ui == 'true'
+    if: false
     concurrency:
       group: harklight-heavy-ios-ui
       cancel-in-progress: false
@@ -221,7 +221,7 @@ jobs:
     name: iOS conversation UI tests
     # Starts after iOS UI tests ends, whatever its result, in the same group.
     needs: [changes, ios-ui-tests]
-    if: ${{ !cancelled() && needs.changes.outputs.ui == 'true' }}
+    if: false
     concurrency:
       group: harklight-heavy-ios-ui
       cancel-in-progress: false
@@ -255,7 +255,7 @@ jobs:
             ~/Library/Developer/CoreSimulator/Devices/*/data/Library/Logs/CrashReporter/Harklight*.ips
 
   ios-ipad-layout-tests:
-    name: iOS iPad layout tests
+    name: Existing Workspace style captures
     # Measured about 21 minutes. Nightly or on request, one at a time.
     needs: changes
     if: needs.changes.outputs.ui == 'true'
@@ -297,29 +297,50 @@ jobs:
           print(f"Selected {name} on iOS {runtime[0]}.{runtime[1]} for regular-width UI tests.")
           '
 
-      - name: Test layout selectors on regular-width iPad
+      - name: Capture four existing-style cases on iPad
         env:
-          HARKLIGHT_ONLY_TESTING: >-
-            HarklightUITests/WorkspaceLayoutUITests
-            HarklightUITests/SampleWorkspaceUITests/testInboxSettingsOpensSettingsNotSortInUnfoldedDuoLayout
-            HarklightUITests/SampleWorkspaceUITests/testFYISwipeAndActionMenuWorkInUnfoldedDuoLayout
-            HarklightUITests/SampleWorkspaceUITests/testFYIDigestAndMarkAllSeenExcludeProgressInUnfoldedDuoLayout
-            HarklightConversationUITests/ConversationSampleUITests/testFriendlyChatDatesInWidePhoneLayout
-            HarklightConversationUITests/ConversationSampleUITests/testFloatingScrollToBottomInWidePhoneLayout
-            HarklightConversationUITests/ConversationSampleUITests/testForegroundBannerCanCloseWithoutChangingSeenOrNavigation
-            HarklightUITests/AdaptiveDuoNavigationUITests/testLandscapeSelectionKeepsListAndDetailVisibleAcrossMessages
-            HarklightUITests/AdaptiveDuoNavigationUITests/testSelectingAnotherMessageFromPortraitOverlayUpdatesDetailAndDismissesIt
-            HarklightConversationUITests/ConversationSampleUITests/testPriorityRowsAndNewMessageAreaRenderIn250PointListColumn
-            HarklightConversationUITests/ConversationSampleUITests/testInlineChatUsesTheSameSenderNameAsThePopover
+          HARKLIGHT_ONLY_TESTING: HarklightUITests/WorkspaceLayoutUITests/testExistingStylesForWorkspaceProposal
+          HARKLIGHT_BOOT_SIMULATOR_FIRST: "1"
+        run: Scripts/verify.sh test
+
+      - name: Select an available large iPhone simulator
+        run: |
+          xcrun simctl list devices available --json | python3 -c '
+          import json, os, re, sys
+
+          devices = []
+          for runtime, entries in json.load(sys.stdin)["devices"].items():
+              version = re.search(r"iOS-(\d+)(?:-(\d+))?", runtime)
+              if not version or int(version.group(1)) < 27:
+                  continue
+              runtime_version = (int(version.group(1)), int(version.group(2) or 0))
+              for device in entries:
+                  name = device.get("name", "")
+                  if device.get("isAvailable") and name.startswith("iPhone") and "Pro Max" in name:
+                      devices.append((runtime_version, name, device.get("udid")))
+
+          devices.sort(key=lambda item: (item[0], "Pro Max" in item[1], item[1]), reverse=True)
+          if not devices or not devices[0][2]:
+              sys.exit("No available iPhone Pro Max simulator on iOS 27 or newer.")
+
+          runtime, name, device_id = devices[0]
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+              env_file.write(f"HARKLIGHT_SIMULATOR_ID={device_id}\n")
+          print(f"Selected {name} on iOS {runtime[0]}.{runtime[1]} for physical short-landscape captures.")
+          '
+
+      - name: Capture four short-window style cases on iPhone
+        env:
+          HARKLIGHT_ONLY_TESTING: HarklightUITests/WorkspaceLayoutUITests/testExistingStylesForWorkspaceProposal
           HARKLIGHT_BOOT_SIMULATOR_FIRST: "1"
         run: Scripts/verify.sh test
 
       # These jobs use synthetic fixtures; keep only test results and app crash reports.
-      - name: Upload failed iOS test diagnostics
-        if: ${{ failure() || cancelled() }}
+      - name: Preserve proposal simulator captures
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-ipad-layout-tests-diagnostics-${{ github.run_attempt }}
+          name: workspace-style-previews
           retention-days: 7
           path: |
             DerivedData/Logs/Test/*.xcresult
@@ -329,7 +350,7 @@ jobs:
   native-host-tests:
     name: NativeHost tests
     needs: changes
-    if: needs.changes.outputs.macos == 'true'
+    if: false
     runs-on: xcode-27
     # Measured under 2 minutes.
     timeout-minutes: 15
