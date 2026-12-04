@@ -78,6 +78,15 @@ class ReleaseNotesExemptionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Isolated test data", result.stdout)
 
+    def test_main_merge_retains_the_merged_pr_head_exception(self):
+        self.change_source()
+        pr_head = self.commit("Change fixture\n\nNo-Whats-New: Isolated test data")
+        self.git("checkout", "-q", "--detach", self.base)
+        self.git("merge", "--no-ff", "-qm", "Merge fixture PR", pr_head)
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Isolated test data", result.stdout)
+
     def test_exception_does_not_allow_multiple_pending_entries(self):
         self.entries.append(dict(self.entries[0], id="second-pending"))
         self.write_notes()
