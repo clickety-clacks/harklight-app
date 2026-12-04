@@ -42,6 +42,10 @@ on:
         description: Exact source commit of the job-local fixture driver
         type: string
         default: b3edb316d1f348557486699cc1d7b1ae268e767c
+      replied_a16:
+        description: Run only the matched Replied tap tests in the iPad UI job
+        type: boolean
+        default: false
 
 # Superseded runs are cancelled. Manual and nightly runs each have a group of
 # their own, so a push to main and a manual or nightly run neither cancel nor
@@ -282,7 +286,7 @@ jobs:
     name: iOS UI tests
     # On request only.
     needs: changes
-    if: needs.changes.outputs.ui == 'true'
+    if: needs.changes.outputs.ui == 'true' && inputs.replied_a16 != true
     concurrency:
       group: harklight-heavy-ios-ui
       cancel-in-progress: false
@@ -323,7 +327,7 @@ jobs:
     name: iOS conversation UI tests
     # Starts after iOS UI tests ends, whatever its result, in the same group.
     needs: [changes, ios-ui-tests]
-    if: ${{ !cancelled() && needs.changes.outputs.ui == 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.ui == 'true' && inputs.replied_a16 != true }}
     concurrency:
       group: harklight-heavy-ios-ui
       cancel-in-progress: false
@@ -374,6 +378,7 @@ jobs:
         run: brew install xcodegen
 
       - name: Select an available iPad simulator
+        if: inputs.replied_a16 != true
         run: |
           xcrun simctl list devices available --json | python3 -c '
           import json, os, re, sys
@@ -400,6 +405,7 @@ jobs:
           '
 
       - name: Test layout selectors on regular-width iPad
+        if: inputs.replied_a16 != true
         env:
           HARKLIGHT_ONLY_TESTING: >-
             HarklightUITests/WorkspaceLayoutUITests
@@ -412,6 +418,25 @@ jobs:
             HarklightUITests/AdaptiveDuoNavigationUITests/testSelectingAnotherMessageFromPortraitOverlayUpdatesDetailAndDismissesIt
             HarklightConversationUITests/ConversationSampleUITests/testPriorityRowsAndNewMessageAreaRenderIn250PointListColumn
             HarklightConversationUITests/ConversationSampleUITests/testInlineChatUsesTheSameSenderNameAsThePopover
+          HARKLIGHT_BOOT_SIMULATOR_FIRST: "1"
+        run: Scripts/verify.sh test
+
+      - name: Create iPad A16 on iOS 27.0
+        if: inputs.replied_a16 == true
+        run: |
+          device_id=$(xcrun simctl create "Replied tap test iPad" \
+            com.apple.CoreSimulator.SimDeviceType.iPad-A16 \
+            com.apple.CoreSimulator.SimRuntime.iOS-27-0)
+          echo "HARKLIGHT_SIMULATOR_ID=$device_id" >> "$GITHUB_ENV"
+
+      - name: Test matched Replied tap cases on iPad A16
+        if: inputs.replied_a16 == true
+        env:
+          HARKLIGHT_ONLY_TESTING: >-
+            HarklightUITests/AdaptiveDuoNavigationUITests/testInvestigateIPadRepliedTapWithoutSearchOrSeen
+            HarklightUITests/AdaptiveDuoNavigationUITests/testInvestigateIPadRepliedTapAfterSidebarScroll
+            HarklightUITests/AdaptiveDuoNavigationUITests/testInvestigateIPadRepliedTapAfterSearchOnly
+            HarklightUITests/AdaptiveDuoNavigationUITests/testInvestigateIPadRepliedTapAfterSearchAndSeen
           HARKLIGHT_BOOT_SIMULATOR_FIRST: "1"
         run: Scripts/verify.sh test
 
