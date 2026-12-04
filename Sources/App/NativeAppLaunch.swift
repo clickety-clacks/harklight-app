@@ -228,6 +228,14 @@ final class NativeAppLaunch {
             if let failureSeed, let seeded = try? SubmissionFailureTestSeed.makeStore(failureSeed) {
                 state = .live(seeded)
                 isIsolatedRelayTestSeed = true
+                switch failureSeed {
+                case .seenPending, .seenConfirmed, .seenFailed:
+                    if let row = seeded.inboxRows.first(where: { $0.key.messageID == ExactText("status-seen-01") }) {
+                        notificationNavigation = NativeInboxNavigation(serial: 1, request: row.key,
+                                                                       showsMessageOnly: true)
+                    }
+                default: break
+                }
             } else if fyiSeed, let scenario = arguments.lazy.compactMap(InboxSortTestScenario.init(rawValue:)).first,
                       let seeded = try? Self.makeInboxSortReviewTestStore(scenario) {
                 state = .live(seeded)
