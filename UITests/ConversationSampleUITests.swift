@@ -1696,11 +1696,11 @@ final class ConversationSampleUITests: XCTestCase {
         let composer = app.textViews["sample-chat-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         XCTAssertFalse(app.otherElements["conversation-upload-cleanup-status"].exists)
-        dismissChatSheet(app)
+        dismissChatPresentation(app)
         app.buttons["Chat"].tap()
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         XCTAssertFalse(app.otherElements["conversation-upload-cleanup-status"].exists, "Closing chat alone does not leave its message")
-        dismissChatSheet(app)
+        dismissChatPresentation(app)
         let back = workspaceBackButton(in: app)
         if UIDevice.current.userInterfaceIdiom != .pad || (back.exists && back.isHittable) {
             XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
@@ -1769,7 +1769,7 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         if exerciseSheetLifecycle {
-            dismissChatSheet(app)
+            dismissChatPresentation(app)
             XCTAssertTrue(composer.waitForNonExistence(timeout: 5), app.debugDescription)
         }
         // On iPad, the landscape rebuild moves Chat into the inline detail panel.
@@ -1879,7 +1879,7 @@ final class ConversationSampleUITests: XCTestCase {
         open("sample-approval-2", search: "Archive")
         XCTAssertTrue(app.staticTexts["Please review the sketches before archiving. The earlier answer draft is retained."].exists)
         capture("conversation-current-revision", app)
-        dismissChatSheet(app)
+        dismissChatPresentation(app)
         openOriginalVersionFromDetail(in: app)
         assertHistoricalQuestionAndSavedAnswer(in: app)
         capture("conversation-archived-answer", app)
@@ -1948,16 +1948,19 @@ final class ConversationSampleUITests: XCTestCase {
         add(hierarchy)
     }
 
-    private func dismissChatSheet(_ app: XCUIApplication) {
+    private func dismissChatPresentation(_ app: XCUIApplication) {
         let composer = app.textViews["sample-chat-composer"]
         let inputSurface = app.otherElements["sample-chat-input-surface"]
-        // The saved accessibility hierarchy exposes the native presentation's
-        // history and composer but has no Sheet node, so anchor the swipe to the history.
+        // Choose the actual presentation: dragging inside a native popover
+        // scrolls its content and must not be used as a dismissal.
         let history = app.scrollViews["conversation-history-scroll"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(inputSurface.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(history.exists, app.debugDescription)
-        if UIDevice.current.userInterfaceIdiom == .pad {
+        let popover = app.popovers.firstMatch
+        if popover.exists {
+            tapOutside(popover, in: app)
+        } else if UIDevice.current.userInterfaceIdiom == .pad {
             let window = app.windows.firstMatch
             let sheetLeft = history.frame.minX
             XCTAssertGreaterThan(sheetLeft, window.frame.minX,
