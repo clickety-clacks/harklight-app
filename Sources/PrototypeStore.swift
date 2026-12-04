@@ -106,9 +106,19 @@ final class PrototypeStore {
                                       answerRules: rules)
             }
             #endif
-            return PrototypeStore(fixtures: try FixtureSet.loadBundled(from: bundle),
-                                  persistence: try FilePendingActionPersistence.applicationSupport(),
-                                  resetFixtureAtLaunch: arguments.contains("--reset-attention-fixture"))
+            let store = PrototypeStore(fixtures: try FixtureSet.loadBundled(from: bundle),
+                                       persistence: try FilePendingActionPersistence.applicationSupport(),
+                                       resetFixtureAtLaunch: arguments.contains("--reset-attention-fixture"))
+            #if DEBUG
+            let prefix = "--harklight-test-replay-accepted="
+            if let argument = arguments.first(where: { $0.hasPrefix(prefix) }),
+               let key = store.sessions.keys.first(where: {
+                   $0.messageID.rawValue == String(argument.dropFirst(prefix.count))
+               }) {
+                _ = store.simulateTerminal(for: key, scenario: .ownOperationAccepted)
+            }
+            #endif
+            return store
         } catch {
             let empty = FixtureSet(accountScope: ExactText("fictional-sample-account"),
                                   requests: [],

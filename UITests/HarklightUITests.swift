@@ -881,6 +881,7 @@ final class HarklightUITests: XCTestCase {
 
         app.terminate()
         app.launchArguments = ["--attention-fixture", "--harklight-samples",
+                               "--harklight-test-replay-accepted=facilities-01",
                                "--harklight-test-notification-at-launch"] + routeArguments
         app.launch()
         XCTAssertTrue(popover.waitForExistence(timeout: 10), app.debugDescription)
