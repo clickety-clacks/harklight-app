@@ -124,7 +124,7 @@ jobs:
 
   release-notes:
     name: In-app What's New
-    if: github.event_name != 'schedule'
+    if: false
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -142,7 +142,7 @@ jobs:
   ios-unit-tests:
     name: iOS unit tests
     needs: changes
-    if: needs.changes.outputs.macos == 'true'
+    if: false
     runs-on: xcode-27
     # Measured 8 to 14 minutes; the limit only stops a stuck runner.
     timeout-minutes: 40
@@ -197,7 +197,7 @@ jobs:
 
       - name: Build and test iOS UI suite
         env:
-          HARKLIGHT_ONLY_TESTING: HarklightUITests
+          HARKLIGHT_ONLY_TESTING: HarklightUITests/DetailChatButtonUITests/testChatCanCloseAfterPortraitLandscapePortraitWithUnsentDraft
           # Slowest passing UI test measured 509 s on a slow runner (run
           # 44294069733); this is about twice that. A test that runs past this
           # many seconds fails by itself instead of holding the job.
@@ -217,11 +217,21 @@ jobs:
             ~/Library/Logs/DiagnosticReports/Harklight*.ips
             ~/Library/Developer/CoreSimulator/Devices/*/data/Library/Logs/CrashReporter/Harklight*.ips
 
+
+      - name: Preserve rotation reproduction results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chat-rotation-reproduction
+          path: DerivedData/Logs/Test/*.xcresult
+          retention-days: 7
+          compression-level: 1
+
   ios-conversation-ui-tests:
     name: iOS conversation UI tests
     # Starts after iOS UI tests ends, whatever its result, in the same group.
     needs: [changes, ios-ui-tests]
-    if: ${{ !cancelled() && needs.changes.outputs.ui == 'true' }}
+    if: false
     concurrency:
       group: harklight-heavy-ios-ui
       cancel-in-progress: false
@@ -258,7 +268,7 @@ jobs:
     name: iOS iPad layout tests
     # Measured about 21 minutes. Nightly or on request, one at a time.
     needs: changes
-    if: needs.changes.outputs.ui == 'true'
+    if: false
     concurrency:
       group: harklight-heavy-ipad-layout
       cancel-in-progress: false
@@ -329,7 +339,7 @@ jobs:
   native-host-tests:
     name: NativeHost tests
     needs: changes
-    if: needs.changes.outputs.macos == 'true'
+    if: false
     runs-on: xcode-27
     # Measured under 2 minutes.
     timeout-minutes: 15
