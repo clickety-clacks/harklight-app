@@ -102,6 +102,45 @@ final class HTTPSClientAPITransportTests: XCTestCase {
                                        configuration: configuration, delegate: nil, feedIdleInterval: feedIdleInterval, bearer: bearer)
     }
 
+    func testClosedAccountTransportRejectsRequestsWithoutReusingItsSession() async throws {
+        let api = transport { _ in
+            XCTFail("A closed account must not start another network request.")
+            return .init(status: 200, chunks: [])
+        }
+        api.close()
+        do {
+            _ = try await api.send(.get("/v2/me"))
+            XCTFail("A request queued during account teardown must be cancelled.")
+        } catch { XCTAssertTrue(error is CancellationError, String(describing: error)) }
+        let destination = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        do {
+            _ = try await api.download(.get("/v2/file"), to: destination)
+            XCTFail("A closed account must not start a download.")
+        } catch { XCTAssertTrue(error is CancellationError, String(describing: error)) }
+        do {
+            for try await _ in api.changeFeed(after: 0) { XCTFail("No feed event after closing.") }
+            XCTFail("A closed account must not start its feed.")
+        } catch { XCTAssertTrue(error is CancellationError, String(describing: error)) }
+    }
+
+    func testClosingAnAccountCancelsItsInFlightRequest() async throws {
+        let started = expectation(description: "The account request is in flight")
+        let api = transport { _ in
+            started.fulfill()
+            return .init(status: 200, chunks: [], staysOpen: true)
+        }
+        let request = Task { try await api.send(.get("/v2/me")) }
+        await fulfillment(of: [started], timeout: 2)
+        api.close()
+        do {
+            _ = try await request.value
+            XCTFail("Account teardown cancels its outstanding request.")
+        } catch {
+            XCTAssertTrue(error is CancellationError || (error as? URLError)?.code == .cancelled,
+                          String(describing: error))
+        }
+    }
+
     func testSharedRequestsAndBothFeedTransportsCarryTheirScope() async throws {
         let api = transport { request in
             if request.value(forHTTPHeaderField: "Accept") == "text/event-stream" {
