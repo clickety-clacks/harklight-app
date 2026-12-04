@@ -379,7 +379,13 @@ final class SampleWorkspaceUITests: XCTestCase {
         let chat = app.scrollViews["conversation-history-scroll"]
         let quote = chat.staticTexts["A cached reply"]
         XCTAssertTrue(quote.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(quote.isHittable)
+        // Readable text need not be an actionable accessibility target.
+        // Check the actual history viewport instead of text hit testing.
+        let visibleHistory = chat.frame.intersection(app.windows.firstMatch.frame)
+        let quoteFrame = quote.frame
+        XCTAssertFalse(quoteFrame.isEmpty, "The reply must have rendered bounds.")
+        XCTAssertTrue(visibleHistory.contains(quoteFrame),
+                      "The reply body must be fully visible inside Chat.\n\(app.debugDescription)")
         capture("Mixed Inbox reply opens at its Chat turn", app)
     }
 
@@ -387,7 +393,9 @@ final class SampleWorkspaceUITests: XCTestCase {
         let sort = app.buttons["inbox-sort"]
         let overflow = app.buttons["OverflowBarButtonItem"]
         let choice = app.buttons[order]
-        for _ in 0..<5 where !sort.isHittable && !overflow.isHittable { list.swipeDown() }
+        // Reveal the real Sort before considering overflow: another toolbar
+        // can expose an unrelated overflow while the bottom Sort is hidden.
+        for _ in 0..<5 where !sort.isHittable { list.swipeDown() }
         if sort.isHittable {
             sort.tap()
         } else if overflow.isHittable {
