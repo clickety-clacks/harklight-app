@@ -465,6 +465,7 @@ struct ConversationOpeningPosition {
     }
 
     private var initialized = false
+    private var needsDefaultPosition = false
     private var pendingTarget: ConversationScrollTarget?
     private var savedTurn: ExactText?
     private var preserveThroughLoad = false
@@ -473,10 +474,12 @@ struct ConversationOpeningPosition {
 
     mutating func begin(target: ConversationScrollTarget?, saved: ExactText?) {
         if let target {
+            needsDefaultPosition = false
             pendingTarget = target
             savedTurn = nil
             preserveThroughLoad = true
         } else if !initialized {
+            needsDefaultPosition = saved == nil
             savedTurn = saved
             preserveThroughLoad = saved != nil
         }
@@ -484,6 +487,7 @@ struct ConversationOpeningPosition {
     }
 
     mutating func movedByUser() {
+        needsDefaultPosition = false
         pendingTarget = nil
         savedTurn = nil
         preserveThroughLoad = true
@@ -502,6 +506,10 @@ struct ConversationOpeningPosition {
             guard history.loaded else { return nil }
             self.pendingTarget = nil
             savedTurn = fallback
+        }
+        if needsDefaultPosition, let newest = history.turns.last {
+            needsDefaultPosition = false
+            return .newest(newest.id)
         }
         let turn = savedTurn.flatMap { saved in history.turns.first { $0.id == saved }?.id }
         if turn != nil || history.loaded { savedTurn = nil }

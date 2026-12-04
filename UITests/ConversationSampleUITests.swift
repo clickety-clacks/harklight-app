@@ -22,6 +22,16 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Copy earlier draft"].exists)
     }
 
+    func testCachedChatOpensAtLatestMessage() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-chat-scroll"]
+        app.launch()
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
+        let latest = history.staticTexts["Cached history row 40. A message to read before the next reply arrives."]
+        XCTAssertTrue(latest.isHittable, "Cached Chat should open at its latest message.\n\(app.debugDescription)")
+    }
+
     func testPriorityAndReplyRowsRenderIn250PointListColumn() throws {
         // The capture host measures rows in a real 250 point split sidebar. On
         // iPhone the split collapses to one full-width stack even in landscape,
