@@ -2502,7 +2502,10 @@ final class SampleWorkspaceUITests: XCTestCase {
         }
     }
 
-    func testPreviewPageCapturesInboxAndDetail() {
+    func testPreviewPageCapturesInboxAndDetail() throws {
+        guard ProcessInfo.processInfo.environment["HARKLIGHT_CAPTURE_PREVIEW_PAGE"] == "1" else {
+            throw XCTSkip("Opt-in capture driver: run Scripts/capture-preview-page.py.")
+        }
         let orientations: [(String, Bool)] = [
             ("portrait", false),
             ("landscape", true),
