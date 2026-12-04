@@ -615,11 +615,7 @@ final class ConversationSampleUITests: XCTestCase {
         if close.isHittable {
             close.tap()
         } else if popover.exists {
-            let y = popover.frame.maxY + 16 < frame.maxY
-                ? popover.frame.maxY + 16 : popover.frame.minY - 16
-            guard y > frame.minY && y < frame.maxY else { return XCTFail(app.debugDescription) }
-            window.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: frame.width / 2, dy: y - frame.minY)).tap()
+            tapOutside(popover, in: app)
         } else {
             // Short phones present Chat as a full-height sheet with a native grabber.
             let top = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
@@ -1083,8 +1079,8 @@ final class ConversationSampleUITests: XCTestCase {
                         withVelocity: .fast, thenHoldForDuration: 0.1)
 
             if !dragClosesChat {
-                XCTAssertTrue(history.exists,
-                              "A \(gesture.name) drag keeps this Chat presentation open. \(app.debugDescription)")
+                XCTAssertFalse(history.waitForNonExistence(timeout: 1),
+                               "A \(gesture.name) drag keeps this Chat presentation open. \(app.debugDescription)")
                 XCTAssertEqual(composer.value as? String, draft,
                                "Dragging inside Chat preserves the unsent draft.")
                 dismissSampleChat(in: app, surface: history)
@@ -1459,8 +1455,8 @@ final class ConversationSampleUITests: XCTestCase {
         let end = noChatDescription.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: end,
                     withVelocity: .slow, thenHoldForDuration: 0.1)
-        XCTAssertTrue(noChatTitle.exists,
-                      "A sideways drag inside Chat keeps it open. \(app.debugDescription)")
+        XCTAssertFalse(noChatTitle.waitForNonExistence(timeout: 1),
+                       "A sideways drag inside Chat keeps it open. \(app.debugDescription)")
         dismissSampleChat(in: app, surface: noChatTitle)
         XCTAssertTrue(noChatTitle.waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(requestHeading.waitForExistence(timeout: 5), app.debugDescription)
