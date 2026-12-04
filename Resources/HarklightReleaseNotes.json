@@ -598,7 +598,7 @@
           "id": "faster-screens-groundwork",
           "symbol": "hammer",
           "title": "Groundwork for a faster app",
-          "detail": "Behind the scenes, the message list and its sorting and filtering, message screens, navigation state, tab and notification handling, and message updates are now organized into smaller pieces, so later improvements are easier to make."
+          "detail": "Behind the scenes, the message list, including sorting, filtering and the Progress section, message screens, navigation state, tab and notification handling, and message updates are now organized into smaller pieces, so later improvements are easier to make."
         },
         {
           "id": "chat-close-button",

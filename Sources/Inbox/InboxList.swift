@@ -225,11 +225,89 @@ struct InboxListMotionTestFixture: View {
 }
 #endif
 
+/// A single value supplies Progress swipe commands without retaining the parent view.
+@MainActor
+struct InboxProgressActions {
+    let store: LivePresentationStore?
+
+    func buttons(for row: InboxRequestRow, in tab: InboxWorkspaceTab) -> some View {
+        InboxRowActionButtons(
+            actions: row.progressRowActions(isLive: store?.isReadOnly == false, isReplied: tab == .replied),
+            markSeen: { _ = store?.markProgressSeen(row.key, requestRevision: row.requestRevision) },
+            retrySeen: { _ = store?.retrySeen(row.key, requestRevision: row.requestRevision) },
+            dismiss: { store?.dismissProgressFromUser(row.key, revision: row.requestRevision) })
+    }
+}
+
+struct InboxProgressSection: View {
+    let rows: [InboxRequestRow]
+    let totalCount: Int
+    let tab: InboxWorkspaceTab
+    let shrinking: Set<RequestKey>
+    let rowSurface: Color
+    let actions: InboxProgressActions
+    @Binding var isExpanded: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var designPalette: HarklightDesignSource.Appearance {
+        HarklightDesignSystem.palette(for: colorScheme)
+    }
+
+    var body: some View {
+        Section {
+            ForEach(rows) { row in
+                NavigationLink(value: InboxSelection.request(row.key)) {
+                    ProgressMessageRow(title: row.title, progress: row.progress!,
+                                       messageType: row.resolvedMessageType, metadata: row.messageMetadata,
+                                       seenMark: row.seenSubmissionMark)
+                        .padding(.horizontal, HarklightDesignSystem.shape(.rowHorizontalPadding))
+                        .overlay(alignment: .bottom) {
+                            Rectangle().fill(designPalette.line).frame(height: 1)
+                        }
+                }
+                .buttonStyle(.plain)
+                .navigationLinkIndicatorVisibility(.hidden)
+                .tag(InboxSelection.request(row.key))
+                .id(InboxListRowScrollTarget(tab: tab, selection: .request(row.key)))
+                .accessibilityValue(row.seenSubmissionMark.map { Text($0.label) } ?? Text(""))
+                .accessibilityIdentifier("progress-row-\(row.key.messageID.rawValue)")
+                .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                    actions.buttons(for: row, in: tab)
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    actions.buttons(for: row, in: tab)
+                }
+                .inboxRowMotion(shrinking: shrinking.contains(row.id))
+            }
+            if totalCount > 5 && !isExpanded {
+                Button("More…") { isExpanded = true }
+                    .harklightType(.more)
+                    .foregroundStyle(designPalette.text)
+                    .padding(.horizontal, HarklightDesignSystem.shape(.rowHorizontalPadding))
+                    .padding(.vertical, HarklightDesignSystem.shape(.rowVerticalPadding))
+                    .accessibilityIdentifier("progress-more")
+            }
+        } header: {
+            Text("Progress · \(rows.count) of \(totalCount)")
+                .harklightType(.sectionHeading)
+                .foregroundStyle(designPalette.label)
+                .textCase(nil)
+                .padding(.horizontal, HarklightDesignSystem.shape(.rowHorizontalPadding))
+                .padding(.vertical, 8)
+                .accessibilityIdentifier("progress-header")
+        }
+        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+        .listRowSeparator(.hidden)
+        .listRowBackground(rowSurface)
+        .listSectionMargins(.vertical, 0)
+    }
+}
+
 struct InboxList: View {
     let tab: InboxWorkspaceTab
     let rows: [InboxItem]
     /// The store build behind `rows` (`inboxRowsBuild`); nil for local
-    /// examples. It keys the list projections kept in `entriesMemo`.
+    /// examples. It keys the list projections kept in `listModel`.
     var rowsBuild: UInt64? = nil
     let warnings: [String]
     var fyiInboxRow: FYIInboxRow? = nil
@@ -1042,14 +1120,6 @@ struct InboxList: View {
         }
     }
 
-    private func progressActions(for row: InboxRequestRow, in tab: InboxWorkspaceTab) -> some View {
-        InboxRowActionButtons(
-            actions: row.progressRowActions(isLive: conversationStore?.isReadOnly == false, isReplied: tab == .replied),
-            markSeen: { _ = conversationStore?.markProgressSeen(row.key, requestRevision: row.requestRevision) },
-            retrySeen: { _ = conversationStore?.retrySeen(row.key, requestRevision: row.requestRevision) },
-            dismiss: { conversationStore?.dismissProgressFromUser(row.key, revision: row.requestRevision) })
-    }
-
     @ViewBuilder
     private func listContent(for tab: InboxWorkspaceTab,
                              using proxy: ScrollViewProxy) -> some View {
@@ -1156,52 +1226,13 @@ struct InboxList: View {
                 .accessibilityIdentifier("notification-pending-row")
             }
             if !shownProgressRows.isEmpty {
-                Section {
-                    ForEach(shownProgressRows) { row in
-                        NavigationLink(value: InboxSelection.request(row.key)) {
-                            ProgressMessageRow(title: row.title, progress: row.progress!,
-                                               messageType: row.resolvedMessageType, metadata: row.messageMetadata,
-                                               seenMark: row.seenSubmissionMark)
-                                .padding(.horizontal, HarklightDesignSystem.shape(.rowHorizontalPadding))
-                                .overlay(alignment: .bottom) {
-                                    Rectangle().fill(designPalette.line).frame(height: 1)
-                                }
-                        }
-                        .buttonStyle(.plain)
-                        .navigationLinkIndicatorVisibility(.hidden)
-                        .tag(InboxSelection.request(row.key))
-                        .id(InboxListRowScrollTarget(tab: tab, selection: .request(row.key)))
-                        .accessibilityValue(row.seenSubmissionMark.map { Text($0.label) } ?? Text(""))
-                        .accessibilityIdentifier("progress-row-\(row.key.messageID.rawValue)")
-                        .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                            progressActions(for: row, in: tab)
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            progressActions(for: row, in: tab)
-                        }
-                        .inboxRowMotion(shrinking: shrinking.contains(.progress(row.id)))
-                    }
-                    if progressRowCount > 5 && !isProgressExpanded {
-                        Button("More…") { isProgressExpanded = true }
-                            .harklightType(.more)
-                            .foregroundStyle(designPalette.text)
-                            .padding(.horizontal, HarklightDesignSystem.shape(.rowHorizontalPadding))
-                            .padding(.vertical, HarklightDesignSystem.shape(.rowVerticalPadding))
-                            .accessibilityIdentifier("progress-more")
-                    }
-                } header: {
-                    Text("Progress · \(shownProgressRows.count) of \(progressRowCount)")
-                        .harklightType(.sectionHeading)
-                        .foregroundStyle(designPalette.label)
-                        .textCase(nil)
-                        .padding(.horizontal, HarklightDesignSystem.shape(.rowHorizontalPadding))
-                        .padding(.vertical, 8)
-                        .accessibilityIdentifier("progress-header")
-                }
-                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                .listRowSeparator(.hidden)
-                .listRowBackground(rowSurface)
-                .listSectionMargins(.vertical, 0)
+                InboxProgressSection(rows: shownProgressRows, totalCount: progressRowCount, tab: tab,
+                    shrinking: Set(shrinking.compactMap { row in
+                        if case let .progress(key) = row { return key }
+                        return nil
+                    }),
+                    rowSurface: rowSurface, actions: InboxProgressActions(store: conversationStore),
+                    isExpanded: $isProgressExpanded)
             }
             if tab == .inbox && showsBasicOrderMarker && !showsFreeOrder && normalOrder == .priority {
                 Text("Basic order")
