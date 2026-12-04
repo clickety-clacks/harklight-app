@@ -106,6 +106,7 @@ struct HarklightConversationUITestHost: App {
             .task {
                 if ProcessInfo.processInfo.arguments.contains("--harklight-samples") { samples.populate() }
                 prepareTestChatIndicatorIfRequested()
+                await conversationFixture?.followReplyItemReadPositions()
             }
         }
     }
