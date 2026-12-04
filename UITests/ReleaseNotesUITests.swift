@@ -104,12 +104,11 @@ final class ReleaseNotesUITests: XCTestCase {
         historyLink.tap()
         XCTAssertTrue(app.navigationBars["Release notes"].waitForExistence(timeout: 5),
                       app.debugDescription)
-        let historicalSection = app.cells.containing(
-            .staticText, identifier: "Changes since Build 79").firstMatch
-        revealHistoryElement(historicalSection, in: app)
-        XCTAssertTrue(historicalSection.staticTexts[
-            "Version 0.1.0 · First confirmed in Build 106"
-        ].exists, "Settings keeps the historical entry's confirmed build label.")
+        // History is a read-only ScrollView, so its heading is not a List cell.
+        let historicalBuild = app.staticTexts["Version 0.1.0 · First confirmed in Build 106"]
+        revealHistoryElement(historicalBuild, in: app)
+        XCTAssertTrue(historicalBuild.isHittable,
+                      "Settings keeps the historical entry's confirmed build label.")
         let earlierHighlight = app.staticTexts["More context in the Inbox"]
         revealHistoryElement(earlierHighlight, in: app)
         XCTAssertTrue(earlierHighlight.exists,
