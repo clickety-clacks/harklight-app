@@ -2827,8 +2827,8 @@ final class HarklightTests: XCTestCase {
         let persistence = MemoryPendingActionPersistence()
         let store = try makeStore(fixtures: fixtures, context: context, persistence: persistence)
         let port = AttentionDomainPort(store: store)
-        let selector = try XCTUnwrap(port.inspect(context: context, request: fixture.key).requests.first?.selector)
-        let receipt = try port.submit(SubmitIntent(context: context, selector: selector, intentID: UUID(), inputs: [
+        let selector = try XCTUnwrap(port.inspect(context: port.context, request: fixture.key).requests.first?.selector)
+        let receipt = try port.submit(SubmitIntent(context: port.context, selector: selector, intentID: UUID(), inputs: [
             .point(input: ExactText("location"), point: PointValue(x: 240, y: 610)),
             .text(input: ExactText("note"), text: ExactText("Near the east entrance"))
         ]))
@@ -2837,12 +2837,12 @@ final class HarklightTests: XCTestCase {
         XCTAssertEqual(try reloaded.snapshot(context: context).fixtureSessions[fixture.key]?.lifecycle,
                        submitted.lifecycle, "Reload must bind the original queued operation, not submit another.")
         let reloadedPort = AttentionDomainPort(store: reloaded)
-        XCTAssertEqual(try reloadedPort.observe(context: context).requests.first { $0.key == fixture.key }?.lifecycleStatus,
+        XCTAssertEqual(try reloadedPort.observe(context: reloadedPort.context).requests.first { $0.key == fixture.key }?.lifecycleStatus,
                        .pending, "The queue does not invent a server acceptance on reload.")
         try reloaded.recordFixtureTerminal(FixtureTerminal(state: .answered,
             evidenceLabel: "replayed fixture acceptance", authorizedAnswer: receipt.exactAnswer,
             ownOutcome: .accepted), for: fixture.key, context: context)
-        let answered = try XCTUnwrap(reloadedPort.observe(context: context).requests.first { $0.key == fixture.key })
+        let answered = try XCTUnwrap(reloadedPort.observe(context: reloadedPort.context).requests.first { $0.key == fixture.key })
         XCTAssertEqual(answered.lifecycleStatus, .answered)
         XCTAssertEqual(answered.receiptFacts?.ownOutcome, .accepted)
         let restoredOperation = try XCTUnwrap(reloaded.snapshot(context: context).intents[receipt.intentID])
