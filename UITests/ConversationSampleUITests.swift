@@ -1020,7 +1020,7 @@ final class ConversationSampleUITests: XCTestCase {
         capture("foreground-chat-indicator-opened-matching-chat", app)
     }
 
-    func testChatDismissGesturesReturnToRequestDetailAndPreserveState() {
+    func testChatGesturesAndDismissalPreserveRequestAndDraft() {
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
@@ -1059,6 +1059,8 @@ final class ConversationSampleUITests: XCTestCase {
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5),
                           "The dismissal starts with the keyboard up.")
 
+            let popoverWasOpen = app.popovers.firstMatch.exists
+            let dragClosesChat = gesture.deltaY > 0 && !popoverWasOpen
             let startElement = gesture.origin == "history" ? history : composer
             var start = startElement.coordinate(
                 withNormalizedOffset: CGVector(dx: gesture.startX, dy: gesture.startY))
@@ -1071,7 +1073,7 @@ final class ConversationSampleUITests: XCTestCase {
             let barBottom = bars.map(\.frame.maxY).filter { $0 > startElement.frame.minY }.max()
             // A side panel's zone counts from its visible content, below that bar;
             // a sheet keeps its drag from the top of the history.
-            let isSidePanel = history.frame.width < app.windows.firstMatch.frame.width * 0.5
+            let isSidePanel = app.buttons["conversation-close"].isHittable
             if gesture.deltaY > 0, isSidePanel, let barBottom {
                 start = startElement.coordinate(withNormalizedOffset: CGVector(dx: gesture.startX, dy: 0))
                     .withOffset(CGVector(dx: 0, dy: barBottom + 24 - startElement.frame.minY))
@@ -1080,8 +1082,15 @@ final class ConversationSampleUITests: XCTestCase {
             start.press(forDuration: 0.05, thenDragTo: end,
                         withVelocity: .fast, thenHoldForDuration: 0.1)
 
+            if !dragClosesChat {
+                XCTAssertTrue(history.exists,
+                              "A \(gesture.name) drag keeps this Chat presentation open. \(app.debugDescription)")
+                XCTAssertEqual(composer.value as? String, draft,
+                               "Dragging inside Chat preserves the unsent draft.")
+                dismissSampleChat(in: app, surface: history)
+            }
             XCTAssertTrue(history.waitForNonExistence(timeout: 5),
-                          "One \(gesture.name) gesture must close Chat. \(app.debugDescription)")
+                          "Chat closes through its supported dismissal. \(app.debugDescription)")
             XCTAssertFalse(history.waitForExistence(timeout: 2),
                            "Closed Chat must stay closed during the two-second watch.")
             XCTAssertFalse(composer.exists, app.debugDescription)
