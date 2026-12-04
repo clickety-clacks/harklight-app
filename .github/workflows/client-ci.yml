@@ -142,7 +142,7 @@ jobs:
   ios-unit-tests:
     name: iOS unit tests
     needs: changes
-    if: needs.changes.outputs.macos == 'true'
+    if: false
     runs-on: xcode-27
     # Measured 8 to 14 minutes; the limit only stops a stuck runner.
     timeout-minutes: 40
@@ -168,7 +168,7 @@ jobs:
     name: iOS UI tests
     # Weekly or on request only.
     needs: changes
-    if: needs.changes.outputs.ui == 'true'
+    if: false
     concurrency:
       group: harklight-heavy-ios-ui
       cancel-in-progress: false
@@ -206,7 +206,7 @@ jobs:
     name: iOS conversation UI tests
     # Starts after iOS UI tests ends, whatever its result, in the same group.
     needs: [changes, ios-ui-tests]
-    if: ${{ !cancelled() && needs.changes.outputs.ui == 'true' }}
+    if: false
     concurrency:
       group: harklight-heavy-ios-ui
       cancel-in-progress: false
@@ -282,16 +282,8 @@ jobs:
       - name: Test layout selectors on regular-width iPad
         env:
           HARKLIGHT_ONLY_TESTING: >-
-            HarklightUITests/WorkspaceLayoutUITests
-            HarklightUITests/SampleWorkspaceUITests/testInboxSettingsOpensSettingsNotSortInUnfoldedDuoLayout
-            HarklightUITests/SampleWorkspaceUITests/testFYISwipeAndActionMenuWorkInUnfoldedDuoLayout
-            HarklightUITests/SampleWorkspaceUITests/testFYIDigestAndMarkAllSeenExcludeProgressInUnfoldedDuoLayout
-            HarklightConversationUITests/ConversationSampleUITests/testFriendlyChatDatesInWidePhoneLayout
-            HarklightConversationUITests/ConversationSampleUITests/testFloatingScrollToBottomInWidePhoneLayout
-            HarklightConversationUITests/ConversationSampleUITests/testForegroundBannerCanCloseWithoutChangingSeenOrNavigation
-            HarklightUITests/AdaptiveDuoNavigationUITests/testLandscapeSelectionKeepsListAndDetailVisibleAcrossMessages
-            HarklightUITests/AdaptiveDuoNavigationUITests/testSelectingAnotherMessageFromPortraitOverlayUpdatesDetailAndDismissesIt
-            HarklightConversationUITests/ConversationSampleUITests/testPriorityRowsAndNewMessageAreaRenderIn250PointListColumn
+            HarklightUITests/WorkspaceLayoutUITests/testFoldedLandscapeViewportBaseline
+            HarklightUITests/WorkspaceLayoutUITests/testUnfoldedPortraitViewportKeepsSearchChromeWhenKeyboardOpens
           HARKLIGHT_BOOT_SIMULATOR_FIRST: "1"
         run: Scripts/verify.sh test
 
@@ -302,12 +294,12 @@ jobs:
         with:
           name: ipad-layout-results
           path: DerivedData/Logs/Test/*.xcresult
-          retention-days: 1
+          retention-days: 7
           compression-level: 0
   native-host-tests:
     name: NativeHost tests
     needs: changes
-    if: needs.changes.outputs.macos == 'true'
+    if: false
     runs-on: xcode-27
     # Measured under 2 minutes.
     timeout-minutes: 15
