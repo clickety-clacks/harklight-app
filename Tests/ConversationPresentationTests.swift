@@ -73,7 +73,7 @@ final class ConversationPresentationTests: XCTestCase {
         let cached = ConversationOpeningPosition.History(turns: [first, newest], loaded: false)
         var opening = ConversationOpeningPosition()
         opening.begin(target: nil, saved: nil)
-        XCTAssertEqual(opening.resolve(in: cached, fallback: nil), .newest(newest.id))
+        XCTAssertEqual(opening.resolve(in: cached, fallback: nil), .initialNewest(newest.id))
         XCTAssertNil(opening.resolve(in: cached, fallback: nil), "The default opening move happens only once.")
 
         opening = ConversationOpeningPosition()

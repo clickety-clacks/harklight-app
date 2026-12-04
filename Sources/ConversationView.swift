@@ -462,6 +462,7 @@ struct ConversationOpeningPosition {
         case target(ExactText)
         case restore(ExactText)
         case newest(ExactText)
+        case initialNewest(ExactText)
     }
 
     private var initialized = false
@@ -509,7 +510,7 @@ struct ConversationOpeningPosition {
         }
         if needsDefaultPosition, let newest = history.turns.last {
             needsDefaultPosition = false
-            return .newest(newest.id)
+            return .initialNewest(newest.id)
         }
         let turn = savedTurn.flatMap { saved in history.turns.first { $0.id == saved }?.id }
         if turn != nil || history.loaded { savedTurn = nil }
@@ -882,6 +883,9 @@ private struct ConversationHistoryContent: View, Equatable {
         switch move {
         case .target(let turn): proxy.scrollTo(turn, anchor: .center)
         case .restore(let turn): proxy.scrollTo(turn, anchor: .top)
+        case .initialNewest:
+            // A bound edge survives the initial lazy layout; an immediate proxy jump can precede it.
+            scrollPosition.scrollTo(edge: .bottom)
         case .newest(let turn): scrollForArrival(turn, proxy: proxy)
         case nil: break
         }
