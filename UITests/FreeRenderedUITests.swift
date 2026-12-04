@@ -172,8 +172,13 @@ final class FreeRenderedUITests: XCTestCase {
     private func dismissChat(_ app: XCUIApplication) {
         let history = app.scrollViews["conversation-history-scroll"]
         XCTAssertTrue(history.exists, app.debugDescription)
-        history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03))
-            .press(forDuration: 0.1, thenDragTo: history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
+        let popover = app.popovers.firstMatch
+        if popover.exists {
+            tapOutside(popover, in: app)
+        } else {
+            history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03))
+                .press(forDuration: 0.1, thenDragTo: history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
+        }
         XCTAssertTrue(history.waitForNonExistence(timeout: 5), app.debugDescription)
     }
 
