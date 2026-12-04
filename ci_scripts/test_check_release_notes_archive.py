@@ -1,7 +1,6 @@
 """Exercise the explicit no-highlight exception and retained archive rules."""
 
 import json
-import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -42,15 +41,11 @@ class ReleaseNotesExemptionTests(unittest.TestCase):
         (self.repo / "Resources/HarklightReleaseNotes.json").write_text(
             json.dumps({"entries": self.entries}))
 
-    def check(self, *, message_head=None, prepare=False):
-        env = dict(os.environ)
-        env.pop("HARKLIGHT_RELEASE_NOTES_HEAD_COMMIT", None)
-        if message_head:
-            env["HARKLIGHT_RELEASE_NOTES_HEAD_COMMIT"] = message_head
+    def check(self, *, prepare=False):
         return subprocess.run(
             ["python3", str(CHECKER), "--repo", str(self.repo), "--commit", "HEAD",
              *(["--prepare-archive"] if prepare else [])],
-            env=env, text=True, capture_output=True)
+            text=True, capture_output=True)
 
     def change_source(self):
         (self.repo / "Sources/Example.swift").write_text("// changed fixture\n")
@@ -69,15 +64,6 @@ class ReleaseNotesExemptionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("No in-app What's New required: DEBUG-only fixture", result.stdout)
 
-    def test_pr_head_trailer_is_used_for_synthetic_merge_checkout(self):
-        self.change_source()
-        pr_head = self.commit("Change fixture\n\nNo-Whats-New: Isolated test data")
-        self.git("checkout", "-q", "--detach", self.base)
-        self.git("merge", "--no-ff", "-qm", "Synthetic merge without a trailer", pr_head)
-        result = self.check(message_head=pr_head)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Isolated test data", result.stdout)
-
     def test_main_merge_retains_the_merged_pr_head_exception(self):
         self.change_source()
         pr_head = self.commit("Change fixture\n\nNo-Whats-New: Isolated test data")
@@ -86,6 +72,27 @@ class ReleaseNotesExemptionTests(unittest.TestCase):
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Isolated test data", result.stdout)
+
+    def test_mixed_merge_still_requires_fresh_highlights(self):
+        self.change_source()
+        self.commit("User-visible app change without a trailer")
+        (self.repo / "Sources/Other.swift").write_text("// fixture\n")
+        pr_head = self.commit("Change fixture\n\nNo-Whats-New: Isolated test data")
+        self.git("checkout", "-q", "--detach", self.base)
+        self.git("merge", "--no-ff", "-qm", "Merge mixed PR", pr_head)
+        result = self.check()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unchanged text", result.stderr)
+
+    def test_empty_trailered_head_does_not_exempt_untrailered_source_commit(self):
+        self.change_source()
+        self.commit("User-visible app change without a trailer")
+        pr_head = self.commit("Metadata only\n\nNo-Whats-New: Isolated test data")
+        self.git("checkout", "-q", "--detach", self.base)
+        self.git("merge", "--no-ff", "-qm", "Merge metadata PR", pr_head)
+        result = self.check()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unchanged text", result.stderr)
 
     def test_exception_does_not_allow_multiple_pending_entries(self):
         self.entries.append(dict(self.entries[0], id="second-pending"))
