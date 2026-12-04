@@ -308,7 +308,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: workspace-style-ipad-captures
+          name: workspace-style-ipad-captures-${{ github.run_attempt }}
           path: DerivedData/Logs/Test/*.xcresult
           retention-days: 7
           compression-level: 1
@@ -340,6 +340,7 @@ jobs:
           '
 
       - name: Capture four short-window style cases on iPhone
+        timeout-minutes: 25
         env:
           HARKLIGHT_ONLY_TESTING: HarklightUITests/WorkspaceLayoutUITests/testExistingStylesForWorkspaceProposal
           HARKLIGHT_TEST_TIME_ALLOWANCE: "1020"
@@ -351,7 +352,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: workspace-style-previews
+          name: workspace-style-previews-${{ github.run_attempt }}
           retention-days: 7
           path: |
             DerivedData/Logs/Test/*.xcresult
@@ -362,7 +363,7 @@ jobs:
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: workspace-style-diagnostics
+          name: workspace-style-diagnostics-${{ github.run_attempt }}
           retention-days: 7
           path: |
             DerivedData/Logs/Test/*.xcresult
