@@ -194,6 +194,8 @@ def run_capture_test(device_id: str, appearance: str, export_dir: Path,
     env = os.environ.copy()
     env["HARKLIGHT_SIMULATOR_ID"] = device_id
     env["HARKLIGHT_ONLY_TESTING"] = TEST_ID
+    env["HARKLIGHT_CAPTURE_PREVIEW_PAGE"] = "1"
+    env["TEST_RUNNER_HARKLIGHT_CAPTURE_PREVIEW_PAGE"] = "1"
     print(f"Capturing Inbox and selected detail in portrait and landscape, {appearance} appearance…", flush=True)
     wrapper = attempt([str(ROOT / "Scripts" / "verify.sh"), "test"], env=env)
     output = wrapper["output"]

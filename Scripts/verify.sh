@@ -96,6 +96,10 @@ case "$ACTION" in
                 set -- "$@" "-only-testing:$test_id"
             done
         fi
+        # Screenshot pages are an opt-in capture driver, outside acceptance suites.
+        if [ "${HARKLIGHT_CAPTURE_PREVIEW_PAGE:-}" != 1 ]; then
+            set -- "$@" -skip-testing:HarklightUITests/SampleWorkspaceUITests/testPreviewPageCapturesInboxAndDetail
+        fi
         # A test that runs past this many seconds fails by itself instead of holding the run.
         if [ -n "${HARKLIGHT_TEST_TIME_ALLOWANCE:-}" ]; then
             set -- "$@" -test-timeouts-enabled YES \

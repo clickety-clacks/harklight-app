@@ -12,7 +12,7 @@ The Xcode project is generated from `project.yml` with XcodeGen. Run `Scripts/ve
 
 ## UI preview screenshot pages
 
-`Scripts/capture-preview-page.py` runs a targeted simulator UI capture through the unchanged `Scripts/verify.sh test` wrapper, once in light appearance and once in dark appearance. The capture scenario opens the sample Inbox, searches for `Archive`, selects the matching request, and captures the Inbox and selected detail. It uses the portrait orientation and does not change or infer the simulator's fold state. The page includes one switch for both appearances and records the source revision, capture timestamps, screenshot hashes and change-to-page time.
+`Scripts/capture-preview-page.py` is an opt-in capture driver for design reviews, not an acceptance test. It runs a targeted simulator UI capture through `Scripts/verify.sh test`, once in light appearance and once in dark appearance. The tool explicitly enables `HARKLIGHT_CAPTURE_PREVIEW_PAGE=1`; the wrapper excludes this driver from default and hosted CI suites, and the driver skips unless explicitly enabled. The capture scenario opens the sample Inbox, searches for `Archive`, selects the matching request, and captures the Inbox and selected detail. It uses the portrait orientation and does not change or infer the simulator's fold state. The page includes one switch for both appearances and records the source revision, capture timestamps, screenshot hashes and change-to-page time.
 
 Set `HARKLIGHT_SIMULATOR_ID` to a booted iPhone Duo simulator. The generated page folder must be outside the source checkout.
 
