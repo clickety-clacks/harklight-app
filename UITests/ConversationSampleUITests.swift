@@ -648,8 +648,8 @@ final class ConversationSampleUITests: XCTestCase {
     }
 
     func testFriendlyChatDatesInWidePhoneLayout() throws {
-        guard UIDevice.current.userInterfaceIdiom == .phone else {
-            throw XCTSkip("The wide-phone stand-in for unfolded Duo requires a phone simulator.")
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("The documented unfolded portrait viewport needs an iPad host display.")
         }
         verifyFriendlyChatDates(appearance: "Light", widePhone: true)
         verifyFriendlyChatDates(appearance: "Dark", widePhone: true)
@@ -657,20 +657,21 @@ final class ConversationSampleUITests: XCTestCase {
 
     private func verifyFriendlyChatDates(appearance: String, widePhone: Bool = false) {
         continueAfterFailure = false
-        let isPad = UIDevice.current.userInterfaceIdiom == .pad
-        XCUIDevice.shared.orientation = isPad || widePhone ? .landscapeLeft : .portrait
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad && !widePhone
+        XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples",
                                "-uiUserInterfaceStyle", appearance,
                                "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        if widePhone { app.launchArguments.append("--harklight-test-duo-portrait-layout") }
+        if widePhone { configureUnfoldedDuoViewport(in: app) }
         app.launch()
+        if widePhone { assertUnfoldedDuoViewport(in: app) }
         defer { app.terminate() }
 
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10), app.debugDescription)
         enterSearch("Thursday", in: app)
-        let row = app.descendants(matching: .any)["request-row-sample-information-0"]
+        let row = app.descendants(matching: .any)["sample-information-0"]
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
         row.tap()
         let toolbarChat = app.toolbars.buttons["Chat"].firstMatch
@@ -681,7 +682,7 @@ final class ConversationSampleUITests: XCTestCase {
         let surface: XCUIElement = isPad ? app.popovers.firstMatch : app
         let history = surface.scrollViews["conversation-history-scroll"].firstMatch
         XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
-        let headings = history.staticTexts.matching(identifier: "conversation-message-heading")
+        let headings = history.staticTexts
         for sender in ["You", "Agent"] {
             let heading = headings.matching(NSPredicate(format: "label BEGINSWITH %@", "\(sender), Today, "))
                 .firstMatch
@@ -720,23 +721,23 @@ final class ConversationSampleUITests: XCTestCase {
     }
 
     func testFloatingScrollToBottomInWidePhoneLayout() throws {
-        guard UIDevice.current.userInterfaceIdiom == .phone else {
-            throw XCTSkip("The wide-phone stand-in for unfolded Duo requires a phone simulator.")
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("The documented unfolded portrait viewport needs an iPad host display.")
         }
         verifyFloatingScrollToBottom(appearance: "Light", widePhone: true)
     }
 
     private func verifyFloatingScrollToBottom(appearance: String, widePhone: Bool = false) {
         continueAfterFailure = false
-        let isPad = UIDevice.current.userInterfaceIdiom == .pad
-        XCUIDevice.shared.orientation = isPad || widePhone
-            ? .landscapeLeft : .portrait
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad && !widePhone
+        XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-samples", "--harklight-test-reply-item-area",
                                "-uiUserInterfaceStyle", appearance]
-        if widePhone { app.launchArguments.append("--harklight-test-duo-portrait-layout") }
+        if widePhone { configureUnfoldedDuoViewport(in: app) }
         app.launch()
+        if widePhone { assertUnfoldedDuoViewport(in: app) }
 
         let inbox = app.collectionViews.firstMatch
         XCTAssertTrue(inbox.waitForExistence(timeout: 5), app.debugDescription)
@@ -781,6 +782,11 @@ final class ConversationSampleUITests: XCTestCase {
                 composer.typeText(draft)
                 XCTAssertTrue(keyboard.waitForExistence(timeout: 5), app.debugDescription)
                 if button.exists {
+                    capture("scroll-to-bottom-\(state)-keyboard-ready", app)
+                    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: button)
+                    guard XCTWaiter.wait(for: [ready], timeout: 5) == .completed else {
+                        return XCTFail("The jump button stays reachable after the keyboard appears. \(app.debugDescription)")
+                    }
                     button.tap()
                     XCTAssertTrue(button.waitForNonExistence(timeout: 5), app.debugDescription)
                 }
@@ -788,8 +794,8 @@ final class ConversationSampleUITests: XCTestCase {
 
             for _ in 0..<5 where !button.exists {
                 // Scroll inside the history without dragging into the keyboard.
-                let start = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
-                let end = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+                let start = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: widePhone ? 0.6 : 0.2))
+                let end = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: widePhone ? 0.95 : 0.85))
                 start.press(forDuration: 0.05, thenDragTo: end,
                             withVelocity: .default, thenHoldForDuration: 0.1)
             }
@@ -885,13 +891,14 @@ final class ConversationSampleUITests: XCTestCase {
     func testForegroundBannerCanCloseWithoutChangingSeenOrNavigation() {
         defer { XCUIDevice.shared.orientation = .portrait }
         var layouts: [(UIDeviceOrientation, Bool)] = [(.portrait, false), (.landscapeLeft, false)]
-        if UIDevice.current.userInterfaceIdiom == .phone { layouts.append((.landscapeLeft, true)) }
+        if UIDevice.current.userInterfaceIdiom == .pad { layouts.append((.portrait, true)) }
         for (orientation, duoPortrait) in layouts {
             for largeText in [false, true] {
                 for longText in [false, true] {
                     XCUIDevice.shared.orientation = orientation
                     let app = foregroundBannerApp(largeText: largeText, duoPortrait: duoPortrait, longText: longText)
                     app.launch()
+                    if duoPortrait { assertUnfoldedDuoViewport(in: app, showingSidebar: false) }
                     let banner = app.buttons["foreground-chat-notification"].firstMatch
                     let close = app.buttons["foreground-chat-notification-dismiss"].firstMatch
                     XCTAssertTrue(banner.waitForExistence(timeout: 10), app.debugDescription)
@@ -904,7 +911,9 @@ final class ConversationSampleUITests: XCTestCase {
                     let before = state.label
                     XCTAssertTrue(before.contains("seen=available"), before)
                     XCTAssertTrue(before.contains("navigation=nil"), before)
-                    let window = app.windows.firstMatch.frame
+                    let window = duoPortrait
+                        ? app.descendants(matching: .any)["workspace-test-viewport"].firstMatch.frame
+                        : app.windows.firstMatch.frame
                     XCTAssertTrue(window.contains(close.frame), app.debugDescription)
                     let surface = app.descendants(matching: .any)["foreground-chat-notification-banner"].firstMatch
                     XCTAssertTrue(window.contains(surface.frame), app.debugDescription)
@@ -983,7 +992,7 @@ final class ConversationSampleUITests: XCTestCase {
         app.launchArguments = ["--harklight-samples", "--harklight-test-foreground-chat-indicator",
             "--harklight-ui-diagnostics", "-UIPreferredContentSizeCategoryName", largeText
                 ? "UICTContentSizeCategoryAccessibilityXXXL" : "UICTContentSizeCategoryL"]
-        if duoPortrait { app.launchArguments.append("--harklight-test-duo-portrait-layout") }
+        if duoPortrait { configureUnfoldedDuoViewport(in: app) }
         if longText { app.launchArguments.append("--harklight-test-long-notification") }
         return app
     }

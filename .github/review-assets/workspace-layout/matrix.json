@@ -1,0 +1,110 @@
+[
+  {
+    "case": "small-phone-portrait",
+    "title": "Small iPhone portrait",
+    "kind": "device simulator",
+    "before": "small-phone-portrait-before.png",
+    "after": "small-phone-portrait-after.png",
+    "chatBefore": "small-phone-portrait-chat-before.png",
+    "chatAfter": "small-phone-portrait-chat-after.png",
+    "points": "375×667"
+  },
+  {
+    "case": "small-phone-landscape",
+    "title": "Small iPhone landscape",
+    "kind": "device simulator",
+    "before": "small-phone-landscape-before.png",
+    "after": "small-phone-landscape-after.png",
+    "points": "667×375"
+  },
+  {
+    "case": "large-phone-portrait",
+    "title": "Large iPhone portrait",
+    "kind": "device simulator",
+    "before": "large-phone-portrait-before.png",
+    "after": "large-phone-portrait-after.png",
+    "points": "440×956"
+  },
+  {
+    "case": "large-phone-landscape",
+    "title": "Large iPhone landscape",
+    "kind": "device simulator",
+    "before": "large-phone-landscape-before.png",
+    "after": "large-phone-landscape-after.png",
+    "chatBefore": "large-phone-landscape-chat-before.png",
+    "chatAfter": "large-phone-landscape-chat-after.png",
+    "points": "956×440"
+  },
+  {
+    "case": "duo-outer-portrait",
+    "title": "Duo outer display portrait",
+    "kind": "device simulator",
+    "before": "duo-outer-portrait-before.png",
+    "after": "duo-outer-portrait-after.png",
+    "points": "466×678"
+  },
+  {
+    "case": "duo-outer-rotation-requested",
+    "title": "Duo outer display: landscape requested, portrait window",
+    "kind": "device simulator",
+    "before": "duo-outer-rotation-requested-before.png",
+    "after": "duo-outer-rotation-requested-after.png",
+    "points": "466×678",
+    "requestedOrientation": "landscapeLeft",
+    "actualWindowOrientation": "portrait",
+    "rotationChangedWindow": false,
+    "limitation": "The native outer display remained 466×678 in both captures; this is not landscape-window proof."
+  },
+  {
+    "case": "ipad-full-portrait",
+    "title": "Full iPad portrait",
+    "kind": "device simulator",
+    "before": "ipad-full-portrait-before.png",
+    "after": "ipad-full-portrait-after.png",
+    "points": "834×1210"
+  },
+  {
+    "case": "ipad-full-landscape",
+    "title": "Full iPad landscape",
+    "kind": "device simulator",
+    "before": "ipad-full-landscape-before.png",
+    "after": "ipad-full-landscape-after.png",
+    "points": "1210×834"
+  },
+  {
+    "case": "duo-unfolded-portrait",
+    "title": "Unfolded Duo portrait viewport",
+    "kind": "viewport fixture",
+    "before": "duo-unfolded-portrait-before.png",
+    "after": "duo-unfolded-portrait-after.png",
+    "points": "669×951"
+  },
+  {
+    "case": "duo-unfolded-landscape",
+    "title": "Unfolded Duo landscape viewport",
+    "kind": "viewport fixture",
+    "before": "duo-unfolded-landscape-before.png",
+    "after": "duo-unfolded-landscape-after.png",
+    "chatBefore": "duo-unfolded-landscape-chat-before.png",
+    "chatAfter": "duo-unfolded-landscape-chat-after.png",
+    "points": "951×669"
+  },
+  {
+    "case": "ipad-split-narrow",
+    "title": "Narrow iPad split viewport",
+    "kind": "viewport fixture",
+    "before": "ipad-split-narrow-before.png",
+    "after": "ipad-split-narrow-after.png",
+    "points": "507×834"
+  },
+  {
+    "case": "ipad-split-wide",
+    "title": "Wide iPad split viewport",
+    "kind": "viewport fixture",
+    "before": "ipad-split-wide-before.png",
+    "after": "ipad-split-wide-after.png",
+    "chatBefore": "ipad-split-wide-chat-before.png",
+    "chatAfter": "ipad-split-wide-chat-after.png",
+    "points": "839×834"
+  }
+]

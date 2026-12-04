@@ -1436,14 +1436,8 @@ struct InboxList: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            // The native refresh control is not invoked by pulls in the
-            // regular split sidebar. Its scroll phase handles release instead.
-            if !isRegularSidebar, let refreshInbox {
-                renderedList(using: proxy)
-                    .refreshable { await refreshInbox() }
-            } else {
-                renderedList(using: proxy)
-            }
+            renderedList(using: proxy)
+                .modifier(InboxRefreshControl(action: refreshInbox, isRegularSidebar: isRegularSidebar))
         }
         .onChange(of: sortScrollContext) { _, context in
             sortScroll.contextDidChange(to: context)

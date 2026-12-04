@@ -51,7 +51,6 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     @State private var checkedFYIRestoration = false
     @State private var inboxOrder = InboxOrder.priority
     private var selectedTab: InboxMessageTab { workspaceTab.messageTab }
-    @FocusState private var searchFieldFocused: Bool
     @State private var windowSize: CGSize?
 
     private var navigationContext: InboxNavigationContext {
@@ -498,7 +497,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
 
     @ViewBuilder
     private func detailContent(for item: InboxSelection?, tab: InboxWorkspaceTab, inlineChat: Bool,
-                               geometry: GeometryProxy) -> some View {
+                               inlineChatWidth: CGFloat) -> some View {
         let pushedChatFallsBackToMessage = InboxNotificationNavigationPolicy.excludesInlineChat(
             for: item, route: visibleNotificationNavigation)
         HStack(spacing: 0) {
@@ -570,7 +569,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                         discussionUnavailableReason: request.lifecycleStatus == .superseded
                             ? ConversationPanelText.supersededReadOnlyReason
                             : nil)
-                        .frame(width: min(360, geometry.size.width * 0.34))
+                        .frame(width: inlineChatWidth)
                         .background {
                             Rectangle()
                                 .fill(colorScheme == .dark ? .hkChatBackground : .hkBackground)
@@ -584,7 +583,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                let response = samples.responses[id] {
                 Rectangle().fill(.hkLine).frame(width: 1).ignoresSafeArea()
                 SampleChatView(sender: message.sender, title: message.title, response: response)
-                    .frame(width: min(360, geometry.size.width * 0.34))
+                    .frame(width: inlineChatWidth)
                     .background {
                         Rectangle()
                             .fill(colorScheme == .dark ? .hkChatBackground : .hkBackground)
@@ -669,27 +668,15 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
     }
 
-    /// UI tests apply the unfolded-Duo portrait layout on a regular-width phone
-    /// in landscape, because simulators cannot unfold a Duo headlessly.
-    private static var duoPortraitLayoutTestOverride: Bool {
-        #if DEBUG
-        ProcessInfo.processInfo.arguments.contains("--harklight-test-duo-portrait-layout")
-        #else
-        false
-        #endif
-    }
-
     @ViewBuilder
     private func inboxSplitView(for tab: InboxWorkspaceTab, inlineChat: Bool,
-                                geometry: GeometryProxy) -> some View {
+                                layout: WorkspaceLayout) -> some View {
         // iPad places native Search in the top toolbar, which already reads well.
         // Only phones (Duo unfolded) push it against the overlay edge.
         // A phone with a regular width in portrait (unfolded Duo) shows this
         // column only as an overlay. There Search stays a normal system field
         // without placeholder text, beside icon tabs, inside the panel.
-        let isPortraitOverlay = UIDevice.current.userInterfaceIdiom == .phone
-            && horizontalSizeClass == .regular
-            && (geometry.size.height > geometry.size.width || Self.duoPortraitLayoutTestOverride)
+        let isPortraitOverlay = layout.usesPortraitOverlayChrome
         let splitView = NavigationSplitView(preferredCompactColumn: $navigation.preferredCompactColumn) {
             InboxList(tab: tab, rows: rows,
                   rowsBuild: showsLocalExamples ? nil : requestsBuild,
@@ -698,7 +685,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                   activeFYIsOnly: activeFYIsOnly,
                   inboxOrder: tab == .inbox ? $inboxOrder : nil,
                   showsBasicOrderMarker: showsBasicOrderMarker, isRefreshing: isRefreshing,
-                  refreshInbox: refreshInbox,
+                  refreshInbox: workspaceRefreshAction,
                   conversationStore: conversationStore,
                   replyItemAreaStore: conversationStore?.replyItemAreaStore,
                   openReplyItem: openReplyItem,
@@ -718,11 +705,9 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                       triggerNotification: exposesNotificationTestAction
                           ? { triggerNotificationTestAction() } : nil,
                       showsNotificationTestActionWithRows: notificationChatTestIsEnabled,
-                      isRegularSidebar: horizontalSizeClass == .regular)
-            .searchable(text: searchTextBinding, isPresented: $navigation.searchPresented,
-                        prompt: isPortraitOverlay ? Text(verbatim: "") : Text("Search messages"))
-            .searchToolbarBehavior(isPortraitOverlay ? .automatic : .minimize)
-            .searchFocused($searchFieldFocused)
+                      isRegularSidebar: layout.isRegularSidebar)
+            .modifier(InboxSearchChrome(text: searchTextBinding, presented: $navigation.searchPresented,
+                                       usesPortraitOverlayChrome: isPortraitOverlay))
             .toolbar {
                 ToolbarItem(placement: .bottomBar) {
                     InboxMailboxPicker(selection: mailboxSelection, iconOnly: isPortraitOverlay)
@@ -762,7 +747,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         } detail: {
             NavigationStack(path: $navigation.relatedMessageNavigationPath) {
                 detailContent(for: selection, tab: tab, inlineChat: inlineChat,
-                              geometry: geometry)
+                              inlineChatWidth: layout.inlineChatWidth)
             }
 
         }
@@ -881,92 +866,104 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         })
     }
 
+    private var workspacePolicyWindowSize: CGSize {
+        #if DEBUG
+        if let fixture = WorkspaceViewportFixture.current { return fixture.viewport.size }
+        #endif
+        return windowSize ?? .zero
+    }
+
+    private var workspaceLayout: WorkspaceLayout {
+        WorkspaceLayout(windowSize: workspacePolicyWindowSize,
+                        horizontalSizeClass: horizontalSizeClass,
+                        compatibility: .current)
+    }
+
+    private var workspaceRefreshAction: (@MainActor () async -> Void)? {
+        #if DEBUG
+        refreshInbox ?? WorkspaceViewportFixture.current?.refreshAction
+        #else
+        refreshInbox
+        #endif
+    }
+
     private var workspace: some View {
-        GeometryReader { geometry in
-            let layout = WorkspaceChatLayout(window: windowSize, container: geometry.size,
-                                             isPad: UIDevice.current.userInterfaceIdiom == .pad)
-            let landscape = layout.landscape
-            let inlineChat = layout.inlineChat
-            // One split view at the root, as Apple's Mail does: the Inbox |
-            // Replied switch and search belong to the list column, so they
-            // leave with it when only the message shows.
-            let split = inboxSplitView(for: workspaceTab, inlineChat: inlineChat,
-                                       geometry: geometry)
-            .preference(key: ReplyEditorFocusKey.self, value: searchFieldFocused)
-            .onChange(of: searchFieldFocused) { _, focused in
-                if focused {
-                    NativePushedViewCoordinator.shared.replyEditorFocusChanged(true,
-                                                                               resetActivity: true)
-                }
-            }
-            .tint(HarklightDesignSystem.palette(for: colorScheme).amber)
-            .onChange(of: cardNavigationIDs) { oldIDs, newIDs in
-                // A completed message can stay open after leaving the Inbox.
-                // Keep its position and neighbors until another card is selected.
-                guard retainedCardNavigationIDs == nil, workspaceTab == .inbox,
-                      let selection, oldIDs.contains(selection), !newIDs.contains(selection),
-                      currentItem(for: selection)?.belongsToReplied == true else { return }
-                retainedCardNavigationIDs = oldIDs
-            }
-            .onChange(of: inboxOrder) { _, _ in retainedCardNavigationIDs = nil }
-            .onChange(of: workspaceTab) { _, newTab in
-                navigation.workspaceTabDidChange(newTab, activeRoute: { activeNotificationNavigation },
-                                                  context: navigationContext)
-            }
-            .onChange(of: search) { _, newSearch in
-                navigation.searchDidChange(newSearch, activeRoute: { activeNotificationNavigation },
-                                                  context: navigationContext)
-            }
-            split
-            .task {
-                if notificationChatTestIsEnabled,
-                   ProcessInfo.processInfo.arguments.contains("--harklight-test-notification-at-launch"),
-                   testNotificationNavigation == nil {
-                    triggerNotificationTestAction()
-                }
-            }
-            .task(id: notificationRetryID) {
-                guard notificationRetryID != nil, let refresh = retryNotification ?? refreshInbox else { return }
-                await refresh()
-            }
-            .onChange(of: activeNotificationNavigation, initial: true) { _, route in
-                navigation.applyNotification(route, context: notificationNavigationContext)
-            }
-            .onChange(of: selection, initial: true) { _, next in
-                preferredCompactColumn = next == nil ? .sidebar : .detail
-                reportVisibleDetailFocus()
-            }
-            .onChange(of: settings) { _, isPresented in
-                if isPresented {
-                    guard let visibleDetailFocus else { return }
-                    let underlying = NativeFocusReporter.shared.currentFocus ?? visibleDetailFocus
-                    NativeFocusReporter.shared.settingsPresented(underlyingFocus: underlying)
-                } else {
-                    if let visibleDetailFocus {
-                        NativeFocusReporter.shared.settingsDismissed(fallback: visibleDetailFocus)
-                    }
-                }
-            }
-            .onChange(of: samples.selectedID) { _, id in
-                let sampleIDDescription: String = id ?? "nil"
-                let selectionDescription: String = UIDiagnostics.describe(selection)
-                let diagnostic = "inbox.samplesSelectedChanged " + sampleIDDescription +
-                    " selection=" + selectionDescription
-                UIDiagnostics.shared.record(diagnostic)
-                guard showsLocalExamples, case .sample = selection else { return }
-                navigate(to: id.map { .sample($0) })
-            }
-            .onChange(of: showsLocalExamples) { _, visible in
-                if !visible, case .sample = selection {
-                    navigate(to: nil)
-                }
-            }
-            .onAppear {
-                UIDiagnostics.shared.record("inbox.appear selection=\(UIDiagnostics.describe(selection)) samples.selected=\(samples.selectedID ?? "nil")")
-            }
-            .uiDiagnostics("inbox-ui-diagnostics", diagnosticSummary(landscape: landscape))
-            .background(WorkspaceWindowReader { windowSize = $0 })
+        let layout = workspaceLayout
+        let landscape = layout.landscape
+        let inlineChat = layout.inlineChat
+        // One split view at the root, as Apple's Mail does: the Inbox |
+        // Replied switch and search belong to the list column, so they
+        // leave with it when only the message shows.
+        let split = inboxSplitView(for: workspaceTab, inlineChat: inlineChat,
+                                   layout: layout)
+        .environment(\.workspaceLayout, layout)
+        .tint(HarklightDesignSystem.palette(for: colorScheme).amber)
+        .onChange(of: cardNavigationIDs) { oldIDs, newIDs in
+            // A completed message can stay open after leaving the Inbox.
+            // Keep its position and neighbors until another card is selected.
+            guard retainedCardNavigationIDs == nil, workspaceTab == .inbox,
+                  let selection, oldIDs.contains(selection), !newIDs.contains(selection),
+                  currentItem(for: selection)?.belongsToReplied == true else { return }
+            retainedCardNavigationIDs = oldIDs
         }
+        .onChange(of: inboxOrder) { _, _ in retainedCardNavigationIDs = nil }
+        .onChange(of: workspaceTab) { _, newTab in
+            navigation.workspaceTabDidChange(newTab, activeRoute: { activeNotificationNavigation },
+                                              context: navigationContext)
+        }
+        .onChange(of: search) { _, newSearch in
+            navigation.searchDidChange(newSearch, activeRoute: { activeNotificationNavigation },
+                                              context: navigationContext)
+        }
+        return split
+        .task {
+            if notificationChatTestIsEnabled,
+               ProcessInfo.processInfo.arguments.contains("--harklight-test-notification-at-launch"),
+               testNotificationNavigation == nil {
+                triggerNotificationTestAction()
+            }
+        }
+        .task(id: notificationRetryID) {
+            guard notificationRetryID != nil, let refresh = retryNotification ?? refreshInbox else { return }
+            await refresh()
+        }
+        .onChange(of: activeNotificationNavigation, initial: true) { _, route in
+            navigation.applyNotification(route, context: notificationNavigationContext)
+        }
+        .onChange(of: selection, initial: true) { _, next in
+            preferredCompactColumn = next == nil ? .sidebar : .detail
+            reportVisibleDetailFocus()
+        }
+        .onChange(of: settings) { _, isPresented in
+            if isPresented {
+                guard let visibleDetailFocus else { return }
+                let underlying = NativeFocusReporter.shared.currentFocus ?? visibleDetailFocus
+                NativeFocusReporter.shared.settingsPresented(underlyingFocus: underlying)
+            } else {
+                if let visibleDetailFocus {
+                    NativeFocusReporter.shared.settingsDismissed(fallback: visibleDetailFocus)
+                }
+            }
+        }
+        .onChange(of: samples.selectedID) { _, id in
+            let sampleIDDescription: String = id ?? "nil"
+            let selectionDescription: String = UIDiagnostics.describe(selection)
+            let diagnostic = "inbox.samplesSelectedChanged " + sampleIDDescription +
+                " selection=" + selectionDescription
+            UIDiagnostics.shared.record(diagnostic)
+            guard showsLocalExamples, case .sample = selection else { return }
+            navigate(to: id.map { .sample($0) })
+        }
+        .onChange(of: showsLocalExamples) { _, visible in
+            if !visible, case .sample = selection {
+                navigate(to: nil)
+            }
+        }
+        .onAppear {
+            UIDiagnostics.shared.record("inbox.appear selection=\(UIDiagnostics.describe(selection)) samples.selected=\(samples.selectedID ?? "nil")")
+        }
+        .uiDiagnostics("inbox-ui-diagnostics", diagnosticSummary(landscape: landscape))
+        .background(WorkspaceWindowReader { windowSize = $0 })
         .onChange(of: selection) { _, _ in
             fyiSeenActionError = nil
         }

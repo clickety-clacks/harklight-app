@@ -201,14 +201,14 @@ final class SampleWorkspaceUITests: XCTestCase {
 
     // The owner's report: on an unfolded Duo the list's top bar folded Sort and
     // Settings into one "…" menu whose Settings entry only held Priority and
-    // Posted, so Settings never opened. A regular-width phone in landscape with
-    // the Duo layout switch stands in for the unfolded Duo.
+    // Posted, so Settings never opened. The documented portrait window fixture
+    // exercises the actual size/class policy on a display large enough to fit it.
     func testInboxSettingsOpensSettingsNotSortInUnfoldedDuoLayout() throws {
-        guard UIDevice.current.userInterfaceIdiom == .phone else {
-            throw XCTSkip("The unfolded-Duo layout is a phone layout.")
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("The documented unfolded portrait viewport needs an iPad host display.")
         }
-        try assertInboxSettingsOpensSettings(landscape: true, afterScrollMinimize: false, duoLayout: true)
-        try assertInboxSettingsOpensSettings(landscape: true, afterScrollMinimize: true, duoLayout: true)
+        try assertInboxSettingsOpensSettings(landscape: false, afterScrollMinimize: false, duoLayout: true)
+        try assertInboxSettingsOpensSettings(landscape: false, afterScrollMinimize: true, duoLayout: true)
     }
 
     private func assertInboxSettingsOpensSettings(landscape: Bool, afterScrollMinimize: Bool,
@@ -219,8 +219,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         let app = XCUIApplication()
         // A list long enough to scroll, with the Inbox Sort menu showing.
         app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-inbox-sort-thread"]
-            + (duoLayout ? ["--harklight-test-duo-portrait-layout", "--harklight-ui-diagnostics",
-                            "--harklight-test-overlay"] : [])
+        if duoLayout { configureUnfoldedDuoViewport(in: app) }
         app.launch()
         defer { app.terminate() }
         let state = "\(duoLayout ? "unfolded Duo " : "")\(landscape ? "landscape" : "portrait")"
@@ -231,18 +230,14 @@ final class SampleWorkspaceUITests: XCTestCase {
         let probe = app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
         let showSidebar = app.buttons["Show Sidebar"]
         if duoLayout {
-            // Stand-in for the unfolded Duo: a regular-width phone with the Duo layout switch
-            // (icon tabs) and the framework overlay fixture, so the list is a real overlay
-            // panel. Open a message, then reopen the panel as on the device.
-            if showSidebar.waitForExistence(timeout: 3) && showSidebar.isHittable { showSidebar.tap() }
+            // Set window inputs, not the portrait decision. Open a message, then
+            // reopen the real framework overlay panel as on the device.
+            assertUnfoldedDuoViewport(in: app, file: file, line: line)
             XCTAssertTrue(probe.waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
-            guard probe.value as? String != "presentation=compact" else {
-                throw XCTSkip("Needs a regular-width phone in landscape to stand in for an unfolded Duo.")
-            }
             XCTAssertTrue(app.descendants(matching: .any)["inbox-mailbox-picker-icons"].firstMatch
                 .waitForExistence(timeout: 5), "The unfolded-Duo layout is active. \(app.debugDescription)",
                 file: file, line: line)
-            let row = app.buttons["request-row-filler-1"]
+            let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "request-row-filler-")).firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
             row.tap()
             XCTAssertTrue(app.scrollViews["message-card-scroll"].waitForExistence(timeout: 5),
@@ -1122,34 +1117,32 @@ final class SampleWorkspaceUITests: XCTestCase {
     }
 
     func testFYISwipeAndActionMenuWorkInUnfoldedDuoLayout() throws {
-        guard UIDevice.current.userInterfaceIdiom == .phone else {
-            throw XCTSkip("The unfolded-Duo layout is a phone layout.")
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("The documented unfolded portrait viewport needs an iPad host display.")
         }
-        XCUIDevice.shared.orientation = .landscapeLeft
+        XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
-        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-duo-portrait-layout",
-                               "--harklight-ui-diagnostics", "--harklight-test-overlay"]
+        app.launchArguments = ["--harklight-test-fyi-list"]
+        configureUnfoldedDuoViewport(in: app)
         app.launch()
         defer { app.terminate() }
 
+        assertUnfoldedDuoViewport(in: app)
         let split = app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
         XCTAssertTrue(split.waitForExistence(timeout: 5), app.debugDescription)
-        guard split.value as? String != "presentation=compact" else {
-            throw XCTSkip("Needs a regular-width phone to stand in for an unfolded Duo.")
-        }
         XCTAssertTrue(app.descendants(matching: .any)["inbox-mailbox-picker-icons"].firstMatch
             .waitForExistence(timeout: 5))
-        let sidebar = app.buttons["Show Sidebar"]
-        if sidebar.isHittable { sidebar.tap() }
         openFYIListIfNeeded(app)
+        hideWorkspaceSidebarIfShown(in: app)
 
-        let actions = app.buttons["fyi-actions-legacy/fyi-garden"]
-        XCTAssertTrue(actions.waitForExistence(timeout: 5))
+        let actions = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@",
+            "fyi-row-legacy/fyi-garden", "Message actions")).firstMatch
+        XCTAssertTrue(actions.waitForExistence(timeout: 5), app.debugDescription)
         let body = fyiGardenBody(in: app)
         XCTAssertTrue(body.waitForExistence(timeout: 5))
         body.swipeLeft()
-        XCTAssertTrue(app.buttons["Seen"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Seen"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.buttons["Mark All Seen"].isEnabled, "The gesture alone leaves the FYI unseen.")
     }
 
@@ -1177,10 +1170,10 @@ final class SampleWorkspaceUITests: XCTestCase {
     }
 
     func testFYIDigestAndMarkAllSeenExcludeProgressInUnfoldedDuoLayout() throws {
-        guard UIDevice.current.userInterfaceIdiom == .phone else {
-            throw XCTSkip("The unfolded-Duo layout is a phone layout.")
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("The documented unfolded portrait viewport needs an iPad host display.")
         }
-        XCUIDevice.shared.orientation = .landscapeLeft
+        XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
         try assertFYIDigestAndMarkAllSeenExcludeProgress(unfoldedDuo: true)
     }
@@ -1189,34 +1182,32 @@ final class SampleWorkspaceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-running-progress"]
         if unfoldedDuo {
-            app.launchArguments += ["--harklight-test-duo-portrait-layout", "--harklight-ui-diagnostics",
-                                    "--harklight-test-overlay"]
+            configureUnfoldedDuoViewport(in: app)
         }
         app.launch()
         defer { app.terminate() }
 
         if unfoldedDuo {
+            assertUnfoldedDuoViewport(in: app)
             let split = app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
             XCTAssertTrue(split.waitForExistence(timeout: 5), app.debugDescription)
-            guard split.value as? String != "presentation=compact" else {
-                throw XCTSkip("Needs a regular-width phone to stand in for an unfolded Duo.")
-            }
-            let sidebar = app.buttons["Show Sidebar"]
-            if sidebar.isHittable { sidebar.tap() }
         }
-        let progress = showProgressFYIRow(in: app)
+        showProgressFYIRow(in: app)
         let digest = app.buttons["inbox-fyi"]
         XCTAssertTrue(digest.waitForExistence(timeout: 5))
         XCTAssertTrue(digest.label.contains("2 unseen") || app.staticTexts["2 unseen"].exists)
         XCTAssertFalse(digest.label.contains("Progress with a Seen response"))
         digest.swipeLeft()
         XCTAssertFalse(app.buttons["Seen"].exists, "The digest opens the list on tap and has no swipe actions.")
-        progress.swipeLeft()
+        showProgressFYIRow(in: app).swipeLeft()
         let seen = app.buttons["Seen"].firstMatch
         XCTAssertTrue(seen.waitForExistence(timeout: 5), "The digest does not intercept the row below.")
         digest.tap()
         if !app.buttons["fyi-sort"].exists { digest.tap() }
         XCTAssertTrue(app.buttons["fyi-sort"].waitForExistence(timeout: 5))
+        if unfoldedDuo {
+            hideWorkspaceSidebarIfShown(in: app)
+        }
 
         let list = app.collectionViews["fyi-list"]
         XCTAssertTrue(fyiHeading("Museum hours", in: list).waitForExistence(timeout: 5))
@@ -1227,7 +1218,11 @@ final class SampleWorkspaceUITests: XCTestCase {
                                                   object: markAllSeen)
         XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed)
         XCTAssertFalse(app.staticTexts["Waiting for confirmation"].exists)
+        if unfoldedDuo { assertUnfoldedDuoViewport(in: app) }
         showProgressFYIRow(in: app).tap()
+        if unfoldedDuo {
+            hideWorkspaceSidebarIfShown(in: app)
+        }
         XCTAssertTrue(app.buttons["request-seen-action"].waitForExistence(timeout: 5),
                       "Mark All Seen leaves Progress unseen.")
     }
@@ -1240,8 +1235,14 @@ final class SampleWorkspaceUITests: XCTestCase {
     private func showProgressFYIRow(in app: XCUIApplication) -> XCUIElement {
         let row = progressFYIRow(in: app)
         if !row.isHittable {
-            let back = workspaceBackButton(in: app)
-            if back.isHittable { back.tap() }
+            let sidebar = app.navigationBars.buttons.matching(identifier: "Show Sidebar").allElementsBoundByIndex
+                .first { $0.isHittable }
+            if let sidebar {
+                sidebar.tap()
+            } else {
+                let back = workspaceBackButton(in: app)
+                if back.isHittable { back.tap() }
+            }
         }
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
         return row

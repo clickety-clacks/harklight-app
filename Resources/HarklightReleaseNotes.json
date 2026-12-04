@@ -785,6 +785,18 @@
           "symbol": "person.text.rectangle",
           "title": "See sender names in inline Chat",
           "detail": "Inline Chat on a wide screen shows the same sender name as the message and Chat popover."
+        },
+        {
+          "id": "stable-workspace-layout",
+          "symbol": "rectangle.split.2x1",
+          "title": "Keep your place when the window changes",
+          "detail": "Resizing a window keeps your place in the message list. Search controls stay in place when the keyboard opens and while you type, and Chat uses the full window size for its layout."
+        },
+        {
+          "id": "compact-message-warnings",
+          "symbol": "exclamationmark.triangle",
+          "title": "Keep message warnings within reach",
+          "detail": "When a message has both loading and response-delivery warnings, one Message warnings menu opens either set of details and keeps the finish or Seen action visible."
         }
       ]
     }

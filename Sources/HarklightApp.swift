@@ -124,6 +124,7 @@ struct HarklightApp: App {
             .preferredColorScheme(messageKindAcceptanceColorScheme)
             #endif
             .foregroundChatNotificationLayer()
+            .modifier(WorkspaceViewportTestChrome())
             .task {
                 if loadsSampleMessages { samples.populate() }
             }

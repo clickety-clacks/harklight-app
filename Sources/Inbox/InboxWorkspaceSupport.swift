@@ -155,22 +155,6 @@ enum InboxPriorityDisplay: String, Equatable {
     }
 }
 
-/// Whether the workspace is in landscape and shows Chat inline beside the
-/// message (wide iPad, landscape) instead of in a sheet. Decided from the
-/// window, which keeps its size when the on-screen keyboard appears; the
-/// content size shrinks by the keyboard, so it is used only until the window
-/// has been measured.
-struct WorkspaceChatLayout: Equatable {
-    let landscape: Bool
-    let inlineChat: Bool
-
-    init(window: CGSize?, container: CGSize, isPad: Bool) {
-        let size = window.flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil } ?? container
-        landscape = size.width > size.height
-        inlineChat = isPad && size.width >= 820 && landscape
-    }
-}
-
 /// Window bounds describe the available app window without shrinking when the
 /// keyboard appears. Read this view's window, never a global screen or window.
 struct WorkspaceWindowReader: UIViewRepresentable {

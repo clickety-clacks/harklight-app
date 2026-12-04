@@ -2158,7 +2158,7 @@ extension NativeAppLaunch {
                                                  revision: Int,
                                                  requestRevision: Int? = nil,
                                                  title: String = "Progress with a Seen response",
-                                                 wireType: MessageTypeValue = .fyi) -> String {
+                                                 wireType: MessageTypeValue = .progress) -> String {
         let progress = progressPercent.map {
             #"{"percent":\#($0),"updated_at":"2026-11-24T00:00:00Z","stage":"","segments":[{"stage":"","width":\#($0)}]}"#
         } ?? #"{"percent":100}"#

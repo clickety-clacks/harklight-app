@@ -145,6 +145,7 @@ struct ProgressMessageDetail: View {
 
     @State private var chatPresented = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.workspaceLayout) private var workspaceLayout
     /// Full scene size, including safe areas, for choosing how Chat presents.
     @State private var sceneSize: CGSize = .zero
     /// The detail's push has finished and its toolbar is in the window.
@@ -259,16 +260,15 @@ struct ProgressMessageDetail: View {
                 cancelChatOpenAwaitingSettle()
             }
         }
-        .onGeometryChange(for: CGSize.self) { proxy in
-            CGSize(width: proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing,
-                   height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom)
-        } action: { size in
-            sceneSize = size
+        .background {
+            if workspaceLayout == nil {
+                WorkspaceWindowReader { sceneSize = $0 }
+            }
         }
         .uiDiagnostics("chat-layout-diagnostics",
                        "layout=\(chatFillsScreen ? "full-screen" : "popover") "
                        + "sizeClass=\(horizontalSizeClass == .compact ? "compact" : "regular") "
-                       + "scene=\(Int(sceneSize.width))x\(Int(sceneSize.height))")
+                       + "scene=\(Int(chatLayout.windowSize.width))x\(Int(chatLayout.windowSize.height))")
         .background {
             // Chat anchors to its toolbar button; a route opens it only after
             // the push has finished, as on other message details. The window
@@ -316,10 +316,16 @@ struct ProgressMessageDetail: View {
         context.notificationChatRouteDidOpen?()
     }
 
+    private var chatLayout: WorkspaceLayout {
+        workspaceLayout ?? WorkspaceLayout(windowSize: sceneSize,
+                                            horizontalSizeClass: horizontalSizeClass,
+                                            compatibility: .current)
+    }
+
     /// Same rule as other message details: a short compact screen (a folded
     /// Duo) gets the full-height sheet; see ChatPresentationLayout.
     private var chatFillsScreen: Bool {
-        ChatPresentationLayout.fillsScreen(sceneSize: sceneSize, horizontalSizeClass: horizontalSizeClass)
+        chatLayout.chatPresentation() == .fullScreen
     }
 
     private var chatButton: some View {

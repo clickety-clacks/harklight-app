@@ -124,6 +124,7 @@ targets:
       - path: UITests/ConversationSampleUITests.swift
       - path: UITests/FreeRenderedUITests.swift
       - path: UITests/ProgressRenderedUITests.swift
+      - path: UITests/WorkspaceViewportQuery.swift
     dependencies:
       - target: HarklightConversationUITestHost
       - package: AttentionDomain

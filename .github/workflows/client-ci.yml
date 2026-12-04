@@ -300,6 +300,13 @@ jobs:
       - name: Test layout selectors on regular-width iPad
         env:
           HARKLIGHT_ONLY_TESTING: >-
+            HarklightUITests/WorkspaceLayoutUITests
+            HarklightUITests/SampleWorkspaceUITests/testInboxSettingsOpensSettingsNotSortInUnfoldedDuoLayout
+            HarklightUITests/SampleWorkspaceUITests/testFYISwipeAndActionMenuWorkInUnfoldedDuoLayout
+            HarklightUITests/SampleWorkspaceUITests/testFYIDigestAndMarkAllSeenExcludeProgressInUnfoldedDuoLayout
+            HarklightConversationUITests/ConversationSampleUITests/testFriendlyChatDatesInWidePhoneLayout
+            HarklightConversationUITests/ConversationSampleUITests/testFloatingScrollToBottomInWidePhoneLayout
+            HarklightConversationUITests/ConversationSampleUITests/testForegroundBannerCanCloseWithoutChangingSeenOrNavigation
             HarklightUITests/AdaptiveDuoNavigationUITests/testLandscapeSelectionKeepsListAndDetailVisibleAcrossMessages
             HarklightUITests/AdaptiveDuoNavigationUITests/testSelectingAnotherMessageFromPortraitOverlayUpdatesDetailAndDismissesIt
             HarklightConversationUITests/ConversationSampleUITests/testPriorityRowsAndNewMessageAreaRenderIn250PointListColumn
