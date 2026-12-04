@@ -219,23 +219,50 @@ struct DetailChatPopoverButton<Panel: View>: View {
         .accessibilityLabel("Chat")
         .accessibilityHint(hasUnreadReply ? "Unread conversation" : "")
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
-            panel()
-                .presentationBackground(.hkChatBackground)
-                .frame(idealWidth: 420, idealHeight: 640)
-                .modifier(WorkspaceViewportChatPresentation(fillsScreen: fillsScreen))
-                .presentationCompactAdaptation(fillsScreen ? .sheet : .popover)
-                .presentationDetents([.large])
-                .presentationDragIndicator(fillsScreen ? .visible : .hidden)
-                .navigationTransition(.automatic)
-                .interactiveDismissDisabled(!fillsScreen)
-                .background {
-                    if !fillsScreen {
-                        ChatPopoverTransition { isPresented = false }
-                            .frame(width: 0, height: 0)
-                            .allowsHitTesting(false)
-                    }
-                }
+            DetailChatPresentedPanel(isPresented: $isPresented,
+                                     requestsSheet: fillsScreen,
+                                     panel: panel())
         }
+    }
+}
+
+/// UIKit can retain an adapted sheet after rotation. Keep its dismissal
+/// controls together until this presentation closes; a fresh open uses the
+/// current layout again.
+private struct DetailChatPresentedPanel<Panel: View>: View {
+    @Binding var isPresented: Bool
+    let requestsSheet: Bool
+    let panel: Panel
+    @State private var hasAdaptedToSheet: Bool
+
+    init(isPresented: Binding<Bool>, requestsSheet: Bool, panel: Panel) {
+        _isPresented = isPresented
+        self.requestsSheet = requestsSheet
+        self.panel = panel
+        _hasAdaptedToSheet = State(initialValue: requestsSheet)
+    }
+
+    var body: some View {
+        let keepsSheetControls = requestsSheet || hasAdaptedToSheet
+        panel
+            .presentationBackground(.hkChatBackground)
+            .frame(idealWidth: 420, idealHeight: 640)
+            .modifier(WorkspaceViewportChatPresentation(fillsScreen: keepsSheetControls))
+            .presentationCompactAdaptation(keepsSheetControls ? .sheet : .popover)
+            .presentationDetents([.large])
+            .presentationDragIndicator(keepsSheetControls ? .visible : .hidden)
+            .navigationTransition(.automatic)
+            .interactiveDismissDisabled(!keepsSheetControls)
+            .background {
+                if !keepsSheetControls {
+                    ChatPopoverTransition { isPresented = false }
+                        .frame(width: 0, height: 0)
+                        .allowsHitTesting(false)
+                }
+            }
+            .onChange(of: requestsSheet) { _, requestsSheet in
+                if requestsSheet { hasAdaptedToSheet = true }
+            }
     }
 }
 

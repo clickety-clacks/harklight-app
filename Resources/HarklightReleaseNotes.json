@@ -797,6 +797,12 @@
           "symbol": "exclamationmark.triangle",
           "title": "Keep message warnings within reach",
           "detail": "When a message has both loading and response-delivery warnings, one Message warnings menu opens either set of details and keeps the finish or Seen action visible."
+        },
+        {
+          "id": "chat-dismissal-after-rotation",
+          "symbol": "rotate.right",
+          "title": "Close Chat after rotating",
+          "detail": "Chat keeps its swipe-down dismissal after rotating into a short screen and back. Closing and reopening keeps your unsent note."
         }
       ]
     }
