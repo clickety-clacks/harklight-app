@@ -8,6 +8,9 @@ public final class HTTPSClientAPITransport: ClientAPITransport, @unchecked Senda
     private let bearer: String?
     public var usesDeviceSession: Bool { bearer != nil }
     private let feedIdleInterval: Duration
+    private let sessionLock = NSLock()
+    private var closed = false
+    private var activeOperations = 0
 
     /// `baseURL` is the device listener, for example `https://host:port`.
     public convenience init(baseURL: URL, clientIdentity: TrustedKeychainIdentity, trustedRootDER: Data) throws {
@@ -57,11 +60,42 @@ public final class HTTPSClientAPITransport: ClientAPITransport, @unchecked Senda
 
     deinit { session.invalidateAndCancel() }
 
-    public func close() { session.invalidateAndCancel() }
+    public func close() {
+        let isIdle: Bool? = sessionLock.withLock {
+            guard !closed else { return nil }
+            closed = true
+            return activeOperations == 0
+        }
+        guard let isIdle else { return }
+        if isIdle {
+            session.invalidateAndCancel()
+        } else {
+            // An admitted async call may not have created its URLSession task yet.
+            // Cancel current tasks, but keep the session valid until those calls end.
+            session.getAllTasks { tasks in tasks.forEach { $0.cancel() } }
+        }
+    }
+
+    private func beginOperation() throws {
+        try sessionLock.withLock {
+            guard !closed else { throw CancellationError() }
+            activeOperations += 1
+        }
+    }
+
+    private func endOperation() {
+        let shouldInvalidate = sessionLock.withLock {
+            activeOperations -= 1
+            return closed && activeOperations == 0
+        }
+        if shouldInvalidate { session.invalidateAndCancel() }
+    }
 
     // MARK: Requests
 
     public func send(_ request: APIRequest) async throws -> APIResponse {
+        try beginOperation()
+        defer { endOperation() }
         let urlRequest = urlRequest(for: request)
         let (data, response): (Data, URLResponse)
         if let file = request.fileBody {
@@ -73,6 +107,8 @@ public final class HTTPSClientAPITransport: ClientAPITransport, @unchecked Senda
     }
 
     public func download(_ request: APIRequest, to destination: URL) async throws -> APIResponse {
+        try beginOperation()
+        defer { endOperation() }
         let (source, response) = try await session.download(for: urlRequest(for: request))
         defer { try? FileManager.default.removeItem(at: source) }
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
@@ -203,6 +239,8 @@ public final class HTTPSClientAPITransport: ClientAPITransport, @unchecked Senda
     private func readFeed(_ request: URLRequest, idle: FeedIdleDeadline,
                           continuation: AsyncThrowingStream<FeedEvent, any Error>.Continuation) async {
         do {
+            try beginOperation()
+            defer { endOperation() }
             let (bytes, response) = try await session.bytes(for: request)
             idle.receivedBytes()
             guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
