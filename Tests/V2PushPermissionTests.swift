@@ -134,6 +134,9 @@ final class V2PushPermissionTests: XCTestCase {
         let connection = try ClientAPIv2Connection(transport: transport, repository: repository, context: context,
                                                     directory: nil, errors: NoopErrorLog(), foregroundOnlyWrites: true)
         var permission = UNAuthorizationStatus.notDetermined
+        // Permission transitions are independent of the initial Inbox baseline;
+        // generation-recovery coverage separately checks the same-key PUT replay.
+        try connection.model.rebaseline(items: [], counts: APICounts(unresolved: 0), position: 0)
         let lifecycle = NativeRelayLifecycle(
             v2NotificationPermission: NativeNotificationPermission(status: { permission },
                                                                    request: { false }, register: {}),

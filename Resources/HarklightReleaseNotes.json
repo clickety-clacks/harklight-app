@@ -799,6 +799,12 @@
           "detail": "When a message has both loading and response-delivery warnings, one Message warnings menu opens either set of details and keeps the finish or Seen action visible."
         },
         {
+          "id": "account-switch-connection-close",
+          "symbol": "person.crop.circle",
+          "title": "Keep Harklight open when switching accounts",
+          "detail": "Switching accounts or signing out no longer risks a crash while a background update is finishing."
+        },
+        {
           "id": "chat-dismissal-after-rotation",
           "symbol": "rotate.right",
           "title": "Close Chat after rotating",
