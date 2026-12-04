@@ -63,6 +63,34 @@ final class ConversationPresentationTests: XCTestCase {
         XCTAssertNil(position(authority: "another-relay.example", defaults: reopened).turnID)
     }
 
+    func testFirstCachedChatOpensAtNewestUnlessSavedTargetOrManualPositionWins() {
+        let key = RequestKey(accountScope: ExactText("account"), senderID: ExactText("sender"), messageID: ExactText("chat"))
+        func turn(_ id: String) -> ConversationTurn {
+            ConversationTurn(id: ExactText(id), binding: ConversationBinding(request: key, revision: 1),
+                author: .origin, sessionHandle: ExactText("session"), text: ExactText(id), kind: .reply)
+        }
+        let first = turn("first"), newest = turn("newest")
+        let cached = ConversationOpeningPosition.History(turns: [first, newest], loaded: false)
+        var opening = ConversationOpeningPosition()
+        opening.begin(target: nil, saved: nil)
+        XCTAssertEqual(opening.resolve(in: cached, fallback: nil), .newest(newest.id))
+        XCTAssertNil(opening.resolve(in: cached, fallback: nil), "The default opening move happens only once.")
+
+        opening = ConversationOpeningPosition()
+        opening.begin(target: nil, saved: first.id)
+        XCTAssertEqual(opening.resolve(in: cached, fallback: nil), .restore(first.id))
+
+        opening = ConversationOpeningPosition()
+        opening.begin(target: ConversationScrollTarget(serial: 1, request: key, turnID: first.id, replySequence: nil), saved: nil)
+        XCTAssertEqual(opening.resolve(in: cached, fallback: nil), .target(first.id))
+
+        opening = ConversationOpeningPosition()
+        opening.begin(target: nil, saved: nil)
+        XCTAssertNil(opening.resolve(in: .init(turns: [], loaded: false), fallback: nil))
+        opening.movedByUser()
+        XCTAssertNil(opening.resolve(in: cached, fallback: nil), "Manual movement cancels a default that was waiting for history.")
+    }
+
     func testOpeningHistoryDoesNotReplaceManualOrTargetedChatPosition() {
         let request = RequestKey(accountScope: ExactText("account"), senderID: ExactText("sender"),
                                  messageID: ExactText("conversation"))

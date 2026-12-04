@@ -773,6 +773,12 @@
           "symbol": "person.2",
           "title": "Open messages in the right account",
           "detail": "Account-aware message and Chat links and notifications open in the account they belong to. Harklight tells you if that account is missing or the link is ambiguous."
+        },
+        {
+          "id": "cached-chat-first-open-latest",
+          "symbol": "bubble.left",
+          "title": "Open new Chat history at the latest message",
+          "detail": "A cached conversation opens at its latest message when there is no saved reading position. Saved positions and exact message targets still take precedence."
         }
       ]
     }
