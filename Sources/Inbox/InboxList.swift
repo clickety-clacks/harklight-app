@@ -219,6 +219,7 @@ struct InboxListMotionTestFixture: View {
                                  messageID: item.itemID)
             return InboxRequestRow(key: key, title: item.itemID.rawValue,
                                    sender: item.sender.rawValue, status: "",
+                                   declaredMessageType: .fyi,
                                    fyiPriorityScore: item.rank.score.flatMap { Double($0.lexeme) })
         })
     }
