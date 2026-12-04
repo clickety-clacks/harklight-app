@@ -279,7 +279,7 @@ struct InboxList: View {
     @State private var restoreWaitingForMount = false
     @State private var visibleThreadGroups: Set<InboxListRowScrollTarget> = []
     // A plain reference: keeping a result must not invalidate the view.
-    @State private var entriesMemo = InboxListEntriesMemo()
+    @State private var listModel = InboxListModel()
 
     private enum AnimatedRow: Identifiable {
         case progress(InboxRequestRow)
@@ -372,11 +372,9 @@ struct InboxList: View {
     }
 
     private var freeHistoryIDs: Set<InboxNormalListDisplayEntry.ID> {
-        guard showsFreeOrder else { return [] }
-        return Set((conversationStore?.presentation.inboxViewListItems ?? []).compactMap { item in
-            guard item.freeSection?.state == .history else { return nil }
-            return item.kind == .reply ? .reply(item.key) : .message(.row(.request(item.key)))
-        })
+        InboxListModel.freeHistoryIDs(tab: tab,
+            serverItems: conversationStore?.presentation.inboxViewListItems,
+            freeOrderVersion: conversationStore?.presentation.inboxFreeOrderVersion)
     }
 
     private var showsInboxSort: Bool {
@@ -400,80 +398,16 @@ struct InboxList: View {
     /// replies or the Progress flag change.
     private var projected: InboxListProjected {
         let progressEnabled = NativeRelayLifecycle.shared.featureFlags.isEnabled(.progressInbox)
-        guard let rowsBuild else { return computeProjected(progressEnabled: progressEnabled) }
-        let key = InboxListEntriesMemo.Key(rowsBuild: rowsBuild, tab: tab, search: search,
+        let key = InboxListModel.ListKey(rowsBuild: rowsBuild, tab: tab, search: search,
             activeFYIsOnly: activeFYIsOnly, hasFYIInboxRow: fyiInboxRow != nil, order: normalOrder,
             serverItems: conversationStore?.presentation.inboxViewListItems,
             freeOrderVersion: conversationStore?.presentation.inboxFreeOrderVersion,
             replyEntries: tab == .inbox ? replyItemAreaStore?.entries ?? [] : [],
             progressEnabled: progressEnabled)
-        if let kept = entriesMemo.value(for: key) { return kept }
-        let value = computeProjected(progressEnabled: progressEnabled)
-        entriesMemo.keep(value, for: key)
-        return value
-    }
-
-    private func computeProjected(progressEnabled: Bool) -> InboxListProjected {
-        let localReplies = localReplyEntries
-        return InboxListProjected(
-            progressRows: ProgressInboxProjection.rows(rows, search: search, in: tab.messageTab,
-                                                       enabled: progressEnabled),
-            localReplies: localReplies,
-            entries: normalListEntries(localReplies: localReplies))
-    }
-
-    private func normalListEntries(localReplies: [ReplyItemEntry]) -> [InboxNormalListDisplayEntry] {
-        let dates = Dictionary(uniqueKeysWithValues: localReplies.map { ($0.parent, $0.receivedAt) })
-        let historyIDs = freeHistoryIDs
-        return InboxNormalListProjection.entries(
-            rows: rows.filter { item in
-                guard !isBundledFYI(item) else { return false }
-                guard tab.messageTab == .inbox, case let .request(row) = item else { return true }
-                // Free order can retain an answered row under History. Hide
-                // the active row while its response is still being recorded.
-                return !row.hidesDuringInboxSubmission ||
-                    historyIDs.contains(.message(.row(item.id)))
-            },
-            serverItems: conversationStore?.presentation.inboxViewListItems,
-            freeOrderVersion: conversationStore?.presentation.inboxFreeOrderVersion,
-            in: tab,
-            search: search,
-            order: normalOrder,
-            localReplies: localReplies.map(\.reference),
-            locallyReadThrough: { key in
-                conversationStore?.conversation(for: key)?.accountReadThroughConversationSequence
-            },
-            replyReceiptDate: { reference in
-                normalReplyProjection(for: reference)?.receivedAt ??
-                    dates[reference.key]
-            })
-    }
-
-    /// Older or partial snapshots may not carry a normal server reference for
-    /// an unread reply yet. Keep its local quote reachable in the normal list.
-    private var localReplyEntries: [ReplyItemEntry] {
-        guard tab == .inbox, let replyItemAreaStore else { return [] }
-        let serverReplyKeys = Set((conversationStore?.presentation.inboxViewListItems ?? [])
-            .filter { $0.kind == .reply }.map(\.key))
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let requests = Dictionary(rows.compactMap { item -> (RequestKey, InboxRequestRow)? in
-            if case let .request(row) = item { return (row.key, row) }
-            return nil
-        }, uniquingKeysWith: { current, _ in current })
-        return replyItemAreaStore.entries.filter { entry in
-            guard !serverReplyKeys.contains(entry.parent),
-                  let row = conversationStore?.inboxRow(for: entry.parent) ?? requests[entry.parent],
-                  row.progress == nil, !row.isSettledFYI else { return false }
-            return query.isEmpty || InboxItem.request(row).matchesSearch(query) ||
-                entry.unseenReplies.contains { $0.text.localizedCaseInsensitiveContains(query) }
-        }
-    }
-
-    private func isBundledFYI(_ item: InboxItem) -> Bool {
-        guard search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              case let .request(row) = item, row.isFYI, !row.isRetracted else { return false }
-        if activeFYIsOnly { return row.isBundledFYI(in: tab.messageTab) }
-        return tab == .inbox && fyiInboxRow != nil
+        return listModel.projected(rows: rows, key: key,
+            rowForReply: { conversationStore?.inboxRow(for: $0) },
+            locallyReadThrough: { conversationStore?.conversation(for: $0)?.accountReadThroughConversationSequence },
+            replyReceiptDate: { normalReplyProjection(for: $0)?.receivedAt })
     }
 
     private var matchingExpiredRetractionRows: [InboxRequestRow] {

@@ -44,7 +44,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     @AppStorage(MessageTextSize.preferenceKey) private var messageTextSize = MessageTextSize.standard
     @State private var fyiDigest = FYIDigest()
     // A plain reference: keeping a result must not invalidate the view.
-    @State private var cardNavigationMemo = CardNavigationMemo()
+    @State private var listModel = InboxListModel()
     @State private var fyiSeenActionError: String?
     @AppStorage("harklight.fyi-list-account") private var restoredFYIAccount: Data?
     @AppStorage("harklight.fyi-list-replied") private var restoredFYIWasReplied = false
@@ -230,36 +230,11 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     /// until the rows or the list settings change.
     private func cardNavigationIDs(for tab: InboxWorkspaceTab, query: String,
                                    order: InboxOrder = .priority) -> [InboxSelection] {
-        guard let requestsBuild, !showsLocalExamples else {
-            return computeCardNavigationIDs(for: tab, query: query, order: order)
-        }
-        let key = CardNavigationMemo.Key(rowsBuild: requestsBuild, activeFYIsOnly: activeFYIsOnly,
-            tab: tab, query: query, order: order,
+        let key = InboxListModel.CardKey(rowsBuild: showsLocalExamples ? nil : requestsBuild,
+            activeFYIsOnly: activeFYIsOnly, tab: tab, query: query, order: order,
             serverItems: conversationStore?.presentation.inboxViewListItems,
             freeOrderVersion: conversationStore?.presentation.inboxFreeOrderVersion)
-        if let kept = cardNavigationMemo.ids(for: key) { return kept }
-        let ids = computeCardNavigationIDs(for: tab, query: query, order: order)
-        cardNavigationMemo.keep(ids, for: key)
-        return ids
-    }
-
-    private func computeCardNavigationIDs(for tab: InboxWorkspaceTab, query: String,
-                                          order: InboxOrder) -> [InboxSelection] {
-        let visibleRows = rows.filter { item in
-            guard query.isEmpty, case let .request(row) = item, !row.isRetracted else { return true }
-            return activeFYIsOnly ? !row.isBundledFYI(in: tab.messageTab) :
-                (tab != .inbox || !row.isFYI)
-        }
-        let entries = InboxNormalListProjection.entries(rows: visibleRows,
-            serverItems: conversationStore?.presentation.inboxViewListItems,
-            freeOrderVersion: conversationStore?.presentation.inboxFreeOrderVersion,
-            in: tab, search: query, order: order)
-        let sections = tab == .inbox ? InboxNormalListProjection.inboxSections(entries) : (mixed: entries, retracted: [])
-        let mixedIDs = sections.mixed.flatMap { entry -> [InboxSelection] in
-            guard case let .message(message) = entry else { return [] }
-            return message.members.map(\.id)
-        }
-        return mixedIDs + sections.retracted.map(\.id)
+        return listModel.cardNavigationIDs(rows: rows, key: key)
     }
 
     private var activeNotificationNavigation: NativeInboxNavigation? {
