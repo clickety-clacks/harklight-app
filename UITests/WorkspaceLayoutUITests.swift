@@ -245,18 +245,19 @@ final class WorkspaceLayoutUITests: XCTestCase {
         chat.tap()
         let composer = app.textViews["sample-chat-composer"].firstMatch
         XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+        capture("\(name)-chat", app)
         if name == "viewport-duo-folded-landscape" {
             let viewport = app.descendants(matching: .any)["workspace-test-chat-viewport"].firstMatch
             XCTAssertTrue(viewport.waitForExistence(timeout: 5), app.debugDescription)
             XCTAssertEqual(viewport.frame.width, 678, accuracy: 1)
-            XCTAssertEqual(viewport.frame.height, 466, accuracy: 1)
             let surface = app.descendants(matching: .any)["workspace-test-chat-presentation"].firstMatch
             XCTAssertTrue(surface.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertEqual(viewport.frame.height, 466, accuracy: 1,
+                           "Offered surface: \(surface.frame). \(app.debugDescription)")
             XCTAssertTrue(surface.frame.insetBy(dx: -1, dy: -1).contains(viewport.frame),
                           "The logical Chat viewport fits the offered presentation surface.")
             XCTAssertTrue(app.windows.firstMatch.frame.contains(viewport.frame), app.debugDescription)
         }
-        capture("\(name)-chat", app)
         composer.tap()
         composer.typeText("Layout proof draft")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)

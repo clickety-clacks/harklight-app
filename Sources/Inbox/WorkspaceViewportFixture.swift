@@ -223,6 +223,9 @@ struct WorkspaceViewportChatPresentation: ViewModifier {
                                        identifier: "workspace-test-chat-viewport",
                                        anchorsToSceneBottom: false,
                                        surfaceIdentifier: "workspace-test-chat-presentation")
+                // Preserve a preferred size when the presentation asks for one.
+                // A smaller explicit proposal (including the keyboard) still wins.
+                .frame(idealWidth: fixture.viewport.size.width, idealHeight: fixture.viewport.size.height)
         } else {
             content
         }
