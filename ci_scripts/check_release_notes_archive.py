@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 """Validate tracked release notes for an Xcode Cloud archive.
 
-A head-commit trailer ``No-Whats-New: <reason>`` exempts a change from needing
-fresh highlights. Its reviewer must confirm the change is not user-visible.
-The workflow supplies the PR head when checkout is a synthetic merge commit;
-a merged main commit also retains the PR head as its second parent.
+A ``No-Whats-New: <reason>`` trailer exempts non-visible app changes only when
+every non-merge app-changing commit since the first parent carries a reason.
+Each use requires reviewer confirmation that the change is not user-visible.
 """
 
 import argparse
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -114,22 +112,26 @@ def first_parent(repo: Path, head: str) -> str:
 
 
 def requires_release_note(repo: Path, parent: str, head: str) -> bool:
-    pr_head = os.environ.get("HARKLIGHT_RELEASE_NOTES_HEAD_COMMIT")
-    message_commits = [pr_head or head]
-    if not pr_head:
-        parents = git(repo, "rev-list", "--parents", "-n", "1", head).split()[1:]
-        if len(parents) == 2:
-            # A main push checks the merge commit; its second parent is the PR head.
-            message_commits.append(parents[1])
-    for message_commit in message_commits:
-        reason = git(repo, "show", "-s", "--format=%(trailers:key=No-Whats-New,valueonly)",
-                     message_commit).strip()
-        if reason:
-            print(f"No in-app What's New required: {reason}")
-            return False
     changed = git(repo, "diff", "--name-only", "--no-renames", "-z", parent, head, "--",
                   *APP_PATHS).split("\0")
-    return any(path and path != NOTES_PATH for path in changed)
+    if not any(path and path != NOTES_PATH for path in changed):
+        return False
+    reasons = []
+    for commit in git(repo, "rev-list", "--no-merges", f"{parent}..{head}").split():
+        paths = git(repo, "diff-tree", "--root", "--no-commit-id", "--name-only",
+                    "--no-renames", "-r", "-z", commit, "--", *APP_PATHS).split("\0")
+        if not any(path and path != NOTES_PATH for path in paths):
+            continue
+        reason = git(repo, "show", "-s", "--format=%(trailers:key=No-Whats-New,valueonly)",
+                     commit).strip()
+        if not reason:
+            return True
+        reasons.append(reason)
+    if not reasons:
+        return True
+    for reason in reasons:
+        print(f"No in-app What's New required: {reason}")
+    return False
 
 
 def displayed_highlights(entry: dict) -> frozenset[tuple[str, str]]:
