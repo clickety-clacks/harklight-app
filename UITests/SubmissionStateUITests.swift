@@ -195,7 +195,9 @@ final class SubmissionStateUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = [argument] + (reduceMotion ? ["--harklight-test-reduce-motion-on"] : [])
         app.launch()
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 20), app.debugDescription)
+        let initialControl = argument.hasPrefix("--harklight-test-relay-seen-")
+            ? app.buttons["request-heading"] : app.buttons["inbox-settings"]
+        XCTAssertTrue(initialControl.waitForExistence(timeout: 20), app.debugDescription)
         return app
     }
 
@@ -237,18 +239,10 @@ final class SubmissionStateUITests: XCTestCase {
     }
 
     private func openInformation(_ app: XCUIApplication) {
-        let inboxDigest = app.buttons["inbox-fyi"]
-        if inboxDigest.waitForExistence(timeout: 3) {
-            inboxDigest.tap()
-        } else {
-            workspaceTab("Replied", in: app).tap()
-            let repliedDigest = app.buttons["replied-fyi"]
-            XCTAssertTrue(repliedDigest.waitForExistence(timeout: 5), app.debugDescription)
-            repliedDigest.tap()
-        }
-        let information = element("fyi-row-status-seen-01", in: app)
-        XCTAssertTrue(information.waitForExistence(timeout: 10), app.debugDescription)
-        information.tap()
+        // Pending Seen is hidden from Inbox; the seed opens its message detail.
+        let heading = app.buttons["request-heading"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(heading.label, "Schedule reminder")
         XCTAssertTrue(app.scrollViews["message-card-scroll"].waitForExistence(timeout: 5))
     }
 
