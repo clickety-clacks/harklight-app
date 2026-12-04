@@ -138,6 +138,8 @@ final class NativeAppLaunch {
     @ObservationIgnored private var handledNotificationSerial: UInt64?
     @ObservationIgnored private var pendingMessageDeepLinkIssuedKey: RequestKey?
     @ObservationIgnored private var pendingMessageDeepLink: NativeMessageDeepLink?
+    @ObservationIgnored private var pendingMessageDeepLinkProfile: ProfileIdentity?
+    @ObservationIgnored private var isSwitchingForMessageLink = false
     @ObservationIgnored private var pendingNotificationRetry: (id: UUID, payload: JSONValue, lifecycle: NativeRelayLifecycle)?
     private(set) var didFinishRestoring = false { didSet { updateRoute() } }
     @ObservationIgnored private var foregroundActivationPushCheckPending = false
@@ -398,7 +400,12 @@ final class NativeAppLaunch {
     func restoreInstallation() async {
         guard !didRestore else { return }
         didRestore = true
-        defer { didFinishRestoring = true }
+        await restoreStoredInstallation()
+        didFinishRestoring = true
+        await resolveMessageDeepLink(synchronized: notificationSynchronized)
+    }
+
+    private func restoreStoredInstallation() async {
         if case .fixture = state { return }
 #if DEBUG
         if isIsolatedRelayTestSeed { return }
@@ -635,9 +642,6 @@ final class NativeAppLaunch {
     }
 
     func receiveInvitation(_ url: URL) async {
-        if case .reenrolmentRequired = state {
-            guard (try? NativeJoinInvitation.decode(url)) != nil, beginV2Reenrolment() else { return }
-        }
         if NativeMessageDeepLink.recognizes(url) {
             notificationRouter.consumed()
             guard let deepLink = NativeMessageDeepLink(url: url) else {
@@ -648,6 +652,9 @@ final class NativeAppLaunch {
             NativePushedViewCoordinator.shared.recordOwnOpen()
             await receiveMessageDeepLink(deepLink)
             return
+        }
+        if case .reenrolmentRequired = state {
+            guard (try? NativeJoinInvitation.decode(url)) != nil, beginV2Reenrolment() else { return }
         }
         if case .disconnected = state,
            let departure = disconnectedAccount,
@@ -662,28 +669,57 @@ final class NativeAppLaunch {
 
     private func receiveMessageDeepLink(_ deepLink: NativeMessageDeepLink) async {
         pendingMessageDeepLinkIssuedKey = nil
+        pendingMessageDeepLinkProfile = nil
         cancelPendingNotification()
+        notificationNavigation = nil
         pendingMessageDeepLink = deepLink
         notificationSynchronized = false
-        notificationNavigationMessage = nil
-        guard case let .live(presentation) = state,
-              !presentation.isReadOnly, !presentation.isLocalExample else { return }
-
-        selectedArchivedAccount = nil
-        selectedArchivedPresentation = nil
-        isShowingDisconnectedArchive = false
-        let key = messageKey(for: deepLink, in: presentation)
-        navigateToMessage(key, in: presentation, from: deepLink)
-        if presentation.isRetracted(key) {
-            pendingMessageDeepLink = nil
-            notificationNavigationMessage = "The sender retracted this message."
-        } else if presentation.request(for: key) != nil {
-            notificationNavigationMessage = nil
-            pendingMessageDeepLink = nil
-        } else {
+        await resolveMessageDeepLink(synchronized: false)
+        if pendingMessageDeepLink == deepLink, pendingMessageDeepLinkIssuedKey != nil {
             notificationNavigationMessage = "Looking for this message."
             await refreshLive()
         }
+    }
+
+    private func prepareMessageLinkAccount(_ link: NativeMessageDeepLink) async -> Bool {
+        if pendingMessageDeepLinkProfile != nil { return true }
+        switch link.recipient(accounts: signedInAccounts, snapshot: NativeRelayLifecycle.cachedNotificationSnapshot) {
+        case .current:
+            return true
+        case .missing:
+            pendingMessageDeepLink = nil
+            notificationNavigationMessage = "This link is for a Harklight account that isn't on this device."
+        case .unverified:
+            pendingMessageDeepLink = nil
+            notificationNavigationMessage = "Harklight couldn't verify which account this link belongs to."
+        case .ambiguous:
+            pendingMessageDeepLink = nil
+            notificationNavigationMessage = "This link could match more than one Harklight account."
+        case let .account(account):
+            let identity = account.accountIdentity
+            if case let .live(presentation) = state,
+               presentation.notificationContext.identity == identity {
+                pendingMessageDeepLinkProfile = identity
+                return true
+            }
+            isSwitchingForMessageLink = true
+            do {
+                try await switchAccount(to: account)
+            } catch {
+                if pendingMessageDeepLink == link {
+                    pendingMessageDeepLink = nil
+                    notificationNavigationMessage = "Could not open the account for this link."
+                }
+            }
+            isSwitchingForMessageLink = false
+            guard pendingMessageDeepLink == link else {
+                await resolveMessageDeepLink(synchronized: false)
+                return false
+            }
+            pendingMessageDeepLinkProfile = identity
+            return true
+        }
+        return false
     }
 
     private func messageKey(for deepLink: NativeMessageDeepLink,
@@ -940,8 +976,8 @@ final class NativeAppLaunch {
     }
 
     /// Opens the signed-in account’s local store and connects it to the Client API v2 projection.
-    func activate(_ installation: NativeInstallationMaterial) async throws {
-        try await activate(context: installation.context, legacyMaterial: installation) {
+    func activate(_ installation: NativeInstallationMaterial, lifecycle: NativeRelayLifecycle = .shared) async throws {
+        try await activate(context: installation.context, legacyMaterial: installation, lifecycle: lifecycle) {
             if case let .active(origin, proof) = self.activeEnrollmentRecord?.sessionMigration {
                 return try HTTPSClientAPITransport(origin: origin, bearer: proof.bearer)
             }
@@ -952,6 +988,7 @@ final class NativeAppLaunch {
     }
 
     private func activate(context: ProfileContext, legacyMaterial: NativeInstallationMaterial? = nil,
+                          lifecycle: NativeRelayLifecycle,
                           makeTransport: () throws -> HTTPSClientAPITransport) async throws {
         guard context.transportMode == .relay else {
             throw AttentionStoreError.fixtureOnlyOperation
@@ -973,7 +1010,7 @@ final class NativeAppLaunch {
         if case let .live(previous) = state {
             if !previous.isReadOnly { previous.flushPendingDrafts() }
             if previous.notificationContext.identity != context.identity {
-                pendingMessageDeepLink = nil
+                if !isSwitchingForMessageLink { pendingMessageDeepLink = nil }
                 notificationNavigationMessage = nil
                 pushedViewUnavailableMessage = nil
                 notificationRouter.resetAccountNavigation()
@@ -981,7 +1018,7 @@ final class NativeAppLaunch {
             previous.stopObserving()
         }
         state = .enrollmentRequired
-        await NativeRelayLifecycle.shared.deactivate()
+        await lifecycle.deactivate()
         guard activationGeneration == generation else { return }
         closeV2ErrorLog()
         if let record = activeEnrollmentRecord,
@@ -1023,10 +1060,10 @@ final class NativeAppLaunch {
         let accountLabel = activeEnrollmentRecord?.errorLogAccountLabel(among: signedInAccounts)
             ?? context.identity.trustedRelayAuthority.rawValue
         v2ErrorLog = (log, ErrorLogModel(store: log, accountLabel: accountLabel))
-        NativeRelayLifecycle.shared.errorLog = errorLog
-        observeV2Connection(NativeRelayLifecycle.shared)
+        lifecycle.errorLog = errorLog
+        observeV2Connection(lifecycle)
         do {
-            try NativeRelayLifecycle.shared.activate(store: store, context: context,
+            try lifecycle.activate(store: store, context: context,
                 transport: makeTransport(), legacyReceiptCutoff: activeEnrollmentRecord?.receiptCutoffBeforeOpeningOutbox,
                 diagnostics: diagnostics)
         } catch {
@@ -1049,11 +1086,11 @@ final class NativeAppLaunch {
             self.clearForegroundConnectionDetails()
         }
         presentation.chatMessageQueued = { message in
-            Task { await NativeRelayLifecycle.shared.sendV2QueuedReply(message, expected: context) }
+            Task { await lifecycle.sendV2QueuedReply(message, expected: context) }
         }
         presentation.startObserving()
         state = .live(presentation)
-        if let access = NativeRelayLifecycle.shared.v2AccountAccess {
+        if let access = lifecycle.v2AccountAccess {
             applyV2AccountAccess(access, for: context)
             guard activationGeneration == generation else { return }
         }
@@ -1353,7 +1390,7 @@ final class NativeAppLaunch {
         }
     }
 
-    func switchAccount(to record: NativeEnrollmentRecord) async throws {
+    func switchAccount(to record: NativeEnrollmentRecord, lifecycle: NativeRelayLifecycle = .shared) async throws {
         guard !signingOutSession, disconnectRemovalBusyIDs.isEmpty else { throw NativeJoinError.superseded }
         guard let identity = record.accountIdentity else { throw NativeEnrollmentError.invalidIdentity }
         if activeEnrollmentRecord?.accountIdentity == identity, case .live = state { return }
@@ -1361,7 +1398,7 @@ final class NativeAppLaunch {
             throw NativeJoinError.superseded
         }
         try persistDraftsBeforeChangingAccounts()
-        try await switchToSelectedAccount(selected)
+        try await switchToSelectedAccount(selected, lifecycle: lifecycle)
     }
 
     private func persistDraftsBeforeChangingAccounts() throws {
@@ -1371,7 +1408,8 @@ final class NativeAppLaunch {
         }
     }
 
-    private func switchToSelectedAccount(_ selected: NativeEnrollmentRecord) async throws {
+    private func switchToSelectedAccount(_ selected: NativeEnrollmentRecord,
+                                        lifecycle: NativeRelayLifecycle = .shared) async throws {
         guard let identity = selected.accountIdentity else { throw NativeEnrollmentError.invalidIdentity }
         let material: NativeInstallationMaterial?
         if case .active = selected.sessionMigration {
@@ -1384,9 +1422,9 @@ final class NativeAppLaunch {
         selectedArchivedPresentation = nil
         if let material {
             activeEnrollmentRecord = selected
-            try await activate(material)
+            try await activate(material, lifecycle: lifecycle)
         } else {
-            try await connectSignedInSession(selected)
+            try await connectSignedInSession(selected, lifecycle: lifecycle)
         }
     }
 
@@ -1527,7 +1565,8 @@ final class NativeAppLaunch {
         }
     }
 
-    func connectSignedInSession(_ record: NativeEnrollmentRecord) async throws {
+    func connectSignedInSession(_ record: NativeEnrollmentRecord,
+                                lifecycle: NativeRelayLifecycle = .shared) async throws {
         guard let personID = record.personID,
               case let .active(origin, proof) = record.sessionMigration else {
             throw NativeEnrollmentError.invalidIdentity
@@ -1536,7 +1575,7 @@ final class NativeAppLaunch {
             trustedRelayAuthority: ExactText(record.profileAuthority), personID: ExactText(personID),
             deviceID: ExactText(record.deviceID)), transportMode: .relay)
         activeEnrollmentRecord = record
-        try await activate(context: context) {
+        try await activate(context: context, lifecycle: lifecycle) {
             try HTTPSClientAPITransport(origin: origin, bearer: proof.bearer)
         }
         guidedJoin.signedInSessionDidConnect()
@@ -1704,9 +1743,17 @@ final class NativeAppLaunch {
     }
 
     private func resolveMessageDeepLink(synchronized: Bool) async {
-        guard let deepLink = pendingMessageDeepLink,
+        guard didFinishRestoring, !isSwitchingForMessageLink,
+              let deepLink = pendingMessageDeepLink,
+              await prepareMessageLinkAccount(deepLink),
+              pendingMessageDeepLink == deepLink,
               case let .live(presentation) = state,
-              !presentation.isReadOnly, !presentation.isLocalExample else { return }
+              !presentation.isReadOnly, !presentation.isLocalExample,
+              pendingMessageDeepLinkProfile.map({ $0 == presentation.notificationContext.identity }) ?? true
+        else { return }
+        selectedArchivedAccount = nil
+        selectedArchivedPresentation = nil
+        isShowingDisconnectedArchive = false
         let key = messageKey(for: deepLink, in: presentation)
         if presentation.isRetracted(key) {
             navigateToMessage(key, in: presentation, from: deepLink)
@@ -1762,6 +1809,10 @@ final class NativeAppLaunch {
         await openNotification(payload, lifecycle: lifecycle)
     }
 
+    func dismissNotificationNavigationMessage() {
+        notificationNavigationMessage = nil
+    }
+
     func cancelPendingNotification() {
         pendingNotificationRetry = nil
         notificationNavigationMessage = nil
@@ -1773,12 +1824,22 @@ final class NativeAppLaunch {
     }
 
     private func openNotification(_ payload: JSONValue, lifecycle: NativeRelayLifecycle) async {
-        if let recipient = await lifecycle.inactivePushRecipient(payload) {
-            do { try await switchAccount(to: recipient) }
+        let recipient = await lifecycle.pushRecipient(payload)
+        switch recipient {
+        case .missing:
+            notificationNavigationMessage = "This notification is for a Harklight account that isn't on this device."
+            return
+        case .ambiguous:
+            notificationNavigationMessage = "This notification could match more than one Harklight account."
+            return
+        case let .account(account):
+            do { try await switchAccount(to: account, lifecycle: lifecycle) }
             catch {
                 notificationNavigationMessage = "Could not open the account for this notification."
                 return
             }
+        case .unresolved:
+            break
         }
         guard let destination = await lifecycle.v2DestinationForPush(payload, synchronize: false),
               case let .live(presentation) = state,

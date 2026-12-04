@@ -424,17 +424,28 @@ final class HarklightTests: XCTestCase {
 
         var another = record
         another.personID = "other"
-        let current = try XCTUnwrap(another.accountIdentity)
         let candidates = [another, record]
-        XCTAssertEqual(NativeRelayLifecycle.inactivePushRecipient(
-            try payload(person: "person"), accounts: candidates, active: current
-        ) { _ in connection.model.snapshot }, record)
-        XCTAssertNil(NativeRelayLifecycle.inactivePushRecipient(
-            try payload(person: "other"), accounts: candidates, active: current
-        ) { _ in connection.model.snapshot })
-        XCTAssertNil(NativeRelayLifecycle.inactivePushRecipient(
-            try payload(person: "person", serverID: "wrong-server"), accounts: candidates, active: current
-        ) { _ in connection.model.snapshot })
+        XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
+            try payload(person: "person"), accounts: candidates
+        ) { _ in connection.model.snapshot }, .account(record))
+        XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
+            try payload(person: "other"), accounts: candidates
+        ) { _ in connection.model.snapshot }, .unresolved)
+        XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
+            try payload(person: "missing"), accounts: candidates
+        ) { _ in connection.model.snapshot }, .missing)
+        XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
+            try payload(person: "person", serverID: "wrong-server"), accounts: candidates
+        ) { _ in connection.model.snapshot }, .missing)
+        XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
+            try payload(person: "person"), accounts: candidates
+        ) { _ in nil }, .unresolved, "An enrolled recipient whose Server ID is not yet cached isn't missing.")
+        var duplicate = record
+        duplicate.host = "another-relay.example"
+        XCTAssertNotEqual(duplicate.accountIdentity, record.accountIdentity)
+        XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
+            try payload(person: "person"), accounts: [record, duplicate]
+        ) { _ in connection.model.snapshot }, .ambiguous)
 
         let on = NativeRelayLifecycle(
             v2NotificationPermission: NativeNotificationPermission(status: { .authorized },
@@ -1545,6 +1556,31 @@ final class HarklightTests: XCTestCase {
 
         XCTAssertNil(NativeMessageDeepLink(url: URL(string: "harklight://message/app%3Aone/message/extra")!))
         XCTAssertNil(NativeMessageDeepLink(url: URL(string: "harklight://join#invitation")!))
+
+        let server = String(repeating: "a", count: 32)
+        let scoped = NativeMessageDeepLink(url: URL(string:
+            "harklight://chat/app%3Aone/message%2Fwith%25?server_id=\(server)&person_id=a%2Fb%26c")!)
+        XCTAssertEqual(scoped?.account, .init(serverID: ExactText(server), personID: ExactText("a/b&c")))
+        XCTAssertEqual(scoped?.senderID, deepLink?.senderID)
+        XCTAssertEqual(scoped?.messageID, deepLink?.messageID)
+        XCTAssertEqual(scoped?.opensChat, true)
+        for query in ["server_id=\(server)", "person_id=a", "server_id=\(server)&server_id=\(server)",
+                      "server_id=\(server)&person_id=", "server_id=wrong&person_id=a"] {
+            XCTAssertNil(NativeMessageDeepLink(url: URL(string: "harklight://chat/sender/message?\(query)")!))
+        }
+    }
+
+    func testScopedLinkDistinguishesAnUnverifiedAccountFromAnUnenrolledAccount() throws {
+        let record = NativeEnrollmentRecord(
+            host: "relay.example", enrollmentPort: 18444, relayPort: 18443,
+            trustedRootDER: Data([1]), identityLabel: "test", deviceID: "device",
+            approvalCode: "TEST", statusSecret: "test", expiresAt: nil, statusExpiresAt: nil,
+            personID: "person")
+        let server = String(repeating: "a", count: 32)
+        let url = try XCTUnwrap(URL(string: "harklight://message/sender/item?server_id=\(server)&person_id=person"))
+        let link = try XCTUnwrap(NativeMessageDeepLink(url: url))
+        XCTAssertEqual(link.recipient(accounts: [record]) { _ in nil }, .unverified)
+        XCTAssertEqual(link.recipient(accounts: []) { _ in nil }, .missing)
     }
 
     func testNoCommentDraftSelectionRoundTripsAndLegacyDraftsDefaultToUnselected() throws {

@@ -767,6 +767,12 @@
           "symbol": "doc.on.doc",
           "title": "Keep your answer when a message changes",
           "detail": "A revised message keeps your earlier draft visible and copyable. Unchanged fields retain your answer; review the revised form before pressing Send."
+        },
+        {
+          "id": "account-aware-message-routing",
+          "symbol": "person.2",
+          "title": "Open messages in the right account",
+          "detail": "Account-aware message and Chat links and notifications open in the account they belong to. Harklight tells you if that account is missing or the link is ambiguous."
         }
       ]
     }
