@@ -15,7 +15,8 @@ final class ConversationSampleUITests: XCTestCase {
         editor.tap()
         editor.typeText("Keep these exact words")
         app.buttons["Revise question"].tap()
-        let saved = app.staticTexts["earlier-answer-draft-text"]
+        let saved = app.staticTexts.matching(NSPredicate(
+            format: "label == %@", "Reply\nKeep these exact words")).firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(saved.label, "Reply\nKeep these exact words")
         XCTAssertTrue(app.buttons["Copy earlier draft"].exists)
