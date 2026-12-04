@@ -6,6 +6,32 @@ import XCTest
 
 final class InboxFreeOrderTests: XCTestCase {
     @MainActor
+    func testListModelCardCacheHitDoesNotMapRequestRowsAgain() {
+        let request = InboxRequestRow(key: .init(accountScope: ExactText("account"), senderID: ExactText("sender"),
+                                                 messageID: ExactText("message")),
+                                      title: "Message", sender: "Sender", status: "")
+        var rowMappings = 0
+        func rows() -> [InboxItem] {
+            rowMappings += 1
+            return [.request(request)]
+        }
+        func key(_ build: UInt64?) -> InboxListModel.CardKey {
+            .init(rowsBuild: build, activeFYIsOnly: false, tab: .inbox, query: "",
+                  order: .priority, serverItems: nil, freeOrderVersion: nil)
+        }
+        let model = InboxListModel()
+        XCTAssertEqual(model.cardNavigationIDs(rows: rows(), key: key(1)), [.request(request.key)])
+        XCTAssertEqual(rowMappings, 1)
+        XCTAssertEqual(model.cardNavigationIDs(rows: rows(), key: key(1)), [.request(request.key)])
+        XCTAssertEqual(rowMappings, 1, "Repeated body/card reads must reuse the projection before mapping requests.")
+        _ = model.cardNavigationIDs(rows: rows(), key: key(2))
+        XCTAssertEqual(rowMappings, 2, "A new rows build must materialize current requests.")
+        _ = model.cardNavigationIDs(rows: rows(), key: key(nil))
+        _ = model.cardNavigationIDs(rows: rows(), key: key(nil))
+        XCTAssertEqual(rowMappings, 4, "Unversioned inputs must remain uncached.")
+    }
+
+    @MainActor
     func testListModelRebuildsCardsForAccountChangeAndUnversionedRows() {
         func row(_ account: String, _ title: String) -> InboxItem {
             .request(InboxRequestRow(key: .init(accountScope: ExactText(account), senderID: ExactText("sender"),

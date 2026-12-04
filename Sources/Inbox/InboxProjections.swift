@@ -138,9 +138,9 @@ final class InboxListModel {
     private var cards: [(key: CardKey, ids: [InboxSelection])] = []
     private var lists: [(key: ListKey, value: InboxListProjected)] = []
 
-    func cardNavigationIDs(rows: [InboxItem], key: CardKey) -> [InboxSelection] {
+    func cardNavigationIDs(rows: @autoclosure () -> [InboxItem], key: CardKey) -> [InboxSelection] {
         if key.rowsBuild != nil, let kept = cards.first(where: { $0.key == key }) { return kept.ids }
-        let visibleRows = rows.filter { item in
+        let visibleRows = rows().filter { item in
             guard key.query.isEmpty, case let .request(row) = item, !row.isRetracted else { return true }
             return key.activeFYIsOnly ? !row.isBundledFYI(in: key.tab.messageTab) :
                 (key.tab != .inbox || !row.isFYI)
