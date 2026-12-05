@@ -852,6 +852,12 @@
           "symbol": "keyboard",
           "title": "Smoother typing in long Chat messages",
           "detail": "Typing stays quick as a Chat message gets longer, because the message box no longer remeasures the whole message on every keystroke."
+        },
+        {
+          "id": "ipad-sidebar-settings",
+          "symbol": "gearshape",
+          "title": "Open Inbox Settings directly on iPad",
+          "detail": "In landscape, Settings stays in the Inbox toolbar, and Search opens from a button at the bottom of the sidebar."
         }
       ]
     }

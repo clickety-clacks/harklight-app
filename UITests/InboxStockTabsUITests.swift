@@ -252,12 +252,37 @@ final class InboxStockTabsUITests: XCTestCase {
         XCTAssertTrue(diagnostics.waitForExistence(timeout: 10))
         XCTAssertTrue(diagnostics.label.contains("sizeClass=regular"))
         attachScreenshot("Regular-width iPad mailbox at rest", from: app)
-        verifyMailboxSearchButton(in: app)
+        verifyMailboxSearchButton(in: app, searchButtonID: "inbox-landscape-search")
+
+        let sort = app.buttons["inbox-sort"]
+        let picker = app.segmentedControls["inbox-mailbox-picker"]
+        XCTAssertTrue(sort.isHittable, app.debugDescription)
+        XCTAssertGreaterThanOrEqual(sort.frame.minX, picker.frame.maxX)
+        XCTAssertEqual(sort.frame.midY, picker.frame.midY, accuracy: 12)
+        sort.tap()
+        let posted = app.buttons["Posted"]
+        XCTAssertTrue(posted.waitForExistence(timeout: 5), app.debugDescription)
+        posted.tap()
+        XCTAssertEqual(sort.label, "Sort: Posted")
+
+        let sidebar = app.navigationBars["Harklight"]
+        let settings = sidebar.buttons["inbox-settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
+        let window = app.windows.firstMatch
+        let frame = settings.frame
+        XCTAssertFalse(frame.isEmpty, settings.debugDescription)
+        XCTAssertTrue(sidebar.frame.contains(frame), settings.debugDescription)
+        XCTAssertTrue(window.frame.contains(frame), settings.debugDescription)
+        // The visible navigation-bar gear can report a false XCTest hittability value.
+        window.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: frame.midX - window.frame.minX, dy: frame.midY - window.frame.minY)
+        ).tap()
+        XCTAssertTrue(app.buttons["Release notes"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
-    private func verifyMailboxSearchButton(in app: XCUIApplication) {
+    private func verifyMailboxSearchButton(in app: XCUIApplication, searchButtonID: String? = nil) {
         let picker = app.segmentedControls["inbox-mailbox-picker"]
-        let searchButton = app.buttons.matching(
+        let searchButton = searchButtonID.map { app.buttons[$0] } ?? app.buttons.matching(
             NSPredicate(format: "label IN %@", ["Search", "Search messages"])).firstMatch
         XCTAssertTrue(picker.waitForExistence(timeout: 10))
         XCTAssertTrue(picker.buttons["Inbox"].isSelected)
