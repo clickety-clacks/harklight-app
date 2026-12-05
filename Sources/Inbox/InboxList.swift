@@ -329,6 +329,98 @@ struct InboxMessageRowContent: View {
     }
 }
 
+/// Commands shared by active rows; the row never retains its parent view.
+@MainActor
+struct InboxMessageActions {
+    let store: LivePresentationStore?
+    let markSeen: (InboxSelection) -> Void
+    let markNoComment: (InboxSelection) -> Void
+    let clearRetracted: (InboxSelection) -> Void
+}
+
+struct InboxMessageRow: View {
+    let row: InboxItem
+    let isSelected: Bool
+    let tab: InboxWorkspaceTab
+    let rowSurface: Color
+    let actions: InboxMessageActions
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var designPalette: HarklightDesignSource.Appearance {
+        HarklightDesignSystem.palette(for: colorScheme)
+    }
+
+    var body: some View {
+        let allowsFullSwipe: Bool = if case let .request(request) = row { !request.canDismissProgress } else { true }
+        InboxMessageRowContent(row: row, isSelected: isSelected, tab: tab)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .tag(row.id)
+            .swipeActions(edge: .trailing, allowsFullSwipe: allowsFullSwipe) {
+                swipeActions
+            }
+            .swipeActions(edge: .leading, allowsFullSwipe: allowsFullSwipe) {
+                swipeActions
+            }
+            .id(InboxListRowScrollTarget(tab: tab, selection: row.id))
+            .accessibilityIdentifier(row.accessibilityID)
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+            .listRowSeparator(.hidden)
+            .listRowBackground(rowSurface)
+    }
+
+    @ViewBuilder
+    private var swipeActions: some View {
+        let canAct = tab.messageTab == .inbox && !row.belongsToReplied
+        let clearButton = Button { actions.clearRetracted(row.id) } label: {
+            Label("Clear", systemImage: "xmark")
+        }
+        .disabled(!canAct || !row.isRetracted)
+        .tint(designPalette.secondary)
+        .accessibilityIdentifier("inbox-clear-retracted")
+        let seenButton = Button { actions.markSeen(row.id) } label: {
+            Label("Seen", systemImage: "checkmark")
+        }
+        .disabled(!canAct || !row.canMarkSeen)
+        .tint(designPalette.teal)
+        .accessibilityIdentifier("inbox-mark-seen")
+        let noCommentButton = Button { actions.markNoComment(row.id) } label: {
+            Label("No comment", systemImage: "hand.raised")
+        }
+        .disabled(!canAct || !row.canNoComment)
+        .tint(designPalette.secondary)
+        .accessibilityIdentifier("inbox-no-comment")
+
+        // Full swipe invokes the first action. Keep the applicable action first
+        // while retaining the unavailable controls as visible, disabled buttons.
+        // A row that can never act here (Replied: an accepted answer is final)
+        // has no swipe action at all.
+        if case let .request(request) = row, request.canDismissProgress {
+            Button {
+                actions.store?.dismissProgressFromUser(request.key, revision: request.requestRevision)
+            } label: { Label("Dismiss", systemImage: "xmark") }
+            .accessibilityIdentifier("progress-dismiss")
+        } else if !canAct {
+            EmptyView()
+        } else if row.isRetracted {
+            clearButton
+            seenButton
+            noCommentButton
+        } else if row.canMarkSeen {
+            seenButton
+            clearButton
+            noCommentButton
+        } else if row.canNoComment {
+            noCommentButton
+            clearButton
+            seenButton
+        } else {
+            clearButton
+            seenButton
+            noCommentButton
+        }
+    }
+}
+
 struct InboxRetractionHistoryRow: View {
     let row: InboxRequestRow
     let tab: InboxWorkspaceTab
@@ -929,75 +1021,10 @@ struct InboxList: View {
         $selected
     }
 
-    @ViewBuilder
-    private func messageSwipeActions(for row: InboxItem, in tab: InboxWorkspaceTab) -> some View {
-        let canAct = tab.messageTab == .inbox && !row.belongsToReplied
-        let clearButton = Button { clearRetracted(row.id) } label: {
-            Label("Clear", systemImage: "xmark")
-        }
-        .disabled(!canAct || !row.isRetracted)
-        .tint(designPalette.secondary)
-        .accessibilityIdentifier("inbox-clear-retracted")
-        let seenButton = Button { markSeen(row.id) } label: {
-            Label("Seen", systemImage: "checkmark")
-        }
-        .disabled(!canAct || !row.canMarkSeen)
-        .tint(designPalette.teal)
-        .accessibilityIdentifier("inbox-mark-seen")
-        let noCommentButton = Button { markNoComment(row.id) } label: {
-            Label("No comment", systemImage: "hand.raised")
-        }
-        .disabled(!canAct || !row.canNoComment)
-        .tint(designPalette.secondary)
-        .accessibilityIdentifier("inbox-no-comment")
-
-        // Full swipe invokes the first action. Keep the applicable action first
-        // while retaining the unavailable controls as visible, disabled buttons.
-        // A row that can never act here (Replied: an accepted answer is final)
-        // has no swipe action at all.
-        if case let .request(request) = row, request.canDismissProgress {
-            Button {
-                conversationStore?.dismissProgressFromUser(request.key, revision: request.requestRevision)
-            } label: { Label("Dismiss", systemImage: "xmark") }
-            .accessibilityIdentifier("progress-dismiss")
-        } else if !canAct {
-            EmptyView()
-        } else if row.isRetracted {
-            clearButton
-            seenButton
-            noCommentButton
-        } else if row.canMarkSeen {
-            seenButton
-            clearButton
-            noCommentButton
-        } else if row.canNoComment {
-            noCommentButton
-            clearButton
-            seenButton
-        } else {
-            clearButton
-            seenButton
-            noCommentButton
-        }
-    }
-
-    @ViewBuilder
     private func listRow(for row: InboxItem, in tab: InboxWorkspaceTab) -> some View {
-        let allowsFullSwipe: Bool = if case let .request(request) = row { !request.canDismissProgress } else { true }
-        InboxMessageRowContent(row: row, isSelected: selected == row.id, tab: self.tab)
-            .accessibilityAddTraits(selected == row.id ? .isSelected : [])
-            .tag(row.id)
-            .swipeActions(edge: .trailing, allowsFullSwipe: allowsFullSwipe) {
-                messageSwipeActions(for: row, in: tab)
-            }
-            .swipeActions(edge: .leading, allowsFullSwipe: allowsFullSwipe) {
-                messageSwipeActions(for: row, in: tab)
-            }
-            .id(InboxListRowScrollTarget(tab: tab, selection: row.id))
-            .accessibilityIdentifier(row.accessibilityID)
-            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-            .listRowSeparator(.hidden)
-            .listRowBackground(rowSurface)
+        InboxMessageRow(row: row, isSelected: selected == row.id, tab: tab, rowSurface: rowSurface,
+            actions: InboxMessageActions(store: conversationStore, markSeen: markSeen,
+                markNoComment: markNoComment, clearRetracted: clearRetracted))
     }
 
     private func threadExpansionBinding(for id: InboxListEntryID) -> Binding<Bool> {
