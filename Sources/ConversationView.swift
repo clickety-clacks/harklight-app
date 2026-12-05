@@ -472,6 +472,8 @@ struct ConversationOpeningPosition {
     private var pendingTarget: ConversationScrollTarget?
     private var savedTurn: ExactText?
     private var preserveThroughLoad = false
+    /// The operation the person just sent, until its replayed turn lands or they move.
+    private var justSentOperation: UUID?
 
     var hasPendingPosition: Bool { pendingTarget != nil || savedTurn != nil }
 
@@ -490,6 +492,7 @@ struct ConversationOpeningPosition {
     }
 
     mutating func movedByUser() {
+        justSentOperation = nil
         needsDefaultPosition = false
         pendingTarget = nil
         savedTurn = nil
@@ -520,17 +523,23 @@ struct ConversationOpeningPosition {
     }
 
     /// A send replaces any saved or targeted position, including one restored after rotation.
-    mutating func ownMessageSent() {
+    /// `operation` is the queued message whose replayed turn should land in view.
+    mutating func ownMessageSent(operation: UUID?) {
+        justSentOperation = operation
         needsDefaultPosition = false
         pendingTarget = nil
         savedTurn = nil
         preserveThroughLoad = true
     }
 
-    mutating func historyChanged(from previous: History, to current: History, fallback: ExactText?) -> Move? {
+    /// `localExample`: a local example has no server or other device, so a new
+    /// person-authored turn there is always the person's own just-sent message.
+    mutating func historyChanged(from previous: History, to current: History, fallback: ExactText?,
+                                 localExample: Bool = false) -> Move? {
         if previous.loaded, current.loaded, let newest = current.turns.last, newest.author == .person,
-           !previous.turns.contains(where: { $0.id == newest.id }) {
-            ownMessageSent()
+           !previous.turns.contains(where: { $0.id == newest.id }),
+           localExample || (justSentOperation != nil && newest.operationID == justSentOperation) {
+            ownMessageSent(operation: nil)
             return .ownSend(newest.id)
         }
         let permitsArrival = permitsArrivalScroll(afterLoadedHistory: previous.loaded)
@@ -867,7 +876,7 @@ private struct ConversationHistoryContent: View, Equatable {
             .onChange(of: pendingSubmissions.map(\.id)) { previous, ids in
                 if let sent = ids.last, !previous.contains(sent) {
                     // Your own queued message always comes into view.
-                    openingPosition.ownMessageSent()
+                    openingPosition.ownMessageSent(operation: sent)
                     scrollPosition.scrollTo(edge: .bottom)
                     return
                 }
@@ -882,7 +891,7 @@ private struct ConversationHistoryContent: View, Equatable {
             }
             .onChange(of: visibleHistory) { previous, current in
                 applyPosition(openingPosition.historyChanged(from: previous, to: current,
-                    fallback: viewingPosition.turnID), proxy: proxy)
+                    fallback: viewingPosition.turnID, localExample: local), proxy: proxy)
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { saveViewingPosition(in: turnIDs) }

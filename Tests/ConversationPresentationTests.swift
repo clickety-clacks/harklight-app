@@ -93,49 +93,67 @@ final class ConversationPresentationTests: XCTestCase {
 
     func testOwnSendAlwaysBringsTheNewestMessageIntoView() {
         let key = RequestKey(accountScope: ExactText("account"), senderID: ExactText("sender"), messageID: ExactText("chat"))
-        func turn(_ id: String, author: ConversationAuthor) -> ConversationTurn {
+        func turn(_ id: String, author: ConversationAuthor, operation: UUID? = nil) -> ConversationTurn {
             ConversationTurn(id: ExactText(id), binding: ConversationBinding(request: key, revision: 1),
                 author: author, sessionHandle: ExactText("session"), text: ExactText(id),
-                kind: author == .person ? .discussion : .reply)
+                operationID: operation, kind: author == .person ? .discussion : .reply)
         }
         let earlier = turn("earlier", author: .origin), saved = turn("saved", author: .origin)
-        let sent = turn("sent", author: .person), reply = turn("reply", author: .origin)
         let loaded = ConversationOpeningPosition.History(turns: [earlier, saved], loaded: true)
-        let afterSend = ConversationOpeningPosition.History(turns: [earlier, saved, sent], loaded: true)
+        func after(_ newest: ConversationTurn) -> ConversationOpeningPosition.History {
+            .init(turns: [earlier, saved, newest], loaded: true)
+        }
 
-        // After a rotation rebuild restores a saved position, the person's send still lands in view.
+        // Local example: after a rotation rebuild restores a saved position, the send still lands in view.
+        let localSent = turn("local sent", author: .person)
         var opening = ConversationOpeningPosition()
         opening.begin(target: nil, saved: saved.id)
         XCTAssertEqual(opening.resolve(in: loaded, fallback: saved.id), .restore(saved.id))
-        XCTAssertEqual(opening.historyChanged(from: loaded, to: afterSend, fallback: saved.id), .ownSend(sent.id))
+        XCTAssertEqual(opening.historyChanged(from: loaded, to: after(localSent), fallback: saved.id,
+                                              localExample: true), .ownSend(localSent.id))
         XCTAssertFalse(opening.hasPendingPosition)
 
-        // A manual scroll away from the bottom does not keep the person's own message offscreen.
-        opening = ConversationOpeningPosition()
-        opening.begin(target: nil, saved: nil)
-        opening.movedByUser()
-        XCTAssertEqual(opening.historyChanged(from: loaded, to: afterSend, fallback: nil), .ownSend(sent.id))
-
-        // An exact target waiting for history yields to the person's own send.
+        // Queued send: its replayed turn lands in view, even while an exact target waits.
+        let operation = UUID()
+        let replayed = turn("replayed", author: .person, operation: operation)
         opening = ConversationOpeningPosition()
         opening.begin(target: ConversationScrollTarget(serial: 1, request: key, turnID: ExactText("missing"),
                                                        replySequence: nil), saved: nil)
-        XCTAssertEqual(opening.historyChanged(from: loaded, to: afterSend, fallback: nil), .ownSend(sent.id))
+        opening.ownMessageSent(operation: operation)
         XCTAssertFalse(opening.hasPendingPosition)
+        XCTAssertEqual(opening.historyChanged(from: loaded, to: after(replayed), fallback: nil), .ownSend(replayed.id))
 
-        // Hydrating cached history that ends with the person's turn is not a send.
+        // Scrolling away after sending (offline or slow send) keeps the person's place when the replay lands.
+        opening = ConversationOpeningPosition()
+        opening.begin(target: nil, saved: nil)
+        opening.ownMessageSent(operation: operation)
+        opening.movedByUser()
+        XCTAssertNotEqual(opening.historyChanged(from: loaded, to: after(replayed), fallback: nil),
+                          .ownSend(replayed.id))
+
+        // A reply from the person's other device is not this device's send.
+        opening = ConversationOpeningPosition()
+        opening.begin(target: nil, saved: saved.id)
+        _ = opening.resolve(in: loaded, fallback: saved.id)
+        opening.ownMessageSent(operation: operation)
+        let otherDevice = turn("other device", author: .person, operation: UUID())
+        XCTAssertNotEqual(opening.historyChanged(from: loaded, to: after(otherDevice), fallback: nil),
+                          .ownSend(otherDevice.id))
+
+        // Hydrating cached history that ends with a person's turn is not a send.
         opening = ConversationOpeningPosition()
         opening.begin(target: nil, saved: saved.id)
         let cached = ConversationOpeningPosition.History(turns: [earlier], loaded: false)
         XCTAssertNil(opening.resolve(in: cached, fallback: saved.id))
-        XCTAssertEqual(opening.historyChanged(from: cached, to: afterSend, fallback: saved.id), .restore(saved.id))
+        XCTAssertEqual(opening.historyChanged(from: cached, to: after(localSent), fallback: saved.id,
+                                              localExample: true), .restore(saved.id))
 
         // Other people's arrivals keep the existing arrival rule.
         opening = ConversationOpeningPosition()
         opening.begin(target: nil, saved: nil)
         _ = opening.resolve(in: loaded, fallback: nil)
-        let afterReply = ConversationOpeningPosition.History(turns: [earlier, saved, reply], loaded: true)
-        XCTAssertEqual(opening.historyChanged(from: loaded, to: afterReply, fallback: nil), .newest(reply.id))
+        let reply = turn("reply", author: .origin)
+        XCTAssertEqual(opening.historyChanged(from: loaded, to: after(reply), fallback: nil), .newest(reply.id))
     }
 
     func testOpeningHistoryDoesNotReplaceManualOrTargetedChatPosition() {
