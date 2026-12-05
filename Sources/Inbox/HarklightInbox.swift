@@ -38,6 +38,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @State private var navigation = InboxNavigationModel()
+    @FocusState private var landscapeSearchFocused: Bool
     @State private var notificationRetryID: UUID?
     @State private var splitPresentation = InboxSplitPresentation()
     @State private var settings = false
@@ -674,6 +675,32 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     }
 
     @ViewBuilder
+    private func inboxSearch<Content: View>(_ list: Content, usesPortraitOverlayChrome: Bool,
+                                           usesSidebarSearchButton: Bool) -> some View {
+        if usesSidebarSearchButton {
+            if navigation.searchPresented {
+                let query = Binding(get: { search }, set: { value in
+                    let wasFiltering = !search.isEmpty
+                    searchTextBinding.wrappedValue = value
+                    if wasFiltering && value.isEmpty {
+                        navigation.searchPresented = false
+                    }
+                })
+                list
+                    .searchable(text: query, isPresented: $navigation.searchPresented,
+                                placement: .sidebar, prompt: Text("Search messages"))
+                    .searchToolbarBehavior(.automatic)
+                    .searchFocused($landscapeSearchFocused)
+            } else {
+                list
+            }
+        } else {
+            list.modifier(InboxSearchChrome(text: searchTextBinding, presented: $navigation.searchPresented,
+                                           usesPortraitOverlayChrome: usesPortraitOverlayChrome))
+        }
+    }
+
+    @ViewBuilder
     private func inboxSplitView(for tab: InboxWorkspaceTab, inlineChat: Bool,
                                 layout: WorkspaceLayout) -> some View {
         // A phone with a regular width in portrait (unfolded Duo) shows this
@@ -683,7 +710,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         let usesSidebarSearchButton = UIDevice.current.userInterfaceIdiom == .pad
             && layout.isRegularSidebar && layout.landscape
         let splitView = NavigationSplitView(preferredCompactColumn: $navigation.preferredCompactColumn) {
-            InboxList(tab: tab, rows: rows,
+            let list = InboxList(tab: tab, rows: rows,
                   rowsBuild: showsLocalExamples ? nil : requestsBuild,
                   warnings: visibleWarnings,
                   fyiInboxRow: search.isEmpty ? fyiInboxRow(for: tab) : nil,
@@ -711,9 +738,14 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                           ? { triggerNotificationTestAction() } : nil,
                       showsNotificationTestActionWithRows: notificationChatTestIsEnabled,
                       isRegularSidebar: layout.isRegularSidebar)
-            .modifier(InboxSearchChrome(text: searchTextBinding, presented: $navigation.searchPresented,
-                                       usesPortraitOverlayChrome: isPortraitOverlay,
-                                       usesSidebarSearchButton: usesSidebarSearchButton))
+            inboxSearch(list, usesPortraitOverlayChrome: isPortraitOverlay,
+                        usesSidebarSearchButton: usesSidebarSearchButton)
+            .preference(key: ReplyEditorFocusKey.self, value: landscapeSearchFocused)
+            .onChange(of: landscapeSearchFocused) { _, focused in
+                if focused {
+                    NativePushedViewCoordinator.shared.replyEditorFocusChanged(true, resetActivity: true)
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .bottomBar) {
                     InboxMailboxPicker(selection: mailboxSelection, iconOnly: isPortraitOverlay)
@@ -734,12 +766,16 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     ToolbarSpacer(.flexible, placement: .bottomBar)
                     ToolbarItem(placement: .bottomBar) {
                         Button {
-                            if navigation.searchPresented {
-                                searchTextBinding.wrappedValue = ""
-                            }
                             navigation.searchPresented.toggle()
                         } label: {
                             Label("Search", systemImage: "magnifyingglass")
+                        }
+                        .accessibilityIdentifier("inbox-landscape-search")
+                        .onChange(of: navigation.searchPresented) { _, presented in
+                            landscapeSearchFocused = presented
+                            if !presented {
+                                searchTextBinding.wrappedValue = ""
+                            }
                         }
                     }
                 } else if isPortraitOverlay {

@@ -252,7 +252,7 @@ final class InboxStockTabsUITests: XCTestCase {
         XCTAssertTrue(diagnostics.waitForExistence(timeout: 10))
         XCTAssertTrue(diagnostics.label.contains("sizeClass=regular"))
         attachScreenshot("Regular-width iPad mailbox at rest", from: app)
-        verifyMailboxSearchButton(in: app)
+        verifyMailboxSearchButton(in: app, searchButtonID: "inbox-landscape-search")
 
         let sort = app.buttons["inbox-sort"]
         let picker = app.segmentedControls["inbox-mailbox-picker"]
@@ -280,9 +280,9 @@ final class InboxStockTabsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Release notes"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
-    private func verifyMailboxSearchButton(in app: XCUIApplication) {
+    private func verifyMailboxSearchButton(in app: XCUIApplication, searchButtonID: String? = nil) {
         let picker = app.segmentedControls["inbox-mailbox-picker"]
-        let searchButton = app.buttons.matching(
+        let searchButton = searchButtonID.map { app.buttons[$0] } ?? app.buttons.matching(
             NSPredicate(format: "label IN %@", ["Search", "Search messages"])).firstMatch
         XCTAssertTrue(picker.waitForExistence(timeout: 10))
         XCTAssertTrue(picker.buttons["Inbox"].isSelected)
