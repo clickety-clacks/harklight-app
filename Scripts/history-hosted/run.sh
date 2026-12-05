@@ -49,9 +49,9 @@ fixture_driver="$server/scripts/history-continuity/source-fixture.sh"
 stage=hex
 mix local.hex --force > "$logs/hex.log" 2>&1
 printf 'Building job-local Server fixture from %s\n' "$HISTORY_SERVER_COMMIT"
-stage=server-build
+stage="server-build"
 "$fixture_driver" build "$fixture" "$HISTORY_SERVER_COMMIT" > "$logs/server-build.log" 2>&1
-stage=server-init
+stage="server-init"
 "$fixture_driver" init "$fixture" localhost > "$logs/server-init.log" 2>&1
 "$fixture_driver" serve-old "$fixture" > "$logs/server-old.log" 2>&1 &
 server_pid=$!
@@ -132,7 +132,7 @@ done < "$work/destinations"
 kill "$server_pid"
 wait "$server_pid" || true
 server_pid=
-stage=server-upgrade
+stage="server-upgrade"
 "$fixture_driver" upgrade "$fixture" > "$logs/server-upgrade.log" 2>&1
 "$fixture_driver" serve-candidate "$fixture" > "$logs/server-candidate.log" 2>&1 &
 server_pid=$!
