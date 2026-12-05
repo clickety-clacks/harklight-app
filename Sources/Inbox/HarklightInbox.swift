@@ -18,7 +18,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     var markNoCommentRequest: (RequestKey, UInt64) -> Void = { _, _ in }
     var clearRetractedRequest: (RequestKey) -> Void = { _ in }
     @ViewBuilder let requestDetail: (RequestKey, InboxCardContext) -> RequestDetail
-    @ViewBuilder let settingsContent: () -> SettingsContent
+    let settingsContent: SettingsContent
     var warnings: [String] = []
     var isRefreshing = false
     var conversationStore: LivePresentationStore? = nil
@@ -992,7 +992,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             }
         }
         .sheet(isPresented: $settings) {
-            settingsContent()
+            settingsContent
                 .environment(\.openCatalogueMessage, { key in
                     settings = false
                     navigate(to: .request(key))
