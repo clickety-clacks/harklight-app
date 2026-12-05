@@ -115,7 +115,13 @@ final class PrototypeStore {
                let key = store.sessions.keys.first(where: {
                    $0.messageID.rawValue == String(argument.dropFirst(prefix.count))
                }) {
-                _ = store.simulateTerminal(for: key, scenario: .ownOperationAccepted)
+                // The presentation was built from the restored pending state; publish
+                // the replayed acceptance to it, as the fixture outcome menu does.
+                if store.simulateTerminal(for: key, scenario: .ownOperationAccepted) {
+                    try? store.presentationStore?.refreshFromDurableStore()
+                } else {
+                    assertionFailure("The accepted-outcome replay found no pending operation to accept.")
+                }
             }
             #endif
             return store
