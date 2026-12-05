@@ -62,11 +62,16 @@ jobs:
     name: Detect App source changes
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     outputs:
       app: ${{ steps.detect.outputs.app }}
       macos: ${{ steps.detect.outputs.macos }}
       native_host: ${{ steps.detect.outputs.native_host }}
       ui: ${{ steps.detect.outputs.ui }}
+      tree: ${{ steps.tree.outputs.tree }}
+      unit_tests_passed: ${{ steps.unit-result.outputs.passed }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -135,6 +140,27 @@ jobs:
           echo "ui=$ui" >> "$GITHUB_OUTPUT"
           echo "App sources changed: $app; macOS jobs: $macos; UI suites: $ui"
 
+      - name: Identify the checked-out tree
+        if: steps.detect.outputs.macos == 'true'
+        id: tree
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+      - name: Find a successful iOS unit test receipt for this tree
+        if: steps.detect.outputs.macos == 'true'
+        id: unit-result
+        # If the API is unavailable, the unit job runs as usual.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ steps.tree.outputs.tree }}
+        run: |
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=ios-unit-passed-$TREE&per_page=100" \
+            --jq 'any(.artifacts[]; .expired == false)')
+          echo "passed=$passed" >> "$GITHUB_OUTPUT"
+          if [ "$passed" = true ]; then
+            echo "Reusing successful iOS unit tests for Git tree $TREE." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   release-notes:
     name: In-app What's New
     if: github.event_name != 'schedule'
@@ -155,7 +181,7 @@ jobs:
   ios-unit-tests:
     name: iOS unit tests
     needs: changes
-    if: needs.changes.outputs.macos == 'true'
+    if: needs.changes.outputs.macos == 'true' && needs.changes.outputs.unit_tests_passed != 'true'
     runs-on: xcode-27
     # Measured 8 to 14 minutes; the limit only stops a stuck runner.
     timeout-minutes: 40
@@ -172,6 +198,19 @@ jobs:
             HarklightTests
             HarklightNativeRelayTests
         run: Scripts/verify.sh test
+
+      # A receipt exists only after both unit suites pass. Its full tree hash
+      # also covers tests, fixtures, build settings, scripts, and this workflow.
+      - name: Record successful iOS unit tests
+        run: echo '${{ needs.changes.outputs.tree }}' > "$RUNNER_TEMP/ios-unit-passed.txt"
+
+      - name: Upload successful iOS unit test receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-unit-passed-${{ needs.changes.outputs.tree }}
+          path: ${{ runner.temp }}/ios-unit-passed.txt
+          retention-days: 7
+          overwrite: true
 
       # These jobs use synthetic fixtures; keep only test results and app crash reports.
       - name: Upload failed iOS test diagnostics
