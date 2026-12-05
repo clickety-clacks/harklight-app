@@ -33,14 +33,14 @@ if [ -f "$RESOURCE_LAUNCHER" ] && [ -z "${MAC_TEST_RUN_ID:-}" ]; then
             fi
             # Pick an eligible device type/runtime, then create a private
             # device under the launcher's short allocation lock.
-            SIM_SPEC=$(xcrun simctl list devices available --json | python3 -c '
+            SIM_SPEC=$(xcrun simctl list runtimes --json | python3 -c '
 import json, re, sys
-for runtime, entries in json.load(sys.stdin)["devices"].items():
-    version = re.search(r"iOS-(\d+)(?:-|$)", runtime)
-    if version and int(version.group(1)) >= 27:
-        for device in entries:
-            if device.get("isAvailable") and device.get("deviceTypeIdentifier"):
-                print(device["deviceTypeIdentifier"], runtime)
+for runtime in json.load(sys.stdin)["runtimes"]:
+    version = re.search(r"iOS-(\d+)(?:-|$)", runtime["identifier"])
+    if runtime.get("isAvailable") and version and int(version.group(1)) >= 27:
+        for device in runtime.get("supportedDeviceTypes", []):
+            if device.get("productFamily") == "iPhone":
+                print(device["identifier"], runtime["identifier"])
                 sys.exit(0)
 sys.exit("No eligible iOS simulator type/runtime is installed.")
 ')
