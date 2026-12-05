@@ -332,7 +332,7 @@ struct InboxMessageRowContent: View {
 /// Commands shared by active rows; the row never retains its parent view.
 @MainActor
 struct InboxMessageActions {
-    let store: LivePresentationStore?
+    let dismissProgress: (RequestKey, UInt64) -> Void
     let markSeen: (InboxSelection) -> Void
     let markNoComment: (InboxSelection) -> Void
     let clearRetracted: (InboxSelection) -> Void
@@ -396,7 +396,7 @@ struct InboxMessageRow: View {
         // has no swipe action at all.
         if case let .request(request) = row, request.canDismissProgress {
             Button {
-                actions.store?.dismissProgressFromUser(request.key, revision: request.requestRevision)
+                actions.dismissProgress(request.key, request.requestRevision)
             } label: { Label("Dismiss", systemImage: "xmark") }
             .accessibilityIdentifier("progress-dismiss")
         } else if !canAct {
@@ -1023,7 +1023,10 @@ struct InboxList: View {
 
     private func listRow(for row: InboxItem, in tab: InboxWorkspaceTab) -> some View {
         InboxMessageRow(row: row, isSelected: selected == row.id, tab: tab, rowSurface: rowSurface,
-            actions: InboxMessageActions(store: conversationStore, markSeen: markSeen,
+            actions: InboxMessageActions(
+                dismissProgress: { [store = conversationStore] key, revision in
+                    store?.dismissProgressFromUser(key, revision: revision)
+                }, markSeen: markSeen,
                 markNoComment: markNoComment, clearRetracted: clearRetracted))
     }
 
