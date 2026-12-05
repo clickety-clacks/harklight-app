@@ -317,6 +317,25 @@ struct ReplyEditorTarget: Hashable {
     var editorCardIdentifier: String { "\(fieldIdentifier)-card" }
 }
 
+/// Choice rendering needs selection and text presence, not each edited character.
+struct ReplyEditorChoiceState: Equatable {
+    let selectedActionID: ExactText?
+    let actionsWithText: Set<ExactText>
+
+    init(selectedActionID: ExactText?, textByActionID: [ExactText: ExactText]) {
+        self.selectedActionID = selectedActionID
+        actionsWithText = Set(textByActionID.compactMap { $0.value.rawValue.isEmpty ? nil : $0.key })
+    }
+
+    init(_ draft: CompatibilityDraft) {
+        self.init(selectedActionID: draft.selectedActionID, textByActionID: draft.textByActionID)
+    }
+
+    init(_ draft: InputDraft) {
+        self.init(selectedActionID: draft.selectedActionID, textByActionID: draft.textByActionID)
+    }
+}
+
 @MainActor
 @Observable
 final class ReplyEditorDraftSession {
@@ -324,6 +343,8 @@ final class ReplyEditorDraftSession {
     private(set) var requestRevision: UInt64
     private(set) var canSubmitFromSnapshot: Bool
     private(set) var draft: RequestDraft
+    private(set) var compatibilityChoices: ReplyEditorChoiceState
+    private(set) var inputChoices: [ExactText: ReplyEditorChoiceState]
     private(set) var noCommentSelected: Bool
     private(set) var hasLocalChanges = false
     private(set) var earlierDraftText: String? = nil
@@ -336,6 +357,8 @@ final class ReplyEditorDraftSession {
         self.canSubmitFromSnapshot = canSubmitFromSnapshot
         let initialDraft = Self.initialDraft(for: request)
         draft = initialDraft
+        compatibilityChoices = ReplyEditorChoiceState(initialDraft.compatibility)
+        inputChoices = initialDraft.inputs.mapValues { ReplyEditorChoiceState($0) }
         noCommentSelected = initialDraft.noCommentSelected
     }
 
@@ -420,11 +443,9 @@ final class ReplyEditorDraftSession {
                 }
             default: break
             }
-            draft = updated
-            noCommentSelected = updated.noCommentSelected
+            replaceDraft(updated)
         } else if !hasLocalChanges {
-            draft = Self.initialDraft(for: request)
-            noCommentSelected = draft.noCommentSelected
+            replaceDraft(Self.initialDraft(for: request))
         }
         requestRevision = request.requestRevision
         projection = request.projection
@@ -474,12 +495,20 @@ final class ReplyEditorDraftSession {
         return lines.joined(separator: "\n\n")
     }
 
-    private func store(_ updated: RequestDraft) {
+    private func replaceDraft(_ updated: RequestDraft) {
         draft = updated
+        let compatibility = ReplyEditorChoiceState(updated.compatibility)
+        if compatibilityChoices != compatibility { compatibilityChoices = compatibility }
+        let inputs = updated.inputs.mapValues { ReplyEditorChoiceState($0) }
+        if inputChoices != inputs { inputChoices = inputs }
         if noCommentSelected != updated.noCommentSelected {
             noCommentSelected = updated.noCommentSelected
         }
-        hasLocalChanges = true
+    }
+
+    private func store(_ updated: RequestDraft) {
+        replaceDraft(updated)
+        if !hasLocalChanges { hasLocalChanges = true }
     }
 
     private static func initialDraft(for request: PresentedRequest) -> RequestDraft {
