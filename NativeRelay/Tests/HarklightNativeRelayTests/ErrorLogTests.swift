@@ -507,7 +507,10 @@ final class ErrorLogTests: XCTestCase {
     func testFailedReconnectShowsForBatchOrOpenWithMergedOrDifferentError() {
         for (phase, code) in [("batch", -1005), ("stream", -1005), ("stream", -1004)] {
             let clock = Clock(Date(timeIntervalSince1970: 1_000_000))
-            let store = makeStore(clock: clock)
+            // Each case starts from an empty log. A shared file would let the previous
+            // case's first (immediate) background write be loaded here.
+            let store = makeStore(file: directory.appendingPathComponent("reconnect-\(phase)\(code).json"),
+                                  clock: clock)
             store.report(report(.sync, operation: "change_feed", phase: "stream", reason: .urlError(-1005),
                                 correlation: .request("opened-feed")))
             XCTAssertFalse(showsLiveFailure(store, at: clock.now))
