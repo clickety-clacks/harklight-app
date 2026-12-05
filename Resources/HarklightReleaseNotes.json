@@ -848,6 +848,12 @@
           "detail": "Harklight no longer signs you out after a brief connection problem."
         },
         {
+          "id": "picture-answer-files",
+          "symbol": "photo.on.rectangle",
+          "title": "See pictures in answer choices",
+          "detail": "Picture questions show their attached images when you open them."
+        },
+        {
           "id": "whats-new-shows-only-new",
           "symbol": "sparkles",
           "title": "What’s New shows only what’s new",
