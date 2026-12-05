@@ -28,6 +28,22 @@ on:
         description: UI test selectors for a focused iPhone run (empty runs all UI suites when run_ui is true)
         type: string
         default: ''
+      run_history:
+        description: Run only the connected predecessor-to-candidate iPhone and iPad history rehearsal
+        type: boolean
+        default: false
+      history_predecessor_ref:
+        description: Exact source ref of the previously released App build
+        type: string
+        default: aaadce98265f42a85b0dd00446bdd7e24f46095e
+      history_predecessor_build:
+        description: Released predecessor App build number
+        type: string
+        default: '331'
+      history_server_commit:
+        description: Exact Server source commit for the job-local history fixture
+        type: string
+        default: b3edb316d1f348557486699cc1d7b1ae268e767c
 
 # Superseded runs are cancelled. Manual and nightly runs each have a group of
 # their own, so a push to main and a manual or nightly run neither cancel nor
@@ -92,12 +108,14 @@ jobs:
           ACTION: ${{ github.event.action }}
           LABEL_NAME: ${{ github.event.label.name }}
           RUN_UI: ${{ inputs.run_ui }}
+          RUN_HISTORY: ${{ inputs.run_history }}
           UI_TESTS: ${{ inputs.ui_tests }}
           HAS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'run-macos-ci') }}
         run: |
           set -euo pipefail
           case "$EVENT" in
-            workflow_dispatch) app=true ;;
+            workflow_dispatch)
+              if [ "$RUN_HISTORY" = true ]; then app=false; else app=true; fi ;;
             pull_request) files=$(git diff --name-only --no-renames "$BASE_SHA...$GITHUB_SHA") ;;
             schedule) files=$(git log --since='7 days ago' --first-parent --diff-merges=first-parent --no-renames --name-only --pretty=format: "$GITHUB_SHA") ;;
             push)
@@ -174,7 +192,7 @@ jobs:
 
   release-notes:
     name: In-app What's New
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && !inputs.run_history
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -438,3 +456,41 @@ jobs:
 
       - name: Test NativeHost
         run: Scripts/verify.sh native-host-test
+
+  # Both devices share one synthetic fixture and the compiled source builds.
+  ios-history-upgrade:
+    name: Connected iPhone and iPad history upgrade
+    if: github.event_name == 'workflow_dispatch' && inputs.run_history
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - name: Check out candidate source
+        uses: actions/checkout@v4
+
+      - name: Install native fixture and App build tools
+        run: |
+          brew install xcodegen coreutils openssl@3
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
+
+      - name: Install Server source build toolchain
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: '27.3.3'
+          elixir-version: '1.19.5'
+          version-type: strict
+
+      - name: Run existing connected history rehearsal
+        env:
+          HISTORY_PREDECESSOR_REF: ${{ inputs.history_predecessor_ref }}
+          HARKLIGHT_HISTORY_PREDECESSOR_BUILD: ${{ inputs.history_predecessor_build }}
+          HISTORY_SERVER_COMMIT: ${{ inputs.history_server_commit }}
+        run: Scripts/history-hosted/run.sh
+
+      - name: Retain short failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: history-upgrade-diagnostics-${{ github.run_attempt }}
+          retention-days: 3
+          path: ${{ runner.temp }}/history-diagnostics/
