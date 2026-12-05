@@ -467,6 +467,74 @@ struct InboxRetractionHistorySection: View {
     }
 }
 
+/// Expansion stays with the list so restoring a selected row can reveal it.
+struct InboxRetractedSection: View {
+    let rows: [InboxRetractionRow]
+    let selected: InboxSelection?
+    let shrinking: Set<InboxSelection>
+    let rowSurface: Color
+    let actions: InboxMessageActions
+    @Binding var isExpanded: Bool
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
+
+    private var designPalette: HarklightDesignSource.Appearance {
+        HarklightDesignSystem.palette(for: colorScheme)
+    }
+
+    var body: some View {
+        let count = rows.count
+        if count > 0 {
+            Button {
+                withAnimation((reduceMotionOverride ?? systemReduceMotion) ? nil : .default) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Text("Retracted")
+                        .harklightType(.sectionHeading)
+                    Text(count.formatted())
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(.thinMaterial, in: Capsule())
+                        .accessibilityHidden(true)
+                    Spacer()
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(designPalette.label)
+                .padding(.horizontal, HarklightDesignSystem.shape(.rowHorizontalPadding))
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("inbox-retracted-section")
+            .accessibilityValue(Text(count.formatted()))
+            .accessibilityHint(isExpanded ? Text("Collapses retracted messages") : Text("Expands retracted messages"))
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+            .listRowSeparator(.hidden)
+            .listRowBackground(rowSurface)
+            if isExpanded {
+                ForEach(rows) { row in
+                    switch row {
+                    case let .current(item):
+                        InboxMessageRow(row: item, isSelected: selected == item.id, tab: .inbox,
+                                        rowSurface: rowSurface, actions: actions)
+                            .id(InboxNormalListDisplayEntry.ID.message(.row(item.id)))
+                            .inboxRowMotion(shrinking: shrinking.contains(row.id))
+                    case let .history(item):
+                        InboxRetractionHistoryRow(row: item, tab: .inbox, isSelected: selected == .request(item.key), rowSurface: rowSurface)
+                            .inboxRowMotion(shrinking: shrinking.contains(row.id))
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct InboxList: View {
     let tab: InboxWorkspaceTab
     let rows: [InboxItem]
@@ -1140,55 +1208,18 @@ struct InboxList: View {
         }
     }
 
-    @ViewBuilder
     private func retractedSection(rows: [InboxRetractionRow], shrinking: Set<AnimatedRow.ID>) -> some View {
-        let count = rows.count
-        if count > 0 {
-            Button {
-                withAnimation((reduceMotionOverride ?? systemReduceMotion) ? nil : .default) {
-                    isRetractedExpanded.toggle()
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    Text("Retracted")
-                        .harklightType(.sectionHeading)
-                    Text(count.formatted())
-                        .font(.caption.weight(.semibold).monospacedDigit())
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(.thinMaterial, in: Capsule())
-                        .accessibilityHidden(true)
-                    Spacer()
-                    Image(systemName: isRetractedExpanded ? "chevron.down" : "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .accessibilityHidden(true)
-                }
-                .foregroundStyle(designPalette.label)
-                .padding(.horizontal, HarklightDesignSystem.shape(.rowHorizontalPadding))
-                .padding(.vertical, 8)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("inbox-retracted-section")
-            .accessibilityValue(Text(count.formatted()))
-            .accessibilityHint(isRetractedExpanded ? Text("Collapses retracted messages") : Text("Expands retracted messages"))
-            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-            .listRowSeparator(.hidden)
-            .listRowBackground(rowSurface)
-            if isRetractedExpanded {
-                ForEach(rows) { row in
-                    switch row {
-                    case let .current(item):
-                        listRow(for: item, in: .inbox)
-                            .id(InboxNormalListDisplayEntry.ID.message(.row(item.id)))
-                            .inboxRowMotion(shrinking: shrinking.contains(.retraction(row.id)))
-                    case let .history(item):
-                        InboxRetractionHistoryRow(row: item, tab: .inbox, isSelected: selected == .request(item.key), rowSurface: rowSurface)
-                            .inboxRowMotion(shrinking: shrinking.contains(.retraction(row.id)))
-                    }
-                }
-            }
-        }
+        InboxRetractedSection(rows: rows, selected: selected,
+            shrinking: Set(shrinking.compactMap { row in
+                if case let .retraction(id) = row { return id }
+                return nil
+            }), rowSurface: rowSurface,
+            actions: InboxMessageActions(
+                dismissProgress: { [store = conversationStore] key, revision in
+                    store?.dismissProgressFromUser(key, revision: revision)
+                }, markSeen: markSeen,
+                markNoComment: markNoComment, clearRetracted: clearRetracted),
+            isExpanded: $isRetractedExpanded)
     }
 
     @ViewBuilder
