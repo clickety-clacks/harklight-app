@@ -821,6 +821,12 @@
           "symbol": "list.bullet.rectangle",
           "title": "See features before signing in",
           "detail": "The Sign in screen has a Features link again, so you can browse what Harklight does before you connect an account."
+        },
+        {
+          "id": "own-send-scrolls-to-newest",
+          "symbol": "arrow.down.to.line",
+          "title": "See your message after you send it",
+          "detail": "Sending in Chat always scrolls to your new message, even after you rotate your device or scroll back through earlier messages."
         }
       ]
     }

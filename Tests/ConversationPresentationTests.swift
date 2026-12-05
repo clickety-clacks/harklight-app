@@ -91,6 +91,53 @@ final class ConversationPresentationTests: XCTestCase {
         XCTAssertNil(opening.resolve(in: cached, fallback: nil), "Manual movement cancels a default that was waiting for history.")
     }
 
+    func testOwnSendAlwaysBringsTheNewestMessageIntoView() {
+        let key = RequestKey(accountScope: ExactText("account"), senderID: ExactText("sender"), messageID: ExactText("chat"))
+        func turn(_ id: String, author: ConversationAuthor) -> ConversationTurn {
+            ConversationTurn(id: ExactText(id), binding: ConversationBinding(request: key, revision: 1),
+                author: author, sessionHandle: ExactText("session"), text: ExactText(id),
+                kind: author == .person ? .discussion : .reply)
+        }
+        let earlier = turn("earlier", author: .origin), saved = turn("saved", author: .origin)
+        let sent = turn("sent", author: .person), reply = turn("reply", author: .origin)
+        let loaded = ConversationOpeningPosition.History(turns: [earlier, saved], loaded: true)
+        let afterSend = ConversationOpeningPosition.History(turns: [earlier, saved, sent], loaded: true)
+
+        // After a rotation rebuild restores a saved position, the person's send still lands in view.
+        var opening = ConversationOpeningPosition()
+        opening.begin(target: nil, saved: saved.id)
+        XCTAssertEqual(opening.resolve(in: loaded, fallback: saved.id), .restore(saved.id))
+        XCTAssertEqual(opening.historyChanged(from: loaded, to: afterSend, fallback: saved.id), .ownSend(sent.id))
+        XCTAssertFalse(opening.hasPendingPosition)
+
+        // A manual scroll away from the bottom does not keep the person's own message offscreen.
+        opening = ConversationOpeningPosition()
+        opening.begin(target: nil, saved: nil)
+        opening.movedByUser()
+        XCTAssertEqual(opening.historyChanged(from: loaded, to: afterSend, fallback: nil), .ownSend(sent.id))
+
+        // An exact target waiting for history yields to the person's own send.
+        opening = ConversationOpeningPosition()
+        opening.begin(target: ConversationScrollTarget(serial: 1, request: key, turnID: ExactText("missing"),
+                                                       replySequence: nil), saved: nil)
+        XCTAssertEqual(opening.historyChanged(from: loaded, to: afterSend, fallback: nil), .ownSend(sent.id))
+        XCTAssertFalse(opening.hasPendingPosition)
+
+        // Hydrating cached history that ends with the person's turn is not a send.
+        opening = ConversationOpeningPosition()
+        opening.begin(target: nil, saved: saved.id)
+        let cached = ConversationOpeningPosition.History(turns: [earlier], loaded: false)
+        XCTAssertNil(opening.resolve(in: cached, fallback: saved.id))
+        XCTAssertEqual(opening.historyChanged(from: cached, to: afterSend, fallback: saved.id), .restore(saved.id))
+
+        // Other people's arrivals keep the existing arrival rule.
+        opening = ConversationOpeningPosition()
+        opening.begin(target: nil, saved: nil)
+        _ = opening.resolve(in: loaded, fallback: nil)
+        let afterReply = ConversationOpeningPosition.History(turns: [earlier, saved, reply], loaded: true)
+        XCTAssertEqual(opening.historyChanged(from: loaded, to: afterReply, fallback: nil), .newest(reply.id))
+    }
+
     func testOpeningHistoryDoesNotReplaceManualOrTargetedChatPosition() {
         let request = RequestKey(accountScope: ExactText("account"), senderID: ExactText("sender"),
                                  messageID: ExactText("conversation"))
