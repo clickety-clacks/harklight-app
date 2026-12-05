@@ -154,9 +154,9 @@ struct LiveContentView: View {
                         ContentUnavailableView("Request unavailable", systemImage: "questionmark.folder")
                     }
                 },
-                settingsContent: { LiveInboxSettings(store: store, launch: launch,
+                settingsContent: LiveInboxSettings(store: store, launch: launch,
                                                       archiveDeparture: archiveDeparture,
-                                                      connectionStatus: connectionWarning) },
+                                                      connectionStatus: connectionWarning),
                 warnings: [launch?.notificationNavigationMessage, connectionWarning,
                            store.observationError, store.notificationWarning,
                            store.pushRegistrationWarning, store.unresolvedSendWarning,
