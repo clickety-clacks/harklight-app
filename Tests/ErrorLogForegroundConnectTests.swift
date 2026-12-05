@@ -427,7 +427,31 @@ extension ErrorLogForegroundConnectTests {
     }
 
     func testLiveCatchUpRevokedDeviceShowsBanner() async throws {
-        try await assertLiveCatchUpAccessFailure(status: 401, token: .unauthorized, access: .revoked)
+        try await withOpenFeed { connection, transport, log in
+            let error = APIError(status: 401, token: .unauthorized, retryable: false, requestID: "access-failure")
+            transport.nextBatch { _ in throw error }
+            transport.refuseNextMe(APIError(status: 401, token: .unauthorized, retryable: false,
+                                           requestID: "revocation-confirmed"))
+            let meReads = transport.meReads
+            let failure = try await catchUpFailure(connection)
+            XCTAssertEqual(failure as? APIError, error)
+            XCTAssertEqual(transport.meReads, meReads + 1, "The Server must confirm revocation separately.")
+            XCTAssertEqual(connection.access.state, .revoked)
+            assertCatchUpBanner(log, phase: "batch", code: "unauthorized", status: 401)
+        }
+    }
+
+    func testLiveCatchUp401WithActiveMeKeepsDeviceAvailable() async throws {
+        try await withOpenFeed { connection, transport, log in
+            let error = APIError(status: 401, token: .unauthorized, retryable: false, requestID: "transient")
+            transport.nextBatch { _ in throw error }
+            let meReads = transport.meReads
+            let failure = try await catchUpFailure(connection)
+            XCTAssertEqual(failure as? APIError, error)
+            XCTAssertEqual(transport.meReads, meReads + 1)
+            XCTAssertEqual(connection.access.state, .available, "An active account must not be signed out.")
+            assertCatchUpBanner(log, phase: "batch", code: "unauthorized", status: 401)
+        }
     }
 
     private func assertLiveCatchUpAccessFailure(status: Int, token: APIErrorToken,
@@ -526,6 +550,8 @@ private final class ReconnectingFeedTransport: ClientAPITransport, @unchecked Se
     private var writes = 0
     private var requestedFeed = false
     private var batchOverride: (@Sendable (Rev) throws -> FeedBatch)?
+    private var nextMeFailure: APIError?
+    private var meReadCount = 0
     private var heldBatch: AsyncStream<Void>?
     private var startedHeldBatch = false
     private let feed: AsyncThrowingStream<FeedEvent, any Error>
@@ -540,6 +566,8 @@ private final class ReconnectingFeedTransport: ClientAPITransport, @unchecked Se
 
     func restoreRequests() { lock.withLock { online = true } }
     var successfulWrites: Int { lock.withLock { writes } }
+    var meReads: Int { lock.withLock { meReadCount } }
+    func refuseNextMe(_ error: APIError) { lock.withLock { nextMeFailure = error } }
     var feedRequested: Bool { lock.withLock { requestedFeed } }
     func failNextBatch() { nextBatch { _ in throw URLError(.cannotConnectToHost) } }
     func nextBatch(_ response: @escaping @Sendable (Rev) throws -> FeedBatch) {
@@ -550,7 +578,12 @@ private final class ReconnectingFeedTransport: ClientAPITransport, @unchecked Se
 
     func send(_ request: APIRequest) async throws -> APIResponse {
         if request.method == .get, request.path == "/v2/me" {
-            // These tests inject feed and batch failures after discovery.
+            let failure = lock.withLock {
+                meReadCount += 1
+                defer { nextMeFailure = nil }
+                return nextMeFailure
+            }
+            if let failure { throw failure }
             return APIResponse(status: 200, requestID: "me",
                 body: Data(#"{"account":{"state":"active"},"features":{}}"#.utf8))
         }
