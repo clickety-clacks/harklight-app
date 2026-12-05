@@ -535,6 +535,67 @@ struct InboxRetractedSection: View {
     }
 }
 
+/// The list keeps restoration and sort state; this row reports when children appear.
+struct InboxThreadGroupRow: View {
+    let members: [InboxItem]
+    let selected: InboxSelection?
+    let tab: InboxWorkspaceTab
+    let group: InboxListRowScrollTarget
+    let shrinking: Set<InboxSelection>
+    let rowSurface: Color
+    let actions: InboxMessageActions
+    @Binding var isExpanded: Bool
+    let memberVisibilityChanged: (InboxSelection, Bool) -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var designPalette: HarklightDesignSource.Appearance {
+        HarklightDesignSystem.palette(for: colorScheme)
+    }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $isExpanded) {
+            ForEach(members.map { InboxThreadListMember(item: $0, tab: tab) }) { member in
+                InboxMessageRow(row: member.item, isSelected: selected == member.item.id, tab: tab,
+                                rowSurface: rowSurface, actions: actions)
+                    .inboxRowMotion(shrinking: shrinking.contains(member.item.id))
+                    .onScrollVisibilityChange(threshold: 0.001) { isVisible in
+                        memberVisibilityChanged(member.item.id, isVisible)
+                    }
+            }
+        } label: {
+            groupLabel
+        }
+        .id(group)
+        .accessibilityIdentifier("inbox-thread-group-\(members[0].accessibilityID)")
+        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+    }
+
+    private var groupLabel: some View {
+        let sender = members.first.map { item -> String in
+            switch item {
+            case let .request(row): row.senderLabel
+            case let .example(message, _): InboxSenderDisplay.name(for: message.sender)
+            }
+        } ?? String(localized: "Sender")
+        return HStack(spacing: 10) {
+            Image(systemName: "square.stack")
+                .foregroundStyle(designPalette.label)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(String(localized: "\(members.count) messages from \(sender)"))
+                    .harklightType(.more)
+                    .foregroundStyle(designPalette.text)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(String(localized: "\(members.count) messages from \(sender), in one thread"))
+    }
+}
+
 struct InboxList: View {
     let tab: InboxWorkspaceTab
     let rows: [InboxItem]
@@ -1110,29 +1171,6 @@ struct InboxList: View {
             })
     }
 
-    private func threadGroupLabel(members: [InboxItem]) -> some View {
-        let sender = members.first.map { item -> String in
-            switch item {
-            case let .request(row): row.senderLabel
-            case let .example(message, _): InboxSenderDisplay.name(for: message.sender)
-            }
-        } ?? String(localized: "Sender")
-        return HStack(spacing: 10) {
-            Image(systemName: "square.stack")
-                .foregroundStyle(designPalette.label)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(String(localized: "\(members.count) messages from \(sender)"))
-                    .harklightType(.more)
-                    .foregroundStyle(designPalette.text)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.vertical, 8)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(String(localized: "\(members.count) messages from \(sender), in one thread"))
-    }
-
     @ViewBuilder
     private func normalListRow(_ entry: InboxNormalListDisplayEntry,
                                in tab: InboxWorkspaceTab,
@@ -1165,40 +1203,36 @@ struct InboxList: View {
                 let members = threadMembers[messageEntry.id] ?? originalMembers
                 let request = sortScroll.pending
                 let group = InboxListRowScrollTarget(tab: tab, selection: members[0].id, placement: .threadGroup)
-                DisclosureGroup(isExpanded: threadExpansionBinding(for: messageEntry.id)) {
-                    ForEach(members.map { InboxThreadListMember(item: $0, tab: tab) }) { member in
-                        listRow(for: member.item, in: tab)
-                            .inboxRowMotion(shrinking: shrinking.contains(.member(messageEntry.id, member.item.id)))
-                            .onScrollVisibilityChange(threshold: 0.001) { isVisible in
-                                guard member.item.id == members[0].id else { return }
-                                if isVisible { visibleThreadGroups.insert(group) }
-                                else { visibleThreadGroups.remove(group) }
-                                if isVisible, restoreLastViewed, restoreWaitingForMount,
-                                   workspaceTab == tab, let lastViewedSelection,
-                                   members.contains(where: { $0.id == lastViewedSelection }) {
-                                    proxy.scrollTo(InboxListRowScrollTarget(tab: tab, selection: lastViewedSelection),
-                                                   anchor: .center)
-                                    lastViewedReplyTarget = nil
-                                    finishLastViewedRestore()
-                                }
-                                // The children are ready to scroll once the first one is visible.
-                                guard isVisible,
-                                      let request, case let .thread(expectedGroup, target) = request.target,
-                                      expectedGroup == group, sortScroll.accepts(request, in: sortScrollContext),
-                                      members.contains(where: { $0.id == target.selection }),
-                                      workspaceTab == tab, showsInboxSort else { return }
-                                proxy.scrollTo(target, anchor: .center)
-                                sortScroll.cancel()
-                            }
+                InboxThreadGroupRow(members: members, selected: selected, tab: tab, group: group,
+                    shrinking: Set(shrinking.compactMap { row in
+                        if case let .member(id, selection) = row, id == messageEntry.id { return selection }
+                        return nil
+                    }), rowSurface: rowSurface,
+                    actions: InboxMessageActions(
+                        dismissProgress: { [store = conversationStore] key, revision in
+                            store?.dismissProgressFromUser(key, revision: revision)
+                        }, markSeen: markSeen, markNoComment: markNoComment, clearRetracted: clearRetracted),
+                    isExpanded: threadExpansionBinding(for: messageEntry.id)) { memberSelection, isVisible in
+                    guard memberSelection == members[0].id else { return }
+                    if isVisible { visibleThreadGroups.insert(group) }
+                    else { visibleThreadGroups.remove(group) }
+                    if isVisible, restoreLastViewed, restoreWaitingForMount,
+                       workspaceTab == tab, let lastViewedSelection,
+                       members.contains(where: { $0.id == lastViewedSelection }) {
+                        proxy.scrollTo(InboxListRowScrollTarget(tab: tab, selection: lastViewedSelection),
+                                       anchor: .center)
+                        lastViewedReplyTarget = nil
+                        finishLastViewedRestore()
                     }
-                } label: {
-                    threadGroupLabel(members: members)
+                    // The children are ready to scroll once the first one is visible.
+                    guard isVisible,
+                          let request, case let .thread(expectedGroup, target) = request.target,
+                          expectedGroup == group, sortScroll.accepts(request, in: sortScrollContext),
+                          members.contains(where: { $0.id == target.selection }),
+                          workspaceTab == tab, showsInboxSort else { return }
+                    proxy.scrollTo(target, anchor: .center)
+                    sortScroll.cancel()
                 }
-                .id(group)
-                .accessibilityIdentifier("inbox-thread-group-\(members[0].accessibilityID)")
-                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
             }
         case let .reply(reference):
             let selection = InboxSelection.request(reference.key)
