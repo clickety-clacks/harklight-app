@@ -252,16 +252,32 @@ final class InboxStockTabsUITests: XCTestCase {
         XCTAssertTrue(diagnostics.waitForExistence(timeout: 10))
         XCTAssertTrue(diagnostics.label.contains("sizeClass=regular"))
         attachScreenshot("Regular-width iPad mailbox at rest", from: app)
-        let settings = app.buttons["inbox-settings"]
-        let sort = app.buttons["inbox-sort"]
-        let directlyAccessible = NSPredicate(format: "hittable == true")
-        let controls = [settings, sort].map { XCTNSPredicateExpectation(predicate: directlyAccessible, object: $0) }
-        XCTAssertEqual(XCTWaiter.wait(for: controls, timeout: 5), .completed, app.debugDescription)
-
         verifyMailboxSearchButton(in: app)
 
-        XCTAssertTrue(settings.isHittable, "Settings stays accessible after clearing Search.")
-        XCTAssertTrue(sort.isHittable, "Sort returns beside the mailbox picker after clearing Search.")
+        let sort = app.buttons["inbox-sort"]
+        let picker = app.segmentedControls["inbox-mailbox-picker"]
+        XCTAssertTrue(sort.isHittable, app.debugDescription)
+        XCTAssertGreaterThanOrEqual(sort.frame.minX, picker.frame.maxX)
+        XCTAssertEqual(sort.frame.midY, picker.frame.midY, accuracy: 12)
+        sort.tap()
+        let posted = app.buttons["Posted"]
+        XCTAssertTrue(posted.waitForExistence(timeout: 5), app.debugDescription)
+        posted.tap()
+        XCTAssertEqual(sort.label, "Sort: Posted")
+
+        let sidebar = app.navigationBars["Harklight"]
+        let settings = sidebar.buttons["inbox-settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
+        let window = app.windows.firstMatch
+        let frame = settings.frame
+        XCTAssertFalse(frame.isEmpty, settings.debugDescription)
+        XCTAssertTrue(sidebar.frame.contains(frame), settings.debugDescription)
+        XCTAssertTrue(window.frame.contains(frame), settings.debugDescription)
+        // The visible navigation-bar gear can report a false XCTest hittability value.
+        window.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: frame.midX - window.frame.minX, dy: frame.midY - window.frame.minY)
+        ).tap()
+        XCTAssertTrue(app.buttons["Release notes"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
     private func verifyMailboxSearchButton(in app: XCUIApplication) {
