@@ -207,8 +207,38 @@ struct FYIDigestImportance: Equatable {
     var isEmpty: Bool { !hasBlocker && priority == nil }
 }
 
-struct FYIInboxRow: View {
+struct FYIDigestPresentation {
+    let latest: InboxRequestRow?
+    let importance: FYIDigestImportance
+    let unseenCount: Int
+}
+
+@MainActor
+final class FYIListProjected {
     let items: [InboxRequestRow]
+    let visibleItems: [InboxRequestRow]
+    private lazy var priorityOrder = InboxOrder.priority.sortedFYIs(visibleItems)
+    private lazy var postedOrder = InboxOrder.posted.sortedFYIs(visibleItems)
+    private(set) lazy var digest = FYIDigestPresentation(latest: postedOrder.first,
+        importance: FYIDigestImportance(items: visibleItems),
+        unseenCount: visibleItems.filter(\.isUnseenFYI).count)
+    private(set) lazy var visibleKeys = Set(visibleItems.map(\.key))
+    private(set) lazy var rollbackKeys = Set(items.lazy.filter {
+        $0.hidesDuringInboxSubmission || $0.hasFailedResponse || $0.seenFlagFailed
+    }.map(\.id))
+
+    init(items: [InboxRequestRow], visibleItems: [InboxRequestRow]) {
+        self.items = items
+        self.visibleItems = visibleItems
+    }
+
+    func sorted(_ order: InboxOrder) -> [InboxRequestRow] {
+        order == .priority ? priorityOrder : postedOrder
+    }
+}
+
+struct FYIInboxRow: View {
+    let presentation: FYIDigestPresentation
     let summary: String?
     var showsUnseenBadge = true
     let open: () -> Void
@@ -216,10 +246,10 @@ struct FYIInboxRow: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let latest = InboxOrder.posted.sortedFYIs(items).first
+        let latest = presentation.latest
         let colors = HarklightDesignSystem.source.fyiDigest
-        let importance = FYIDigestImportance(items: items)
-        let unseen = showsUnseenBadge ? items.filter(\.isUnseenFYI).count : 0
+        let importance = presentation.importance
+        let unseen = showsUnseenBadge ? presentation.unseenCount : 0
         Button(action: open) {
             VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.fyiDigestStackSpacing)) {
                 HStack(alignment: .top, spacing: HarklightDesignSystem.shape(.fyiDigestHeaderGap)) {
@@ -352,8 +382,8 @@ struct InboxSortMenu: View {
 }
 
 struct FYIList: View {
-    let items: [InboxRequestRow]
-    let visibleItems: [InboxRequestRow]
+    let projection: FYIListProjected
+    private var items: [InboxRequestRow] { projection.items }
     let activeFYIsOnly: Bool
     let isReplied: Bool
     let actionError: String?
@@ -381,10 +411,7 @@ struct FYIList: View {
     var body: some View {
         let palette = HarklightDesignSystem.palette(for: colorScheme)
         let disabledReason = markAllDisabledReason
-        let pending = Set(items.lazy.filter {
-            $0.hidesDuringInboxSubmission || $0.hasFailedResponse || $0.seenFlagFailed
-        }.map(\.id))
-        AnimatedInboxRows(rows: order.sortedFYIs(visibleItems), rollbackKeys: pending,
+        AnimatedInboxRows(rows: projection.sorted(order), rollbackKeys: projection.rollbackKeys,
                           requestKeys: { [$0.id] }) { shown, shrinking in
             List(shown) { item in
                 fyiRow(item, foregroundColor: palette.text)

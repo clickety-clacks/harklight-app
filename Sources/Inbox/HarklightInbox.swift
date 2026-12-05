@@ -182,12 +182,17 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     }
 
     private var activeFYIsOnly: Bool { conversationStore?.isReadOnly != true }
+    private func fyiProjection(for tab: InboxWorkspaceTab) -> FYIListProjected {
+        listModel.fyiProjection(rows: requests, key: .init(rowsBuild: requestsBuild,
+            tab: tab.messageTab, activeFYIsOnly: activeFYIsOnly))
+    }
+
     private func fyis(for tab: InboxWorkspaceTab) -> [InboxRequestRow] {
-        FYIDigest.rows(requests, in: tab.messageTab, activeFYIsOnly: activeFYIsOnly)
+        fyiProjection(for: tab).items
     }
 
     private func visibleFYIs(for tab: InboxWorkspaceTab) -> [InboxRequestRow] {
-        fyis(for: tab).filter { tab != .inbox || !$0.hidesDuringInboxSubmission }
+        fyiProjection(for: tab).visibleItems
     }
 
     private var visibleWarnings: [String] {
@@ -524,7 +529,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                             .id(id)
                     }
                 case .fyis?:
-                    FYIList(items: fyis(for: tab), visibleItems: visibleFYIs(for: tab),
+                    FYIList(projection: fyiProjection(for: tab),
                             activeFYIsOnly: activeFYIsOnly,
                             isReplied: tab == .replied, actionError: tab == .inbox ? fyiSeenActionError : nil,
                             clearActionError: { fyiSeenActionError = nil },
@@ -659,11 +664,11 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     }
 
     private func fyiInboxRow(for tab: InboxWorkspaceTab) -> FYIInboxRow? {
-        let items = visibleFYIs(for: tab)
-        guard !items.isEmpty else { return nil }
+        let projection = fyiProjection(for: tab)
+        guard !projection.visibleItems.isEmpty else { return nil }
         let summary = tab == .inbox
-            ? fyiDigest.summary(for: fyiDigestScope, visibleKeys: Set(items.map(\.key))) : nil
-        return FYIInboxRow(items: items, summary: summary, showsUnseenBadge: tab == .inbox) {
+            ? fyiDigest.summary(for: fyiDigestScope, visibleKeys: projection.visibleKeys) : nil
+        return FYIInboxRow(presentation: projection.digest, summary: summary, showsUnseenBadge: tab == .inbox) {
             navigationSelection.wrappedValue = .fyis
         }
     }

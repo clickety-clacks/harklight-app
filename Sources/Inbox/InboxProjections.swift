@@ -147,6 +147,26 @@ final class InboxListModel {
         let progressEnabled: Bool
     }
 
+    struct FYIKey: Equatable {
+        let rowsBuild: UInt64?
+        let tab: InboxMessageTab
+        let activeFYIsOnly: Bool
+    }
+
+    private var fyis: [(key: FYIKey, value: FYIListProjected)] = []
+
+    func fyiProjection(rows: [InboxRequestRow], key: FYIKey) -> FYIListProjected {
+        if key.rowsBuild != nil, let kept = fyis.first(where: { $0.key == key }) { return kept.value }
+        let items = FYIDigest.rows(rows, in: key.tab, activeFYIsOnly: key.activeFYIsOnly)
+        let visible = items.filter { key.tab != .inbox || !$0.hidesDuringInboxSubmission }
+        let value = FYIListProjected(items: items, visibleItems: visible)
+        if key.rowsBuild != nil {
+            fyis.removeAll { $0.key.rowsBuild != key.rowsBuild }
+            fyis.append((key, value))
+        }
+        return value
+    }
+
     private var cards: [(key: CardKey, ids: [InboxSelection])] = []
     private var lists: [(key: ListKey, value: InboxListProjected)] = []
 
