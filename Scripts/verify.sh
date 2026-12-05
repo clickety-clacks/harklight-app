@@ -16,6 +16,43 @@ case "$ACTION" in
     *) fail "Usage: Scripts/verify.sh [build|build-for-testing|test|test-guided-tls|run|host-test|host-run|native-host-test]" ;;
 esac
 
+# Shared test hosts may install a local native-resource launcher. Keep hosted
+# CI and developer machines without that tool on the existing path.
+RESOURCE_LAUNCHER=/Users/Shared/mac-test-resources/mac-test-resources.py
+if [ -f "$RESOURCE_LAUNCHER" ] && [ -z "${MAC_TEST_RUN_ID:-}" ]; then
+    case "$ACTION" in
+        host-test|host-run) ;;
+        native-host-test|build-for-testing)
+            exec python3 "$RESOURCE_LAUNCHER" run -- "$0" "$@"
+            ;;
+        *)
+            if [ -n "$DEVICE_ID" ]; then
+                # Explicit destinations belong to the caller, so leave their
+                # lifecycle with the caller and never delete them.
+                exec python3 "$RESOURCE_LAUNCHER" run -- "$0" "$@"
+            fi
+            # Pick an eligible device type/runtime, then create a private
+            # device under the launcher's short allocation lock.
+            SIM_SPEC=$(xcrun simctl list devices available --json | python3 -c '
+import json, re, sys
+for runtime, entries in json.load(sys.stdin)["devices"].items():
+    version = re.search(r"iOS-(\d+)(?:-|$)", runtime)
+    if version and int(version.group(1)) >= 27:
+        for device in entries:
+            if device.get("isAvailable") and device.get("deviceTypeIdentifier"):
+                print(device["deviceTypeIdentifier"], runtime)
+                sys.exit(0)
+sys.exit("No eligible iOS simulator type/runtime is installed.")
+')
+            set -- $SIM_SPEC
+            exec python3 "$RESOURCE_LAUNCHER" run --simulator "$1" "$2" -- "$0" "$ACTION"
+            ;;
+    esac
+fi
+if [ -z "$DEVICE_ID" ] && [ -n "${MAC_TEST_SIMULATOR_UDID:-}" ]; then
+    DEVICE_ID=$MAC_TEST_SIMULATOR_UDID
+fi
+
 if [ "$ACTION" = native-host-test ]; then
     cd "$ROOT/NativeHost"
     xcrun swift test
