@@ -54,11 +54,11 @@ final class FakeClientAPIServer: ClientAPITransport, @unchecked Sendable {
     }
     var holdInbox: AsyncGate?
     var meBody: String?
-    var nextMeFailure: APIError? {
+    var nextMeFailure: (any Error)? {
         get { lock.withLock { _nextMeFailure } }
         set { lock.withLock { _nextMeFailure = newValue } }
     }
-    private var _nextMeFailure: APIError?
+    private var _nextMeFailure: (any Error)?
     var replyEntry: (@Sendable (Rev) -> String)?
 
     var head: Rev { lock.withLock { log.last?.rev ?? retainedFrom } }

@@ -6,6 +6,12 @@
       "testFlightBuildNumber": 144,
       "highlights": [
         {
+          "id": "keep-session-through-connection-problems",
+          "symbol": "wifi",
+          "title": "Stay signed in",
+          "detail": "Harklight no longer signs you out after a brief connection problem."
+        },
+        {
           "id": "superseded-chat-history",
           "symbol": "bubble.left.and.bubble.right",
           "title": "Read chats after a request is replaced",
