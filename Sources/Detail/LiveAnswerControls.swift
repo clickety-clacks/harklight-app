@@ -334,18 +334,11 @@ private struct LiveProjectedInputView: View {
         return TextField(
             input.label.rawValue,
             text: textBinding,
-            prompt: Text(input.label.rawValue).foregroundColor(detailColors.secondary),
+            prompt: AnswerFieldStyle.prompt(input.label.rawValue, colors: detailColors),
             axis: .vertical
         )
             .lineLimit(4...8)
-            .textFieldStyle(.plain)
-            .harklightType(.messageBody, scalesWithMessageText: true)
-            .foregroundStyle(detailColors.text)
-            .tint(detailColors.text)
-            .padding(12)
-            .background(detailColors.field, in: RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.small)))
-            .overlay(RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.small))
-                .strokeBorder(detailColors.line, lineWidth: HarklightDesignSystem.shape(.lineWidth)))
+            .modifier(AnswerFieldStyle(colors: detailColors))
             .accessibilityLabel(input.label.rawValue)
             .accessibilityIdentifier("request-input-" + input.id.rawValue)
             .focused($focusedReplyActionID, equals: target.actionIdentifier)
@@ -717,22 +710,23 @@ private struct ChoiceNoteField: View {
                     .foregroundStyle(messageColors.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("request-choice-note-saved")
+                    .padding(.horizontal, HarklightDesignSystem.shape(.replyEditorHorizontalPadding))
+                    .padding(.vertical, HarklightDesignSystem.shape(.replyEditorVerticalPadding))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(messageColors.replyPane,
+                                in: RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.card)))
             } else {
-                TextField("Add a note", text: $text, axis: .vertical)
+                TextField("Add a note", text: $text,
+                          prompt: AnswerFieldStyle.prompt(String(localized: "Add a note"), colors: messageColors),
+                          axis: .vertical)
                     .lineLimit(1...6)
-                    .harklightType(.messageBody)
-                    .foregroundStyle(messageColors.text)
-                    .tint(messageColors.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .modifier(AnswerFieldStyle(colors: messageColors))
                     .focused($focusedID, equals: fieldID)
                     .accessibilityLabel("Add a note")
                     .accessibilityIdentifier("request-choice-note-\(actionID)")
             }
         }
-        .padding(.horizontal, HarklightDesignSystem.shape(.replyEditorHorizontalPadding))
-        .padding(.vertical, HarklightDesignSystem.shape(.replyEditorVerticalPadding))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(messageColors.replyPane,
-                    in: RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.card)))
     }
 }
 

@@ -4,6 +4,27 @@ import Observation
 import SwiftUI
 import UIKit
 
+/// The shared appearance of editable answer fields, matching the request text input.
+struct AnswerFieldStyle: ViewModifier {
+    let colors: HarklightMessageColors
+
+    static func prompt(_ title: String, colors: HarklightMessageColors) -> Text {
+        Text(title).foregroundColor(colors.secondary)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .textFieldStyle(.plain)
+            .harklightType(.messageBody, scalesWithMessageText: true)
+            .foregroundStyle(colors.text)
+            .tint(colors.text)
+            .padding(12)
+            .background(colors.field, in: RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.small)))
+            .overlay(RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.small))
+                .strokeBorder(colors.line, lineWidth: HarklightDesignSystem.shape(.lineWidth)))
+    }
+}
+
 struct SeenActionPresentation: Equatable {
     let status: InformationalSeenStatus
 
@@ -634,16 +655,11 @@ struct ReplyChoiceCard: View {
                                ownAnswer: ownAnswer, drawsSurface: false, showsFailure: false)
             if showsEditor {
                 TextEditor(text: $text)
-                    .harklightType(.messageBody, scalesWithMessageText: true)
-                    .foregroundStyle(messageColors.text)
-                    .tint(messageColors.text)
                     .scrollContentBackground(.hidden)
                     .frame(maxWidth: .infinity,
                            minHeight: HarklightDesignSystem.shape(.replyPaneMinHeight),
                            alignment: .topLeading)
-                    .padding(.horizontal, HarklightDesignSystem.shape(.replyEditorHorizontalPadding))
-                    .padding(.vertical, HarklightDesignSystem.shape(.replyEditorVerticalPadding))
-                    .background(messageColors.replyPane)
+                    .modifier(AnswerFieldStyle(colors: messageColors))
                     .focused($focusedActionID, equals: target.actionIdentifier)
                     .accessibilityLabel(title)
                     .accessibilityIdentifier(target.fieldIdentifier)
