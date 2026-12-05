@@ -840,6 +840,12 @@
           "symbol": "sparkles",
           "title": "What’s New shows only what’s new",
           "detail": "After an update, What’s New lists only changes you haven’t seen, up to five, with a link to the full history in Settings."
+        },
+        {
+          "id": "long-chat-draft-typing",
+          "symbol": "keyboard",
+          "title": "Smoother typing in long Chat messages",
+          "detail": "Typing stays quick as a Chat message gets longer, because the message box no longer remeasures the whole message on every keystroke."
         }
       ]
     }
