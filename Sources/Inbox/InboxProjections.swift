@@ -3,6 +3,18 @@ import UIKit
 import AttentionDomain
 import HarklightNativeRelay
 
+/// View-facing reply reads observe only the conversation used by this row.
+@MainActor
+enum InboxReplyObservation {
+    static func row(for reference: InboxViewListItem, in store: LivePresentationStore?) -> ReplyItemNormalRow? {
+        ReplyItemNormalRowProjection.resolve(reference, in: store?.observedConversation(for: reference.key))
+    }
+
+    static func readThrough(for key: RequestKey, in store: LivePresentationStore?) -> UInt64? {
+        store?.observedConversation(for: key)?.accountReadThroughConversationSequence
+    }
+}
+
 struct ReplyItemNormalRowContent: View {
     let reference: InboxViewListItem
     let perReplyPriorities: [UInt64: InboxMessagePriority]

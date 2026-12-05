@@ -820,7 +820,7 @@ struct InboxList: View {
             progressEnabled: progressEnabled)
         return listModel.projected(rows: rows, key: key,
             rowForReply: { conversationStore?.inboxRow(for: $0) },
-            locallyReadThrough: { conversationStore?.conversation(for: $0)?.accountReadThroughConversationSequence },
+            locallyReadThrough: { InboxReplyObservation.readThrough(for: $0, in: conversationStore) },
             replyReceiptDate: { normalReplyProjection(for: $0)?.receivedAt })
     }
 
@@ -836,8 +836,7 @@ struct InboxList: View {
     }
 
     private func normalReplyProjection(for reference: InboxViewListItem) -> ReplyItemNormalRow? {
-        ReplyItemNormalRowProjection.resolve(
-            reference, in: conversationStore?.conversation(for: reference.key))
+        InboxReplyObservation.row(for: reference, in: conversationStore)
     }
 
     private func normalReplyItemRow(_ reference: InboxViewListItem,
