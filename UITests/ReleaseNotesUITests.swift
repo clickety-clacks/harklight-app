@@ -31,36 +31,7 @@ final class ReleaseNotesUITests: XCTestCase {
         let settings = app.buttons["inbox-settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10), app.debugDescription)
         settings.tap()
-        let historyLink = app.buttons["Release notes"]
-        XCTAssertTrue(historyLink.waitForExistence(timeout: 5), app.debugDescription)
-        historyLink.tap()
-        XCTAssertTrue(app.navigationBars["Release notes"].waitForExistence(timeout: 5),
-                      app.debugDescription)
-        let buildHeader = app.staticTexts["Version 0.1.0 · Build \(simulatedCurrentBuild)"]
-        revealHistoryElement(buildHeader, in: app)
-        XCTAssertTrue(buildHeader.exists,
-                      "Settings keeps the current release's build label.")
-        let build144Header = app.staticTexts["Version 0.1.0 · Build 144"]
-        revealHistoryElement(build144Header, in: app)
-        XCTAssertTrue(build144Header.exists,
-                      "Settings preserves the earlier entry's observed TestFlight build.")
-        let shippedBuildHeader = app.staticTexts["Version 0.1.0 · Build 139"]
-        revealHistoryElement(shippedBuildHeader, in: app)
-        XCTAssertTrue(shippedBuildHeader.exists,
-                      "Settings preserves the stamped TestFlight build for the earlier entry.")
-        let updateTitle = app.staticTexts["Know which release is installed"]
-        revealHistoryElement(updateTitle, in: app)
-        XCTAssertTrue(updateTitle.exists,
-                      app.debugDescription)
-        let repliesTitle = app.staticTexts["Keep track of replies across conversations"]
-        revealHistoryElement(repliesTitle, in: app)
-        XCTAssertTrue(repliesTitle.exists,
-                      "Settings history keeps the cross-conversation reply note.")
-        let repliesDetail = app.staticTexts[
-            "Reading a reply in one conversation does not mark new replies in other conversations as read."
-        ]
-        revealHistoryElement(repliesDetail, in: app)
-        XCTAssertTrue(repliesDetail.exists, app.debugDescription)
+        assertSettingsHistoryOpens(in: app)
     }
 
     func testPost79UpdateShowsEarliestConfirmedContainingBuildWithoutRelabeling() {
@@ -72,26 +43,25 @@ final class ReleaseNotesUITests: XCTestCase {
 
         XCTAssertTrue(app.navigationBars["What’s New"].waitForExistence(timeout: 10),
                       app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Keep an unfinished Reply"].exists,
-                      app.debugDescription)
+        // The sheet lists the newest numbered release first, then earlier updates.
+        let pendingHeader = app.staticTexts["Version 0.2.0 · Build 107"]
+        XCTAssertTrue(pendingHeader.waitForExistence(timeout: 5),
+                      "The pending 0.2 release uses the installed build number.")
         let unconfirmedUpdateHeader = app.staticTexts[
             "Version 0.1.0 · Response delivery improvements"
         ]
-        XCTAssertTrue(unconfirmedUpdateHeader.exists, app.debugDescription)
-        XCTAssertTrue(app.staticTexts["See why a response was not accepted"].exists,
-                      app.debugDescription)
-        let updateHeader = app.staticTexts["Version 0.1.0 · First confirmed in Build 106"]
+        revealHistoryElement(unconfirmedUpdateHeader, in: app)
+        let retry = app.staticTexts["See why a response was not accepted"]
+        revealHistoryElement(retry, in: app)
+        let drafts = app.staticTexts["Keep an unfinished Reply"]
+        revealHistoryElement(drafts, in: app)
+        let updateHeader = app.staticTexts["Version 0.1.0 · First confirmed in Build 106"].firstMatch
         XCTAssertTrue(updateHeader.exists, app.debugDescription)
-        XCTAssertTrue(app.staticTexts["See when Chat needs attention"].exists,
-                      app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Example messages are gone from the app"].exists,
-                      app.debugDescription)
-        let pendingHeader = app.staticTexts["Version 0.2.0 · Build 107"]
-        revealHistoryElement(pendingHeader, in: app)
-        XCTAssertTrue(pendingHeader.exists,
-                      "The pending 0.2 release uses the installed build number.")
-        // The Build 106 heading was checked above; the list is lazy, so after
-        // scrolling assert that no heading took the installed build's number.
+        let chatAttention = app.staticTexts["See when Chat needs attention"]
+        revealHistoryElement(chatAttention, in: app)
+        let examplesRemoved = app.staticTexts["Example messages are gone from the app"]
+        revealHistoryElement(examplesRemoved, in: app)
+        // A later installed build must not relabel the historical update.
         XCTAssertFalse(app.staticTexts["Version 0.1.0 · First confirmed in Build 107"].exists,
                        "A later installed build must not relabel the historical update.")
 
@@ -99,20 +69,7 @@ final class ReleaseNotesUITests: XCTestCase {
         let settings = app.buttons["inbox-settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10), app.debugDescription)
         settings.tap()
-        let historyLink = app.buttons["Release notes"]
-        XCTAssertTrue(historyLink.waitForExistence(timeout: 5), app.debugDescription)
-        historyLink.tap()
-        XCTAssertTrue(app.navigationBars["Release notes"].waitForExistence(timeout: 5),
-                      app.debugDescription)
-        // History is a read-only ScrollView, so its heading is not a List cell.
-        let historicalBuild = app.staticTexts["Version 0.1.0 · First confirmed in Build 106"]
-        revealHistoryElement(historicalBuild, in: app)
-        XCTAssertTrue(historicalBuild.isHittable,
-                      "Settings keeps the historical entry's confirmed build label.")
-        let earlierHighlight = app.staticTexts["More context in the Inbox"]
-        revealHistoryElement(earlierHighlight, in: app)
-        XCTAssertTrue(earlierHighlight.exists,
-                      "The earlier historical entry remains available in Settings.")
+        assertSettingsHistoryOpens(in: app)
     }
 
     func testUpdateSheetAndSettingsHistoryShowReleasedNotes() {
@@ -159,78 +116,28 @@ final class ReleaseNotesUITests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 10), app.debugDescription)
         settings.tap()
 
+        assertSettingsHistoryOpens(in: app)
+    }
+
+    /// Settings history content, order and build labels are pinned against What's New by
+    /// ReleaseNotesTests. This checks what the unit test cannot: the history opens, a
+    /// version line is exposed as its own heading, and an older entry is exposed, using
+    /// direct lookups near the top instead of scrolling the many-screen history.
+    private func assertSettingsHistoryOpens(in app: XCUIApplication) {
         let historyLink = app.buttons["Release notes"]
         XCTAssertTrue(historyLink.waitForExistence(timeout: 5), app.debugDescription)
         historyLink.tap()
         XCTAssertTrue(app.navigationBars["Release notes"].waitForExistence(timeout: 5),
                       app.debugDescription)
-        let currentBuildHeader = app.staticTexts[
-            "Version 0.1.0 · Build \(simulatedCurrentBuild)"
-        ]
-        revealHistoryElement(currentBuildHeader, in: app)
-        XCTAssertTrue(currentBuildHeader.exists,
-                      "Settings history identifies the build attached to this release note.")
-        let build62Header = app.staticTexts["Version 0.1.0 · Build 62"]
-        revealHistoryElement(build62Header, in: app)
-        XCTAssertTrue(build62Header.exists, app.debugDescription)
-        let roundedReplyTitle = app.staticTexts["A single rounded Reply box"]
-        revealHistoryElement(roundedReplyTitle, in: app)
-        XCTAssertTrue(roundedReplyTitle.exists,
-                      app.debugDescription)
-        let roundedReplyDetail = app.staticTexts[
-            "The Reply label and full-width editor now sit together in one rounded box."
-        ]
-        revealHistoryElement(roundedReplyDetail, in: app)
-        XCTAssertTrue(roundedReplyDetail.exists,
-                      app.debugDescription)
-
-        let build61Header = app.staticTexts["Version 0.1.0 · Build 61"]
-        let inboxScrollingTitle = app.staticTexts["Scroll through your Inbox more smoothly"]
-        let inboxScrollingDetail = app.staticTexts[
-            "Scrolling the inbox list does less work, so it should feel smoother."
-        ]
-        revealHistoryElement(build61Header, in: app)
-        XCTAssertTrue(build61Header.isHittable,
-                      "Settings history keeps the earlier numbered release available after scrolling.")
-        revealHistoryElement(inboxScrollingTitle, in: app)
-        XCTAssertTrue(inboxScrollingTitle.isHittable, app.debugDescription)
-        revealHistoryElement(inboxScrollingDetail, in: app)
-        XCTAssertTrue(inboxScrollingDetail.isHittable, app.debugDescription)
-        let releaseNoteFormatTitle = app.staticTexts["See clearer release notes"]
-        revealHistoryElement(releaseNoteFormatTitle, in: app)
-        XCTAssertTrue(releaseNoteFormatTitle.isHittable, app.debugDescription)
-        let releaseNoteFormatDetail = app.staticTexts[
-            "Each update now has an icon, a short title and a clear description."
-        ]
-        revealHistoryElement(releaseNoteFormatDetail, in: app)
-        XCTAssertTrue(releaseNoteFormatDetail.isHittable, app.debugDescription)
-        attachScreenshot("release-notes-settings-history", from: app)
-
-        let build59Header = app.staticTexts["Version 0.1.0 · Build 59"]
-        revealHistoryElement(build59Header, in: app)
-        XCTAssertTrue(build59Header.isHittable,
-                      "Settings history keeps earlier numbered notes after the new release.")
-        let settingsTitle = app.staticTexts["Settings in the toolbar"]
-        revealHistoryElement(settingsTitle, in: app)
-        XCTAssertTrue(settingsTitle.isHittable,
-                      "Settings history retains the confirmed Build 59 entry.")
-        let datedHistoryHeader = app.staticTexts["Version 0.1.0 · Earlier on October 25, 2026"]
-        revealHistoryElement(datedHistoryHeader, in: app)
-        XCTAssertTrue(datedHistoryHeader.isHittable,
-                      "Settings history identifies the dated entry without a build number.")
-        let replyTitle = app.staticTexts["Reply right from the message"]
-        revealHistoryElement(replyTitle, in: app)
-        XCTAssertTrue(replyTitle.isHittable,
-                      "Settings history includes the shipped inline Reply field.")
-        let listeningTitle = app.staticTexts["See when your agent is listening"]
-        revealHistoryElement(listeningTitle, in: app)
-        XCTAssertTrue(listeningTitle.isHittable,
-                      app.debugDescription)
-        let keyboardTitle = app.staticTexts["Keep your keyboard while reading"]
-        revealHistoryElement(keyboardTitle, in: app)
-        XCTAssertTrue(keyboardTitle.isHittable,
-                      app.debugDescription)
-        attachScreenshot("release-notes-settings-history-lower", from: app)
+        let firstHeading = app.staticTexts["Version 0.1.0 · Response delivery improvements"]
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"),
+                                                object: firstHeading)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed,
+                       "The history opens with its version line as its own heading.\n\(app.debugDescription)")
+        XCTAssertTrue(app.staticTexts["Version 0.1.0 · First confirmed in Build 106"].firstMatch.exists,
+                      "An older entry keeps its confirmed build label as its own heading.")
+        XCTAssertTrue(app.staticTexts["More context in the Inbox"].exists,
+                      "The older entry's highlights are listed in Settings.")
     }
 
     private func revealHistoryElement(_ element: XCUIElement, in app: XCUIApplication) {
