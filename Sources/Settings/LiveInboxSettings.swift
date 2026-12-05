@@ -267,10 +267,7 @@ struct LiveInboxSettings: View {
                     InboxDiagnosticsSettingsSection(launch: launch, isReadOnly: store.isReadOnly,
                                                     closeSettings: { dismiss() })
                 }
-                ReleaseNotesSettingsSection(notes: HarklightReleaseNotes.settingsHistory(
-                    currentBuildIdentifier: HarklightReleaseNotes.currentBuildIdentifier(),
-                    entries: HarklightReleaseNotes.numberedEntries(
-                        currentBuildIdentifier: HarklightReleaseNotes.currentBuildIdentifier())))
+                ReleaseNotesSettingsSection(notes: HarklightReleaseNotes.settingsNotes())
             }
             .harklightListSurface(.sheet)
             .harklightSheetTitle("Settings")

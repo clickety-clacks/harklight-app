@@ -809,6 +809,12 @@
           "symbol": "rotate.right",
           "title": "Close Chat after rotating",
           "detail": "Chat keeps its swipe-down dismissal after rotating into a short screen and back. Closing and reopening keeps your unsent note."
+        },
+        {
+          "id": "settings-release-notes-match",
+          "symbol": "doc.text",
+          "title": "Release notes match What’s New",
+          "detail": "Settings › Release notes now lists the same updates as What’s New, including the newest release, and reads each version line as a heading."
         }
       ]
     }

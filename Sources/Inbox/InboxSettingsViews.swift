@@ -78,8 +78,7 @@ struct InboxSettings: View {
                 if let launch {
                     InboxDiagnosticsSettingsSection(launch: launch, closeSettings: { dismiss() })
                 }
-                ReleaseNotesSettingsSection(notes: HarklightReleaseNotes.settingsHistory(
-                    currentBuildIdentifier: HarklightReleaseNotes.currentBuildIdentifier()))
+                ReleaseNotesSettingsSection(notes: HarklightReleaseNotes.settingsNotes())
             }
             .harklightListSurface(.sheet)
             .harklightSheetTitle("Settings")

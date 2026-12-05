@@ -931,6 +931,30 @@ final class ReleaseNotesTests: XCTestCase {
                        ["1", "2", "3"])
     }
 
+    func testSettingsHistoryListsEveryEntryWhatsNewPresentsForTheSameBuild() {
+        let bundle = Bundle(for: ReleaseNotesTests.self)
+        for build in ["107", "148", "9000"] {
+            let numbered = HarklightReleaseNotes.numberedEntries(currentBuildIdentifier: build, in: bundle)
+            let settings = HarklightReleaseNotes.settingsNotes(currentBuildIdentifier: build, in: bundle)
+            for hasPriorAppState in [true, false] {
+                let whatsNew = ReleaseNotesLifecycle.notesToPresent(
+                    currentBuildIdentifier: build, entries: numbered,
+                    lastSeenBuildIdentifier: nil, hasPriorAppState: hasPriorAppState)
+                for note in whatsNew {
+                    let listed = settings.first { $0.id == note.id }
+                    XCTAssertNotNil(listed, "Build \(build): Settings omits What's New entry \(note.id).")
+                    XCTAssertEqual(listed?.buildIdentifier, note.buildIdentifier, note.id)
+                    XCTAssertEqual(listed?.confirmedContainingBuildIdentifier,
+                                   note.confirmedContainingBuildIdentifier, note.id)
+                    XCTAssertEqual(listed?.highlights.map(\.id), note.highlights.map(\.id), note.id)
+                }
+            }
+        }
+        // The pending generated release takes the installed build in both views.
+        XCTAssertTrue(HarklightReleaseNotes.settingsNotes(currentBuildIdentifier: "107", in: bundle)
+            .contains { $0.marketingVersion == "0.2.0" && $0.buildIdentifier == 107 })
+    }
+
     private func releaseNote(_ buildIdentifier: Int) -> HarklightReleaseNote {
         HarklightReleaseNote(
             buildIdentifier: buildIdentifier,
