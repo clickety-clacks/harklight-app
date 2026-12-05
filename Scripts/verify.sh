@@ -49,7 +49,7 @@ sys.exit("No eligible iOS simulator type/runtime is installed.")
             ;;
     esac
 fi
-if [ -z "$DEVICE_ID" ] && [ -n "${MAC_TEST_SIMULATOR_UDID:-}" ]; then
+if [ -f "$RESOURCE_LAUNCHER" ] && [ -n "${MAC_TEST_RUN_ID:-}" ] && [ -z "$DEVICE_ID" ] && [ -n "${MAC_TEST_SIMULATOR_UDID:-}" ]; then
     DEVICE_ID=$MAC_TEST_SIMULATOR_UDID
 fi
 
@@ -152,6 +152,10 @@ case "$ACTION" in
             -derivedDataPath "$DERIVED_DATA" -collect-test-diagnostics never CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- "$@" test
         ;;
     run)
+        if [ -f "$RESOURCE_LAUNCHER" ] && [ -n "${MAC_TEST_RUN_ID:-}" ] && [ "$DEVICE_ID" = "${MAC_TEST_SIMULATOR_UDID:-}" ]; then
+            xcrun simctl boot "$DEVICE_ID" 2>/dev/null || true
+            xcrun simctl bootstatus "$DEVICE_ID" -b
+        fi
         xcodebuild -project "$PROJECT" -scheme "$SCHEME" -destination "$DESTINATION" \
             -derivedDataPath "$DERIVED_DATA" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build
         APP="$DERIVED_DATA/Build/Products/Debug-iphonesimulator/Harklight.app"
