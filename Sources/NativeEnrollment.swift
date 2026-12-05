@@ -6,11 +6,32 @@ import Security
 enum NativeEnrollmentError: Error {
     case invalidIdentity
     case identityStorage
+    case credentialUnavailable
     case emptyAPNsToken
     case noPendingEnrollment
     case wrongApprovedDevice
     case keyPending
     case keyInUse
+
+    static func checkCredentialRead(_ status: OSStatus, itemExists: Bool = false) throws {
+        if status == errSecInteractionNotAllowed || status == errSecNotAvailable ||
+            (itemExists && status != errSecSuccess && status != errSecItemNotFound) {
+            throw NativeEnrollmentError.credentialUnavailable
+        }
+    }
+    static func checkCredentialRead(_ status: OSStatus, query: [String: Any],
+                                    lookup: NativeKeychainLookup) throws {
+        try checkCredentialRead(status)
+        guard status != errSecSuccess, status != errSecItemNotFound else { return }
+        // A failed material read is temporary when the same item can still
+        // be found without requesting its protected value/reference.
+        var existenceQuery = query
+        existenceQuery.removeValue(forKey: kSecReturnData as String)
+        existenceQuery.removeValue(forKey: kSecReturnRef as String)
+        existenceQuery[kSecReturnAttributes as String] = true
+        var attributes: CFTypeRef?
+        try checkCredentialRead(status, itemExists: lookup(existenceQuery as CFDictionary, &attributes) == errSecSuccess)
+    }
 }
 
 struct NativeEnrollmentSettings {
@@ -169,14 +190,19 @@ private struct NativeEnrollmentAccounts: Codable {
     }
 }
 
+typealias NativeKeychainLookup = @Sendable (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
+
 struct NativeEnrollmentStore {
     private let service: String
+    private let keychainLookup: NativeKeychainLookup
     private static let account = "current-installation"
     private static let pendingSignInAccount = "pending-session-sign-in"
     private static let v2APNsAccount = "client-api-v2-apns-token"
 
-    init(service: String = "co.clicketyclacks.Harklight.native-enrollment") {
+    init(service: String = "co.clicketyclacks.Harklight.native-enrollment",
+         keychainLookup: @escaping NativeKeychainLookup = { SecItemCopyMatching($0, $1) }) {
         self.service = service
+        self.keychainLookup = keychainLookup
     }
 
     func pendingSignIn() throws -> NativePendingSignIn? {
@@ -273,7 +299,8 @@ struct NativeEnrollmentStore {
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = keychainLookup(query as CFDictionary, &result)
+        try NativeEnrollmentError.checkCredentialRead(status, query: query, lookup: keychainLookup)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = result as? Data else {
             throw NativeEnrollmentError.identityStorage
@@ -329,19 +356,22 @@ struct NativeEnrollmentStore {
         }
         let clientIdentity: SecIdentity
         if let namespace = guidedIdentityNamespace(for: record.identityLabel) {
-            let installation = try NativeInstallationIdentityStore(namespace: namespace).loadExisting()
+            let installation = try NativeInstallationIdentityStore(namespace: namespace,
+                keychainLookup: keychainLookup).loadExisting()
             guard installation.label == record.identityLabel,
                   installation.deviceID == record.deviceID else {
                 throw NativeEnrollmentError.invalidIdentity
             }
             clientIdentity = installation.value
-        } else if let retained = identity(label: record.identityLabel) {
+        } else if let retained = try readableIdentity(label: record.identityLabel) {
             clientIdentity = retained
         } else {
             throw NativeEnrollmentError.invalidIdentity
         }
         var certificate: SecCertificate?
-        guard SecIdentityCopyCertificate(clientIdentity, &certificate) == errSecSuccess,
+        let certificateStatus = SecIdentityCopyCertificate(clientIdentity, &certificate)
+        try NativeEnrollmentError.checkCredentialRead(certificateStatus, itemExists: true)
+        guard certificateStatus == errSecSuccess,
               let certificate,
               DeviceCertificateBinding.matches(SecCertificateCopyData(certificate) as Data,
                                                expectedDeviceID: record.deviceID) else {
@@ -515,6 +545,10 @@ struct NativeEnrollmentStore {
     }
 
     private func identity(label: String) -> SecIdentity? {
+        try? readableIdentity(label: label)
+    }
+
+    private func readableIdentity(label: String) throws -> SecIdentity? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassIdentity,
             kSecAttrLabel as String: label,
@@ -522,7 +556,9 @@ struct NativeEnrollmentStore {
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
         var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
+        let status = keychainLookup(query as CFDictionary, &result)
+        try NativeEnrollmentError.checkCredentialRead(status, query: query, lookup: keychainLookup)
+        guard status == errSecSuccess else { return nil }
         return (result as! SecIdentity)
     }
 
