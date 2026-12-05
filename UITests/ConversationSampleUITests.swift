@@ -252,9 +252,18 @@ final class ConversationSampleUITests: XCTestCase {
             XCTAssertTrue(normalRow.exists, app.debugDescription)
 
             XCTAssertTrue(normalRow.isHittable, app.debugDescription)
-            // Stay in the button's blank trailing area so this is a row tap,
-            // not a tap on the embedded Markdown link.
-            normalRow.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.82)).tap()
+            // The row can extend beyond the landscape window during a split-view transition.
+            // Pick a trailing point in the visible portion, clear of the Markdown link.
+            let window = app.windows.firstMatch
+            let visibleRow = normalRow.frame.intersection(list.frame).intersection(window.frame)
+            XCTAssertFalse(visibleRow.isEmpty, app.debugDescription)
+            guard !visibleRow.isEmpty else { return }
+            let tapPoint = CGPoint(x: visibleRow.minX + visibleRow.width * 0.88,
+                                   y: visibleRow.minY + visibleRow.height * 0.82)
+            XCTAssertFalse(normalGuide.frame.contains(tapPoint), normalRow.debugDescription)
+            window.coordinate(withNormalizedOffset: .zero).withOffset(
+                CGVector(dx: tapPoint.x - window.frame.minX, dy: tapPoint.y - window.frame.minY)
+            ).tap()
             let selected = XCTNSPredicateExpectation(
                 predicate: NSPredicate(format: "value == %@", "sample-markdown-acceptance"),
                 object: selection)
