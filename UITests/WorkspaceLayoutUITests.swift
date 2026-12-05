@@ -68,13 +68,18 @@ final class WorkspaceLayoutUITests: XCTestCase {
                 }
                 captureMessageAndChat(name, app, useExistingInline: name.hasSuffix("-inline"))
                 if name.hasSuffix("-fullheight") {
+                    // The matched context is the physical host window. This
+                    // existing-style preview uses the offered native sheet,
+                    // whose width can be inset; it does not assert full width.
                     let viewport = app.descendants(matching: .any)["workspace-test-chat-viewport"].firstMatch
                     let surface = app.descendants(matching: .any)["workspace-test-chat-presentation"].firstMatch
                     let composer = app.textViews["sample-chat-composer"].firstMatch
                     XCTAssertTrue(viewport.exists && surface.exists, app.debugDescription)
                     let viewportFrame = viewport.frame
                     let surfaceFrame = surface.frame
-                    let frames = "preview=\(name) window=\(app.windows.firstMatch.frame) surface=\(surfaceFrame) viewport=\(viewportFrame) composer=\(composer.frame) keyboard=\(app.keyboards.firstMatch.frame)"
+                    let keyboard = app.keyboards.firstMatch
+                    let keyboardFrame = keyboard.exists ? String(describing: keyboard.frame) : "absent"
+                    let frames = "preview=\(name) window=\(app.windows.firstMatch.frame) surface=\(surfaceFrame) viewport=\(viewportFrame) composer=\(composer.frame) keyboard=\(keyboardFrame)"
                     let geometry = XCTAttachment(string: frames)
                     geometry.name = name + "-presentation-bounds"
                     geometry.lifetime = .keepAlways

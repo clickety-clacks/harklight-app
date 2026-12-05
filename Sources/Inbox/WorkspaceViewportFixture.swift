@@ -229,8 +229,9 @@ struct WorkspaceNativeRefreshProbe: View {
 }
 
 
-/// Popovers retain their existing 420 by 640 proposal. A full-height Chat
-/// presentation needs the same logical window as its presenting workspace.
+/// Popovers retain their existing 420 by 640 proposal. Full-height Chat keeps
+/// the logical window's style inputs while fitting its native presentation;
+/// an adapted sheet can have horizontal insets within the host window.
 struct WorkspaceViewportChatPresentation: ViewModifier {
     let fillsScreen: Bool
 
