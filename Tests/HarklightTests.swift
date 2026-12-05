@@ -1,3 +1,5 @@
+import SwiftUI
+import UIKit
 import XCTest
 @testable import Harklight
 import AttentionDomain
@@ -3090,5 +3092,73 @@ final class ChatComposerSizingTests: XCTestCase {
         XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: 10).height, 22)
         XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: nil).height, 110)
         XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: 400).height, 110)
+    }
+
+    /// The composer's height after each edit equals a fresh UIKit measurement
+    /// of the same text, capped at five lines: while typing past the cap,
+    /// after deleting, and after width, font or programmatic text changes.
+    @MainActor
+    func testComposerHeightMatchesAFreshMeasurementWhileTypingDeletingAndRewrapping() {
+        let coordinator = ConversationReturnTextView(text: .constant(""), isEnabled: true,
+                                                     onReturn: {}, onFocusChange: { _ in }).makeCoordinator()
+        let editor = UITextView()
+        ConversationReturnTextView.applyTextLayout(to: editor)
+        let lineHeight = editor.font?.lineHeight ?? 20
+
+        func freshHeight(_ text: String, width: CGFloat, font: UIFont? = nil) -> CGFloat {
+            let fresh = UITextView()
+            ConversationReturnTextView.applyTextLayout(to: fresh)
+            if let font { fresh.font = font }
+            fresh.text = text
+            let line = fresh.font?.lineHeight ?? 20
+            let measured = fresh.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+            return min(max(measured, line), line * 5)
+        }
+        func height(_ width: CGFloat = 240) -> CGFloat {
+            coordinator.composerSize(for: editor, width: width).height
+        }
+
+        // Typing word by word at the end, through the five-line height and past it.
+        var draft = ""
+        var reachedFullHeight = false
+        for word in 1...80 {
+            draft += "word\(word) "
+            editor.text = draft
+            XCTAssertEqual(height(), freshHeight(draft, width: 240), accuracy: 0.5, "after \(word) words")
+            reachedFullHeight = reachedFullHeight || height() >= lineHeight * 5 - 0.5
+        }
+        XCTAssertTrue(reachedFullHeight)
+
+        // Deleting the last word, then deleting back to a short reply: the composer shrinks.
+        let trimmed = String(draft.dropLast(8))
+        editor.text = trimmed
+        XCTAssertEqual(height(), freshHeight(trimmed, width: 240), accuracy: 0.5)
+        editor.text = "A short reply"
+        XCTAssertEqual(height(), freshHeight("A short reply", width: 240), accuracy: 0.5)
+        XCTAssertLessThan(height(), lineHeight * 5 - 0.5)
+
+        // An edit in the middle of a full draft is measured again.
+        editor.text = draft
+        _ = height()
+        let edited = "Changed start. " + draft.dropFirst(30)
+        editor.text = edited
+        XCTAssertEqual(height(), freshHeight(edited, width: 240), accuracy: 0.5)
+
+        // A wider composer rewraps the same long draft into fewer lines.
+        editor.text = draft
+        _ = height()
+        XCTAssertEqual(height(2_000), freshHeight(draft, width: 2_000), accuracy: 0.5)
+        XCTAssertLessThan(height(2_000), lineHeight * 5 - 0.5)
+
+        // A larger font rewraps too.
+        let larger = UIFont.systemFont(ofSize: 40)
+        editor.font = larger
+        XCTAssertEqual(height(), freshHeight(draft, width: 240, font: larger), accuracy: 0.5)
+
+        // Setting the text programmatically (after a send) starts over.
+        ConversationReturnTextView.applyTextLayout(to: editor)
+        coordinator.invalidateSizeMeasurement()
+        editor.text = ""
+        XCTAssertEqual(height(), freshHeight("", width: 240), accuracy: 0.5)
     }
 }

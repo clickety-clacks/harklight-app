@@ -26,10 +26,7 @@ struct ConversationReturnTextView: UIViewRepresentable {
         view.delegate = context.coordinator
         view.pasteDelegate = context.coordinator
         view.backgroundColor = .clear
-        view.textContainerInset = .zero
-        view.textContainer.lineFragmentPadding = 0
-        view.font = .preferredFont(forTextStyle: .body)
-        view.adjustsFontForContentSizeCategory = true
+        Self.applyTextLayout(to: view)
         view.textColor = UIColor { traits in
             UIColor(HarklightDesignSystem.palette(
                 for: traits.userInterfaceStyle == .dark ? .dark : .light).text)
@@ -62,6 +59,14 @@ struct ConversationReturnTextView: UIViewRepresentable {
         }
     }
 
+    /// The settings that decide how the composer's text wraps and how tall it is.
+    static func applyTextLayout(to view: UITextView) {
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.font = .preferredFont(forTextStyle: .body)
+        view.adjustsFontForContentSizeCategory = true
+    }
+
     /// Applies the available-space cap, but never below one line.
     static func capped(_ size: CGSize, lineHeight: CGFloat, maxHeight: CGFloat?) -> CGSize {
         guard let maxHeight else { return size }
@@ -71,14 +76,8 @@ struct ConversationReturnTextView: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView,
                       context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0 else { return nil }
-        if let cached = context.coordinator.cachedSizeThatFits(for: uiView, width: width) {
-            return Self.capped(cached, lineHeight: uiView.font?.lineHeight ?? 20, maxHeight: maxHeight)
-        }
-        let lineHeight = uiView.font?.lineHeight ?? 20
-        let measured = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        let size = CGSize(width: width, height: min(max(measured.height, lineHeight), lineHeight * 5))
-        context.coordinator.cacheSizeThatFits(size, for: uiView, width: width)
-        return Self.capped(size, lineHeight: lineHeight, maxHeight: maxHeight)
+        return Self.capped(context.coordinator.composerSize(for: uiView, width: width),
+                           lineHeight: uiView.font?.lineHeight ?? 20, maxHeight: maxHeight)
     }
 
     /// Offers Paste for an image on the pasteboard and sends it to the attachment
@@ -111,8 +110,13 @@ struct ConversationReturnTextView: UIViewRepresentable {
         private var applyingPaste = false
         private var cachedMeasurementKey: MeasurementKey?
         private var cachedMeasurementSize: CGSize?
+        /// Per layout, the last measured text that reached the five-line
+        /// ceiling. Adding text to that draft can only add wrapped lines, so
+        /// a longer draft with the same start and layout stays at the ceiling
+        /// without laying out the whole draft again on every keystroke.
+        private var tallestMeasurements: [LayoutKey: (text: String, size: CGSize)] = [:]
 
-        private struct InsetsKey: Equatable {
+        private struct InsetsKey: Hashable {
             let top: CGFloat
             let left: CGFloat
             let bottom: CGFloat
@@ -126,8 +130,8 @@ struct ConversationReturnTextView: UIViewRepresentable {
             }
         }
 
-        private struct MeasurementKey: Equatable {
-            let text: String
+        /// Everything except the text that decides how the text wraps.
+        private struct LayoutKey: Hashable {
             let width: CGFloat
             let fontName: String?
             let fontPointSize: CGFloat
@@ -140,7 +144,6 @@ struct ConversationReturnTextView: UIViewRepresentable {
             let isComposing: Bool
 
             init(_ textView: UITextView, width: CGFloat) {
-                text = textView.text
                 self.width = width
                 fontName = textView.font?.fontName
                 fontPointSize = textView.font?.pointSize ?? 0
@@ -154,22 +157,49 @@ struct ConversationReturnTextView: UIViewRepresentable {
             }
         }
 
+        private struct MeasurementKey: Equatable {
+            let text: String
+            let layout: LayoutKey
+
+            init(_ textView: UITextView, width: CGFloat) {
+                text = textView.text
+                layout = LayoutKey(textView, width: width)
+            }
+        }
+
         init(_ parent: ConversationReturnTextView) { self.parent = parent }
 
         func invalidateSizeMeasurement() {
             cachedMeasurementKey = nil
             cachedMeasurementSize = nil
+            tallestMeasurements.removeAll()
         }
 
-        func cachedSizeThatFits(for textView: UITextView, width: CGFloat) -> CGSize? {
+        /// The composer's height for this text and width: one to five lines.
+        func composerSize(for textView: UITextView, width: CGFloat) -> CGSize {
+            if let cached = cachedSizeThatFits(for: textView, width: width) { return cached }
+            let lineHeight = textView.font?.lineHeight ?? 20
+            let measured = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+            let size = CGSize(width: width, height: min(max(measured.height, lineHeight), lineHeight * 5))
+            cacheSizeThatFits(size, for: textView, width: width, reachedTallest: measured.height >= lineHeight * 5)
+            return size
+        }
+
+        private func cachedSizeThatFits(for textView: UITextView, width: CGFloat) -> CGSize? {
             let key = MeasurementKey(textView, width: width)
-            guard cachedMeasurementKey == key else { return nil }
-            return cachedMeasurementSize
+            if cachedMeasurementKey == key { return cachedMeasurementSize }
+            if let tallest = tallestMeasurements[key.layout], key.text.hasPrefix(tallest.text) {
+                return tallest.size
+            }
+            return nil
         }
 
-        func cacheSizeThatFits(_ size: CGSize, for textView: UITextView, width: CGFloat) {
-            cachedMeasurementKey = MeasurementKey(textView, width: width)
+        private func cacheSizeThatFits(_ size: CGSize, for textView: UITextView, width: CGFloat,
+                                       reachedTallest: Bool) {
+            let key = MeasurementKey(textView, width: width)
+            cachedMeasurementKey = key
             cachedMeasurementSize = size
+            tallestMeasurements[key.layout] = reachedTallest ? (key.text, size) : nil
         }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange,
