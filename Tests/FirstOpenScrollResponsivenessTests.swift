@@ -772,6 +772,101 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
         XCTAssertNil(store.observedConversation(for: selected))
     }
 
+    func testReplyRowQuoteTargetsAndReadVisibilityFollowOnlyItsConversation() throws {
+        let (domain, _, context, selected) = try makeChatDomain(person: "reply-row-observation")
+        let binding = ConversationBinding(request: selected, revision: 1)
+        let session = ExactText("session")
+        for (sequence, text) in [(2, "First unread"), (3, "Latest quote")] {
+            let turn = ConversationTurn(id: ExactText("selected-\(sequence)"), binding: binding,
+                author: .origin, sessionHandle: session, text: ExactText(text), kind: .reply)
+            try domain.applyConversation(ConversationEvent(sequence: UInt64(sequence), binding: binding,
+                fact: .turn(turn)), context: context)
+        }
+        let other = RequestKey(accountScope: selected.accountScope,
+            senderID: selected.senderID, messageID: ExactText("other-reply-row"))
+        let otherBinding = ConversationBinding(request: other, revision: 1)
+        try domain.applyConversation(ConversationEvent(sequence: 4, binding: otherBinding,
+            fact: .request(sessionHandle: session, payload: .null)), context: context)
+        let store = try LivePresentationStore(store: domain, context: context)
+        var reference = InboxViewListItem(kind: .reply, key: selected,
+            conversationSequence: 3, openAtConversationSequence: 2, unseenCount: 2)
+        func row(observed: Bool) -> ReplyItemNormalRow? {
+            observed ? InboxReplyObservation.row(for: reference, in: store)
+                : ReplyItemNormalRowProjection.resolve(reference, in: store.conversation(for: selected))
+        }
+        func readThrough(observed: Bool) -> UInt64? {
+            observed ? InboxReplyObservation.readThrough(for: selected, in: store)
+                : store.conversation(for: selected)?.accountReadThroughConversationSequence
+        }
+        func visibleReplies(observed: Bool) -> [InboxNormalListDisplayEntry.ID] {
+            InboxNormalListProjection.entries(rows: [], serverItems: [reference], in: .inbox, search: "",
+                locallyReadThrough: { key in
+                    XCTAssertEqual(key, selected)
+                    return readThrough(observed: observed)
+                }).map(\.id)
+        }
+        let initial = try XCTUnwrap(row(observed: true))
+        XCTAssertEqual(initial, row(observed: false))
+        XCTAssertEqual(initial.quotedReply.text, ExactText("Latest quote"))
+        XCTAssertEqual(initial.openTargetTurnID, ExactText("selected-2"))
+        XCTAssertEqual(visibleReplies(observed: true), [.reply(selected)])
+        var broadInvalidations = 0
+        var narrowInvalidations = 0
+        for sequence in 5...36 {
+            let broad = InvalidationFlag()
+            let narrow = InvalidationFlag()
+            withObservationTracking {
+                _ = row(observed: false)
+                _ = readThrough(observed: false)
+            } onChange: { broad.set() }
+            withObservationTracking {
+                _ = row(observed: true)
+                _ = readThrough(observed: true)
+            } onChange: { narrow.set() }
+            let turn = ConversationTurn(id: ExactText("other-\(sequence)"), binding: otherBinding,
+                author: .origin, sessionHandle: session, text: ExactText("Unrelated reply"), kind: .reply)
+            try domain.applyConversation(ConversationEvent(sequence: UInt64(sequence), binding: otherBinding,
+                fact: .turn(turn)), context: context)
+            try store.refreshFromDurableStore()
+            if broad.value { broadInvalidations += 1 }
+            if narrow.value { narrowInvalidations += 1 }
+            XCTAssertEqual(row(observed: true), initial)
+            XCTAssertEqual(row(observed: true), row(observed: false))
+            XCTAssertEqual(readThrough(observed: true), readThrough(observed: false))
+        }
+        XCTAssertEqual(broadInvalidations, 32)
+        XCTAssertEqual(narrowInvalidations, 0)
+        print("Reply row observation for 32 unrelated Chat events: before=\(broadInvalidations), after=\(narrowInvalidations)")
+
+        let selectedChanged = InvalidationFlag()
+        withObservationTracking { _ = row(observed: true) } onChange: { selectedChanged.set() }
+        let latest = ConversationTurn(id: ExactText("selected-new"), binding: binding,
+            author: .origin, sessionHandle: session, text: ExactText("New quote"), kind: .reply)
+        try domain.applyConversation(ConversationEvent(sequence: 37, binding: binding,
+            fact: .turn(latest)), context: context)
+        try store.refreshFromDurableStore()
+        XCTAssertTrue(selectedChanged.value)
+        reference = InboxViewListItem(kind: .reply, key: selected,
+            conversationSequence: 37, openAtConversationSequence: 2, unseenCount: 3)
+        XCTAssertEqual(row(observed: true), row(observed: false))
+        XCTAssertEqual(row(observed: true)?.quotedReply.text, ExactText("New quote"))
+        XCTAssertEqual(row(observed: true)?.openTargetTurnID, ExactText("selected-2"))
+
+        let readChanged = InvalidationFlag()
+        withObservationTracking { _ = readThrough(observed: true) } onChange: { readChanged.set() }
+        try domain.applyConversation(ConversationEvent(sequence: 38,
+            binding: ConversationBinding(request: selected, revision: 0),
+            fact: .readPosition(eventID: ExactText("read-selected"), readThroughConversationSequence: 37)),
+            context: context)
+        try store.refreshFromDurableStore()
+        XCTAssertTrue(readChanged.value)
+        XCTAssertEqual(readThrough(observed: true), 37)
+        XCTAssertEqual(readThrough(observed: true), readThrough(observed: false))
+        XCTAssertEqual(visibleReplies(observed: true), [])
+        XCTAssertEqual(visibleReplies(observed: true), visibleReplies(observed: false))
+        XCTAssertEqual(row(observed: true), row(observed: false), "Reading hides the list reply, not its saved Chat.")
+    }
+
     private func makeChatDomain(person: String, progress: Bool = false) throws
         -> (ClientRepository, DelayedAttentionPersistence, ProfileContext, RequestKey) {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
