@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "keep-session-through-connection-problems",
+          "symbol": "wifi",
+          "title": "Stay signed in",
+          "detail": "Harklight no longer signs you out after a brief connection problem."
+        },
+        {
           "id": "whats-new-shows-only-new",
           "symbol": "sparkles",
           "title": "What’s New shows only what’s new",

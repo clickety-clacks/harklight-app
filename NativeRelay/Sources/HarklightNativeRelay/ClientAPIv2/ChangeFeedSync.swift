@@ -322,7 +322,7 @@ public actor ChangeFeedSync {
         } catch let error as APIError where error.token == .accountPaused {
             report(Self.feedOperation, phase: "open", error: error, initiator: .serverClosed)
             return .accountPaused
-        } catch let error where Self.isRevocation(error) {
+        } catch let error where (transport as? ClientAPIAccess)?.state == .revoked {
             report(Self.feedOperation, phase: "open", error: error, initiator: .deviceRevoked)
             return .revoked
         } catch is CancellationError {
@@ -357,6 +357,10 @@ public actor ChangeFeedSync {
     }
 
     private func endAfterRequestFailure(_ error: any Error, phase: String) -> FeedEnd {
+        if (transport as? ClientAPIAccess)?.state == .revoked {
+            report(Self.feedOperation, phase: phase, error: error, initiator: .deviceRevoked)
+            return .revoked
+        }
         if let api = error as? APIError, api.isSharedCapabilityRefusal {
             return .sharedScopeRefused(api, phase: phase)
         }
@@ -453,14 +457,5 @@ public actor ChangeFeedSync {
     /// `cursor_expired` or `storage_unavailable`; never for idleness.
     static func initiator(forClosingReason reason: String) -> ErrorLogInitiator {
         reason == "revoked" ? .deviceRevoked : .serverClosed
-    }
-
-    /// A revoked device fails the TLS handshake: the server rejects its
-    /// certificate. A browser session gets 401 instead.
-    static func isRevocation(_ error: any Error) -> Bool {
-        if let error = error as? APIError { return error.status == 401 }
-        let value = error as NSError
-        return value.domain == NSURLErrorDomain &&
-            (value.code == NSURLErrorClientCertificateRejected || value.code == NSURLErrorClientCertificateRequired)
     }
 }

@@ -430,7 +430,7 @@ public actor ActionOutbox {
             unauthorized = true
             report(entry, phase: "send", error: error, initiator: .serverClosed, retryable: false)
             return (false, .failure(error))
-        } catch let error where ChangeFeedSync.isRevocation(error) {
+        } catch let error where (transport as? ClientAPIAccess)?.state == .revoked {
             unauthorized = true
             report(entry, phase: "send", error: error, initiator: .deviceRevoked, retryable: false)
             return (false, .failure(error))
