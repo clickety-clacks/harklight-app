@@ -605,8 +605,11 @@ final class ConversationSampleUITests: XCTestCase {
             normalReply.tap()
             XCTAssertTrue(newestReply.waitForExistence(timeout: 5), app.debugDescription)
         }
-        XCTAssertTrue(newestReply.isHittable,
-                      "The later reply must enter the chat viewport.\n\(app.debugDescription)")
+        // The reopened Chat popover and its scroll settle after the reply exists.
+        let newestSettled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"),
+                                                      object: newestReply)
+        XCTAssertEqual(XCTWaiter.wait(for: [newestSettled], timeout: 5), .completed,
+                       "The later reply must enter the chat viewport.\n\(app.debugDescription)")
         if !isPad { returnToInbox() }
         XCTAssertTrue(normalReply.waitForNonExistence(timeout: 5),
                       "The sample reply row should clear after both replies have been visible.\n\(app.debugDescription)")
