@@ -269,6 +269,80 @@ final class V2RevocationRecoveryTests: XCTestCase {
     }
 
     @MainActor
+    func testTemporarilyUnreadableCredentialsKeepEnrollmentAndRecoverAfterUnlock() async throws {
+        for itemClass in [kSecClassGenericPassword, kSecClassKey, kSecClassCertificate, kSecClassIdentity] {
+            for status in [errSecInteractionNotAllowed, errSecNotAvailable, errSecDecode] {
+                let namespace = "locked-credential-test-" + UUID().uuidString
+                let enrollment = NativeEnrollmentStore(service: namespace)
+                let join = NativeGuidedJoinStore(namespace: namespace)
+                let identities = NativeInstallationIdentityStore(namespace: namespace + ".key.fixture")
+                defer {
+                    try? identities.retire()
+                    _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                                       kSecAttrService as String: namespace] as CFDictionary)
+                }
+                let identity = try identities.loadOrCreate()
+                let record = NativeEnrollmentRecord(host: "relay.example", enrollmentPort: 18444, relayPort: 18443,
+                    trustedRootDER: identity.certificateDER, identityLabel: identity.label, deviceID: identity.deviceID,
+                    approvalCode: "", statusSecret: "", expiresAt: nil, statusExpiresAt: nil, personID: "person")
+                try enrollment.retainAccount(record)
+                let keychain = TemporarilyUnreadableKeychain(itemClass: itemClass, status: status)
+                let lockedEnrollment = NativeEnrollmentStore(service: namespace, keychainLookup: keychain.lookup)
+                let launch = NativeAppLaunch(arguments: [], enrollmentStore: lockedEnrollment, joinStore: join)
+                await launch.restoreInstallation()
+                XCTAssertEqual(launch.route, .restoring, "A temporary Keychain error must quietly reconnect.")
+                XCTAssertTrue(launch.waitingForStoredCredential)
+                XCTAssertFalse(launch.accountOpenFailed)
+                XCTAssertEqual(try enrollment.load(), record)
+                XCTAssertTrue(try join.archivedDepartures().isEmpty)
+                await launch.retryAccountOpening()
+                XCTAssertEqual(launch.route, .restoring, "A retry before unlock preserves the enrollment.")
+
+                let lifecycle = NativeRelayLifecycle(enrollment: enrollment)
+                launch.guidedJoin.connectApproved = { restored in
+                    XCTAssertEqual(restored, record)
+                    try await launch.activate(lockedEnrollment.material(from: restored), lifecycle: lifecycle)
+                    return true
+                }
+                keychain.unlock()
+                if itemClass as String == kSecClassGenericPassword as String {
+                    await launch.retryAccountOpening()
+                } else {
+                    // The protected-data event and foreground loop use this same path.
+                    await launch.retryStoredInstallationIfNeeded()
+                }
+                XCTAssertEqual(launch.route, .inbox)
+                XCTAssertEqual(launch.inboxPresentation?.notificationContext.identity, record.accountIdentity)
+                XCTAssertEqual(try enrollment.load(), record)
+                XCTAssertTrue(try join.archivedDepartures().isEmpty)
+                launch.guidedJoin.connectApproved = nil
+                await lifecycle.deactivate()
+            }
+        }
+    }
+
+    @MainActor
+    func testKnownRevokedCredentialStillRequiresSignInWhileKeychainIsLocked() async throws {
+        let namespace = "revoked-locked-test-" + UUID().uuidString
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        defer { _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                                  kSecAttrService as String: namespace] as CFDictionary) }
+        var record = NativeEnrollmentRecord(host: "relay.example", enrollmentPort: 18444, relayPort: 18443,
+            trustedRootDER: Data([1]), identityLabel: "missing", deviceID: "device",
+            approvalCode: "", statusSecret: "", expiresAt: nil, statusExpiresAt: nil, personID: "person")
+        record.v2Revoked = true
+        try enrollment.retainAccount(record)
+        let keychain = TemporarilyUnreadableKeychain(itemClass: kSecClassIdentity, status: errSecInteractionNotAllowed)
+        let launch = NativeAppLaunch(arguments: [],
+            enrollmentStore: NativeEnrollmentStore(service: namespace, keychainLookup: keychain.lookup),
+            joinStore: NativeGuidedJoinStore(namespace: namespace))
+        await launch.restoreInstallation()
+        XCTAssertEqual(launch.route, .signIn)
+        guard case .reenrolmentRequired = launch.state else { return XCTFail("Expected revoked recovery.") }
+        XCTAssertFalse(launch.accountOpenFailed)
+    }
+
+    @MainActor
     func testLegacyEnrollmentSurvivesAddingSwitchingAndRemovingAnotherAccount() throws {
         let namespace = "account-upgrade-test-" + UUID().uuidString
         let store = NativeEnrollmentStore(service: namespace)
@@ -466,4 +540,29 @@ private struct HostedRecoveryExchange: ClientAPITransport {
         AsyncThrowingStream { $0.finish() }
     }
     func changeBatch(after: Rev) async throws -> FeedBatch { throw URLError(.unsupportedURL) }
+}
+
+/// Returns the OS status seen while protected Keychain data is unavailable,
+/// then reads the same real fixture identity after unlock.
+private final class TemporarilyUnreadableKeychain: @unchecked Sendable {
+    private let lock = NSLock()
+    private let itemClass: CFString
+    private let status: OSStatus
+    private var isLocked = true
+
+    init(itemClass: CFString, status: OSStatus) {
+        self.itemClass = itemClass
+        self.status = status
+    }
+
+    func unlock() { lock.withLock { isLocked = false } }
+
+    func lookup(_ query: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus {
+        let fields = query as NSDictionary
+        if lock.withLock({ isLocked }), fields[kSecReturnAttributes] as? Bool != true,
+           fields[kSecClass] as? String == itemClass as String {
+            return status
+        }
+        return SecItemCopyMatching(query, result)
+    }
 }

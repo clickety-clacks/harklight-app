@@ -47,6 +47,7 @@ enum AppRoute: Equatable {
         var isRestoring = false
         var isOpeningAccount = false
         var accountOpenFailed = false
+        var waitingForStoredCredential = false
         var hasSelectedArchive = false
         var showsEnrollment = false
         var hasJoinProgress = false
@@ -59,6 +60,7 @@ enum AppRoute: Equatable {
         if input.isOpeningAccount && !input.hasInbox { return .restoring }
         if input.isRestoring && !input.hasInbox && !input.hasSelectedArchive &&
             !input.hasDisconnectedArchive && !input.hasJoinProgress { return .restoring }
+        if input.waitingForStoredCredential && !input.hasInbox { return .restoring }
         if input.accountOpenFailed { return .recovery }
         if input.state == .reenrolmentRequired { return .signIn }
         if input.hasSelectedArchive { return .archive }
@@ -151,6 +153,7 @@ final class NativeAppLaunch {
     @ObservationIgnored private let guidedJoinStore: NativeGuidedJoinStore
     @ObservationIgnored private let notifications = NativeNotificationPermission.system
     @ObservationIgnored private var didRestore = false
+    private(set) var waitingForStoredCredential = false { didSet { updateRoute() } }
     @ObservationIgnored private var activationGeneration = UUID()
     @ObservationIgnored private let archivedPersistence: @MainActor () throws -> any PendingActionPersistence
     @ObservationIgnored private let accountPersistence: @Sendable () throws -> any PendingActionPersistence
@@ -397,6 +400,7 @@ final class NativeAppLaunch {
             isRestoring: !didFinishRestoring,
             isOpeningAccount: isOpeningAccount && guidedJoin.screen == .welcome,
             accountOpenFailed: accountOpenFailed && kind == .enrollmentRequired && guidedJoin.screen == .welcome,
+            waitingForStoredCredential: waitingForStoredCredential,
             hasSelectedArchive: selectedArchivedPresentation != nil && selectedArchivedAccount != nil,
             showsEnrollment: showsEnrollment,
             hasJoinProgress: guidedJoin.isShowing && guidedJoin.screen != .welcome,
@@ -419,7 +423,30 @@ final class NativeAppLaunch {
         if isIsolatedRelayTestSeed { return }
 #endif
         try? guidedJoinStore.resumeArchivedDepartureCleanup()
-        if let record = try? enrollment.load(), !canOpenStoredCredential(record) {
+        let storedRecord: NativeEnrollmentRecord?
+        do { storedRecord = try enrollment.load() }
+        catch NativeEnrollmentError.credentialUnavailable {
+            // Keychain data can be unavailable until the phone is unlocked.
+            // Keep restoration retryable instead of offering a new sign-in.
+            waitingForStoredCredential = true
+            accountOpenFailed = false
+            return
+        } catch {
+            // Retain the existing handling for missing or invalid saved data.
+            storedRecord = nil
+        }
+        let canOpen: Bool
+        do { canOpen = try storedRecord.map(canOpenStoredCredential) ?? true }
+        catch NativeEnrollmentError.credentialUnavailable {
+            activeEnrollmentRecord = storedRecord
+            state = .enrollmentRequired
+            waitingForStoredCredential = true
+            accountOpenFailed = false
+            return
+        } catch { canOpen = false }
+        if let record = storedRecord, !canOpen {
+            waitingForStoredCredential = false
+            accountOpenFailed = false
             refreshArchivedAccounts()
             let archived = NativeAccountDeparture(record: record, replacement: nil, removed: true)
             let source = archivedAccountDepartures.first { $0.archiveID == archived.archiveID } ?? archived
@@ -428,6 +455,8 @@ final class NativeAppLaunch {
             state = .reenrolmentRequired(record)
             return
         }
+        waitingForStoredCredential = false
+        accountOpenFailed = false
         refreshArchivedAccounts()
         if let departure = try? guidedJoinStore.departure(),
            departure.replacement == nil, departure.removed || departure.v2SignOut != true {
@@ -1390,11 +1419,17 @@ final class NativeAppLaunch {
         (try? enrollment.accounts().filter { $0.isApproved && $0.v2Revoked != true }) ?? []
     }
 
-    private func canOpenStoredCredential(_ record: NativeEnrollmentRecord) -> Bool {
+    private func canOpenStoredCredential(_ record: NativeEnrollmentRecord) throws -> Bool {
         guard record.isApproved, record.v2Revoked != true else { return false }
         switch record.sessionMigration {
         case .active, .activating: return true
-        default: return (try? enrollment.material(from: record)) != nil
+        default:
+            do {
+                _ = try enrollment.material(from: record)
+                return true
+            } catch NativeEnrollmentError.credentialUnavailable {
+                throw NativeEnrollmentError.credentialUnavailable
+            } catch { return false }
         }
     }
 
@@ -1564,7 +1599,19 @@ final class NativeAppLaunch {
 
     func requestAccountOpeningRetry() { accountOpenRetryID = UUID() }
 
+    func retryStoredInstallationIfNeeded() async {
+        guard waitingForStoredCredential, !isOpeningAccount else { return }
+        isOpeningAccount = true
+        defer { isOpeningAccount = false }
+        await restoreStoredInstallation()
+        await resolveMessageDeepLink(synchronized: notificationSynchronized)
+    }
+
     func retryAccountOpening() async {
+        if waitingForStoredCredential {
+            await retryStoredInstallationIfNeeded()
+            return
+        }
         guard !isOpeningAccount, let record = activeEnrollmentRecord else { return }
         do { try await switchToSelectedAccount(record) }
         catch {

@@ -18,12 +18,15 @@ struct NativeInstallationIdentity {
 
 struct NativeInstallationIdentityStore {
     let namespace: String
+    private let keychainLookup: NativeKeychainLookup
 
     // Last second representable by X.509 GeneralizedTime: 9999-12-31T23:59:59Z.
     private static let certificateNotAfter = Date(timeIntervalSince1970: 253_402_300_799)
 
-    init(namespace: String = "co.clicketyclacks.Harklight.guided-installation") {
+    init(namespace: String = "co.clicketyclacks.Harklight.guided-installation",
+         keychainLookup: @escaping NativeKeychainLookup = { SecItemCopyMatching($0, $1) }) {
         self.namespace = namespace
+        self.keychainLookup = keychainLookup
     }
 
     func loadOrCreate() throws -> NativeInstallationIdentity {
@@ -94,7 +97,8 @@ struct NativeInstallationIdentityStore {
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = keychainLookup(query as CFDictionary, &result)
+        try NativeEnrollmentError.checkCredentialRead(status, query: query, lookup: keychainLookup)
         if status == errSecSuccess, let result,
            CFGetTypeID(result) == SecCertificateGetTypeID() {
             let retained = result as! SecCertificate
@@ -128,14 +132,17 @@ struct NativeInstallationIdentityStore {
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
         result = nil
-        let foundIdentity = SecItemCopyMatching(identityQuery as CFDictionary, &result)
+        let foundIdentity = keychainLookup(identityQuery as CFDictionary, &result)
+        try NativeEnrollmentError.checkCredentialRead(foundIdentity, query: identityQuery, lookup: keychainLookup)
         guard foundIdentity == errSecSuccess,
               let result, CFGetTypeID(result) == SecIdentityGetTypeID() else {
             throw InstallationIdentityFailure.keychain(operation: "assemble identity", status: foundIdentity)
         }
         let identity = result as! SecIdentity
         var identityKey: SecKey?
-        guard SecIdentityCopyPrivateKey(identity, &identityKey) == errSecSuccess,
+        let keyStatus = SecIdentityCopyPrivateKey(identity, &identityKey)
+        try NativeEnrollmentError.checkCredentialRead(keyStatus, itemExists: true)
+        guard keyStatus == errSecSuccess,
               let identityKey, let identityPublicKey = SecKeyCopyPublicKey(identityKey),
               let identityPublicDER = SecKeyCopyExternalRepresentation(identityPublicKey, nil) as Data?,
               identityPublicDER == publicDER else {
@@ -198,7 +205,8 @@ struct NativeInstallationIdentityStore {
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = keychainLookup(query as CFDictionary, &result)
+        try NativeEnrollmentError.checkCredentialRead(status, query: query, lookup: keychainLookup)
         if status == errSecSuccess, let result, CFGetTypeID(result) == SecKeyGetTypeID() {
             return result as! SecKey
         }

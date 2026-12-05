@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "reconnect-after-keychain-unlock",
+          "symbol": "arrow.clockwise",
+          "title": "Stay signed in when reopening Harklight",
+          "detail": "Harklight quietly reconnects when your phone temporarily cannot read your saved sign-in."
+        },
+        {
           "id": "keep-session-through-connection-problems",
           "symbol": "wifi",
           "title": "Stay signed in",
