@@ -169,7 +169,8 @@ struct HarklightApp: App {
             }
             .sheet(isPresented: $releaseNotes.isShowingCurrentRelease) {
                 if !releaseNotes.notesToShow.isEmpty {
-                    ReleaseNotesSheet(notes: releaseNotes.notesToShow)
+                    ReleaseNotesSheet(notes: releaseNotes.notesToShow,
+                                      hiddenCount: releaseNotes.hiddenHighlightCount)
                         .foregroundChatNotificationLayer()
                         .harklightSheetSurface()
                 }
