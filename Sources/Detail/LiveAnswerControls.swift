@@ -288,6 +288,20 @@ private struct LiveProjectedInputView: View {
             : store.draft(for: request.key, revision: request.requestRevision)?.inputs[input.id]
     }
 
+    private var selectedActionID: ExactText? {
+        if let localReplyDraftSession {
+            return localReplyDraftSession.inputChoices[input.id]?.selectedActionID
+        }
+        return draft?.selectedActionID
+    }
+
+    private func hasReplyText(for action: ProjectedAction) -> Bool {
+        if let localReplyDraftSession {
+            return localReplyDraftSession.inputChoices[input.id]?.actionsWithText.contains(action.id) == true
+        }
+        return !(draft?.textByActionID[action.id]?.rawValue ?? "").isEmpty
+    }
+
     private var textBinding: Binding<String> {
         if let localReplyDraftSession {
             let target = ReplyEditorTarget(inputID: input.id.rawValue,
@@ -380,8 +394,7 @@ private struct LiveProjectedInputView: View {
 
     @ViewBuilder
     private func inlineReplyAction(_ action: ProjectedAction,
-                                   selected: Bool,
-                                   text: String) -> some View {
+                                   selected: Bool) -> some View {
         let detail = localExample != nil && action.id.rawValue == "own"
             ? "Write it here, or say why none of these fit."
             : ""
@@ -534,10 +547,9 @@ private struct LiveProjectedInputView: View {
     private func actionButton(_ action: ProjectedAction) -> some View {
         let selected = request.isDefaultAnswered
             ? request.defaultAnswerAction == ProjectedActionReference(inputID: input.id, actionID: action.id)
-            : draft?.selectedActionID == action.id
-        let replyText = draft?.textByActionID[action.id]?.rawValue ?? ""
-        if action.kind == .text && (selected || !replyText.isEmpty) {
-            inlineReplyAction(action, selected: selected, text: replyText)
+            : selectedActionID == action.id
+        if action.kind == .text && (selected || hasReplyText(for: action)) {
+            inlineReplyAction(action, selected: selected)
         } else if let localExample,
            let option = localExample.message.options.first(where: { $0.id == action.id.rawValue }) {
             SampleChoiceRow(option: option, selected: selected,
@@ -772,10 +784,25 @@ struct LiveCompatibilityActions: View {
         }
         if let submittedCompatibilityDraft { return submittedCompatibilityDraft.selectedActionID }
         if let localReplyDraftSession {
-            return localReplyDraftSession.draft.compatibility.selectedActionID
+            return localReplyDraftSession.compatibilityChoices.selectedActionID
         }
         return readOnly ? (request.submittedAnswer ?? request.draft).compatibility.selectedActionID
             : store.draft(for: request.key, revision: request.requestRevision)?.compatibility.selectedActionID
+    }
+
+    private func hasReplyText(for action: ProjectedAction) -> Bool {
+        if let submittedCompatibilityDraft {
+            return !(submittedCompatibilityDraft.textByActionID[action.id]?.rawValue ?? "").isEmpty
+        }
+        if readOnly {
+            return !((request.submittedAnswer ?? request.draft).compatibility
+                .textByActionID[action.id]?.rawValue ?? "").isEmpty
+        }
+        if let localReplyDraftSession {
+            return localReplyDraftSession.compatibilityChoices.actionsWithText.contains(action.id)
+        }
+        return !(store.draft(for: request.key, revision: request.requestRevision)?
+            .compatibility.textByActionID[action.id]?.rawValue ?? "").isEmpty
     }
 
     private var seenActionPresentation: SeenActionPresentation {
@@ -826,8 +853,7 @@ struct LiveCompatibilityActions: View {
     @ViewBuilder
     private func compatibilityChoice(_ action: ProjectedAction,
                                      selected: Bool,
-                                     detail: String,
-                                     text: String) -> some View {
+                                     detail: String) -> some View {
         let target = ReplyEditorTarget(inputID: nil, actionID: action.id.rawValue)
         let suggested = localExample?.message.options.first { $0.id == action.id.rawValue }.map {
             if case .suggested = $0.role { true } else { false }
@@ -877,14 +903,9 @@ struct LiveCompatibilityActions: View {
                 ForEach(actions, id: \.id) { action in
                     let option = localExample?.message.options.first { $0.id == action.id.rawValue }
                     let isSelected = selected == action.id
-                    let compatibilityDraft = submittedCompatibilityDraft ??
-                        (readOnly ? (request.submittedAnswer ?? request.draft).compatibility
-                         : (localReplyDraftSession?.draft.compatibility ??
-                            store.draft(for: request.key, revision: request.requestRevision)?.compatibility))
-                    let replyText = compatibilityDraft?.textByActionID[action.id]?.rawValue ?? ""
-                    if action.kind == .text && (isSelected || !replyText.isEmpty) {
-                        compatibilityChoice(action, selected: isSelected, detail: option?.detail ?? "",
-                                            text: replyText)
+                    let hasText = hasReplyText(for: action)
+                    if action.kind == .text && (isSelected || hasText) {
+                        compatibilityChoice(action, selected: isSelected, detail: option?.detail ?? "")
                     } else {
                         liveChoiceButton(style: style(for: action), selected: isSelected, readOnly: readOnly,
                                          perform: { activate(action) }) {
@@ -899,7 +920,7 @@ struct LiveCompatibilityActions: View {
                                                 : isSelected ? "Selected" : "Not selected"))
                         .accessibilityIdentifier("request-choice-\(action.id.rawValue)")
                         if choiceNotesMode, Self.isChoice(action), isSelected,
-                           !(readOnly && replyText.isEmpty) {
+                           !(readOnly && !hasText) {
                             ChoiceNoteField(
                                 text: replyTextBinding(ReplyEditorTarget(inputID: nil, actionID: action.id.rawValue)),
                                 focusedID: $focusedReplyActionID,

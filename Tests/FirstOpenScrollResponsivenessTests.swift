@@ -867,6 +867,90 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
         XCTAssertEqual(row(observed: true), row(observed: false), "Reading hides the list reply, not its saved Chat.")
     }
 
+    func testReplyChoicesKeepSelectionAndNotePresenceWhileTyping() {
+        let key = RequestKey(accountScope: ExactText("account"), senderID: ExactText("sender"),
+                             messageID: ExactText("choice-observation"))
+        let yes = ProjectedAction(id: ExactText("yes"), label: ExactText("Yes"), kind: .value,
+                                  value: .bool(true))
+        let reply = ProjectedAction(id: ExactText("reply"), label: ExactText("Other"), kind: .text)
+        let field = ExactText("answer")
+        for compatibility in [true, false] {
+            let projection: AdmittedRequestProjection = compatibility ? .compatibility([yes, reply])
+                : .sender(AdmittedSenderProjection(
+                    scene: ProjectedSceneNode(id: "scene", kind: .stack(.vertical, [])),
+                    inputs: [ProjectedInput(id: field, label: ExactText("Answer"), kind: .response([yes, reply]))],
+                    illustrations: [], submissionLabel: ExactText("Send")))
+            let request = PresentedRequest(key: key, requestRevision: 1, acceptanceOrder: 1,
+                title: ExactText("Question"), body: nil, originalContentJSON: "{}", selector: nil,
+                draft: RequestDraft(inputs: [:]), lifecycleStatus: .open, receiptFacts: nil, intentReceipt: nil,
+                projection: projection)
+            let session = ReplyEditorDraftSession(request: request, canSubmitFromSnapshot: true)
+            let inputID: ExactText? = compatibility ? nil : field
+            let target = ReplyEditorTarget(inputID: inputID?.rawValue, actionID: reply.id.rawValue)
+            func choices() -> ReplyEditorChoiceState? {
+                compatibility ? session.compatibilityChoices : session.inputChoices[field]
+            }
+            session.selectAction(reply.id, inputID: inputID)
+            XCTAssertEqual(choices()?.selectedActionID, reply.id)
+            XCTAssertEqual(choices()?.actionsWithText, [])
+            let becameNonempty = InvalidationFlag()
+            withObservationTracking { _ = choices() } onChange: { becameNonempty.set() }
+            session.updateText("a", target: target)
+            XCTAssertTrue(becameNonempty.value, "The first character must reveal an existing text answer.")
+            XCTAssertEqual(choices()?.actionsWithText, [reply.id])
+
+            var broadInvalidations = 0
+            var narrowInvalidations = 0
+            for count in 2...33 {
+                let broad = InvalidationFlag()
+                let narrow = InvalidationFlag()
+                withObservationTracking {
+                    _ = session.draft
+                    _ = session.hasLocalChanges
+                    _ = session.noCommentSelected
+                } onChange: { broad.set() }
+                withObservationTracking {
+                    _ = choices()
+                    _ = session.hasLocalChanges
+                    _ = session.noCommentSelected
+                } onChange: { narrow.set() }
+                let text = String(repeating: "a", count: count)
+                session.updateText(text, target: target)
+                if broad.value { broadInvalidations += 1 }
+                if narrow.value { narrowInvalidations += 1 }
+                XCTAssertEqual(choices()?.selectedActionID, reply.id)
+                XCTAssertEqual(choices()?.actionsWithText, [reply.id])
+                let savedText = compatibility ? session.draft.compatibility.textByActionID[reply.id]
+                    : session.draft.inputs[field]?.textByActionID[reply.id]
+                XCTAssertEqual(savedText, ExactText(text), "Every character remains in the local draft.")
+            }
+            XCTAssertEqual(broadInvalidations, 32)
+            XCTAssertEqual(narrowInvalidations, 0)
+            print("Reply choice observation (\(compatibility ? "compatibility" : "sender")), 32 continued keystrokes: before=\(broadInvalidations), after=\(narrowInvalidations)")
+            let savedDraft = session.draft
+            let becameEmpty = InvalidationFlag()
+            withObservationTracking { _ = choices() } onChange: { becameEmpty.set() }
+            session.updateText("", target: target)
+            XCTAssertTrue(becameEmpty.value)
+            XCTAssertEqual(choices()?.selectedActionID, reply.id)
+            XCTAssertEqual(choices()?.actionsWithText, [])
+            session.selectAction(yes.id, inputID: inputID)
+            XCTAssertEqual(choices()?.selectedActionID, yes.id)
+            session.updateText("A note", target: ReplyEditorTarget(inputID: inputID?.rawValue,
+                                                                 actionID: yes.id.rawValue))
+            XCTAssertEqual(choices()?.actionsWithText, [yes.id])
+            session.selectNoComment()
+            XCTAssertTrue(session.noCommentSelected)
+            XCTAssertNil(choices()?.selectedActionID)
+            XCTAssertEqual(choices()?.actionsWithText, [yes.id], "No comment keeps local words.")
+            session.restore(savedDraft)
+            XCTAssertFalse(session.noCommentSelected)
+            XCTAssertEqual(choices()?.selectedActionID, reply.id)
+            XCTAssertEqual(choices()?.actionsWithText, [reply.id])
+            XCTAssertEqual(session.draft, savedDraft, "Edit restores all words and the selected answer.")
+        }
+    }
+
     private func makeChatDomain(person: String, progress: Bool = false) throws
         -> (ClientRepository, DelayedAttentionPersistence, ProfileContext, RequestKey) {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),

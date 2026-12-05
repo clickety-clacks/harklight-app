@@ -548,6 +548,9 @@ extension SubmissionControlPhaseTests {
             session.adoptRequest(revisionRequest(2, label: "Approve?", choices: choices), canSubmit: true)
             XCTAssertEqual(session.draft.inputs[ExactText("field")]?.selectedActionID,
                            choices == [original] ? original.id : nil)
+            XCTAssertEqual(session.inputChoices[ExactText("field")]?.selectedActionID,
+                           choices == [original] ? original.id : nil)
+            XCTAssertEqual(session.inputChoices[ExactText("field")]?.actionsWithText, [])
             XCTAssertEqual(session.earlierDraftText, "Approve?\nYes")
         }
     }
