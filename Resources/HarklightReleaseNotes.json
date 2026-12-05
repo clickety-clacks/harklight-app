@@ -502,7 +502,7 @@
     {
       "id": "no-extra-titles",
       "marketingVersion": "0.2.0",
-      "testFlightBuildNumber": null,
+      "testFlightBuildNumber": 483,
       "highlights": [
         {
           "id": "brighter-dark-chat-background",
@@ -827,6 +827,19 @@
           "symbol": "arrow.down.to.line",
           "title": "See your message after you send it",
           "detail": "Sending in Chat always scrolls to your new message, even after you rotate your device or scroll back through earlier messages."
+        }
+      ]
+    },
+    {
+      "id": "whats-new-unseen-only",
+      "marketingVersion": "0.2.0",
+      "testFlightBuildNumber": null,
+      "highlights": [
+        {
+          "id": "whats-new-shows-only-new",
+          "symbol": "sparkles",
+          "title": "What’s New shows only what’s new",
+          "detail": "After an update, What’s New lists only changes you haven’t seen, up to five, with a link to the full history in Settings."
         }
       ]
     }

@@ -39,7 +39,8 @@ struct HarklightReleaseNote: Identifiable, Sendable {
     /// Minimum installed build where an update can appear. For a numbered update,
     /// this is its evidenced first shipped build.
     let visibleFromBuildIdentifier: Int?
-    let highlights: [Highlight]
+    /// What's New may present a subset: only unseen highlights, capped.
+    var highlights: [Highlight]
 
     init(buildIdentifier: Int, marketingVersion: String, highlights: [Highlight]) {
         id = String(buildIdentifier)
@@ -763,6 +764,56 @@ enum ReleaseNotesLifecycle {
     static let seenBuildIdentifiersDefaultsKey = "release-notes.seen-build-identifiers"
     static let lastSeenBuildIdentifierDefaultsKey = "release-notes.last-seen-build-identifier"
     static let seenUpdateIdentifiersDefaultsKey = "release-notes.seen-update-identifiers"
+    static let seenHighlightIdentifiersDefaultsKey = "release-notes.seen-highlight-identifiers"
+    /// What's New shows at most this many rows; the rest stay in Settings history.
+    static let whatsNewRowLimit = 5
+
+    /// A highlight's seen identity. A carried pending entry keeps its id across builds,
+    /// so a row seen under one build number is not shown again under the next.
+    static func highlightIdentifier(_ note: HarklightReleaseNote,
+                                    _ highlight: HarklightReleaseNote.Highlight) -> String {
+        "\(note.id)/\(highlight.id)"
+    }
+
+    /// Keeps only highlights the person has not seen, dropping entries left empty.
+    static func unseenHighlights(in notes: [HarklightReleaseNote],
+                                 seen: Set<String>) -> [HarklightReleaseNote] {
+        notes.compactMap { note in
+            guard !note.highlights.isEmpty else { return note }
+            var unseen = note
+            unseen.highlights = note.highlights.filter { !seen.contains(highlightIdentifier(note, $0)) }
+            return unseen.highlights.isEmpty ? nil : unseen
+        }
+    }
+
+    /// The newest `limit` rows: numbered releases newest build first, then earlier
+    /// updates, and within an entry the most recently added highlight first.
+    static func capped(_ notes: [HarklightReleaseNote],
+                       limit: Int = whatsNewRowLimit) -> (notes: [HarklightReleaseNote], hiddenCount: Int) {
+        let ordered = notes.enumerated().sorted { lhs, rhs in
+            switch (lhs.element.buildIdentifier, rhs.element.buildIdentifier) {
+            case let (l?, r?) where l != r: return l > r
+            case (.some, nil): return true
+            case (nil, .some): return false
+            default: return lhs.offset < rhs.offset
+            }
+        }.map(\.element)
+        var remaining = limit
+        var shown: [HarklightReleaseNote] = []
+        var hidden = 0
+        for note in ordered {
+            guard !note.highlights.isEmpty else { shown.append(note); continue }
+            let newestFirst = Array(note.highlights.reversed())
+            let kept = Array(newestFirst.prefix(max(remaining, 0)))
+            hidden += newestFirst.count - kept.count
+            remaining -= kept.count
+            guard !kept.isEmpty else { continue }
+            var visible = note
+            visible.highlights = kept
+            shown.append(visible)
+        }
+        return (shown, hidden)
+    }
 
     static func lastSeenBuildIdentifier(defaults: UserDefaults) -> Int? {
         if let storedBuild = defaults.object(forKey: lastSeenBuildIdentifierDefaultsKey) as? Int {
@@ -779,6 +830,23 @@ enum ReleaseNotesLifecycle {
         updateEntries: [HarklightReleaseNote] = HarklightReleaseNotes.updateEntries,
         seenUpdateIdentifiers: Set<String> = [],
         seenBuildIdentifiers: Set<Int> = [],
+        seenHighlightIdentifiers: Set<String> = [],
+        lastSeenBuildIdentifier: Int?,
+        hasPriorAppState: Bool
+    ) -> [HarklightReleaseNote] {
+        unseenHighlights(in: candidateNotes(
+            currentBuildIdentifier: currentBuildIdentifier, entries: entries, updateEntries: updateEntries,
+            seenUpdateIdentifiers: seenUpdateIdentifiers, seenBuildIdentifiers: seenBuildIdentifiers,
+            lastSeenBuildIdentifier: lastSeenBuildIdentifier, hasPriorAppState: hasPriorAppState),
+            seen: seenHighlightIdentifiers)
+    }
+
+    private static func candidateNotes(
+        currentBuildIdentifier: String?,
+        entries: [HarklightReleaseNote],
+        updateEntries: [HarklightReleaseNote],
+        seenUpdateIdentifiers: Set<String>,
+        seenBuildIdentifiers: Set<Int>,
         lastSeenBuildIdentifier: Int?,
         hasPriorAppState: Bool
     ) -> [HarklightReleaseNote] {
@@ -811,6 +879,8 @@ enum ReleaseNotesLifecycle {
 @Observable
 final class ReleaseNotesPresentation {
     private(set) var notesToShow: [HarklightReleaseNote] = []
+    /// Unseen rows beyond the What's New limit; they remain in Settings history.
+    private(set) var hiddenHighlightCount = 0
     @ObservationIgnored private let defaults: UserDefaults
 
     var isShowingCurrentRelease = false
@@ -829,18 +899,24 @@ final class ReleaseNotesPresentation {
         let seenBuildIdentifiers = Set((defaults.stringArray(
             forKey: ReleaseNotesLifecycle.seenBuildIdentifiersDefaultsKey) ?? [])
             .compactMap(Int.init))
+        let seenHighlightIdentifiers = Set(defaults.stringArray(
+            forKey: ReleaseNotesLifecycle.seenHighlightIdentifiersDefaultsKey) ?? [])
         let visibleUpdates = HarklightReleaseNotes.visibleUpdateEntries(
             currentBuildIdentifier: currentBuildIdentifier)
         let released = HarklightReleaseNotes.releasedEntries(
             currentBuildIdentifier: currentBuildIdentifier,
             entries: entries)
-        notesToShow = ReleaseNotesLifecycle.notesToPresent(
+        let unseen = ReleaseNotesLifecycle.notesToPresent(
             currentBuildIdentifier: currentBuildIdentifier,
             entries: entries,
             seenUpdateIdentifiers: seenUpdateIdentifiers,
             seenBuildIdentifiers: seenBuildIdentifiers,
+            seenHighlightIdentifiers: seenHighlightIdentifiers,
             lastSeenBuildIdentifier: lastSeenBuildIdentifier,
             hasPriorAppState: hasPriorAppState)
+        let capped = ReleaseNotesLifecycle.capped(unseen)
+        notesToShow = capped.notes
+        hiddenHighlightCount = capped.hiddenCount
 
         if let currentBuild = currentBuildIdentifier.flatMap(Int.init) {
             defaults.set(seenUpdateIdentifiers.union(visibleUpdates.map(\.id)).sorted(),
@@ -854,6 +930,13 @@ final class ReleaseNotesPresentation {
                 .union([String(maxSeenBuild)])
             defaults.set(seenBuildIdentifiers.sorted(),
                          forKey: ReleaseNotesLifecycle.seenBuildIdentifiersDefaultsKey)
+            // Every offered row counts as seen, including those past the limit;
+            // the full list stays one tap away in Settings.
+            let offered = unseen.flatMap { note in
+                note.highlights.map { ReleaseNotesLifecycle.highlightIdentifier(note, $0) }
+            }
+            defaults.set(seenHighlightIdentifiers.union(offered).sorted(),
+                         forKey: ReleaseNotesLifecycle.seenHighlightIdentifiersDefaultsKey)
         }
         isShowingCurrentRelease = !notesToShow.isEmpty
     }
@@ -937,6 +1020,7 @@ struct ReleaseNotesHistoryView: View {
 
 struct ReleaseNotesSheet: View {
     let notes: [HarklightReleaseNote]
+    var hiddenCount = 0
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -944,6 +1028,18 @@ struct ReleaseNotesSheet: View {
             List {
                 ForEach(notes) { note in
                     ReleaseNoteSection(note: note)
+                }
+                if hiddenCount > 0 {
+                    Section {
+                        NavigationLink {
+                            ReleaseNotesHistoryView(notes: HarklightReleaseNotes.settingsNotes())
+                        } label: {
+                            Text("See all in Settings",
+                                 comment: "Opens the full release-note history from a shortened What's New sheet.")
+                        }
+                        .accessibilityIdentifier("whats-new-see-all")
+                        .accessibilityHint(Text("\(hiddenCount) more updates are in Settings › Release notes"))
+                    }
                 }
             }
             .harklightListSurface(.sheet)

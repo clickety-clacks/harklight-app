@@ -955,6 +955,76 @@ final class ReleaseNotesTests: XCTestCase {
             .contains { $0.marketingVersion == "0.2.0" && $0.buildIdentifier == 107 })
     }
 
+    private func pendingNote(build: Int, highlights ids: [String]) -> HarklightReleaseNote {
+        HarklightReleaseNote(generatedIdentifier: "pending-release", buildIdentifier: build,
+            marketingVersion: "0.2.0", highlights: ids.map { id in
+                .init(id: id, symbol: "sparkles", title: LocalizedStringResource(String.LocalizationValue(id)),
+                      detail: LocalizedStringResource(String.LocalizationValue(id)))
+            })
+    }
+
+    @MainActor
+    func testCarriedPendingEntryShowsOnlyHighlightsNotYetSeen() throws {
+        let suite = "ReleaseNotesTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(499, forKey: ReleaseNotesLifecycle.lastSeenBuildIdentifierDefaultsKey)
+        defaults.set(["499"], forKey: ReleaseNotesLifecycle.seenBuildIdentifiersDefaultsKey)
+        defaults.set(HarklightReleaseNotes.updateEntries.map(\.id),
+                     forKey: ReleaseNotesLifecycle.seenUpdateIdentifiersDefaultsKey)
+
+        let first = ReleaseNotesPresentation(currentBuildIdentifier: "500", hasPriorAppState: true,
+            entries: [pendingNote(build: 500, highlights: ["a", "b"])], defaults: defaults)
+        XCTAssertEqual(first.notesToShow.flatMap { $0.highlights.map(\.id) }, ["b", "a"])
+
+        // The same pending entry, relabelled with the next build and one new row.
+        let next = ReleaseNotesPresentation(currentBuildIdentifier: "501", hasPriorAppState: true,
+            entries: [pendingNote(build: 501, highlights: ["a", "b", "c"])], defaults: defaults)
+        XCTAssertEqual(next.notesToShow.flatMap { $0.highlights.map(\.id) }, ["c"],
+                       "Rows already seen under an earlier build are not shown again.")
+        XCTAssertTrue(next.isShowingCurrentRelease)
+
+        let unchanged = ReleaseNotesPresentation(currentBuildIdentifier: "502", hasPriorAppState: true,
+            entries: [pendingNote(build: 502, highlights: ["a", "b", "c"])], defaults: defaults)
+        XCTAssertTrue(unchanged.notesToShow.isEmpty, "A relabelled entry with nothing new shows no sheet.")
+        XCTAssertFalse(unchanged.isShowingCurrentRelease)
+    }
+
+    func testWhatsNewShowsTheFiveNewestRowsAndCountsTheRest() {
+        let older = pendingNote(build: 10, highlights: ["o1", "o2", "o3"])
+        let newer = HarklightReleaseNote(generatedIdentifier: "newer", buildIdentifier: 12,
+            marketingVersion: "0.2.0", highlights: pendingNote(build: 12, highlights: ["n1", "n2", "n3", "n4"]).highlights)
+        let result = ReleaseNotesLifecycle.capped([older, newer])
+        XCTAssertEqual(result.notes.map(\.id), ["newer", "pending-release"])
+        XCTAssertEqual(result.notes.flatMap { $0.highlights.map(\.id) }, ["n4", "n3", "n2", "n1", "o3"])
+        XCTAssertEqual(result.hiddenCount, 2)
+
+        let short = ReleaseNotesLifecycle.capped([older])
+        XCTAssertEqual(short.notes.flatMap { $0.highlights.map(\.id) }, ["o3", "o2", "o1"])
+        XCTAssertEqual(short.hiddenCount, 0)
+    }
+
+    @MainActor
+    func testRowsPastTheLimitCountAsSeenAndStayInSettings() throws {
+        let suite = "ReleaseNotesTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(599, forKey: ReleaseNotesLifecycle.lastSeenBuildIdentifierDefaultsKey)
+        defaults.set(HarklightReleaseNotes.updateEntries.map(\.id),
+                     forKey: ReleaseNotesLifecycle.seenUpdateIdentifiersDefaultsKey)
+        let ids = (1...8).map { "row\($0)" }
+        let entries = [pendingNote(build: 600, highlights: ids)]
+        let shown = ReleaseNotesPresentation(currentBuildIdentifier: "600", hasPriorAppState: true,
+                                             entries: entries, defaults: defaults)
+        XCTAssertEqual(shown.notesToShow.flatMap { $0.highlights.map(\.id) }, ["row8", "row7", "row6", "row5", "row4"])
+        XCTAssertEqual(shown.hiddenHighlightCount, 3)
+        XCTAssertEqual(Set(defaults.stringArray(forKey: ReleaseNotesLifecycle.seenHighlightIdentifiersDefaultsKey) ?? []),
+                       Set(ids.map { "pending-release/\($0)" }))
+        XCTAssertEqual(HarklightReleaseNotes.settingsHistory(currentBuildIdentifier: "600", entries: entries,
+            historyEntries: [], updateEntries: []).first?.highlights.count, 8,
+            "Settings history keeps every row.")
+    }
+
     private func releaseNote(_ buildIdentifier: Int) -> HarklightReleaseNote {
         HarklightReleaseNote(
             buildIdentifier: buildIdentifier,
