@@ -842,6 +842,12 @@
           "detail": "Harklight quietly reconnects when your phone temporarily cannot read your saved sign-in."
         },
         {
+          "id": "keep-session-through-connection-problems",
+          "symbol": "wifi",
+          "title": "Stay signed in",
+          "detail": "Harklight no longer signs you out after a brief connection problem."
+        },
+        {
           "id": "whats-new-shows-only-new",
           "symbol": "sparkles",
           "title": "What’s New shows only what’s new",
