@@ -346,8 +346,13 @@ extension SampleFixtureDomain {
                 freeSection: item.freeSection, postedAtMilliseconds: item.postedAtMilliseconds,
                 priority: item.priority)
         }
-        try domain.setFixtureInboxView(InboxView(revision: view.revision,
+        let next = InboxView(revision: view.revision,
             algorithm: view.algorithm, basis: view.basis, entries: view.entries,
-            replies: replies, listItems: items, freeOrderVersion: view.freeOrderVersion), context: context)
+            replies: replies, listItems: items, freeOrderVersion: view.freeOrderVersion)
+        // Writing the view is itself a revision; an unchanged result ends the cycle.
+        guard next != view else { return }
+        try domain.setFixtureInboxView(next, context: context)
+        // Like populate(), publish the stored view to the presented Inbox.
+        try viewModel.refreshFromDurableStore()
     }
 }

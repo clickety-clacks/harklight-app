@@ -508,7 +508,10 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(notification.isHittable, app.debugDescription)
         notification.tap()
         XCTAssertTrue(exact.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(exact.isHittable, app.debugDescription)
+        // The native Chat popover and its centring scroll settle after the turn exists.
+        let exactSettled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"),
+                                                     object: exact)
+        XCTAssertEqual(XCTWaiter.wait(for: [exactSettled], timeout: 5), .completed, app.debugDescription)
         XCTAssertFalse(earlier.isHittable)
         capture("chat-position-synthetic-warm-push-target", app)
 
@@ -518,7 +521,9 @@ final class ConversationSampleUITests: XCTestCase {
         app.launchArguments = arguments + ["--harklight-test-notification-at-launch"]
         app.launch()
         XCTAssertTrue(exact.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(exact.isHittable, app.debugDescription)
+        let coldSettled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"),
+                                                    object: exact)
+        XCTAssertEqual(XCTWaiter.wait(for: [coldSettled], timeout: 5), .completed, app.debugDescription)
         XCTAssertFalse(earlier.isHittable)
         capture("chat-position-synthetic-cold-push-target", app)
     }

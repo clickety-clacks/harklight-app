@@ -80,10 +80,10 @@ final class FreeRenderedUITests: XCTestCase {
             capture("free-\(appearance)-chat-read-target", app)
             dismissChat(app)
             returnToInbox(app)
-            let history = app.staticTexts["History"]
-            reveal(history, in: list)
-            XCTAssertTrue(history.exists, app.debugDescription)
-            XCTAssertFalse(normalReply.exists, app.debugDescription)
+            // The captured history view's only history item is this reply. Once
+            // read it is a seen Chat reply, which stays in Chat and out of the
+            // message lists, so no History heading is rendered here.
+            XCTAssertTrue(normalReply.waitForNonExistence(timeout: 5), app.debugDescription)
             XCTAssertTrue(status(provenance).contains("Captured history"), app.debugDescription)
             capture("free-\(appearance)-captured-history", app)
             app.terminate()
