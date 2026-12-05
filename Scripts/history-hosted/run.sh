@@ -83,7 +83,7 @@ for family in ("iPhone", "iPad"):
     print(family, device_type, runtime)
 PY
 
-while read -r family device_type runtime; do
+while read -r family device_type runtime <&3; do
     stage="$family-predecessor"
     device=$(xcrun simctl create "History-$family-$GITHUB_RUN_ID" "$device_type" "$runtime")
     devices+=("$device")
@@ -127,7 +127,7 @@ PY
     HARKLIGHT_HISTORY_PREDECESSOR_VERSION=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$installed/Info.plist")
     xcrun simctl shutdown "$device"
     printf '%s predecessor enrollment and history: pass\n' "$family"
-done < "$work/destinations"
+done 3< "$work/destinations"
 
 kill "$server_pid"
 wait "$server_pid" || true
