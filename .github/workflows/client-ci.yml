@@ -24,6 +24,10 @@ on:
         description: Also run the iPhone UI suites and the iPad layout tests
         type: boolean
         default: false
+      ui_tests:
+        description: UI test selectors for a focused iPhone run (empty runs all UI suites when run_ui is true)
+        type: string
+        default: ''
 
 # Superseded runs are cancelled. Manual and nightly runs each have a group of
 # their own, so a push to main and a manual or nightly run neither cancel nor
@@ -70,6 +74,7 @@ jobs:
       macos: ${{ steps.detect.outputs.macos }}
       native_host: ${{ steps.detect.outputs.native_host }}
       ui: ${{ steps.detect.outputs.ui }}
+      focused_ui: ${{ steps.detect.outputs.focused_ui }}
       tree: ${{ steps.tree.outputs.tree }}
       unit_tests_passed: ${{ steps.unit-result.outputs.passed }}
     steps:
@@ -87,6 +92,7 @@ jobs:
           ACTION: ${{ github.event.action }}
           LABEL_NAME: ${{ github.event.label.name }}
           RUN_UI: ${{ inputs.run_ui }}
+          UI_TESTS: ${{ inputs.ui_tests }}
           HAS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'run-macos-ci') }}
         run: |
           set -euo pipefail
@@ -113,6 +119,7 @@ jobs:
 
           macos=false
           ui=false
+          focused_ui=false
           if [ "$app" = true ]; then
             case "$EVENT" in
               push|workflow_dispatch|schedule) macos=true ;;
@@ -123,7 +130,10 @@ jobs:
             esac
             case "$EVENT" in
               schedule) ui=true ;;
-              workflow_dispatch) [ "$RUN_UI" = true ] && ui=true ;;
+              workflow_dispatch)
+                if [ "$RUN_UI" = true ]; then
+                  if [ -n "$UI_TESTS" ]; then focused_ui=true; else ui=true; fi
+                fi ;;
             esac
           fi
           native_host=false
@@ -138,6 +148,7 @@ jobs:
           echo "macos=$macos" >> "$GITHUB_OUTPUT"
           echo "native_host=$native_host" >> "$GITHUB_OUTPUT"
           echo "ui=$ui" >> "$GITHUB_OUTPUT"
+          echo "focused_ui=$focused_ui" >> "$GITHUB_OUTPUT"
           echo "App sources changed: $app; macOS jobs: $macos; UI suites: $ui"
 
       - name: Identify the checked-out tree
@@ -218,6 +229,42 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ios-unit-tests-diagnostics-${{ github.run_attempt }}
+          retention-days: 3
+          path: |
+            DerivedData/Logs/Test/*.xcresult
+            ~/Library/Logs/DiagnosticReports/Harklight*.ips
+            ~/Library/Developer/CoreSimulator/Devices/*/data/Library/Logs/CrashReporter/Harklight*.ips
+
+  # A targeted rerun uses the same source tree as its unit-test receipt and
+  # shares the existing UI queue, without starting the full UI or iPad jobs.
+  ios-focused-ui-tests:
+    name: Focused iOS UI tests
+    needs: changes
+    if: needs.changes.outputs.focused_ui == 'true'
+    concurrency:
+      group: harklight-heavy-ios-ui
+      cancel-in-progress: false
+    runs-on: xcode-27
+    timeout-minutes: 160
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build and test selected iOS UI tests
+        env:
+          HARKLIGHT_ONLY_TESTING: ${{ inputs.ui_tests }}
+          HARKLIGHT_TEST_TIME_ALLOWANCE: "1020"
+          HARKLIGHT_BOOT_SIMULATOR_FIRST: "1"
+        run: Scripts/verify.sh test
+
+      - name: Upload failed iOS test diagnostics
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-focused-ui-tests-diagnostics-${{ github.run_attempt }}
           retention-days: 3
           path: |
             DerivedData/Logs/Test/*.xcresult
