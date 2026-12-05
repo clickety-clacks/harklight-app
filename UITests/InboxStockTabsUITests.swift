@@ -251,11 +251,12 @@ final class InboxStockTabsUITests: XCTestCase {
         let diagnostics = app.descendants(matching: .any)["inbox-ui-diagnostics"].firstMatch
         XCTAssertTrue(diagnostics.waitForExistence(timeout: 10))
         XCTAssertTrue(diagnostics.label.contains("sizeClass=regular"))
+        attachScreenshot("Regular-width iPad mailbox at rest", from: app)
         let settings = app.buttons["inbox-settings"]
         let sort = app.buttons["inbox-sort"]
-        XCTAssertTrue(settings.isHittable, "Settings is directly accessible in the sidebar.")
-        XCTAssertTrue(sort.isHittable, "Sort is directly accessible beside the mailbox picker.")
-        attachScreenshot("Regular-width iPad mailbox at rest", from: app)
+        let directlyAccessible = NSPredicate(format: "hittable == true")
+        let controls = [settings, sort].map { XCTNSPredicateExpectation(predicate: directlyAccessible, object: $0) }
+        XCTAssertEqual(XCTWaiter.wait(for: controls, timeout: 5), .completed, app.debugDescription)
 
         verifyMailboxSearchButton(in: app)
 
