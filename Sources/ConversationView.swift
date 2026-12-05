@@ -463,6 +463,8 @@ struct ConversationOpeningPosition {
         case restore(ExactText)
         case newest(ExactText)
         case initialNewest(ExactText)
+        /// The person's own message joined the history; it always comes into view.
+        case ownSend(ExactText)
     }
 
     private var initialized = false
@@ -470,6 +472,8 @@ struct ConversationOpeningPosition {
     private var pendingTarget: ConversationScrollTarget?
     private var savedTurn: ExactText?
     private var preserveThroughLoad = false
+    /// The operation the person just sent, until its replayed turn lands or they move.
+    private var justSentOperation: UUID?
 
     var hasPendingPosition: Bool { pendingTarget != nil || savedTurn != nil }
 
@@ -488,6 +492,7 @@ struct ConversationOpeningPosition {
     }
 
     mutating func movedByUser() {
+        justSentOperation = nil
         needsDefaultPosition = false
         pendingTarget = nil
         savedTurn = nil
@@ -517,7 +522,26 @@ struct ConversationOpeningPosition {
         return turn.map(Move.restore)
     }
 
-    mutating func historyChanged(from previous: History, to current: History, fallback: ExactText?) -> Move? {
+    /// A send replaces any saved or targeted position, including one restored after rotation.
+    /// `operation` is the queued message whose replayed turn should land in view.
+    mutating func ownMessageSent(operation: UUID?) {
+        justSentOperation = operation
+        needsDefaultPosition = false
+        pendingTarget = nil
+        savedTurn = nil
+        preserveThroughLoad = true
+    }
+
+    /// `localExample`: a local example has no server or other device, so a new
+    /// person-authored turn there is always the person's own just-sent message.
+    mutating func historyChanged(from previous: History, to current: History, fallback: ExactText?,
+                                 localExample: Bool = false) -> Move? {
+        if previous.loaded, current.loaded, let newest = current.turns.last, newest.author == .person,
+           !previous.turns.contains(where: { $0.id == newest.id }),
+           localExample || (justSentOperation != nil && newest.operationID == justSentOperation) {
+            ownMessageSent(operation: nil)
+            return .ownSend(newest.id)
+        }
         let permitsArrival = permitsArrivalScroll(afterLoadedHistory: previous.loaded)
         if let move = resolve(in: current, fallback: fallback) { return move }
         guard permitsArrival, previous.turns.count != current.turns.count, let newest = current.turns.last else {
@@ -849,7 +873,13 @@ private struct ConversationHistoryContent: View, Equatable {
             .onAppear {
                 if thread.turns.isEmpty { reportVisibleChatTurn() }
             }
-            .onChange(of: pendingSubmissions.map(\.id)) { _, ids in
+            .onChange(of: pendingSubmissions.map(\.id)) { previous, ids in
+                if let sent = ids.last, !previous.contains(sent) {
+                    // Your own queued message always comes into view.
+                    openingPosition.ownMessageSent(operation: sent)
+                    scrollPosition.scrollTo(edge: .bottom)
+                    return
+                }
                 guard openingPosition.permitsArrivalScroll(afterLoadedHistory: historyLoaded) else { return }
                 scrollForArrival(ids.last, proxy: proxy)
             }
@@ -861,7 +891,7 @@ private struct ConversationHistoryContent: View, Equatable {
             }
             .onChange(of: visibleHistory) { previous, current in
                 applyPosition(openingPosition.historyChanged(from: previous, to: current,
-                    fallback: viewingPosition.turnID), proxy: proxy)
+                    fallback: viewingPosition.turnID, localExample: local), proxy: proxy)
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { saveViewingPosition(in: turnIDs) }
@@ -883,8 +913,9 @@ private struct ConversationHistoryContent: View, Equatable {
         switch move {
         case .target(let turn): proxy.scrollTo(turn, anchor: .center)
         case .restore(let turn): proxy.scrollTo(turn, anchor: .top)
-        case .initialNewest:
-            // A bound edge survives the initial lazy layout; an immediate proxy jump can precede it.
+        case .initialNewest, .ownSend:
+            // A bound edge survives the lazy layout (including a rotation rebuild);
+            // an immediate proxy jump can precede it.
             scrollPosition.scrollTo(edge: .bottom)
         case .newest(let turn): scrollForArrival(turn, proxy: proxy)
         case nil: break
