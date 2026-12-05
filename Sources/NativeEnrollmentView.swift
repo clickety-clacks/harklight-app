@@ -376,6 +376,7 @@ struct NativeSharedSignInView: View {
     @State private var rememberedMethod: NativeSignInMethod?
     @State private var showingUnsentQueue = false
     @State private var showingAccounts = false
+    @State private var showingFeatures = false
     @State private var showingInvitation = false
     @State private var busy = false
     @State private var message: String?
@@ -436,6 +437,10 @@ struct NativeSharedSignInView: View {
                         .font(.footnote)
                     Button("Switch account") { showingAccounts = true }
                         .font(.footnote)
+                    // The catalogue stays available before signing in.
+                    Button("Features") { showingFeatures = true }
+                        .font(.footnote)
+                        .accessibilityIdentifier("welcome-features")
                 }
                 DisclosureGroup("Use an invitation", isExpanded: $showingInvitation) {
                     Text("Open the invitation link your server owner sent you. On the invitation page, tap Open in Harklight.")
@@ -463,6 +468,12 @@ struct NativeSharedSignInView: View {
             .frame(maxWidth: 430)
             .padding(24)
             .frame(maxWidth: .infinity)
+        }
+        .sheet(isPresented: $showingFeatures) {
+            NavigationStack {
+                FeatureCatalogueView()
+                    .toolbar { Button("Done") { showingFeatures = false } }
+            }
         }
         .sheet(isPresented: $showingUnsentQueue) {
             NavigationStack {

@@ -815,6 +815,12 @@
           "symbol": "doc.text",
           "title": "Release notes match What’s New",
           "detail": "Settings › Release notes now lists the same updates as What’s New, including the newest release, and reads each version line as a heading."
+        },
+        {
+          "id": "sign-in-features",
+          "symbol": "list.bullet.rectangle",
+          "title": "See features before signing in",
+          "detail": "The Sign in screen has a Features link again, so you can browse what Harklight does before you connect an account."
         }
       ]
     }
