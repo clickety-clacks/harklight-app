@@ -1208,9 +1208,13 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertFalse(digest.label.contains("Progress with a Seen response"))
         digest.swipeLeft()
         XCTAssertFalse(app.buttons["Seen"].exists, "The digest opens the list on tap and has no swipe actions.")
-        showProgressFYIRow(in: app).swipeLeft()
+        let progressRow = showProgressFYIRow(in: app)
+        progressRow.swipeLeft()
         let seen = app.buttons["Seen"].firstMatch
         XCTAssertTrue(seen.waitForExistence(timeout: 5), "The digest does not intercept the row below.")
+        // Close the revealed action; a later tap on an open row only closes it.
+        progressRow.swipeRight()
+        XCTAssertTrue(seen.waitForNonExistence(timeout: 5), app.debugDescription)
         digest.tap()
         if !app.buttons["fyi-sort"].exists { digest.tap() }
         XCTAssertTrue(app.buttons["fyi-sort"].waitForExistence(timeout: 5))
