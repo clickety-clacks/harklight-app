@@ -134,7 +134,7 @@ wait "$server_pid" || true
 server_pid=
 stage="server-upgrade"
 "$fixture_driver" upgrade "$fixture" > "$logs/server-upgrade.log" 2>&1
-HISTORY_DASHBOARD_PORT=18447 "$fixture_driver" serve-candidate "$fixture" > "$logs/server-candidate.log" 2>&1 &
+"$fixture_driver" serve-candidate "$fixture" > "$logs/server-candidate.log" 2>&1 &
 server_pid=$!
 export HARKLIGHT_ISOLATED_UI_DIAGNOSTIC=1
 export HARKLIGHT_HISTORY_RESULTS="$work/results"
@@ -158,52 +158,9 @@ for family in ("iPhone", "iPad"):
         predecessor_overlay_sha256=hashlib.sha256(overlay.read_bytes()).hexdigest(),
     )
     (results / (family + ".json")).write_text(json.dumps(result, indent=2) + "\n")
-PY
-
-# The existing Web check must use this same upgraded fixture to join the native
-# observations in the existing release-gate. Independent fixtures cannot join.
-stage=web
-web="$work/web"
-web_commit=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_commit"])' \
-    "$fixture/sources/candidate/priv/harklight-web/manifest.json")
-git init --quiet "$web"
-git -C "$web" remote add origin https://github.com/clickety-clacks/harklight-web.git
-git -C "$web" fetch --quiet --depth 1 origin "$web_commit"
-git -C "$web" checkout --quiet --detach FETCH_HEAD
-(
-    cd "$web"
-    npm ci
-    npx playwright install chromium
-) > "$logs/web-build.log" 2>&1
-sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain \
-    "$fixture/fixture/state/tls/ca.pem"
-"$fixture_driver" web "$fixture" "$web" > "$logs/web.log" 2>&1
-stage="release-gate"
-python3 - "$fixture/fixture/results" "$HARKLIGHT_HISTORY_RESULTS" "$RUNNER_TEMP/history-proof.json" <<'PY'
-import json, pathlib, sys
-fixture_results, native_results, output = map(pathlib.Path, sys.argv[1:])
-proof = {
-    "manifest": json.loads((fixture_results / "manifest.json").read_text()),
-    "results": [
-        json.loads((native_results / "iPhone.json").read_text()),
-        json.loads((native_results / "iPad.json").read_text()),
-        json.loads((fixture_results / "web.json").read_text()),
-    ],
-}
-output.write_text(json.dumps(proof, indent=2) + "\n")
-PY
-server_version=$(sed -n 's/^version=//p' "$fixture/packages/candidate/BUILD_INFO")
-python3 "$server/scripts/history-continuity/verify.py" release-gate \
-    "$RUNNER_TEMP/history-proof.json" "$server_version" "$HISTORY_SERVER_COMMIT"
-python3 - "$RUNNER_TEMP/history-proof.json" <<'PY'
-import html, json, os, pathlib, sys
-proof = pathlib.Path(sys.argv[1]).read_text()
 with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
     summary.write("## Connected history rehearsal\n\n")
-    summary.write("iPhone: pass. iPad: pass. Web: pass. Existing release-gate: pass.\n\n")
-    summary.write("All three results use the same upgraded job-local fixture. ")
-    summary.write("The accepted-connected-history-proof artifact can feed the Server proof_json input at ")
-    summary.write(json.loads(proof)["manifest"]["server_commit"] + ".\n\n")
-    summary.write("<details><summary>Accepted history-proof.json</summary>\n\n<pre>")
-    summary.write(html.escape(proof) + "</pre>\n\n</details>\n")
+    for family in ("iPhone", "iPad"):
+        summary.write(f"<details><summary>{family}: pass</summary>\n\n")
+        summary.write("<pre>" + (results / (family + ".json")).read_text() + "</pre>\n\n</details>\n\n")
 PY

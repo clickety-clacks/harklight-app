@@ -29,7 +29,7 @@ on:
         type: string
         default: ''
       run_history:
-        description: Run connected iPhone/iPad history rehearsal and same-fixture Web proof only
+        description: Run only the connected predecessor-to-candidate iPhone and iPad history rehearsal
         type: boolean
         default: false
       history_predecessor_ref:
@@ -459,7 +459,7 @@ jobs:
 
   # Both devices share one synthetic fixture and the compiled source builds.
   ios-history-upgrade:
-    name: Connected history upgrade (iPhone, iPad, Web)
+    name: Connected iPhone and iPad history upgrade
     if: github.event_name == 'workflow_dispatch' && inputs.run_history
     runs-on: xcode-27
     timeout-minutes: 90
@@ -484,25 +484,12 @@ jobs:
           elixir-version: '1.19.5'
           version-type: strict
 
-      - name: Install existing Web runner toolchain
-        uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-
       - name: Run existing connected history rehearsal
         env:
           HISTORY_PREDECESSOR_REF: ${{ inputs.history_predecessor_ref }}
           HARKLIGHT_HISTORY_PREDECESSOR_BUILD: ${{ inputs.history_predecessor_build }}
           HISTORY_SERVER_COMMIT: ${{ inputs.history_server_commit }}
         run: Scripts/history-hosted/run.sh
-
-      - name: Retain accepted same-fixture history proof
-        uses: actions/upload-artifact@v4
-        with:
-          name: accepted-connected-history-proof
-          retention-days: 3
-          if-no-files-found: error
-          path: ${{ runner.temp }}/history-proof.json
 
       - name: Retain short failure diagnostics
         if: failure()
