@@ -596,6 +596,49 @@ struct InboxThreadGroupRow: View {
     }
 }
 
+/// Reply rows receive presentation and commands, with no store or list-state input.
+@MainActor
+struct InboxReplyItemActions {
+    let open: (RequestKey, ExactText?, UInt64?) -> Void
+    let loadDiscussion: (RequestKey) async -> Void
+}
+
+struct InboxReplyItemRow: View {
+    let reference: InboxViewListItem
+    let tab: InboxWorkspaceTab
+    let targetTurnID: ExactText?
+    let content: ReplyItemNormalRowContent
+    let rowSurface: Color
+    let actions: InboxReplyItemActions
+
+    var body: some View {
+        Button {
+            let targetSequence = (reference.unseenCount ?? 0) > 0
+                ? reference.openAtConversationSequence
+                : reference.conversationSequence
+            actions.open(reference.key, targetTurnID, targetSequence)
+        } label: {
+            content
+        }
+        .buttonStyle(.plain)
+        .disabled(targetTurnID == nil)
+        .task(id: targetTurnID == nil) {
+            guard targetTurnID == nil else { return }
+            await actions.loadDiscussion(reference.key)
+        }
+        .tint(.clear)
+        .tag(InboxSelection.request(reference.key))
+        .id(InboxListRowScrollTarget(tab: tab,
+                                     selection: .request(reference.key),
+                                     placement: .normalReplyItem))
+        .accessibilityIdentifier("normal-reply-item-\(reference.key.messageID.rawValue)")
+        .accessibilityValue(Text("\(reference.unseenCount ?? 0) unread"))
+        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+        .listRowSeparator(.hidden)
+        .listRowBackground(rowSurface)
+    }
+}
+
 struct InboxList: View {
     let tab: InboxWorkspaceTab
     let rows: [InboxItem]
@@ -797,7 +840,6 @@ struct InboxList: View {
             reference, in: conversationStore?.conversation(for: reference.key))
     }
 
-    @ViewBuilder
     private func normalReplyItemRow(_ reference: InboxViewListItem,
                                    in tab: InboxWorkspaceTab,
                                    selected isSelected: Bool,
@@ -811,16 +853,8 @@ struct InboxList: View {
             projection: normalReplyProjection(for: reference),
             parent: parent)
         let targetTurnID = item.projection?.openTargetTurnID ?? local?.earliestUnseenReply?.turnID
-        Button {
-            let targetSequence = (reference.unseenCount ?? 0) > 0
-                ? reference.openAtConversationSequence
-                : reference.conversationSequence
-            lastViewedReplyTarget = reference.key
-            openReplyItem(reference.key,
-                          targetTurnID,
-                          targetSequence)
-        } label: {
-            ReplyItemNormalRowContent(
+        return InboxReplyItemRow(reference: reference, tab: tab, targetTurnID: targetTurnID,
+            content: ReplyItemNormalRowContent(
                 reference: item.reference,
                 perReplyPriorities: parent?.inboxReplyPriorities ?? [:],
                 localPriority: local.flatMap { entry in
@@ -833,24 +867,16 @@ struct InboxList: View {
                 parentTitle: item.parentTitle,
                 senderLabel: item.senderLabel,
                 date: reference.postedAt(fallingBackTo: item.projection?.receivedAt ?? local?.receivedAt),
-                selected: isSelected)
-        }
-        .buttonStyle(.plain)
-        .disabled(targetTurnID == nil)
-        .task(id: targetTurnID == nil) {
-            guard targetTurnID == nil, let conversationStore else { return }
-            _ = await conversationStore.loadDiscussionOnOpen(reference.key)
-        }
-        .tint(.clear)
-        .tag(InboxSelection.request(reference.key))
-        .id(InboxListRowScrollTarget(tab: tab,
-                                     selection: .request(reference.key),
-                                     placement: .normalReplyItem))
-        .accessibilityIdentifier("normal-reply-item-\(reference.key.messageID.rawValue)")
-        .accessibilityValue(Text("\(reference.unseenCount ?? 0) unread"))
-        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-        .listRowSeparator(.hidden)
-        .listRowBackground(rowSurface)
+                selected: isSelected),
+            rowSurface: rowSurface,
+            actions: InboxReplyItemActions(
+                open: { key, turnID, sequence in
+                    lastViewedReplyTarget = key
+                    openReplyItem(key, turnID, sequence)
+                },
+                loadDiscussion: { [store = conversationStore] key in
+                    _ = await store?.loadDiscussionOnOpen(key)
+                }))
     }
 
     private var brandAndStatusHeader: some View {
