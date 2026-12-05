@@ -159,6 +159,114 @@ final class InboxVisualRulesTests: XCTestCase {
         XCTAssertEqual(InboxOrder.priority.sortedFYIs([later, earlier]).map(\.key), [earlier.key, later.key])
     }
 
+    @MainActor
+    func testPreparedFYIsPreserveOrderVisibilityAndCurrentRows() {
+        var high = fyiRow("high")
+        high.serverPostedAt = Date(timeIntervalSince1970: 100)
+        high.fyiPriority = .high
+        high.declaredMessageKind = .blocker
+        var later = fyiRow("later")
+        later.serverPostedAt = Date(timeIntervalSince1970: 200)
+        later.fyiPriority = .low
+        var tie = InboxRequestRow(key: RequestKey(accountScope: high.key.accountScope,
+            senderID: ExactText("a-sender"), messageID: ExactText("tie")), title: "Tie", sender: "Sender", status: "")
+        tie.declaredMessageType = .fyi
+        tie.serverPostedAt = later.serverPostedAt
+        tie.fyiPriority = .low
+        var undated = fyiRow("undated")
+        undated.fyiPriority = .low
+        var seen = fyiRow("seen")
+        seen.serverSeen = true
+        var pending = fyiRow("pending")
+        pending.hidesDuringInboxSubmission = true
+        pending.serverPostedAt = Date(timeIntervalSince1970: 300)
+        let plain = InboxRequestRow(key: RequestKey(accountScope: high.key.accountScope,
+            senderID: high.key.senderID, messageID: ExactText("plain")), title: "Plain", sender: "Sender", status: "")
+        let rows = [plain, high, later, tie, undated, seen, pending]
+        let model = InboxListModel()
+        func projected(_ rows: [InboxRequestRow], build: UInt64?, tab: InboxMessageTab = .inbox,
+                       active: Bool = true) -> FYIListProjected {
+            model.fyiProjection(rows: rows, key: .init(rowsBuild: build, tab: tab, activeFYIsOnly: active))
+        }
+        let inbox = projected(rows, build: 1)
+        XCTAssertEqual(inbox.items.map(\.key), [high.key, later.key, tie.key, undated.key, pending.key])
+        XCTAssertEqual(inbox.sorted(.priority).map(\.key), [high.key, tie.key, later.key, undated.key])
+        XCTAssertEqual(inbox.sorted(.posted).map(\.key), [tie.key, later.key, high.key, undated.key])
+        XCTAssertEqual(inbox.digest.latest?.key, tie.key)
+        XCTAssertEqual(inbox.digest.unseenCount, 4)
+        XCTAssertTrue(inbox.digest.importance.hasBlocker)
+        XCTAssertEqual(inbox.digest.importance.priority, .high)
+        XCTAssertEqual(inbox.rollbackKeys, [pending.key])
+        XCTAssertEqual(inbox.visibleKeys, [high.key, later.key, tie.key, undated.key])
+        XCTAssertEqual(projected(rows, build: 1, tab: .replied).items.map(\.key), [seen.key])
+        XCTAssertTrue(projected(rows, build: 1, tab: .replied, active: false).items.isEmpty)
+        let archived = projected(rows, build: 1, active: false)
+        XCTAssertEqual(archived.items.map(\.key), rows.filter(\.isFYI).map(\.key))
+        XCTAssertTrue(archived.sorted(.posted).contains { $0.key == seen.key })
+        // Switching mode and sort must not replace the live Inbox with archived rows.
+        XCTAssertEqual(projected(rows, build: 1).sorted(.posted).map(\.key), inbox.sorted(.posted).map(\.key))
+        var updated = rows
+        updated[1].serverSeen = true
+        updated[2].bodyText = "The sender updated these details."
+        let next = projected(updated, build: 2)
+        XCTAssertFalse(next.visibleKeys.contains(high.key))
+        XCTAssertEqual(next.sorted(.priority).first { $0.key == later.key }?.bodyText, updated[2].bodyText)
+        XCTAssertEqual(projected(updated, build: 2, tab: .replied).items.map(\.key), [high.key, seen.key])
+        XCTAssertTrue(projected(rows, build: nil).visibleKeys.contains(high.key))
+        XCTAssertFalse(projected(updated, build: nil).visibleKeys.contains(high.key),
+                       "A fixture without a row build must still reflect current Seen state.")
+    }
+
+    @MainActor
+    func testPreparedFYIReadsMatchRepeatedSortsForOneThousandMessages() {
+        let rows = (0..<1_000).map { index in
+            var row = fyiRow("fyi-\(index)")
+            row.serverPostedAt = index.isMultiple(of: 13) ? nil : Date(timeIntervalSince1970: Double(index % 40))
+            row.fyiPriorityScore = Double(index % 100) / 100
+            row.bodyText = "Details \(index)"
+            return row
+        }
+        func oldRows() -> [InboxRequestRow] {
+            FYIDigest.rows(rows, in: .inbox, activeFYIsOnly: true).filter { !$0.hidesDuringInboxSubmission }
+        }
+        let iterations = 50
+        var oldOrder: [InboxRequestRow] = []
+        var oldLatest: InboxRequestRow?
+        var oldChecksum = 0
+        var oldImportance = FYIDigestImportance()
+        let beforeStart = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<iterations {
+            let visible = oldRows()
+            oldOrder = InboxOrder.priority.sortedFYIs(visible)
+            oldLatest = InboxOrder.posted.sortedFYIs(visible).first
+            oldImportance = FYIDigestImportance(items: visible)
+            oldChecksum += oldOrder.count + visible.filter(\.isUnseenFYI).count + (oldImportance.isEmpty ? 0 : 1)
+        }
+        let before = CFAbsoluteTimeGetCurrent() - beforeStart
+        let model = InboxListModel()
+        let key = InboxListModel.FYIKey(rowsBuild: 1, tab: .inbox, activeFYIsOnly: true)
+        let prepareStart = CFAbsoluteTimeGetCurrent()
+        let prepared = model.fyiProjection(rows: rows, key: key)
+        _ = prepared.sorted(.priority)
+        _ = prepared.digest
+        let preparation = CFAbsoluteTimeGetCurrent() - prepareStart
+        var newChecksum = 0
+        let afterStart = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<iterations {
+            let kept = model.fyiProjection(rows: rows, key: key)
+            newChecksum += kept.sorted(.priority).count + kept.digest.unseenCount + (kept.digest.importance.isEmpty ? 0 : 1)
+        }
+        let after = CFAbsoluteTimeGetCurrent() - afterStart
+        XCTAssertEqual(newChecksum, oldChecksum)
+        XCTAssertEqual(prepared.sorted(.priority).map(\.key), oldOrder.map(\.key))
+        XCTAssertEqual(prepared.sorted(.priority).map(\.bodyText), oldOrder.map(\.bodyText))
+        XCTAssertEqual(prepared.sorted(.posted).map(\.key), InboxOrder.posted.sortedFYIs(oldRows()).map(\.key))
+        XCTAssertEqual(prepared.digest.latest?.key, oldLatest?.key)
+        XCTAssertEqual(prepared.digest.importance, oldImportance)
+        print(String(format: "FYI projection, 1000 messages x %d reads: before=%.3f ms, after=%.3f ms, preparation=%.3f ms",
+                     iterations, before * 1_000, after * 1_000, preparation * 1_000))
+    }
+
     func testFYISeenUsesExistingResponseStateAndKeepsConfirmedRows() {
         var item = fyiRow("item")
         item.informationalSeenStatus = .available
