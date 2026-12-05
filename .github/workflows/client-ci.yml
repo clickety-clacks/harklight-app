@@ -166,7 +166,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ios-unit-tests-diagnostics-${{ github.run_attempt }}
-          retention-days: 7
+          retention-days: 3
           path: |
             DerivedData/Logs/Test/*.xcresult
             ~/Library/Logs/DiagnosticReports/Harklight*.ips
@@ -211,7 +211,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ios-ui-tests-diagnostics-${{ github.run_attempt }}
-          retention-days: 7
+          retention-days: 3
           path: |
             DerivedData/Logs/Test/*.xcresult
             ~/Library/Logs/DiagnosticReports/Harklight*.ips
@@ -248,7 +248,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ios-conversation-ui-tests-diagnostics-${{ github.run_attempt }}
-          retention-days: 7
+          retention-days: 3
           path: |
             DerivedData/Logs/Test/*.xcresult
             ~/Library/Logs/DiagnosticReports/Harklight*.ips
@@ -320,7 +320,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ios-ipad-layout-tests-diagnostics-${{ github.run_attempt }}
-          retention-days: 7
+          retention-days: 3
           path: |
             DerivedData/Logs/Test/*.xcresult
             ~/Library/Logs/DiagnosticReports/Harklight*.ips
