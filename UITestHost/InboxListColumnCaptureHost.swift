@@ -150,6 +150,7 @@ struct InboxListColumnCaptureHost: View {
             tab: .inbox,
             rows: rows,
             warnings: [],
+            refreshInbox: {},
             conversationStore: sampleFixture.viewModel,
             replyItemAreaStore: replyItemAreaStore,
             openReplyItem: { _, _, _ in },
