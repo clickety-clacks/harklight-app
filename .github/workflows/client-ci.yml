@@ -3,16 +3,18 @@ name: Client CI
 # Spend rules (hosted macOS minutes are the expensive part of this repository):
 #   * Linux checks run on every pull request and every push to main.
 #   * macOS jobs run only when App sources changed (see the "changes" job).
-#   * Pull requests run macOS only while they carry the "run-macos-ci" label,
-#     so the label is the release-candidate / ready-to-merge request. Pushes to
-#     main always run it (when App sources changed).
+#   * Pull requests run Linux checks while being edited. The merge queue runs
+#     macOS once on the exact tree about to enter main. The main push reuses
+#     that tree's successful unit-test receipt; direct pushes still test.
 #   * The iPhone UI suites and the iPad layout tests run weekly (Mondays, only
 #     if App sources changed in the last week) or on demand, never per push.
 on:
   pull_request:
     branches:
       - main
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened]
+  merge_group:
+    types: [checks_requested]
   push:
     branches:
       - main
@@ -32,15 +34,12 @@ on:
 # Superseded runs are cancelled. Manual and nightly runs each have a group of
 # their own, so a push to main and a manual or nightly run neither cancel nor
 # block each other. Manual runs are grouped per branch, so manual runs on
-# different branches don't cancel each other. A label other than run-macos-ci
-# gets its own group, so it cannot cancel a run in progress for the same pull
-# request.
+# different branches don't cancel each other. Merge groups have their own refs.
 concurrency:
   group: >-
     ${{ github.workflow }}-${{
       (github.event_name == 'workflow_dispatch' && format('workflow_dispatch-{0}', github.ref)) ||
       (github.event_name == 'schedule' && github.event_name) ||
-      (github.event.action == 'labeled' && github.event.label.name != 'run-macos-ci' && github.run_id) ||
       github.ref }}
   cancel-in-progress: true
 
@@ -88,17 +87,16 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           BEFORE_SHA: ${{ github.event.before }}
-          ACTION: ${{ github.event.action }}
-          LABEL_NAME: ${{ github.event.label.name }}
           RUN_UI: ${{ inputs.run_ui }}
           UI_TESTS: ${{ inputs.ui_tests }}
-          HAS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'run-macos-ci') }}
         run: |
           set -euo pipefail
           case "$EVENT" in
             workflow_dispatch) app=true ;;
             pull_request) files=$(git diff --name-only --no-renames "$BASE_SHA...$GITHUB_SHA") ;;
+            merge_group) files=$(git diff --name-only --no-renames "$MERGE_GROUP_BASE_SHA" "$GITHUB_SHA") ;;
             schedule) files=$(git log --since='7 days ago' --first-parent --diff-merges=first-parent --no-renames --name-only --pretty=format: "$GITHUB_SHA") ;;
             push)
               # If the pushed range cannot be recovered (new branch, all-zero
@@ -122,11 +120,7 @@ jobs:
           focused_ui=false
           if [ "$app" = true ]; then
             case "$EVENT" in
-              push|workflow_dispatch|schedule) macos=true ;;
-              pull_request)
-                # Only the run-macos-ci label being added may start a run from a
-                # labeled event; any other label must not start a second run.
-                if [ "$HAS_LABEL" = true ] && { [ "$ACTION" != labeled ] || [ "$LABEL_NAME" = run-macos-ci ]; }; then macos=true; fi ;;
+              merge_group|push|workflow_dispatch|schedule) macos=true ;;
             esac
             case "$EVENT" in
               schedule) ui=true ;;
@@ -186,8 +180,8 @@ jobs:
         if: github.event_name != 'workflow_dispatch'
         run: python3 ci_scripts/check_release_notes_archive.py --repo . --commit "$GITHUB_SHA"
 
-  # Runner budget: the two short macOS jobs below run on main pushes and on
-  # labelled pull requests, only when App sources changed. The long simulator
+  # Runner budget: the two short macOS jobs below run for merge groups and main
+  # pushes, only when App sources changed. The long simulator
   # jobs run weekly or on request, at most one at a time each.
   ios-unit-tests:
     name: iOS unit tests
