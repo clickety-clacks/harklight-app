@@ -105,10 +105,16 @@ struct WorkspaceViewportContainer<Content: View>: View {
             let reservedTop = anchorsToSceneBottom
                 ? max(0, hostHeight - viewport.size.height - available.frame(in: .global).minY)
                 : 0
+            // The root fixture keeps its requested logical window. An adapted
+            // Chat sheet can offer less width than that window, so its content
+            // must fit the actual presentation instead of extending past it.
+            let visibleWidth = anchorsToSceneBottom
+                ? viewport.size.width
+                : min(viewport.size.width, available.size.width)
             let visibleHeight = max(1, min(viewport.size.height, available.size.height - reservedTop))
             content
                 .environment(\.horizontalSizeClass, viewport.sizeClass)
-                .frame(width: viewport.size.width, height: visibleHeight, alignment: .topLeading)
+                .frame(width: visibleWidth, height: visibleHeight, alignment: .topLeading)
                 .background {
                     Color.clear
                         .accessibilityElement(children: .ignore)

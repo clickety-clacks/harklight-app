@@ -72,7 +72,14 @@ final class WorkspaceLayoutUITests: XCTestCase {
                     let surface = app.descendants(matching: .any)["workspace-test-chat-presentation"].firstMatch
                     let composer = app.textViews["sample-chat-composer"].firstMatch
                     XCTAssertTrue(viewport.exists && surface.exists, app.debugDescription)
-                    XCTAssertTrue(surface.frame.insetBy(dx: -1, dy: -1).contains(viewport.frame))
+                    let viewportFrame = viewport.frame
+                    let surfaceFrame = surface.frame
+                    let frames = "preview=\(name) window=\(app.windows.firstMatch.frame) surface=\(surfaceFrame) viewport=\(viewportFrame) composer=\(composer.frame) keyboard=\(app.keyboards.firstMatch.frame)"
+                    let geometry = XCTAttachment(string: frames)
+                    geometry.name = name + "-presentation-bounds"
+                    geometry.lifetime = .keepAlways
+                    add(geometry)
+                    XCTAssertTrue(surfaceFrame.insetBy(dx: -1, dy: -1).contains(viewportFrame), frames)
                     XCTAssertTrue(composer.isHittable, app.debugDescription)
                     XCTAssertLessThanOrEqual(composer.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
                 }
