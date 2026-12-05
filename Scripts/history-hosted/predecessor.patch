@@ -1,0 +1,152 @@
+diff --git a/Sources/NativeEnrollmentView.swift b/Sources/NativeEnrollmentView.swift
+index 13714fe3..b7c1a4d3 100644
+--- a/Sources/NativeEnrollmentView.swift
++++ b/Sources/NativeEnrollmentView.swift
+@@ -42,6 +42,18 @@ struct NativeEnrollmentView: View {
+                         .accessibilityIdentifier("enrollment-client-diagnostics-share")
+                     }
+                     content
++                    #if DEBUG && targetEnvironment(simulator)
++                    if ProcessInfo.processInfo.arguments.contains("--history-publication-probe"),
++                       flow.screen == .welcome {
++                        Color.clear.frame(height: 0).task {
++                            let url = FileManager.default.temporaryDirectory
++                                .appendingPathComponent("history-publication-invitation.txt")
++                            guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return }
++                            try? FileManager.default.removeItem(at: url)
++                            pastedInvitation = raw.trimmingCharacters(in: .whitespacesAndNewlines)
++                        }
++                    }
++                    #endif
+                     if launch.canReturnToDisconnectedAccount {
+                         Button("Back to saved messages") { launch.cancelReconnect() }
+                             .buttonStyle(.bordered)
+diff --git a/Sources/NativeGuidedJoin.swift b/Sources/NativeGuidedJoin.swift
+index 6f4e17a0..9d33d2eb 100644
+--- a/Sources/NativeGuidedJoin.swift
++++ b/Sources/NativeGuidedJoin.swift
+@@ -733,6 +733,14 @@ final class NativeGuidedJoinStore {
+ 
+     private func save(_ attempt: NativeJoinAttempt) throws {
+         try saveData(JSONEncoder().encode(attempt), account: "guided-request")
++        #if DEBUG && targetEnvironment(simulator)
++        if ProcessInfo.processInfo.arguments.contains("--history-publication-probe"),
++           attempt.phase == .pending, let code = attempt.approvalCode {
++            let url = FileManager.default.temporaryDirectory.appendingPathComponent("history-publication-code.txt")
++            try? Data((code + "\n").utf8).write(to: url, options: .atomic)
++            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
++        }
++        #endif
+         if let departure = try departure(), departure.removed, departure.replacement != nil {
+             try retainConfirmedDeparture(departure)
+             try deleteData(account: "guided-departure")
+diff --git a/UITests/TwoDeviceServerCacheUITests.swift b/UITests/TwoDeviceServerCacheUITests.swift
+index 4acb695d..2b80049b 100644
+--- a/UITests/TwoDeviceServerCacheUITests.swift
++++ b/UITests/TwoDeviceServerCacheUITests.swift
+@@ -6,6 +6,105 @@ import XCTest
+ /// injected and the first device's queued answer is never submitted here.
+ @MainActor
+ final class TwoDeviceServerCacheUITests: XCTestCase {
++    func testPublicationPredecessorEnrollmentAndHistory() {
++        continueAfterFailure = false
++        let pad = UIDevice.current.userInterfaceIdiom == .pad
++        XCUIDevice.shared.orientation = pad ? .landscapeLeft : .portrait
++        let app = XCUIApplication()
++        app.launchArguments = ["--history-publication-probe"]
++        app.launch()
++        let field = app.secureTextFields["Full invitation"]
++        XCTAssertTrue(field.waitForExistence(timeout: 20))
++        let verify = app.buttons["Check invitation"]
++        if !verify.isHittable { app.swipeUp() }
++        verify.tap()
++        let join = app.buttons["Join"]
++        XCTAssertTrue(join.waitForExistence(timeout: 30), "Invitation did not reach Join")
++        let deviceName = app.textFields["This device's name"]
++        if !deviceName.isHittable { app.swipeUp() }
++        deviceName.tap()
++        let previous = deviceName.value as? String ?? ""
++        if !previous.isEmpty, previous != deviceName.placeholderValue {
++            deviceName.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count))
++        }
++        deviceName.typeText(pad ? "History publication iPad" : "History publication iPhone")
++        if !join.isHittable { app.swipeUp() }
++        join.tap()
++        XCTAssertTrue(app.staticTexts["Waiting for approval"].waitForExistence(timeout: 25))
++        print("HISTORY_PUBLICATION_PENDING")
++
++        let settings = app.buttons["inbox-settings"]
++        let screen = app.scrollViews.firstMatch
++        let next = screen.buttons["Continue"]
++        let skip = screen.buttons["Not now"]
++        let check = screen.buttons["Check again"]
++        let deadline = Date().addingTimeInterval(360)
++        while !settings.exists && Date() < deadline {
++            if let action = [next, skip, check].first(where: { $0.exists && $0.isEnabled }) {
++                if !action.isHittable { app.swipeUp() }
++                if action.isHittable { action.tap() }
++            }
++            if settings.waitForExistence(timeout: 5) { break }
++        }
++        XCTAssertTrue(settings.exists, "Approved predecessor did not reach the Inbox")
++        print("HISTORY_PUBLICATION_ENROLLED")
++        verifyPublicationPredecessor(app)
++    }
++
++    func testPublicationPredecessorHistoryOnEnrolledProfile() {
++        continueAfterFailure = false
++        XCUIDevice.shared.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
++        let app = XCUIApplication()
++        app.launch()
++        let settings = app.buttons["inbox-settings"]
++        let onboardContinue = app.scrollViews.firstMatch.buttons["Continue"]
++        let notificationSkip = app.scrollViews.firstMatch.buttons["Not now"]
++        let check = app.scrollViews.firstMatch.buttons["Check again"]
++        let deadline = Date().addingTimeInterval(85)
++        while !settings.exists && Date() < deadline {
++            if onboardContinue.exists && onboardContinue.isEnabled {
++                if !onboardContinue.isHittable { app.swipeUp() }
++                if onboardContinue.isHittable { onboardContinue.tap() }
++            } else if notificationSkip.exists && notificationSkip.isEnabled {
++                if !notificationSkip.isHittable { app.swipeUp() }
++                if notificationSkip.isHittable { notificationSkip.tap() }
++            } else if check.exists && check.isEnabled {
++                if !check.isHittable { app.swipeUp() }
++                if check.isHittable { check.tap() }
++            }
++            if settings.waitForExistence(timeout: 5) { break }
++        }
++        XCTAssertTrue(settings.exists, "Enrolled profile did not reach Inbox")
++        verifyPublicationPredecessor(app)
++    }
++
++    private func verifyPublicationPredecessor(_ app: XCUIApplication) {
++        func open(_ id: String, tab: String) {
++            let back = workspaceBackButton(in: app)
++            if back.exists && back.isHittable { back.tap() }
++            let target = workspaceTab(tab, in: app)
++            XCTAssertTrue(target.waitForExistence(timeout: 15))
++            if !target.isSelected { target.tap() }
++            let row = app.descendants(matching: .any).matching(
++                NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "request-row-", "Synthetic " + id)
++            ).firstMatch
++            XCTAssertTrue(row.waitForExistence(timeout: 20), "Missing original " + id)
++            row.tap()
++            XCTAssertTrue(app.scrollViews["message-card-scroll"].waitForExistence(timeout: 10))
++        }
++        open("unanswered", tab: "Inbox")
++        print("HISTORY_PUBLICATION_PREDECESSOR_UNANSWERED")
++        open("answered", tab: "Replied")
++        XCTAssertTrue(app.staticTexts["Synthetic answer"].waitForExistence(timeout: 20))
++        print("HISTORY_PUBLICATION_PREDECESSOR_ANSWERED")
++        open("discussed", tab: "Inbox")
++        let chat = app.buttons["Chat"]
++        XCTAssertTrue(chat.waitForExistence(timeout: 15))
++        chat.tap()
++        XCTAssertTrue(app.staticTexts["Synthetic discussion"].waitForExistence(timeout: 20))
++        print("HISTORY_PREDECESSOR_MATCHED")
++    }
++
+     private let observationTimeout: TimeInterval = 30
+ 
+     func testMessageOpensDuringPostAckCatchUp() throws {
