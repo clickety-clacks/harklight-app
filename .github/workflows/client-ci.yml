@@ -475,6 +475,10 @@ jobs:
 
       - name: Install Server source build toolchain
         uses: erlef/setup-beam@v1
+        # setup-beam's image-name table predates macos27. Its Darwin downloads
+        # are selected by CPU architecture, not the macOS image version.
+        env:
+          ImageOS: macos26
         with:
           otp-version: '27.3.3'
           elixir-version: '1.19.5'
