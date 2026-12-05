@@ -744,6 +744,16 @@ enum HarklightReleaseNotes {
             .map(\.note)
         return visibleUpdates + earlierNotes
     }
+
+    /// Settings history from the same entries What's New presents: the
+    /// generated release file plus the hand-written catalogue.
+    static func settingsNotes(
+        currentBuildIdentifier: String? = currentBuildIdentifier(),
+        in bundle: Bundle = .main
+    ) -> [HarklightReleaseNote] {
+        settingsHistory(currentBuildIdentifier: currentBuildIdentifier,
+                        entries: numberedEntries(currentBuildIdentifier: currentBuildIdentifier, in: bundle))
+    }
 }
 
 enum ReleaseNotesLifecycle {
@@ -900,7 +910,6 @@ struct ReleaseNotesHistoryView: View {
                 ForEach(notes) { note in
                     VStack(alignment: .leading, spacing: 8) {
                         ReleaseNoteHeading(note: note)
-                            .accessibilityAddTraits(.isHeader)
                             .padding(.horizontal, 16)
                         VStack(spacing: 0) {
                             ForEach(note.highlights) { highlight in
@@ -969,16 +978,21 @@ private struct ReleaseNoteHeading: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            if let buildIdentifier = note.buildIdentifier {
-                Text("Version \(note.marketingVersion) · Build \(buildIdentifier)",
-                     comment: "Marketing version and first shipped build for this release-note entry.")
-            } else if let confirmedBuild = note.confirmedContainingBuildIdentifier {
-                Text("Version \(note.marketingVersion) · First confirmed in Build \(confirmedBuild)",
-                     comment: "Earliest evidenced containing build; earlier shipment is unconfirmed.")
-            } else if let historyDateDescription = note.historyDateDescription {
-                Text("Version \(note.marketingVersion) · \(historyDateDescription)",
-                     comment: "Marketing version and date associated with this history-only entry.")
+            // The version line is the heading in both What's New and Settings;
+            // the description below it stays a separate line.
+            Group {
+                if let buildIdentifier = note.buildIdentifier {
+                    Text("Version \(note.marketingVersion) · Build \(buildIdentifier)",
+                         comment: "Marketing version and first shipped build for this release-note entry.")
+                } else if let confirmedBuild = note.confirmedContainingBuildIdentifier {
+                    Text("Version \(note.marketingVersion) · First confirmed in Build \(confirmedBuild)",
+                         comment: "Earliest evidenced containing build; earlier shipment is unconfirmed.")
+                } else if let historyDateDescription = note.historyDateDescription {
+                    Text("Version \(note.marketingVersion) · \(historyDateDescription)",
+                         comment: "Marketing version and date associated with this history-only entry.")
+                }
             }
+            .accessibilityAddTraits(.isHeader)
             if note.buildIdentifier != nil || note.confirmedContainingBuildIdentifier != nil,
                let historyDateDescription = note.historyDateDescription {
                 Text(historyDateDescription)
