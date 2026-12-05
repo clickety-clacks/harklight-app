@@ -51,6 +51,9 @@ env:
   # Intentional exclusion inside Resources: the in-app release notes file,
   # which the Linux release-notes job already checks.
   APP_PATHS_EXCLUDE: '^Resources/HarklightReleaseNotes\.json$'
+  # NativeHost is a separate macOS package. It shares AttentionDomain with the
+  # iOS app, but does not consume the app, relay, or simulator test sources.
+  NATIVE_HOST_PATHS: '^(AttentionDomain|NativeHost)(/|$)|^Scripts/verify\.sh$'
 
 jobs:
   # Cheap Linux job that decides whether the macOS jobs may run. Skipped macOS
@@ -62,6 +65,7 @@ jobs:
     outputs:
       app: ${{ steps.detect.outputs.app }}
       macos: ${{ steps.detect.outputs.macos }}
+      native_host: ${{ steps.detect.outputs.native_host }}
       ui: ${{ steps.detect.outputs.ui }}
     steps:
       - name: Check out source
@@ -117,8 +121,17 @@ jobs:
               workflow_dispatch) [ "$RUN_UI" = true ] && ui=true ;;
             esac
           fi
+          native_host=false
+          if [ "$macos" = true ]; then
+            if [ "$EVENT" = workflow_dispatch ] || [ "${files+x}" != x ]; then
+              native_host=true
+            elif grep -Eq "$NATIVE_HOST_PATHS" <<<"$files"; then
+              native_host=true
+            fi
+          fi
           echo "app=$app" >> "$GITHUB_OUTPUT"
           echo "macos=$macos" >> "$GITHUB_OUTPUT"
+          echo "native_host=$native_host" >> "$GITHUB_OUTPUT"
           echo "ui=$ui" >> "$GITHUB_OUTPUT"
           echo "App sources changed: $app; macOS jobs: $macos; UI suites: $ui"
 
@@ -329,7 +342,7 @@ jobs:
   native-host-tests:
     name: NativeHost tests
     needs: changes
-    if: needs.changes.outputs.macos == 'true'
+    if: needs.changes.outputs.native_host == 'true'
     runs-on: xcode-27
     # Measured under 2 minutes.
     timeout-minutes: 15
