@@ -2016,6 +2016,55 @@ final class HarklightTests: XCTestCase {
         XCTAssertTrue(caseIDs.contains("reject-image-primitive-limit-513"))
     }
 
+    private func pictureChoiceDocumentValue() throws -> JSONValue {
+        return try JSONValue.parse(Data(#"{"schema": "attention-client.ui/1", "requires": ["scene/1", "result/1", "illustration/1", "image/1", "response/1"], "illustrations": [{"id": "teal", "label": "Teal swatch", "width": 240, "height": 160, "primitives": [{"kind": "image", "x": 0, "y": 0, "width": 240, "height": 160, "file": "teal.png"}]}, {"id": "orange", "label": "Orange swatch", "width": 240, "height": 160, "primitives": [{"kind": "image", "x": 0, "y": 0, "width": 240, "height": 160, "file": "orange.png"}]}], "inputs": [{"kind": "response", "id": "pick", "label": "Pick a colour", "actions": [{"id": "teal", "label": "Teal", "kind": "value", "value": "teal", "illustration": "teal"}, {"id": "orange", "label": "Orange", "kind": "value", "value": "orange", "illustration": "orange"}]}], "open": {"kind": "stack", "axis": "vertical", "children": [{"kind": "text", "text": "Tap the orange picture", "style": "title"}, {"kind": "input", "id": "pick", "layout": "cards"}]}, "resolved": {"kind": "text", "text": "Answer recorded", "style": "body"}, "submission": {"label": "Send", "result": {"kind": "object", "members": [{"name": "pick", "value": {"kind": "input", "id": "pick"}}]}}}"#.utf8))
+    }
+
+    func testV2PictureChoiceUsesItemFilesBeforeChatLoads() throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+                                       personID: ExactText("person"), deviceID: ExactText("reader"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let model = ServerModelV2Store(fileURL: nil)
+        let document = try pictureChoiceDocumentValue()
+        let files = #"[{"file_id":"teal-file","name":"teal.png","size":585,"sha256":"5824bd0c86456905c2bfdf1d665c33f7a1259e1f6c7b7d4f64c64008d7cb9547","content_type":"application/octet-stream"},{"file_id":"orange-file","name":"orange.png","size":585,"sha256":"88b5d6ba41896c8038fef67b009734770079887bf781aab08c41b0c76d20c76d","content_type":"application/octet-stream"}]"#
+        func item(rev: Int, requestRevision: Int = 1, files: String) -> Data {
+            Data(#"{"item_id":"picture","sender":"sender","rev":\#(rev),"request_revision":\#(requestRevision),"message":{"title":"Pick a colour","answer_ui":\#(document.jsonString)},"files":\#(files),"seen":false,"chat":{"available":true,"started":false},"rank":{"key":"a","section":"current"}}"#.utf8)
+        }
+        func presented() throws -> PresentedRequest {
+            try repository.restoreCachedServerState(ServerModelV2Projection.cachedState(model.snapshot, identity: identity), context: context)
+            let port = AttentionDomainPort(store: repository)
+            return try XCTUnwrap(port.observe(context: port.context).requests.first)
+        }
+        // The item can arrive before its file references; neither state requires opening Chat.
+        try model.apply([.init(rev: 1, kind: "item", data: item(rev: 1, files: "[]"))], cursor: 1)
+        XCTAssertTrue(try presented().deliveredFiles.isEmpty)
+        try model.apply([.init(rev: 2, kind: "item", data: item(rev: 2, files: files))], cursor: 2)
+        XCTAssertTrue(model.snapshot.loadedEntryItems.isEmpty)
+        XCTAssertTrue(model.snapshot.orderedEntries(of: ExactText("picture")).isEmpty)
+        let ready = try presented()
+        XCTAssertEqual(ready.deliveredFiles.map(\.name), [ExactText("teal.png"), ExactText("orange.png")])
+        guard case .sender = ready.projection else { return XCTFail("Picture cards must render before Chat opens.") }
+        XCTAssertEqual(ready.deliveredFiles.first?.content,
+                       .v2Download(FileDownloadID(ExactText("teal-file")), contentType: "application/octet-stream"))
+        // V2 offers the current revision files plus earlier files referenced by its screen.
+        try model.apply([.init(rev: 3, kind: "item", data: item(rev: 3, requestRevision: 2, files: files))], cursor: 3)
+        XCTAssertEqual(try presented().deliveredFiles.map(\.name), [ExactText("teal.png"), ExactText("orange.png")])
+        // Item.files is authoritative even if an older conversation turn offers the same names.
+        let page = Data(#"{"rev":3,"entries":[{"entry_id":"original","item_id":"picture","rev":3,"position":1,"kind":"revision","author":"origin","request_revision":1,"files":\#(files)}],"older":false}"#.utf8)
+        try model.apply(APIEntriesPage(json: JSONValue.parse(page)), of: ExactText("picture"))
+        try model.apply([.init(rev: 4, kind: "item", data: item(rev: 4, requestRevision: 2, files: "[]"))], cursor: 4)
+        XCTAssertTrue(try presented().deliveredFiles.isEmpty)
+    }
+
+    func testPictureChoiceDocumentAcceptsDeliveredPNGFiles() throws {
+        let value = try pictureChoiceDocumentValue()
+        let document = try SenderDocument.parse(value, deliveredFileNames: [ExactText("teal.png"), ExactText("orange.png")])
+        XCTAssertEqual(document.illustrations.count, 2)
+        XCTAssertEqual(document.compose(drafts: [ExactText("pick"): InputDraft(selectedActionID: ExactText("orange"))]),
+                       try JSONValue.parse(Data(#"{"pick":"orange"}"#.utf8)))
+    }
+
     func testPictureChoiceAndPointResultsKeepTheirExactExistingValues() throws {
         let url = try XCTUnwrap(Bundle(for: HarklightTests.self)
             .url(forResource: "attention-client-ui1-conformance-v3", withExtension: "json"))

@@ -303,7 +303,7 @@ public struct PresentedRequest: Equatable, Sendable {
     public let createdAt: Date?
     /// A UTF-8 JSON string for inert inspection. H must not parse it to render answers.
     public let originalContentJSON: String
-    /// Files delivered with the original request revision, used only to resolve
+    /// Files offered for the answer screen, used only to resolve
     /// sender-authored image primitives and the existing attachment list.
     public let deliveredFiles: [ConversationFile]
     public let selector: BoundDocumentSelector?
@@ -603,9 +603,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
         } else {
             viewSlot?.entry
         }
-        let deliveredFiles = thread.turns
-            .filter { $0.author == .origin && $0.kind == .revision && $0.binding.revision == 1 }
-            .flatMap(\.files)
+        let deliveredFiles = thread.answerScreenFiles
         return try present(StoredRequest(key: key, originalPayload: payload), acceptanceOrder: stored.acceptanceOrder ?? 0,
             draft: draft, deliveredFiles: deliveredFiles, rules: snapshot.answerScreenRules,
             session: nil, remote: nil, submission: nil, selector: nil,
@@ -733,9 +731,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
 
     private func deliveredFiles(for request: StoredRequest,
                                 in snapshot: AttentionStoreSnapshot) -> [ConversationFile] {
-        snapshot.conversationThreads[request.key]?.turns
-            .filter { $0.author == .origin && $0.kind == .revision && $0.binding.revision == 1 }
-            .flatMap(\.files) ?? []
+        snapshot.conversationThreads[request.key]?.answerScreenFiles ?? []
     }
 
     private func interface(for request: StoredRequest,
@@ -995,9 +991,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
         let requests = try orderedRequests.map { item in
             let session = snapshot.fixtureSessions[item.request.key]
             let thread = snapshot.conversationThreads[item.request.key]
-            let deliveredFiles = thread?.turns
-                .filter { $0.author == .origin && $0.kind == .revision && $0.binding.revision == 1 }
-                .flatMap(\.files) ?? []
+            let deliveredFiles = thread?.answerScreenFiles ?? []
             let deliveredFileNames = Set(deliveredFiles.map(\.name))
             let conversationRevision = thread?.currentRevision ?? 1
             let presentedRevision = selectors?[item.request.key]?.requestRevision ??

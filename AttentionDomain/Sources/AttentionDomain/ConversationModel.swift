@@ -461,6 +461,15 @@ public struct ConversationThread: Equatable, Codable, Sendable {
     public var revisions: [UInt64: JSONValue]
     public var currentRevision: UInt64
     var currentItemFiles: [APIFileRef]?
+    /// V2 Item.files offers every file available to the current answer screen,
+    /// including referenced files from earlier revisions, without loading Chat.
+    /// Legacy deliveries carry their image resources on the original turn.
+    var answerScreenFiles: [ConversationFile] {
+        if let currentItemFiles { return currentItemFiles.map(ServerModelV2Projection.file) }
+        return turns
+            .filter { $0.author == .origin && $0.kind == .revision && $0.binding.revision == 1 }
+            .flatMap(\.files)
+    }
     public var turns: [ConversationTurn] = []
     public var facts: [ExactText: ConversationTurnFacts] = [:]
     public var drafts: [UInt64: ConversationDraft] = [:]
