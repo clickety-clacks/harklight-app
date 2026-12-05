@@ -1,3 +1,5 @@
+import SwiftUI
+import UIKit
 import XCTest
 @testable import Harklight
 import AttentionDomain
@@ -3090,5 +3092,36 @@ final class ChatComposerSizingTests: XCTestCase {
         XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: 10).height, 22)
         XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: nil).height, 110)
         XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: 400).height, 110)
+    }
+
+    @MainActor
+    func testFullHeightComposerStaysFullWhileTypingAndShrinksAfterDeleting() {
+        let composer = ConversationReturnTextView(text: .constant(""), isEnabled: true,
+                                                  onReturn: {}, onFocusChange: { _ in })
+        let coordinator = composer.makeCoordinator()
+        let editor = UITextView()
+        editor.font = .preferredFont(forTextStyle: .body)
+        let fiveLines = CGSize(width: 300, height: 110)
+        let long = String(repeating: "A long draft that fills the composer. ", count: 12)
+
+        editor.text = long
+        coordinator.cacheSizeThatFits(fiveLines, for: editor, width: 300, reachedTallest: true)
+
+        // Typing more at the end keeps the composer at its full height.
+        editor.text = long + "More words"
+        XCTAssertEqual(coordinator.cachedSizeThatFits(for: editor, width: 300), fiveLines)
+
+        // Deleting back below that draft, or a new width, measures again so the
+        // composer can shrink or rewrap.
+        editor.text = "Short"
+        XCTAssertNil(coordinator.cachedSizeThatFits(for: editor, width: 300))
+        editor.text = long + "More words"
+        XCTAssertNil(coordinator.cachedSizeThatFits(for: editor, width: 200))
+
+        // A draft measured below full height is never reused for longer text.
+        editor.text = "Short"
+        coordinator.cacheSizeThatFits(CGSize(width: 300, height: 22), for: editor, width: 300)
+        editor.text = "Short and longer"
+        XCTAssertNil(coordinator.cachedSizeThatFits(for: editor, width: 300))
     }
 }

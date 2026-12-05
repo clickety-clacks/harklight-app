@@ -77,7 +77,8 @@ struct ConversationReturnTextView: UIViewRepresentable {
         let lineHeight = uiView.font?.lineHeight ?? 20
         let measured = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         let size = CGSize(width: width, height: min(max(measured.height, lineHeight), lineHeight * 5))
-        context.coordinator.cacheSizeThatFits(size, for: uiView, width: width)
+        context.coordinator.cacheSizeThatFits(size, for: uiView, width: width,
+                                              reachedTallest: measured.height >= lineHeight * 5)
         return Self.capped(size, lineHeight: lineHeight, maxHeight: maxHeight)
     }
 
@@ -111,8 +112,13 @@ struct ConversationReturnTextView: UIViewRepresentable {
         private var applyingPaste = false
         private var cachedMeasurementKey: MeasurementKey?
         private var cachedMeasurementSize: CGSize?
+        /// Per layout, the last measured text that reached the five-line
+        /// ceiling. Adding text to that draft can only add wrapped lines, so
+        /// a longer draft with the same start and layout stays at the ceiling
+        /// without laying out the whole draft again on every keystroke.
+        private var tallestMeasurements: [LayoutKey: (text: String, size: CGSize)] = [:]
 
-        private struct InsetsKey: Equatable {
+        private struct InsetsKey: Hashable {
             let top: CGFloat
             let left: CGFloat
             let bottom: CGFloat
@@ -126,8 +132,8 @@ struct ConversationReturnTextView: UIViewRepresentable {
             }
         }
 
-        private struct MeasurementKey: Equatable {
-            let text: String
+        /// Everything except the text that decides how the text wraps.
+        private struct LayoutKey: Hashable {
             let width: CGFloat
             let fontName: String?
             let fontPointSize: CGFloat
@@ -140,7 +146,6 @@ struct ConversationReturnTextView: UIViewRepresentable {
             let isComposing: Bool
 
             init(_ textView: UITextView, width: CGFloat) {
-                text = textView.text
                 self.width = width
                 fontName = textView.font?.fontName
                 fontPointSize = textView.font?.pointSize ?? 0
@@ -154,22 +159,39 @@ struct ConversationReturnTextView: UIViewRepresentable {
             }
         }
 
+        private struct MeasurementKey: Equatable {
+            let text: String
+            let layout: LayoutKey
+
+            init(_ textView: UITextView, width: CGFloat) {
+                text = textView.text
+                layout = LayoutKey(textView, width: width)
+            }
+        }
+
         init(_ parent: ConversationReturnTextView) { self.parent = parent }
 
         func invalidateSizeMeasurement() {
             cachedMeasurementKey = nil
             cachedMeasurementSize = nil
+            tallestMeasurements.removeAll()
         }
 
         func cachedSizeThatFits(for textView: UITextView, width: CGFloat) -> CGSize? {
             let key = MeasurementKey(textView, width: width)
-            guard cachedMeasurementKey == key else { return nil }
-            return cachedMeasurementSize
+            if cachedMeasurementKey == key { return cachedMeasurementSize }
+            if let tallest = tallestMeasurements[key.layout], key.text.hasPrefix(tallest.text) {
+                return tallest.size
+            }
+            return nil
         }
 
-        func cacheSizeThatFits(_ size: CGSize, for textView: UITextView, width: CGFloat) {
-            cachedMeasurementKey = MeasurementKey(textView, width: width)
+        func cacheSizeThatFits(_ size: CGSize, for textView: UITextView, width: CGFloat,
+                               reachedTallest: Bool = false) {
+            let key = MeasurementKey(textView, width: width)
+            cachedMeasurementKey = key
             cachedMeasurementSize = size
+            tallestMeasurements[key.layout] = reachedTallest ? (key.text, size) : nil
         }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange,
