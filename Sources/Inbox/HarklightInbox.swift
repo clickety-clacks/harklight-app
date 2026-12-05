@@ -676,12 +676,12 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     @ViewBuilder
     private func inboxSplitView(for tab: InboxWorkspaceTab, inlineChat: Bool,
                                 layout: WorkspaceLayout) -> some View {
-        // iPad places native Search in the top toolbar, which already reads well.
-        // Only phones (Duo unfolded) push it against the overlay edge.
         // A phone with a regular width in portrait (unfolded Duo) shows this
         // column only as an overlay. There Search stays a normal system field
         // without placeholder text, beside icon tabs, inside the panel.
         let isPortraitOverlay = layout.usesPortraitOverlayChrome
+        let usesSidebarSearchButton = UIDevice.current.userInterfaceIdiom == .pad
+            && layout.isRegularSidebar && layout.landscape
         let splitView = NavigationSplitView(preferredCompactColumn: $navigation.preferredCompactColumn) {
             InboxList(tab: tab, rows: rows,
                   rowsBuild: showsLocalExamples ? nil : requestsBuild,
@@ -712,7 +712,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                       showsNotificationTestActionWithRows: notificationChatTestIsEnabled,
                       isRegularSidebar: layout.isRegularSidebar)
             .modifier(InboxSearchChrome(text: searchTextBinding, presented: $navigation.searchPresented,
-                                       usesPortraitOverlayChrome: isPortraitOverlay))
+                                       usesPortraitOverlayChrome: isPortraitOverlay,
+                                       usesSidebarSearchButton: usesSidebarSearchButton))
             .toolbar {
                 ToolbarItem(placement: .bottomBar) {
                     InboxMailboxPicker(selection: mailboxSelection, iconOnly: isPortraitOverlay)
@@ -729,7 +730,19 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                                       usesStackedLabel: true)
                     }
                 }
-                if isPortraitOverlay {
+                if usesSidebarSearchButton {
+                    ToolbarSpacer(.flexible, placement: .bottomBar)
+                    ToolbarItem(placement: .bottomBar) {
+                        Button {
+                            if navigation.searchPresented {
+                                searchTextBinding.wrappedValue = ""
+                            }
+                            navigation.searchPresented.toggle()
+                        } label: {
+                            Label("Search", systemImage: "magnifyingglass")
+                        }
+                    }
+                } else if isPortraitOverlay {
                     // Keep Search with the leading controls, which stay
                     // inside the visible overlay panel.
                     ToolbarSpacer(.fixed, placement: .bottomBar)
