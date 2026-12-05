@@ -104,18 +104,20 @@ final class ReleaseNotesUITests: XCTestCase {
         historyLink.tap()
         XCTAssertTrue(app.navigationBars["Release notes"].waitForExistence(timeout: 5),
                       app.debugDescription)
+        let history = app.scrollViews.firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
         let historicalBuildHeader = app.staticTexts[
             "Version 0.1.0 · First confirmed in Build 106"
         ]
-        revealHistoryElement(historicalBuildHeader, in: app)
+        revealSettingsHistoryElement(historicalBuildHeader, in: history)
         XCTAssertTrue(historicalBuildHeader.exists,
                       "Settings keeps the historical entry's confirmed build label.")
         let historicalRange = app.staticTexts["Changes since Build 79"]
-        revealHistoryElement(historicalRange, in: app)
+        revealSettingsHistoryElement(historicalRange, in: history)
         XCTAssertTrue(historicalRange.exists,
                       "Settings keeps the historical entry's original range.")
         let earlierHighlight = app.staticTexts["More context in the Inbox"]
-        revealHistoryElement(earlierHighlight, in: app)
+        revealSettingsHistoryElement(earlierHighlight, in: history)
         XCTAssertTrue(earlierHighlight.exists,
                       "The earlier historical entry remains available in Settings.")
     }
@@ -236,6 +238,16 @@ final class ReleaseNotesUITests: XCTestCase {
         XCTAssertTrue(keyboardTitle.isHittable,
                       app.debugDescription)
         attachScreenshot("release-notes-settings-history-lower", from: app)
+    }
+
+    private func revealSettingsHistoryElement(_ element: XCUIElement, in history: XCUIElement) {
+        for _ in 0..<16 where !element.isHittable {
+            let start = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78))
+            let end = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.28))
+            start.press(forDuration: 0.05, thenDragTo: end,
+                        withVelocity: .slow, thenHoldForDuration: 0.15)
+        }
+        XCTAssertTrue(element.isHittable, history.debugDescription)
     }
 
     private func revealHistoryElement(_ element: XCUIElement, in app: XCUIApplication) {
