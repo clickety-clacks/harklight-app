@@ -29,7 +29,7 @@ on:
         type: string
         default: ''
       run_history:
-        description: Run only the connected predecessor-to-candidate iPhone and iPad history rehearsal
+        description: Run only predecessor enrollment and history on iPhone and iPad (no upgrade)
         type: boolean
         default: false
       history_predecessor_ref:
@@ -41,7 +41,7 @@ on:
         type: string
         default: '331'
       history_server_commit:
-        description: Exact Server source commit for the job-local history fixture
+        description: Exact source commit of the job-local fixture driver
         type: string
         default: b3edb316d1f348557486699cc1d7b1ae268e767c
 
@@ -458,13 +458,13 @@ jobs:
         run: Scripts/verify.sh native-host-test
 
   # Both devices share one synthetic fixture and the compiled source builds.
-  ios-history-upgrade:
-    name: Connected iPhone and iPad history upgrade
+  ios-predecessor-history:
+    name: Connected predecessor history (iPhone and iPad)
     if: github.event_name == 'workflow_dispatch' && inputs.run_history
     runs-on: xcode-27
     timeout-minutes: 90
     steps:
-      - name: Check out candidate source
+      - name: Check out rehearsal driver source
         uses: actions/checkout@v4
 
       - name: Install native fixture and App build tools
@@ -484,17 +484,25 @@ jobs:
           elixir-version: '1.19.5'
           version-type: strict
 
-      - name: Run existing connected history rehearsal
+      - name: Run existing predecessor enrollment and history rehearsal
         env:
           HISTORY_PREDECESSOR_REF: ${{ inputs.history_predecessor_ref }}
           HARKLIGHT_HISTORY_PREDECESSOR_BUILD: ${{ inputs.history_predecessor_build }}
           HISTORY_SERVER_COMMIT: ${{ inputs.history_server_commit }}
         run: Scripts/history-hosted/run.sh
 
+      - name: Preserve separate native predecessor results
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-predecessor-history-results
+          retention-days: 3
+          if-no-files-found: error
+          path: ${{ runner.temp }}/history-rehearsal/results/*.json
+
       - name: Retain short failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: history-upgrade-diagnostics-${{ github.run_attempt }}
+          name: predecessor-history-diagnostics-${{ github.run_attempt }}
           retention-days: 3
           path: ${{ runner.temp }}/history-diagnostics/

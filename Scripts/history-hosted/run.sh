@@ -3,13 +3,13 @@
 set -euo pipefail
 umask 077
 app_root=$(cd "$(dirname "$0")/../.." && pwd -P)
-candidate=$(git -C "$app_root" rev-parse HEAD)
+runner_commit=$(git -C "$app_root" rev-parse HEAD)
 work="$RUNNER_TEMP/history-rehearsal"
 logs="$work/logs"
 predecessor="$work/predecessor"
 server="$work/server"
 fixture="$work/native"
-mkdir -p "$logs"
+mkdir -p "$logs" "$work/results"
 server_pid=
 approval_pid=
 devices=()
@@ -64,7 +64,7 @@ export HARKLIGHT_HISTORY_PREDECESSOR_COMMIT
 HARKLIGHT_HISTORY_PREDECESSOR_COMMIT=$(git -C "$predecessor" rev-parse HEAD)
 # Reuse the release rehearsal's simulator-only enrollment and history driver.
 git -C "$predecessor" apply "$app_root/Scripts/history-hosted/predecessor.patch"
-printf 'App predecessor=%s candidate=%s\n' "$HARKLIGHT_HISTORY_PREDECESSOR_COMMIT" "$candidate"
+printf 'App predecessor=%s runner=%s\n' "$HARKLIGHT_HISTORY_PREDECESSOR_COMMIT" "$runner_commit"
 
 xcrun simctl list devices available -j > "$work/available-devices.json"
 python3 - "$work/available-devices.json" > "$work/destinations" <<'PY'
@@ -125,42 +125,51 @@ PY
     export HARKLIGHT_HISTORY_PREDECESSOR_BUNDLE_BUILD HARKLIGHT_HISTORY_PREDECESSOR_VERSION
     HARKLIGHT_HISTORY_PREDECESSOR_BUNDLE_BUILD=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$installed/Info.plist")
     HARKLIGHT_HISTORY_PREDECESSOR_VERSION=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$installed/Info.plist")
+    python3 - "$family" "$work/results" "$fixture/packages/0.1.49/BUILD_INFO" "$app_root/Scripts/history-hosted/predecessor.patch" "$runner_commit" <<'PYRESULT'
+import hashlib, json, os, pathlib, sys
+family, results, build_info, overlay, runner_commit = sys.argv[1:]
+server = dict(line.split("=", 1) for line in pathlib.Path(build_info).read_text().splitlines() if "=" in line)
+result = {
+    "platform": family,
+    "coverage": "predecessor enrollment and history only",
+    "outcome": "pass",
+    "unattended_enrollment": "pass",
+    "predecessor_history": "pass",
+    "server_upgrade": "not run",
+    "candidate_history": "not run",
+    "app_runner_commit": runner_commit,
+    "client_commit": os.environ["HARKLIGHT_HISTORY_PREDECESSOR_COMMIT"],
+    "predecessor_release_build": os.environ["HARKLIGHT_HISTORY_PREDECESSOR_BUILD"],
+    "client_build": os.environ["HARKLIGHT_HISTORY_PREDECESSOR_VERSION"] + " (" + os.environ["HARKLIGHT_HISTORY_PREDECESSOR_BUNDLE_BUILD"] + ")",
+    "predecessor_overlay_sha256": hashlib.sha256(pathlib.Path(overlay).read_bytes()).hexdigest(),
+    "fixture_source_commit": os.environ["HISTORY_SERVER_COMMIT"],
+    "server_version": server["version"],
+    "server_commit": server["source_commit"],
+    "observations": {
+        "unanswered_title": "Synthetic unanswered",
+        "answered_title": "Synthetic answered",
+        "answer": "Synthetic answer",
+        "discussion_title": "Synthetic discussed",
+        "discussion": "Synthetic discussion",
+    },
+}
+pathlib.Path(results, family + ".json").write_text(json.dumps(result, indent=2) + "\n")
+print(json.dumps(result, sort_keys=True))
+PYRESULT
     xcrun simctl shutdown "$device"
     printf '%s predecessor enrollment and history: pass\n' "$family"
 done 3< "$work/destinations"
 
-kill "$server_pid"
-wait "$server_pid" || true
-server_pid=
-stage="server-upgrade"
-"$fixture_driver" upgrade "$fixture" > "$logs/server-upgrade.log" 2>&1
-"$fixture_driver" serve-candidate "$fixture" > "$logs/server-candidate.log" 2>&1 &
-server_pid=$!
-export HARKLIGHT_ISOLATED_UI_DIAGNOSTIC=1
-export HARKLIGHT_HISTORY_RESULTS="$work/results"
-export HARKLIGHT_DIAGNOSTIC_HISTORY_UNANSWERED_TITLE="Synthetic unanswered"
-export HARKLIGHT_DIAGNOSTIC_HISTORY_ANSWERED_TITLE="Synthetic answered"
-export HARKLIGHT_DIAGNOSTIC_HISTORY_DISCUSSED_TITLE="Synthetic discussed"
-stage=candidate
-"$app_root/Scripts/verify-history-upgrade.sh" "${devices[0]}" "${devices[1]}" \
-    "$fixture/fixture/results/manifest.json" "$candidate" > "$logs/candidate.log" 2>&1
-python3 - "$HARKLIGHT_HISTORY_RESULTS" "$app_root" <<'PY'
-import hashlib, json, os, pathlib, sys
-results, candidate = map(pathlib.Path, sys.argv[1:])
-overlay = candidate / "Scripts/history-hosted/predecessor.patch"
-for family in ("iPhone", "iPad"):
-    result = json.loads((results / (family + ".json")).read_text())
-    result.update(
-        predecessor_commit=os.environ["HARKLIGHT_HISTORY_PREDECESSOR_COMMIT"],
-        predecessor_build=os.environ["HARKLIGHT_HISTORY_PREDECESSOR_BUILD"],
-        predecessor_bundle_build=os.environ["HARKLIGHT_HISTORY_PREDECESSOR_BUNDLE_BUILD"],
-        predecessor_version=os.environ["HARKLIGHT_HISTORY_PREDECESSOR_VERSION"],
-        predecessor_overlay_sha256=hashlib.sha256(overlay.read_bytes()).hexdigest(),
-    )
-    (results / (family + ".json")).write_text(json.dumps(result, indent=2) + "\n")
+python3 - "$work/results" <<'PYSUMMARY'
+import html, os, pathlib, sys
+results = pathlib.Path(sys.argv[1])
 with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-    summary.write("## Connected history rehearsal\n\n")
+    summary.write("## Predecessor enrollment and history\n\n")
+    summary.write("iPhone: pass. iPad: pass. Fresh simulator enrollment and existing history only.\n\n")
+    summary.write("Server upgrade and candidate history are not exercised here; those remain in the separate release rehearsal. ")
+    summary.write("These native results are separate from Ubuntu Web release proof.\n\n")
     for family in ("iPhone", "iPad"):
-        summary.write(f"<details><summary>{family}: pass</summary>\n\n")
-        summary.write("<pre>" + (results / (family + ".json")).read_text() + "</pre>\n\n</details>\n\n")
-PY
+        summary.write(f"<details><summary>{family} result</summary>\n\n<pre>")
+        summary.write(html.escape((results / (family + ".json")).read_text()))
+        summary.write("</pre>\n\n</details>\n")
+PYSUMMARY
