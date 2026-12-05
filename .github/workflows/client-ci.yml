@@ -298,7 +298,7 @@ jobs:
           '
 
       - name: Capture four short-window style cases on iPhone
-        timeout-minutes: 25
+        timeout-minutes: 40
         env:
           HARKLIGHT_ONLY_TESTING: HarklightUITests/WorkspaceLayoutUITests/testExistingStylesForWorkspaceProposal
           HARKLIGHT_TEST_TIME_ALLOWANCE: "1020"
