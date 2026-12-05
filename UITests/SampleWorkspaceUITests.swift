@@ -1460,6 +1460,12 @@ final class SampleWorkspaceUITests: XCTestCase {
         row.staticTexts["Detector acceptance"].tap()
         let body = app.textViews["request-message-body"]
         XCTAssertTrue(body.waitForExistence(timeout: 5))
+        // Message bodies detect links, phone numbers, addresses and dates
+        // (dataDetectorTypes = .all); the system menus are Apple's, so only presence is checked.
+        for value in ["example.invalid/detector-acceptance", "415", "Infinite Loop", "November 4"] {
+            let link = app.links.matching(NSPredicate(format: "label CONTAINS %@", value)).firstMatch
+            XCTAssertTrue(link.waitForExistence(timeout: 5), "Detected \(value) in the message body.\n\(app.debugDescription)")
+        }
         let baseline = selectWholeMessage ? "whole-message-baseline" : "selected-word-baseline"
         UIPasteboard.general.string = baseline
         XCTAssertEqual(UIPasteboard.general.string, baseline)

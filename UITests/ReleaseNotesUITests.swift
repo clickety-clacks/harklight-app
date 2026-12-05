@@ -43,25 +43,15 @@ final class ReleaseNotesUITests: XCTestCase {
 
         XCTAssertTrue(app.navigationBars["What’s New"].waitForExistence(timeout: 10),
                       app.debugDescription)
-        // The sheet lists the newest numbered release first, then earlier updates.
+        // The sheet shows at most five unseen rows, newest numbered release first; later
+        // product changes add rows to the pending entry, so only rows the cap cannot push
+        // out are asserted. The older updates stay in Settings, checked below.
         let pendingHeader = app.staticTexts["Version 0.2.0 · Build 107"]
         XCTAssertTrue(pendingHeader.waitForExistence(timeout: 5),
                       "The pending 0.2 release uses the installed build number.")
-        let unconfirmedUpdateHeader = app.staticTexts[
-            "Version 0.1.0 · Response delivery improvements"
-        ]
-        revealHistoryElement(unconfirmedUpdateHeader, in: app)
-        let retry = app.staticTexts["See why a response was not accepted"]
-        revealHistoryElement(retry, in: app)
-        let drafts = app.staticTexts["Keep an unfinished Reply"]
-        revealHistoryElement(drafts, in: app)
-        let updateHeader = app.staticTexts["Version 0.1.0 · First confirmed in Build 106"].firstMatch
-        XCTAssertTrue(updateHeader.exists, app.debugDescription)
-        let chatAttention = app.staticTexts["See when Chat needs attention"]
-        revealHistoryElement(chatAttention, in: app)
-        let examplesRemoved = app.staticTexts["Example messages are gone from the app"]
-        revealHistoryElement(examplesRemoved, in: app)
-        // A later installed build must not relabel the historical update.
+        let seeAll = app.descendants(matching: .any)["whats-new-see-all"].firstMatch
+        revealHistoryElement(seeAll, in: app)
+        XCTAssertTrue(seeAll.exists, "Rows past the What's New limit stay reachable in Settings.")
         XCTAssertFalse(app.staticTexts["Version 0.1.0 · First confirmed in Build 107"].exists,
                        "A later installed build must not relabel the historical update.")
 
