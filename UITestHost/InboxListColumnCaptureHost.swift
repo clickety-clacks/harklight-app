@@ -163,7 +163,6 @@ struct InboxListColumnCaptureHost: View {
             showSettings: {},
             markSeen: { _ in },
             markNoComment: { _ in },
-            clearRetracted: { _ in },
             fetchOlderInboxPage: nil,
             notificationNavigation: nil,
             triggerNotification: nil,
