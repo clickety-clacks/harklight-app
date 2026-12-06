@@ -746,7 +746,9 @@ struct InboxList: View {
 
         var id: RequestKey { reference.key }
         var parentTitle: String { parent?.title ?? reference.key.messageID.rawValue }
-        var senderLabel: String { parent?.senderLabel ?? reference.key.senderID.rawValue }
+        var senderLabel: String {
+            InboxRequestRow.replySenderLine(parent: parent, senderID: reference.key.senderID.rawValue)
+        }
     }
 
     private var designPalette: HarklightDesignSource.Appearance {

@@ -190,6 +190,13 @@ struct InboxRequestRow: Identifiable {
     /// The sender label followed by the connection the message came through.
     var senderLine: String { SenderLine.text(label: senderLabel, via: senderVia) }
 
+    /// Chat-reply rows: the item's connection is the origin connection that
+    /// authors its replies, so they show the parent's sender line. Without a
+    /// parent row, the sender label alone.
+    static func replySenderLine(parent: InboxRequestRow?, senderID: String) -> String {
+        parent?.senderLine ?? senderID
+    }
+
     var resolvedMessageType: HarklightMessageType {
         if let messageType { return messageType }
         return HarklightMessageType(declaredType: declaredMessageType, kind: declaredMessageKind,

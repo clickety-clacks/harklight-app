@@ -58,4 +58,16 @@ final class SenderDisplayNameTests: XCTestCase {
                                           status: "Open", senderDisplayName: "Claude Code")
         XCTAssertEqual(olderServer.senderLine, "Claude Code")
     }
+
+    func testChatReplyRowsShowTheParentConnection() {
+        let key = RequestKey(accountScope: ExactText("reader-account"),
+                             senderID: ExactText("app:tightbeam/harklight-pdo"), messageID: ExactText("request"))
+        let parent = InboxRequestRow(key: key, title: "Question", sender: key.senderID.rawValue, status: "Open",
+                                     senderDisplayName: "Claude Code",
+                                     senderVia: APIVia(kind: "device", label: ExactText("Build Host Tightbeam")))
+        XCTAssertEqual(InboxRequestRow.replySenderLine(parent: parent, senderID: key.senderID.rawValue),
+                       "Claude Code · via Build Host Tightbeam")
+        XCTAssertEqual(InboxRequestRow.replySenderLine(parent: nil, senderID: key.senderID.rawValue),
+                       "app:tightbeam/harklight-pdo", "Without a parent row, the sender alone.")
+    }
 }
