@@ -1337,7 +1337,8 @@ struct InboxList: View {
             shown, shrinking in
             stagedList(for: tab, using: proxy, shown: shown, shrinking: shrinking,
                        progressRowCount: progressRows.count, localReplies: localReplies,
-                       desiredNormalEntries: normalEntries, loadsMoreHistoryAfter: paged.loadsMoreAfter)
+                       desiredNormalEntries: normalEntries, loadsMoreHistoryAfter: paged.loadsMoreAfter,
+                       shownHistoryLimit: paged.shown)
         }
         .id(tab)
     }
@@ -1346,7 +1347,8 @@ struct InboxList: View {
                             shown: [AnimatedRow], shrinking: Set<AnimatedRow.ID>,
                             progressRowCount: Int, localReplies: [ReplyItemEntry],
                             desiredNormalEntries: [InboxNormalListDisplayEntry],
-                            loadsMoreHistoryAfter: InboxNormalListDisplayEntry.ID?) -> some View {
+                            loadsMoreHistoryAfter: InboxNormalListDisplayEntry.ID?,
+                            shownHistoryLimit: Int) -> some View {
         let repliesByParent = Dictionary(uniqueKeysWithValues: localReplies.map { ($0.parent, $0) })
         let shownProgressRows = shown.compactMap {
             if case let .progress(row) = $0 { return row }
@@ -1432,8 +1434,10 @@ struct InboxList: View {
                     .opacity(historyIDs.contains(entry.id) ? 0.7 : 1)
                     .inboxRowMotion(shrinking: shrinking.contains(.normal(entry.id)))
                     .onAppear {
+                        // The page may already reach past shownHistory to a
+                        // kept message; the next page starts after it.
                         if entry.id == loadsMoreHistoryAfter {
-                            shownHistory += InboxNormalListProjection.historyPageSize
+                            shownHistory = shownHistoryLimit + InboxNormalListProjection.historyPageSize
                         }
                     }
             }

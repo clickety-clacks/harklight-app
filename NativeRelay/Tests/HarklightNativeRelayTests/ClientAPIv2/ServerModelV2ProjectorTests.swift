@@ -145,6 +145,26 @@ final class ServerModelV2ProjectorTests: XCTestCase {
 
             try store.apply(kind: "item_removed", rev: UInt64(nextRev()), data: V2Fixture.json(#"{"item_id":"chat"}"#))
             assertSameAsFresh(kept, store, handoffCaptions: handoffCaptions, "removal of an item with a reply row")
+
+            try put(store) { self.grouped(V2Fixture.item("new", rev: $0, rankKey: "a1")) }
+            assertSameAsFresh(kept, store, handoffCaptions: handoffCaptions, "a removed item added again")
+            XCTAssertEqual(rows(kept, store, handoffCaptions: handoffCaptions).prefix(2), ["message:open-2", "message:new"])
+
+            let earlyRev = nextRev()
+            try store.apply(kind: "entry", rev: UInt64(earlyRev), data: V2Fixture.json(
+                V2Fixture.entry("l1", item: "late", rev: earlyRev, position: 1, author: "origin")))
+            assertSameAsFresh(kept, store, handoffCaptions: handoffCaptions, "an entry before its item")
+            try put(store) { self.grouped(V2Fixture.item("late", rev: $0, rankKey: "a5")) }
+            assertSameAsFresh(kept, store, handoffCaptions: handoffCaptions, "the item after its entry")
+
+            let baseline = try ["open-2", "late", "done-1"].enumerated().map { index, id in
+                try APIItem(json: JSONValue.parse(Data(self.grouped(
+                    V2Fixture.item(id, rev: nextRev(), rankKey: "e\(index)")).utf8)))
+            }
+            try store.rebaseline(items: baseline, counts: APICounts(unresolved: 3), position: UInt64(nextRev()))
+            assertSameAsFresh(kept, store, handoffCaptions: handoffCaptions, "a rebaseline")
+            XCTAssertEqual(rows(kept, store, handoffCaptions: handoffCaptions),
+                           ["message:open-2", "message:late", "message:done-1"])
         }
     }
 

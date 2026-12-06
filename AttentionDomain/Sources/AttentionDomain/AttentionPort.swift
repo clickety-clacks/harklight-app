@@ -1135,6 +1135,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                         inboxReplyScores: Self.replyScores(for: item.request.key, in: currentView),
                         onUnprojectableScene: { unprojectable.append(item.request.key) })
         }
+        if selectors == nil && revisions == nil { contents.keepOnly(requests.map(\.key)) }
         let displayRequests = requests.indices.sorted { leftIndex, rightIndex in
             let left = requests[leftIndex]
             let right = requests[rightIndex]
@@ -1681,6 +1682,17 @@ final class RequestContentMemo: @unchecked Sendable {
                                                 interface: interface)
         }
         return interface
+    }
+
+    /// Drops readings for requests that have left, once there are more
+    /// readings than requests.
+    func keepOnly(_ keys: [RequestKey]) {
+        lock.withLock {
+            guard interfaces.count > keys.count || contents.count > keys.count else { return }
+            let current = Set(keys)
+            interfaces = interfaces.filter { current.contains($0.key) }
+            contents = contents.filter { current.contains($0.key) }
+        }
     }
 
     func canonicalJSON(of request: StoredRequest) -> String { content(of: request).canonicalJSON }

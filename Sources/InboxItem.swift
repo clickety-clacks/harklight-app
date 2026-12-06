@@ -443,12 +443,13 @@ enum InboxNormalListProjection {
     /// list are shown a page at a time, and the list asks for the next page
     /// when the last row shown appears. Every other entry is always shown. A
     /// page always reaches the entries showing `keeping` (the selection and
-    /// the last viewed message). A History heading is shown only above a
-    /// shown History entry.
+    /// the last viewed message), and `shown` is the number of History
+    /// entries it allowed, so the next page starts after them. A History
+    /// heading is shown only above a shown History entry.
     static func pagedHistory(_ entries: [InboxNormalListDisplayEntry], shownHistory: Int,
                              keeping: [InboxSelection],
                              isHistory: (InboxNormalListDisplayEntry) -> Bool)
-        -> (entries: [InboxNormalListDisplayEntry], loadsMoreAfter: InboxNormalListDisplayEntry.ID?) {
+        -> (entries: [InboxNormalListDisplayEntry], loadsMoreAfter: InboxNormalListDisplayEntry.ID?, shown: Int) {
         func counts(_ entry: InboxNormalListDisplayEntry) -> Bool {
             if case .heading = entry { return false }
             return isHistory(entry)
@@ -482,7 +483,7 @@ enum InboxNormalListProjection {
                 isCut = true
             }
         }
-        return (shown, isCut ? lastShown : nil)
+        return (shown, isCut ? lastShown : nil, limit)
     }
 
     /// Split an already ordered Inbox, preserving the order within each result.

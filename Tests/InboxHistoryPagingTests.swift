@@ -35,7 +35,7 @@ final class InboxHistoryPagingTests: XCTestCase {
     }
 
     private func page(_ shown: Int, keeping: [InboxSelection] = [])
-        -> (entries: [InboxNormalListDisplayEntry], loadsMoreAfter: InboxNormalListDisplayEntry.ID?) {
+        -> (entries: [InboxNormalListDisplayEntry], loadsMoreAfter: InboxNormalListDisplayEntry.ID?, shown: Int) {
         InboxNormalListProjection.pagedHistory(inbox, shownHistory: shown, keeping: keeping) { entry in
             if case .heading = entry { return true }
             if case let .reply(item) = entry { return item.key.messageID.rawValue.hasPrefix("done") }
@@ -73,6 +73,28 @@ final class InboxHistoryPagingTests: XCTestCase {
         XCTAssertEqual(names(kept.entries).filter { $0.hasPrefix("done") },
                        ["done-1", "done-2", "done-3", "done-4", "done-5"])
         XCTAssertNil(kept.loadsMoreAfter)
+    }
+
+    /// Load more starts after a kept message deep in History: each time the
+    /// last row shown appears, the next page adds rows and moves the trigger,
+    /// even when the page had already been raised to reach the kept message.
+    func testLoadMoreAdvancesPastAKeptMessageDeepInHistory() {
+        let keeping: [InboxSelection] = [.request(key("done-3"))]
+        var shownHistory = 1
+        var shownRows: [[String]] = []
+        var triggers: [InboxNormalListDisplayEntry.ID?] = []
+        for _ in 1...3 {
+            let current = page(shownHistory, keeping: keeping)
+            shownRows.append(names(current.entries).filter { $0.hasPrefix("done") })
+            triggers.append(current.loadsMoreAfter)
+            guard current.loadsMoreAfter != nil else { break }
+            // As the list does when the trigger row appears, with a page of one.
+            shownHistory = current.shown + 1
+        }
+        XCTAssertEqual(shownRows, [["done-1", "done-2", "done-3"],
+                                   ["done-1", "done-2", "done-3", "done-4"],
+                                   ["done-1", "done-2", "done-3", "done-4", "done-5"]])
+        XCTAssertEqual(triggers, [.reply(key("done-3")), .reply(key("done-4")), nil])
     }
 
     func testAHistoryHeadingShowsOnlyAboveAShownHistoryRow() {
