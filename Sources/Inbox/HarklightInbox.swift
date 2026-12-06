@@ -565,7 +565,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 Group {
                     Rectangle().fill(.hkLine).frame(width: 1).ignoresSafeArea()
                     ConversationPanel(store: conversationStore, key: key,
-                        sender: InboxSenderDisplay.detailLabel(displayName: request.senderDisplayName?.rawValue,
+                        sender: InboxSenderDisplay.label(displayName: request.senderDisplayName?.rawValue,
                                                                senderID: key.senderID.rawValue),
                         title: request.title?.rawValue ?? "",
                         initialScrollTarget: notificationScrollTarget(for: key) ?? replyRouteScrollTarget(for: key)

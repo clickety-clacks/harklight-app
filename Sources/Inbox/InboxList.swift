@@ -576,7 +576,7 @@ struct InboxThreadGroupRow: View {
         let sender = members.first.map { item -> String in
             switch item {
             case let .request(row): row.senderLabel
-            case let .example(message, _): InboxSenderDisplay.name(for: message.sender)
+            case let .example(message, _): message.sender
             }
         } ?? String(localized: "Sender")
         return HStack(spacing: 10) {

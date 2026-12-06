@@ -351,7 +351,8 @@ struct ProgressMessageDetail: View {
 
     private var byline: some View {
         let date = request.createdAt.map { InboxFriendlyDate.detailLabel(for: $0) }
-        return Text(verbatim: [sender, date].compactMap { $0 }.joined(separator: " · "))
+        return Text(verbatim: [SenderLine.text(label: sender, via: request.via), date].compactMap { $0 }
+            .joined(separator: " · "))
             .harklightType(.messageSender)
             .foregroundStyle(.hkSecondary)
     }

@@ -1352,12 +1352,11 @@ final class InboxVisualRulesTests: XCTestCase {
         XCTAssertEqual(normalizedAccessibilityLabel, "Due tomorrow at 9:00 AM")
     }
 
-    func testSenderLabelUsesLastKindAndAgentSegment() {
-        XCTAssertEqual(InboxSenderDisplay.name(for: "fixture:Facilities"), "Facilities")
-        XCTAssertEqual(InboxSenderDisplay.name(for: "app:tightbeam-harklight-0.1"), "tightbeam-harklight-0.1")
-        XCTAssertEqual(InboxSenderDisplay.name(for: "app:tightbeam/harklight-pdo"), "harklight-pdo")
-        XCTAssertEqual(InboxSenderDisplay.name(for: "app:"), "app:")
-        XCTAssertEqual(InboxSenderDisplay.name(for: "Planning assistant"), "Planning assistant")
+    func testSenderLabelIsShownVerbatimWithNoPrefixParsing() {
+        for label in ["fixture:Facilities", "app:tightbeam-harklight-0.1", "app:tightbeam/harklight-pdo",
+                      "app:", "Planning assistant"] {
+            XCTAssertEqual(InboxSenderDisplay.label(displayName: nil, senderID: label), label)
+        }
     }
 
     func testFriendlyDateUsesTimeYesterdayWeekdayAndShortDate() {

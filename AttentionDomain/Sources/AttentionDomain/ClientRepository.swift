@@ -3595,7 +3595,8 @@ public final class ClientRepository: @unchecked Sendable {
         } else {
             currentPayload = thread.currentQuestionPayload
         }
-        let current = StoredRequest(key: key, originalPayload: currentPayload)
+        // The item's connection holds for every revision.
+        let current = StoredRequest(key: key, originalPayload: currentPayload).assigningVia(original.via)
         return original.acceptanceOrder.map { current.assigningAcceptanceOrder($0) } ?? current
     }
 

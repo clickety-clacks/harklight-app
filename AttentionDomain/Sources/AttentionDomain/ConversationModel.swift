@@ -109,6 +109,8 @@ public struct ConversationTurn: Equatable, Codable, Identifiable, Sendable {
     /// True only when the Server says this discussion entry records ACK1.
     /// Nil preserves the behavior of entries from older Servers.
     public var deliveryAcks: Bool?
+    /// The proven connection a non-person entry came through (`entry.via`).
+    public var via: APIVia?
 
     /// Older Servers and saved person turns omit the speaker.
     public var isOwnTurn: Bool {

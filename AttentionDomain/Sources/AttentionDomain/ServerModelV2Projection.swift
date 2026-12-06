@@ -40,7 +40,7 @@ public enum ServerModelV2Projection {
                 continue
             }
             requests[key] = StoredRequest(key: key, originalPayload: item.message)
-                .assigningAcceptanceOrder(order)
+                .assigningAcceptanceOrder(order).assigningVia(item.via)
         }
 
         var remoteStates: [RequestKey: RemoteRequestState] = [:]
@@ -142,7 +142,7 @@ public enum ServerModelV2Projection {
             case "origin": .origin
             default: .server
             }
-            let turn = ConversationTurn(
+            var turn = ConversationTurn(
                 id: entry.entryID,
                 binding: ConversationBinding(request: key, revision: entry.requestRevision),
                 author: author, sessionHandle: item.itemID, text: entry.text ?? ExactText(""),
@@ -150,6 +150,7 @@ public enum ServerModelV2Projection {
                 contentRedacted: entry.state == "retracted" || entry.state == "withdrawn" ? true : nil,
                 kind: kind, resultStatus: entry.result?.status, conversationSequence: entry.position,
                 speaker: entry.speaker, createdAtMilliseconds: entry.atMs)
+            turn.via = entry.via
             thread.turns.append(turn)
             if let delivery = entry.delivery, author != .person || turn.isOwnTurn {
                 var facts = ConversationTurnFacts(acceptedAtMilliseconds: entry.atMs)

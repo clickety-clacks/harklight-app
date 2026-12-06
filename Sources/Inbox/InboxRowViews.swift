@@ -313,7 +313,7 @@ struct InboxRowContent: View {
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                     : AnyLayout(HStackLayout(spacing: HarklightDesignSystem.shape(.rowBylineGap)))
                 bylineLayout {
-                    Text(verbatim: row.senderLabel)
+                    Text(verbatim: row.senderLine)
                         .harklightType(messageTab == nil ? .rowSender : .rowByline)
                         .foregroundStyle(palette.secondary)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
