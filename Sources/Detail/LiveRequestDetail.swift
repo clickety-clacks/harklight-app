@@ -268,6 +268,9 @@ struct LiveRequestDetail: View {
         if let session = localReplySession {
             return Binding(
                 get: {
+                    if let inputID = target.inputID, target.isNote {
+                        return session.draft.inputs[ExactText(inputID)]?.note?.rawValue ?? ""
+                    }
                     if let inputID = target.inputID {
                         return session.draft.inputs[ExactText(inputID)]?
                             .textByActionID[ExactText(target.actionID)]?.rawValue ?? ""
@@ -289,6 +292,9 @@ struct LiveRequestDetail: View {
                 guard draft.hasEdits else {
                     return ""
                 }
+                if let inputID = target.inputID, target.isNote {
+                    return draft.inputs[ExactText(inputID)]?.note?.rawValue ?? ""
+                }
                 if let inputID = target.inputID {
                     return draft.inputs[ExactText(inputID)]?
                         .textByActionID[ExactText(target.actionID)]?.rawValue ?? ""
@@ -298,7 +304,10 @@ struct LiveRequestDetail: View {
             set: { text in
                 guard !controlsReadOnly else { return }
                 NativePushedViewCoordinator.shared.noteReplyTextChanged()
-                if let inputID = target.inputID {
+                if let inputID = target.inputID, target.isNote {
+                    store.stageNote(text, input: ExactText(inputID),
+                                    for: request.key, requestRevision: request.requestRevision)
+                } else if let inputID = target.inputID {
                     store.stageText(text, input: ExactText(inputID), action: ExactText(target.actionID),
                                     for: request.key, requestRevision: request.requestRevision)
                 } else {
@@ -529,10 +538,18 @@ struct LiveRequestDetail: View {
         return false
     }
 
+    /// What the answered card shows as picked: the terminal's selections,
+    /// so every device shows the same answer, then this device's accepted
+    /// answer.
+    private var answeredPicks: RequestDraft? {
+        request.answeredSelections
+            ?? (request.receiptFacts?.ownOutcome == .accepted ? request.submittedAnswer : nil)
+    }
+
     private var confirmedAnswerText: String? {
         AnswerConfirmationText.formatted(
             accountAnswerOutcome: request.accountAnswerOutcome,
-            submittedAnswer: request.receiptFacts?.ownOutcome == .accepted ? request.submittedAnswer : nil,
+            submittedAnswer: answeredPicks,
             projection: request.projection,
             defaultAnswerAction: request.defaultAnswerAction)
     }
@@ -772,7 +789,8 @@ struct LiveRequestDetail: View {
             let symbol = confirmsAnswer || request.isDefaultAnswered
                 ? MessageIconRole.answered.token.sfSymbol : "questionmark.circle"
             let pictures = request.isDefaultAnswered ? [] : AnsweredPictureChoice.pictures(
-                acceptedOwnAnswer: request.acceptedOwnAnswer, projection: request.projection)
+                acceptedOwnAnswer: request.answeredSelections ?? request.acceptedOwnAnswer,
+                projection: request.projection)
             return AnswerConfirmationCard(
                 title: Self.answeredConfirmationTitle(isDefaultAnswered: request.isDefaultAnswered),
                 answer: confirmedAnswerText ?? Self.pictureAnswerText(pictures),
@@ -781,7 +799,9 @@ struct LiveRequestDetail: View {
                 symbolName: symbol,
                 answerIdentifier: request.isDefaultAnswered
                     ? "request-default-answer" : "request-account-answer",
-                note: AnswerConfirmationText.note(accountAnswerOutcome: request.accountAnswerOutcome),
+                note: AnswerConfirmationText.note(accountAnswerOutcome: request.accountAnswerOutcome)
+                    ?? AnswerConfirmationText.notes(request.answeredSelections ?? request.acceptedOwnAnswer,
+                                                    projection: request.projection),
                 showsSentMark: !request.isDefaultAnswered && confirmsAnswer,
                 pictures: pictures,
                 deliveredFiles: request.deliveredFiles,
@@ -877,7 +897,7 @@ struct LiveRequestDetail: View {
                     .accessibilityIdentifier("request-shared-members")
                 }
                 if let shared = storePresentationSnapshot.shared {
-                    let answers = SharedAnswerPresentation.rows(in: shared)
+                    let answers = SharedAnswerPresentation.rows(in: shared, projection: request.projection)
                     if !answers.isEmpty {
                         DisclosureGroup("Answers") {
                             VStack(alignment: .leading, spacing: 8) {

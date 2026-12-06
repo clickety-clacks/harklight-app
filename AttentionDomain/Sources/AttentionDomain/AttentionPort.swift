@@ -64,6 +64,10 @@ public struct BoundDocumentSelector: Equatable, Codable, Sendable {
 public enum TypedInputRecord: Equatable, Codable, Sendable {
     case responseValue(input: ExactText, action: ExactText)
     case responseText(input: ExactText, action: ExactText, text: ExactText)
+    /// A UI/1 response pick with the person's non-empty note
+    /// (`features.ui1_selections`); the result is the pick's, the note goes
+    /// in `selections`.
+    case responseNote(input: ExactText, action: ExactText, note: ExactText)
     case text(input: ExactText, text: ExactText)
     case point(input: ExactText, point: PointValue)
     case compatibilityValue(action: ExactText)
@@ -382,6 +386,11 @@ public struct PresentedRequest: Equatable, Sendable {
     /// offered instead; the person is told so (client API v2, APP-09/10).
     public let customAnswerScreenNotShown: Bool
     public let choiceNotes: Bool
+    /// `features.ui1_selections`: each UI/1 pick may carry a note.
+    public let ui1Selections: Bool
+    /// The answer the terminal's selections describe, for every device's
+    /// answered card. Nil when the terminal served none.
+    public let answeredSelections: RequestDraft?
 
     public var isResolved: Bool {
         lifecycleStatus != .open && lifecycleStatus != .pending
@@ -435,7 +444,10 @@ public struct PresentedRequest: Equatable, Sendable {
                 inboxStateIsCurrent: Bool = true,
                 supersedesMessageIDs: [ExactText] = [],
                 supersededByMessageKeys: [RequestKey] = [],
-                customAnswerScreenNotShown: Bool = false, choiceNotes: Bool = false) {
+                customAnswerScreenNotShown: Bool = false, choiceNotes: Bool = false,
+                ui1Selections: Bool = false, answeredSelections: RequestDraft? = nil) {
+        self.ui1Selections = ui1Selections
+        self.answeredSelections = answeredSelections
         self.key = key
         self.senderDisplayName = senderDisplayName
         self.via = via
@@ -931,6 +943,10 @@ public final class AttentionDomainPort: @unchecked Sendable {
                 case let .responseValue(input, action):
                     submissions.append(InputSubmission(inputID: input, actionID: action))
                     draft.inputs[input]?.selectedActionID = action
+                case let .responseNote(input, action, note):
+                    submissions.append(InputSubmission(inputID: input, actionID: action))
+                    draft.inputs[input]?.selectedActionID = action
+                    draft.inputs[input]?.note = note
                 case let .responseText(input, action, text):
                     submissions.append(InputSubmission(inputID: input, actionID: action, text: text))
                     draft.inputs[input]?.selectedActionID = action
@@ -1506,7 +1522,10 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                 supersedesMessageIDs: supersedesMessageIDs,
                                 supersededByMessageKeys: supersededByMessageKeys,
                                 customAnswerScreenNotShown: request.customAnswerScreenNotShown(
-                                    deliveredFileNames: Set(deliveredFiles.map(\.name)), rules: rules), choiceNotes: rules.choiceNotes)
+                                    deliveredFileNames: Set(deliveredFiles.map(\.name)), rules: rules), choiceNotes: rules.choiceNotes,
+                                ui1Selections: rules.ui1Selections,
+                                answeredSelections: RequestDraft.answered(selections: remote?.selections,
+                                                                          projection: projection))
     }
 
     private func acceptedOwnAnswer(for submission: Submission?,
@@ -1528,6 +1547,9 @@ public final class AttentionDomainPort: @unchecked Sendable {
             switch input {
             case let .responseValue(inputID, actionID):
                 answer.inputs[inputID]?.selectedActionID = actionID
+            case let .responseNote(inputID, actionID, note):
+                answer.inputs[inputID]?.selectedActionID = actionID
+                answer.inputs[inputID]?.note = note
             case let .responseText(inputID, actionID, text):
                 answer.inputs[inputID]?.selectedActionID = actionID
                 answer.inputs[inputID]?.textByActionID[actionID] = text

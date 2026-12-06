@@ -345,7 +345,8 @@ public final class ServerModelV2Projector: @unchecked Sendable {
                     rank: Array(item.rank.key.rawValue.utf8), id: Array(item.itemID.rawValue.utf8),
                     request: request,
                     remote: RemoteRequestState(state: Projection.terminalState(item.terminal),
-                                               accountAnswerOutcome: Projection.answerOutcome(item.terminal?.answer)),
+                                               accountAnswerOutcome: Projection.answerOutcome(item.terminal?.answer),
+                                               selections: item.terminal?.selections),
                     conversation: conversation, readPosition: readPosition, viewEntry: viewEntry,
                     messageRow: messageRow, replyRow: Projection.replyRow(for: item, key: key, model: model),
                     replies: replies)

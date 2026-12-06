@@ -111,24 +111,33 @@ enum SharedAnswerPresentation {
         var note: String? = nil
     }
 
-    static func rows(in shared: APISharedItem) -> [Row] {
+    /// A UI/1 answer shows the picks its `selections` name, with their
+    /// notes, mapped onto the request's screen; never the raw result.
+    static func rows(in shared: APISharedItem, projection: AdmittedRequestProjection? = nil) -> [Row] {
         shared.answers.compactMap { entry in
             guard let answer = entry.terminal.answer else { return nil }
             let speaker = entry.terminal.speaker
             let name = shared.members.first { $0.person.id == entry.personID }?.person.displayName
                 ?? speaker?.displayName
             guard let name else { return nil }
+            let picks = projection.flatMap { projection in
+                RequestDraft.answered(selections: entry.terminal.selections, projection: projection)
+                    .map { (answer: $0, projection: projection) }
+            }
             let summary: String = switch answer.kind {
             case "no_comment": String(localized: "No comment")
             case "choice": answer.label?.rawValue ?? String(localized: "Answered")
             case "reply": answer.text?.rawValue ?? String(localized: "Answered")
             case "default":
                 answer.text?.rawValue ?? answer.value?.jsonString ?? String(localized: "Answered by default")
-            case "result": answer.value?.jsonString ?? String(localized: "Answered")
+            case "result": picks.flatMap { AnswerConfirmationText.formatted($0.answer, projection: $0.projection) }
+                ?? String(localized: "Answered")
             default: String(localized: "Answered")
             }
-            return Row(id: entry.personID, name: name.rawValue, answer: summary,
-                       note: answer.kind == "choice" ? answer.note?.rawValue : nil)
+            let note = answer.kind == "choice" ? answer.note?.rawValue
+                : answer.kind == "result" ? picks.flatMap { AnswerConfirmationText.notes($0.answer, projection: $0.projection) }
+                : nil
+            return Row(id: entry.personID, name: name.rawValue, answer: summary, note: note)
         }
     }
 }
@@ -170,8 +179,22 @@ enum AnswerConfirmationText {
         return formatted(submittedAnswer, projection: projection)
     }
 
-    private static func formatted(_ answer: RequestDraft,
-                                  projection: AdmittedRequestProjection) -> String? {
+    /// The notes on a UI/1 answer's picks (`features.ui1_selections`), in
+    /// input order, one per line. Nil when no pick has one.
+    static func notes(_ answer: RequestDraft?, projection: AdmittedRequestProjection) -> String? {
+        guard let answer, !answer.noCommentSelected, case let .sender(sender) = projection else { return nil }
+        let notes = sender.inputs.compactMap { input -> String? in
+            guard case .response = input.kind,
+                  let note = answer.inputs[input.id]?.note?.rawValue
+                      .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !note.isEmpty else { return nil }
+            return note
+        }
+        return notes.isEmpty ? nil : notes.joined(separator: "\n")
+    }
+
+    static func formatted(_ answer: RequestDraft,
+                          projection: AdmittedRequestProjection) -> String? {
         switch projection {
         case let .compatibility(actions):
             return actionText(answer.compatibility.selectedActionID,
@@ -410,6 +433,8 @@ struct ReplyEditorTarget: Hashable {
     let inputID: String?
     let actionID: String
     var isInputText: Bool = false
+    /// The note on a UI/1 response pick (`features.ui1_selections`).
+    var isNote: Bool = false
 
     var actionIdentifier: String { actionID }
 
@@ -478,6 +503,8 @@ final class ReplyEditorDraftSession {
             let input = ExactText(inputID)
             if target.isInputText {
                 updated.inputs[input]?.text = ExactText(text)
+            } else if target.isNote {
+                updated.inputs[input]?.note = ExactText(text)
             } else {
                 updated.inputs[input]?.textByActionID[ExactText(target.actionID)] = ExactText(text)
             }

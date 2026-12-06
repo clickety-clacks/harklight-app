@@ -894,6 +894,12 @@
           "symbol": "arrowshape.turn.up.left",
           "title": "Swipe a Chat reply in the Inbox to dismiss it",
           "detail": "Swipe a Chat reply in the Inbox to mark it Seen. It leaves the Inbox and stays in its message’s Chat."
+        },
+        {
+          "id": "notes-on-picture-picks",
+          "symbol": "photo.badge.plus",
+          "title": "Add a note to any pick",
+          "detail": "On custom answer screens, including picture choices, you can add a note to what you pick. Everyone sees the pick and your note once it’s answered."
         }
       ]
     }

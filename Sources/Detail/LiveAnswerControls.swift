@@ -559,34 +559,73 @@ private struct LiveProjectedInputView: View {
             }
             .disabled(readOnly)
         } else {
-            liveChoiceButton(style: action.style, selected: selected, readOnly: readOnly,
-                             perform: { activate(action) }) {
-                let detail = localExample != nil && action.id.rawValue == "own"
-                    ? "Write it here, or say why none of these fit."
-                    : ""
-                if let artID = action.illustrationID,
-                   let illustration = sender.illustrations.first(where: { $0.id == artID }) {
-                    PictureChoiceCard(selected: selected, ownAnswer: action.id.rawValue == "own") {
-                        SenderIllustrationCanvas(illustration: illustration, point: nil,
-                                                 deliveredFiles: request.deliveredFiles,
-                                                 pictureLoader: senderPictureLoader(for: request, store: store))
-                    } label: {
-                        MessageChoiceLabel(title: action.label.rawValue, detail: detail,
-                                           selected: selected, multiple: false, suggested: false,
-                                           ownAnswer: action.id.rawValue == "own",
-                                           drawsSurface: false)
-                    }
-                } else {
-                    MessageChoiceLabel(title: action.label.rawValue, detail: detail,
-                                       selected: selected, multiple: false, suggested: false,
-                                       ownAnswer: action.id.rawValue == "own")
+            // A pick may carry a note (`features.ui1_selections`), picture
+            // picks included; the pick and its note share one card, as a
+            // listed choice and its note do.
+            let showsNote = request.ui1Selections && action.kind == .value && selected
+                && !request.isDefaultAnswered && !(readOnly && !hasNote)
+            if showsNote && !MessageChoiceAppearance(style: action.style).usesSystemSurface {
+                VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.replyHeaderPaneGap)) {
+                    projectedChoiceButton(action, selected: selected, drawsSurface: false)
+                    pickNote(action, inCard: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .modifier(ChoiceCardSurface(selected: selected, colors: detailColors))
+            } else {
+                projectedChoiceButton(action, selected: selected, drawsSurface: true)
+                if showsNote {
+                    pickNote(action, inCard: false)
                 }
             }
-            .accessibilityAddTraits(selected ? .isSelected : [])
-            .accessibilityValue(selected && submission.isSending(.answer) ? "Sending"
-                                : selected && submission.isFailed(.answer) ? "Did not send"
-                                : selected ? "Selected" : "Not selected")
         }
+    }
+
+    private var hasNote: Bool {
+        draft?.note.map { !$0.rawValue.isEmpty } ?? false
+    }
+
+    private func pickNote(_ action: ProjectedAction, inCard: Bool) -> some View {
+        ChoiceNoteField(
+            text: replyTextBinding(ReplyEditorTarget(inputID: input.id.rawValue, actionID: action.id.rawValue,
+                                                     isNote: true)),
+            focusedID: $focusedReplyActionID,
+            fieldID: "note:" + input.id.rawValue + ":" + action.id.rawValue,
+            actionID: action.id.rawValue,
+            isReadOnly: readOnly,
+            inCard: inCard)
+    }
+
+    private func projectedChoiceButton(_ action: ProjectedAction, selected: Bool,
+                                       drawsSurface: Bool) -> some View {
+        liveChoiceButton(style: action.style, selected: selected, readOnly: readOnly,
+                         perform: { activate(action) }) {
+            let detail = localExample != nil && action.id.rawValue == "own"
+                ? "Write it here, or say why none of these fit."
+                : ""
+            if let artID = action.illustrationID,
+               let illustration = sender.illustrations.first(where: { $0.id == artID }) {
+                PictureChoiceCard(selected: selected, ownAnswer: action.id.rawValue == "own",
+                                  drawsSurface: drawsSurface) {
+                    SenderIllustrationCanvas(illustration: illustration, point: nil,
+                                             deliveredFiles: request.deliveredFiles,
+                                             pictureLoader: senderPictureLoader(for: request, store: store))
+                } label: {
+                    MessageChoiceLabel(title: action.label.rawValue, detail: detail,
+                                       selected: selected, multiple: false, suggested: false,
+                                       ownAnswer: action.id.rawValue == "own",
+                                       drawsSurface: false)
+                }
+            } else {
+                MessageChoiceLabel(title: action.label.rawValue, detail: detail,
+                                   selected: selected, multiple: false, suggested: false,
+                                   ownAnswer: action.id.rawValue == "own",
+                                   drawsSurface: drawsSurface)
+            }
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityValue(selected && submission.isSending(.answer) ? "Sending"
+                            : selected && submission.isFailed(.answer) ? "Did not send"
+                            : selected ? "Selected" : "Not selected")
     }
 
 }
@@ -597,6 +636,8 @@ private struct PictureChoiceCard<Picture: View, Label: View>: View {
     let selected: Bool
     /// An own-answer choice keeps its dashed border while unpicked.
     let ownAnswer: Bool
+    /// Off when the card sits inside a larger one with its note.
+    var drawsSurface = true
     @ViewBuilder let picture: Picture
     @ViewBuilder let label: Label
 
@@ -617,7 +658,7 @@ private struct PictureChoiceCard<Picture: View, Label: View>: View {
         .modifier(ChoiceCardSurface(
             selected: selected,
             colors: HarklightDesignSystem.palette(for: colorScheme).message(messageType),
-            drawsSurface: !appearance.usesSystemSurface,
+            drawsSurface: drawsSurface && !appearance.usesSystemSurface,
             unselectedDash: ownAnswer ? HarklightDesignSystem.replyBorderDash : []))
         .contentShape(RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.card)))
     }

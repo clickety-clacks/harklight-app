@@ -2475,6 +2475,15 @@ final class LivePresentationStore {
         stageDraftText(for: key, revision: requestRevision, update)
     }
 
+    /// The note on a UI/1 response pick (`features.ui1_selections`).
+    func stageNote(_ text: String, input: ExactText, for key: RequestKey, requestRevision: UInt64? = nil) {
+        let noteChanged = (draft(for: key, revision: requestRevision)?.inputs[input]?.note?.rawValue ?? "") != text
+        stageDraftText(for: key, revision: requestRevision) { draft in
+            if noteChanged { draft.noCommentSelected = false }
+            draft.inputs[input]?.note = ExactText(text)
+        }
+    }
+
     func updateCompatibilityText(_ text: String, action: ExactText, for key: RequestKey,
                                 requestRevision: UInt64? = nil) {
         let update: (inout RequestDraft) -> Void = { draft in
@@ -2578,7 +2587,7 @@ final class LivePresentationStore {
                 // Whitespace-only text is as incomplete as empty text; real text
                 // still goes out exactly as typed, surrounding spaces included.
                 return text.rawValue.contains { !$0.isWhitespace }
-            case .responseValue, .point, .compatibilityValue, .compatibilityChoiceNote:
+            case .responseValue, .responseNote, .point, .compatibilityValue, .compatibilityChoiceNote:
                 return true
             }
         }
@@ -3071,6 +3080,12 @@ final class LivePresentationStore {
                     }
                     switch action.kind {
                     case .value:
+                        // A pick may carry a note (`features.ui1_selections`);
+                        // a blank note is no note.
+                        if request.ui1Selections, let note = draft.note,
+                           note.rawValue.contains(where: { !$0.isWhitespace }) {
+                            return .responseNote(input: input.id, action: selected, note: note)
+                        }
                         return .responseValue(input: input.id, action: selected)
                     case .text:
                         return .responseText(input: input.id,
@@ -3523,6 +3538,11 @@ final class LivePresentationStore {
             case let .responseValue(inputID, action):
                 guard var field = draft.inputs[inputID] else { return nil }
                 field.selectedActionID = action
+                draft.inputs[inputID] = field
+            case let .responseNote(inputID, action, note):
+                guard var field = draft.inputs[inputID] else { return nil }
+                field.selectedActionID = action
+                field.note = note
                 draft.inputs[inputID] = field
             case let .responseText(inputID, action, text):
                 guard var field = draft.inputs[inputID] else { return nil }
