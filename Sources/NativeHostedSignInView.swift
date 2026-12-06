@@ -3,6 +3,17 @@ import Observation
 import SwiftUI
 import UIKit
 
+/// The account label on the Setup-link confirmation. When the display name is
+/// missing or is the same address as the email, the address is shown once.
+func hostedSignInIdentityLabel(displayName: String?, email: String?) -> String {
+    let name = displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let address = email?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    var labels: [String] = []
+    if !name.isEmpty { labels.append(name) }
+    if !address.isEmpty, address.caseInsensitiveCompare(name) != .orderedSame { labels.append(address) }
+    return labels.isEmpty ? "the account from Hosted Setup" : labels.joined(separator: " · ")
+}
+
 @MainActor
 @Observable
 private final class HostedSignInPresentation: Identifiable {
@@ -53,10 +64,7 @@ private final class HostedSignInPresentation: Identifiable {
             try Task.checkCancellation()
             self.session = session
             let result = session.result
-            let labels = [result.displayName, result.email].compactMap { value in
-                value.flatMap { $0.isEmpty ? nil : $0 }
-            }
-            identity = labels.isEmpty ? "the account from Hosted Setup" : labels.joined(separator: " · ")
+            identity = hostedSignInIdentityLabel(displayName: result.displayName, email: result.email)
             stage = previousAccount == nil ? .accepting : .account
         } catch is CancellationError {
             session = nil
