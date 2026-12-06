@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 public enum AttentionTransportMode: String, Codable, Sendable {
     case fixture
@@ -466,6 +467,18 @@ public enum InboxFreeOrder {
     /// or incomplete metadata leaves the compatible mixed references available.
     public static func isSupported(version: Int?, items: [InboxViewListItem]?) -> Bool {
         guard version == 1, let items else { return false }
+        // Views ask several times per update about the same list, usually
+        // the same storage, which compares at once.
+        if let kept = lastCheck.withLock({ $0 }), kept.items == items { return kept.isSupported }
+        let supported = check(items)
+        lastCheck.withLock { $0 = (items, supported) }
+        return supported
+    }
+
+    private static let lastCheck = OSAllocatedUnfairLock<(items: [InboxViewListItem], isSupported: Bool)?>(
+        initialState: nil)
+
+    private static func check(_ items: [InboxViewListItem]) -> Bool {
         var previousPosition = -1
         for item in items {
             guard let section = item.freeSection,

@@ -177,7 +177,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     }
 
     private var rows: [InboxItem] {
-        showsLocalExamples ? samples.inboxItems(appendingTo: requests) : requests.map { .request($0) }
+        showsLocalExamples ? samples.inboxItems(appendingTo: requests) :
+            listModel.items(requests, build: requestsBuild)
     }
 
     private var activeFYIsOnly: Bool { conversationStore?.isReadOnly != true }
