@@ -2084,6 +2084,7 @@ final class HarklightTests: XCTestCase {
                                                    intentID: UUID(), inputs: pick))
         XCTAssertEqual(receipt.selector.request, presented.key)
         XCTAssertEqual(receipt.exactAnswer, try JSONValue.parse(Data(#"{"pick":"orange"}"#.utf8)))
+        XCTAssertNotEqual(receipt.answerKind, .noComment, "A picture tap answers with the pick, never No comment.")
     }
 
     func testPictureChoiceDocumentAcceptsDeliveredPNGFiles() throws {
