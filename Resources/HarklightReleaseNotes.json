@@ -851,7 +851,7 @@
           "id": "picture-answer-files",
           "symbol": "photo.on.rectangle",
           "title": "See pictures in answer choices",
-          "detail": "Picture questions show their attached images when you open them."
+          "detail": "Picture questions show their attached images when you open them, and send your answer when you tap a picture."
         },
         {
           "id": "whats-new-shows-only-new",
