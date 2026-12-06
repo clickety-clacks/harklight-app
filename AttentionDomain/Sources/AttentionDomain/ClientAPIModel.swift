@@ -50,7 +50,8 @@ public struct APIFileRef: Equatable, Codable, Sendable {
 }
 
 public struct APIChat: Equatable, Codable, Sendable {
-    /// Informational only; it gates nothing (chat is never closed by rule).
+    /// Whether the item has an agent conversation. It does not turn false
+    /// when Chat closes; `closed` and `closesAtMs` say that.
     public let available: Bool?
     public let started: Bool
     public let readPosition: ExactText?
@@ -64,6 +65,11 @@ public struct APIChat: Equatable, Codable, Sendable {
     /// The reply row's priority: the highest level among its unseen replies,
     /// with the row's score and due time (contract round 7).
     public let replyPriority: APIPriority?
+    /// When Chat closes: ten minutes after the item became terminal (Server
+    /// 0.2.45). Absent before the item is terminal and from older Servers.
+    public var closesAtMs: UInt64? = nil
+    /// True once that time has passed or the agent closed Chat.
+    public var closed: Bool? = nil
 }
 
 /// A priority as the server's view gives it: a level, with an optional score
@@ -511,7 +517,9 @@ extension APIItem {
                             unreadReplies: try chat.optionalUnsigned("unread_replies").map { Int($0) },
                             replyGroup: try chat.optionalString("reply_group")?.rawValue,
                             replyRankKey: try chat.optionalString("reply_rank_key"),
-                            replyPriority: try chat.optionalObject("reply_priority").map(APIPriority.init))
+                            replyPriority: try chat.optionalObject("reply_priority").map(APIPriority.init),
+                            closesAtMs: try chat.optionalUnsigned("closes_at_ms"),
+                            closed: try chat.optionalBool("closed"))
         availability = try reader.optionalObject("availability").map(APIAvailability.init)
         terminal = try reader.optionalObject("terminal").map(APITerminal.init)
         result = try reader.optionalObject("result").map { result in

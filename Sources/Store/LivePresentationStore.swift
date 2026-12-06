@@ -326,6 +326,9 @@ final class LivePresentationStore {
     // Replace this lookup with each snapshot instead of scanning/copying every request.
     private var requestsByKey: [RequestKey: PresentedRequest]
     private(set) var retractionVisibilityTime = Date()
+    /// Advanced when a Chat reaches its closing time, so views that ask
+    /// whether Chat is open read it again (the Server sends no change then).
+    private(set) var chatCloseTime = Date()
     private(set) var selectedRequestKey: RequestKey?
     private var activeRefreshCount = 0
     var isRefreshing: Bool { activeRefreshCount > 0 }
@@ -413,6 +416,7 @@ final class LivePresentationStore {
         return canSendToCurrentServer && request(for: key)?.inboxStateIsCurrent == true
     }
     func canEditDiscussionDraft(for key: RequestKey) -> Bool {
+        _ = chatCloseTime
         guard !isReadOnly, request(for: key)?.isProcessNotice != true,
               let thread = conversationThreads[key] else { return false }
         return thread.isComposerOpen
@@ -445,6 +449,7 @@ final class LivePresentationStore {
     }
 
     func canSendDiscussion(for key: RequestKey) -> Bool {
+        _ = chatCloseTime
         guard (canSendToCurrentServer || isLocalExample) && !isReadOnly,
               request(for: key)?.isProcessNotice != true,
               let thread = conversationThreads[key],
@@ -866,6 +871,35 @@ final class LivePresentationStore {
         retractionVisibilityTime = now
     }
 
+    /// The next time an open Chat closes on its own clock.
+    var nextChatCloseDeadline: Date? {
+        let now = chatCloseTime
+        return conversationThreads.values.compactMap { thread -> Date? in
+            guard thread.chatClosed != true, let closesAt = thread.chatClosesAt,
+                  closesAt > now else { return nil }
+            return closesAt
+        }.min()
+    }
+
+    func refreshChatClosing(at now: Date = Date()) {
+        chatCloseTime = now
+    }
+
+    func waitForNextChatClose() async {
+        guard let deadline = nextChatCloseDeadline else { return }
+        while !Task.isCancelled {
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { break }
+            do {
+                try await Task.sleep(for: .seconds(remaining))
+            } catch {
+                return
+            }
+        }
+        guard !Task.isCancelled else { return }
+        refreshChatClosing()
+    }
+
     func waitForNextRetractionExpiry() async {
         guard let expiry = nextRetractionExpiry else { return }
         while !Task.isCancelled {
@@ -893,7 +927,8 @@ final class LivePresentationStore {
     }
 
     func conversation(for key: RequestKey) -> ConversationThread? {
-        conversationThreads[key]
+        _ = chatCloseTime
+        return conversationThreads[key]
     }
 
     /// View-facing lookup; model projections keep using the whole-store lookup.

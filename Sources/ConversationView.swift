@@ -1102,7 +1102,7 @@ private struct ConversationPendingSubmissionView: View {
             if case let .rejected(reason) = submission.disposition, !isClosed {
                 HStack {
                     Button("Retry", action: retry)
-                        .disabled(!retryEnabled || ["closed", "not_found", "unknown_message"].contains(reason.rawValue))
+                        .disabled(!retryEnabled || ["closed", "already_closed", "not_found", "unknown_message"].contains(reason.rawValue))
                         .accessibilityIdentifier("conversation-pending-retry")
                     Button("Edit", action: edit)
                         .disabled(!editEnabled)
@@ -1131,6 +1131,7 @@ enum ConversationDraftPresentationText {
     static func rejectionMessage(_ reason: ExactText) -> String {
         switch reason.rawValue {
         case "closed": "This request was already closed. Your message is saved."
+        case "already_closed": "Chat closed. Your message is saved."
         case "not_found": "This request is no longer available. Your message is saved."
         case "forbidden": "The server did not allow this message. Your message is saved."
         case "payload_too_large": "An attachment is too large for this server. Your message and files are saved."

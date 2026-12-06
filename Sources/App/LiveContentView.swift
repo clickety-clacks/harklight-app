@@ -227,7 +227,10 @@ struct LiveContentView: View {
             .onChange(of: scenePhase) { _, phase in
                 NativeFocusReporter.shared.scenePhaseChanged(phase)
                 NativePushedViewCoordinator.shared.scenePhaseChanged(phase)
-                if phase == .active { refreshRetractionVisibilityForSceneActivation() }
+                if phase == .active {
+                    refreshRetractionVisibilityForSceneActivation()
+                    store.refreshChatClosing()
+                }
                 if phase == .background { store.flushPendingDrafts() }
             }
             .onPreferenceChange(ReplyEditorFocusKey.self) { isFocused in
@@ -244,6 +247,9 @@ struct LiveContentView: View {
             }
             .task(id: store.nextRetractionExpiry) {
                 await store.waitForNextRetractionExpiry()
+            }
+            .task(id: store.nextChatCloseDeadline) {
+                await store.waitForNextChatClose()
             }
         }
     }

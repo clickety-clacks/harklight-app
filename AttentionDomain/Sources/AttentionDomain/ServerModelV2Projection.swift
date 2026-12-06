@@ -78,6 +78,8 @@ public enum ServerModelV2Projection {
         thread.currentItemFiles = item.files
         thread.terminal = terminalState(item.terminal)
         thread.chatNeverCloses = true
+        thread.chatClosesAtMilliseconds = item.chat.closesAtMs
+        thread.chatClosed = item.chat.closed
         thread.shared = item.shared
         thread.answerSpeaker = item.terminal?.speaker
         if item.shared != nil { thread.sharedUnreadReplies = item.chat.unreadReplies }

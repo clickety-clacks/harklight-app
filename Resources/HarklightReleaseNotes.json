@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "chat-closes-ten-minutes-after-message",
+          "symbol": "clock",
+          "title": "Chat closes 10 minutes after a message closes",
+          "detail": "You can keep chatting for 10 minutes after a message is answered or closed. Then Chat shows as closed, and anything you typed is kept."
+        },
+        {
           "id": "reconnect-after-keychain-unlock",
           "symbol": "arrow.clockwise",
           "title": "Stay signed in when reopening Harklight",
