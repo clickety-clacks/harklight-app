@@ -574,6 +574,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
     public let context: PortContext
     private let profileContext: ProfileContext
     private let store: ClientRepository
+    private let contents = RequestContentMemo()
 
     public init(store: ClientRepository) {
         self.store = store
@@ -974,18 +975,23 @@ public final class AttentionDomainPort: @unchecked Sendable {
     private func presentation(from snapshot: AttentionStoreSnapshot,
                               selectorFor selectors: [RequestKey: BoundDocumentSelector]?,
                               revisionFor revisions: [RequestKey: UInt64]? = nil) throws -> PresentationSnapshot {
-        let orderedRequests = try snapshot.requests.values.map { request -> (order: UInt64, request: StoredRequest) in
+        let unorderedRequests = try snapshot.requests.values.map { request -> (order: UInt64, request: StoredRequest) in
             guard let order = request.acceptanceOrder else {
                 throw AttentionStoreError.missingAcceptanceOrder
             }
             return (order, request)
-        }.sorted { left, right in
+        }
+        // Sorted by index: moving the requests themselves in a large inbox
+        // costs more than comparing them.
+        let orderedRequests = unorderedRequests.indices.sorted { leftIndex, rightIndex in
+            let left = unorderedRequests[leftIndex]
+            let right = unorderedRequests[rightIndex]
             if left.order != right.order { return left.order < right.order }
             if left.request.key.senderID.rawValue != right.request.key.senderID.rawValue {
                 return left.request.key.senderID.rawValue < right.request.key.senderID.rawValue
             }
             return left.request.key.messageID.rawValue < right.request.key.messageID.rawValue
-        }
+        }.map { unorderedRequests[$0] }
         guard Set(orderedRequests.map(\.order)).count == orderedRequests.count else {
             throw AttentionStoreError.duplicateAcceptanceOrder
         }
@@ -1040,12 +1046,14 @@ public final class AttentionDomainPort: @unchecked Sendable {
             if presentedRevision == conversationRevision {
                 currentDraft = snapshot.drafts[item.request.key] ??
                     thread?.answerDrafts?[presentedRevision] ??
-                    RequestDraft(interface: projectedRequest.interface(deliveredFileNames: deliveredFileNames,
-                                                                       rules: snapshot.answerScreenRules))
+                    RequestDraft(interface: contents.interface(of: projectedRequest,
+                                                                 deliveredFileNames: deliveredFileNames,
+                                                                 rules: snapshot.answerScreenRules))
             } else {
                 currentDraft = thread?.answerDrafts?[presentedRevision] ??
-                    RequestDraft(interface: projectedRequest.interface(deliveredFileNames: deliveredFileNames,
-                                                                       rules: snapshot.answerScreenRules))
+                    RequestDraft(interface: contents.interface(of: projectedRequest,
+                                                                 deliveredFileNames: deliveredFileNames,
+                                                                 rules: snapshot.answerScreenRules))
             }
             let hasUnsupportedNoComment = currentIntents.contains { candidate in
                 guard candidate.isNoComment else { return false }
@@ -1110,14 +1118,15 @@ public final class AttentionDomainPort: @unchecked Sendable {
                         currentRevisionByWhenMilliseconds: currentRevisionRequest.byWhenMilliseconds,
                         defaultAnswerAction: presentedRevision == conversationRevision
                             ? Self.defaultAnswerAction(for: snapshot.remoteStates[item.request.key]?.accountAnswerOutcome,
-                                interface: currentRevisionRequest.interface(deliveredFileNames: deliveredFileNames,
-                                                                            rules: snapshot.answerScreenRules))
+                                interface: contents.interface(of: currentRevisionRequest,
+                                                                deliveredFileNames: deliveredFileNames,
+                                                                rules: snapshot.answerScreenRules))
                             : nil,
                         inboxViewEntry: inboxViewEntry,
                         usesSharedSeenFlag: thread?.shared.map { $0.answerPolicy == nil } == true,
                         itemOpenPending: opensByRequest[item.request.key]?.contains {
                             $0.requestRevision == presentedRevision ||
-                                (presentedRevision == conversationRevision && MessageProgress.read(from: currentRevisionRequest.originalPayload) != nil)
+                                (presentedRevision == conversationRevision && contents.progress(of: currentRevisionRequest) != nil)
                         } == true,
                         itemOpenFailed: refusedOpensByRequest[item.request.key]?.contains {
                             $0.requestRevision == presentedRevision
@@ -1126,7 +1135,10 @@ public final class AttentionDomainPort: @unchecked Sendable {
                         inboxReplyScores: Self.replyScores(for: item.request.key, in: currentView),
                         onUnprojectableScene: { unprojectable.append(item.request.key) })
         }
-        let displayRequests = requests.sorted { left, right in
+        if selectors == nil && revisions == nil { contents.keepOnly(requests.map(\.key)) }
+        let displayRequests = requests.indices.sorted { leftIndex, rightIndex in
+            let left = requests[leftIndex]
+            let right = requests[rightIndex]
             if left.inboxStateIsCurrent != right.inboxStateIsCurrent {
                 return left.inboxStateIsCurrent
             }
@@ -1138,23 +1150,25 @@ public final class AttentionDomainPort: @unchecked Sendable {
                 return left.key.senderID.rawValue < right.key.senderID.rawValue
             }
             return left.key.messageID.rawValue < right.key.messageID.rawValue
-        }
+        }.map { requests[$0] }
         var sourceOrderedRequests: [PresentedRequest]
         if currentView != nil {
-            let localRank = Dictionary(uniqueKeysWithValues: displayRequests.enumerated().map {
-                ($0.element.key, $0.offset)
-            })
-            sourceOrderedRequests = displayRequests.filter { !$0.isResolved }.sorted { left, right in
-                let leftRank = currentViewSlots[left.key]?.rank
-                let rightRank = currentViewSlots[right.key]?.rank
-                switch (leftRank, rightRank) {
+            // Each open request's view rank and its place in the display
+            // order, read once rather than on every comparison.
+            let open = displayRequests.enumerated().filter { !$0.element.isResolved }.map {
+                (request: $0.element, viewRank: currentViewSlots[$0.element.key]?.rank, localRank: $0.offset)
+            }
+            sourceOrderedRequests = open.indices.sorted { leftIndex, rightIndex in
+                let left = open[leftIndex]
+                let right = open[rightIndex]
+                switch (left.viewRank, right.viewRank) {
                 case let (.some(leftRank), .some(rightRank)) where leftRank != rightRank:
                     return leftRank < rightRank
                 case (.some, .none): return true
                 case (.none, .some): return false
-                default: return localRank[left.key, default: .max] < localRank[right.key, default: .max]
+                default: return left.localRank < right.localRank
                 }
-            }
+            }.map { open[$0].request }
             sourceOrderedRequests += displayRequests.filter(\.isResolved)
         } else {
             sourceOrderedRequests = displayRequests
@@ -1341,7 +1355,8 @@ public final class AttentionDomainPort: @unchecked Sendable {
         if let submission, case .refusedByRetraction = submission.disposition {
             ownAnswerWasRefusedByRetraction = true
         }
-        let interface = request.interface(deliveredFileNames: Set(deliveredFiles.map(\.name)), rules: rules)
+        let interface = contents.interface(of: request, deliveredFileNames: Set(deliveredFiles.map(\.name)),
+                                             rules: rules)
         switch interface {
         case let .sender(document):
             let scene: SceneNode
@@ -1440,7 +1455,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                 title: request.originalPayload.uniqueValue(named: "title")?.stringValue,
                                 body: request.originalPayload.uniqueValue(named: "body")?.stringValue,
                                 createdAt: request.createdAt,
-                                originalContentJSON: request.originalPayload.canonicalJSON,
+                                originalContentJSON: contents.canonicalJSON(of: request),
                                 deliveredFiles: deliveredFiles,
                                 selector: selector,
                                 draft: draft,
@@ -1459,7 +1474,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                     itemSeen: inboxViewEntry?.itemSeen, itemOpenPending: itemOpenPending),
                                 messageType: request.messageType,
                                 messageKind: request.messageKind,
-                                messageProgress: MessageProgress.read(from: request.originalPayload),
+                                messageProgress: contents.progress(of: request),
                                 accountAnswerOutcome: remote?.accountAnswerOutcome
                                     ?? session?.lifecycle.terminalValue?.accountAnswerOutcome,
                                 defaultAnswerAction: defaultAnswerAction,
@@ -1629,5 +1644,68 @@ private extension SenderActionKind {
     var isValue: Bool {
         if case .value = self { return true }
         return false
+    }
+}
+
+/// What is read from each request's content, kept while that content (and,
+/// for the answer screen, its delivered files and rules) stays the same.
+/// Every published change presents every request again; these readings are
+/// pure functions of their inputs, so an unchanged request is not read again.
+final class RequestContentMemo: @unchecked Sendable {
+    private struct Interface {
+        let payload: JSONValue
+        let deliveredFileNames: Set<ExactText>
+        let rules: AnswerScreenRules
+        let interface: RequestInterface
+    }
+
+    private struct Content {
+        let payload: JSONValue
+        let canonicalJSON: String
+        let progress: MessageProgress?
+    }
+
+    private let lock = NSLock()
+    private var interfaces: [RequestKey: Interface] = [:]
+    private var contents: [RequestKey: Content] = [:]
+
+    func interface(of request: StoredRequest, deliveredFileNames: Set<ExactText>,
+                   rules: AnswerScreenRules) -> RequestInterface {
+        if let kept = lock.withLock({ interfaces[request.key] }), kept.payload == request.originalPayload,
+           kept.deliveredFileNames == deliveredFileNames, kept.rules == rules {
+            return kept.interface
+        }
+        let interface = request.interface(deliveredFileNames: deliveredFileNames, rules: rules)
+        lock.withLock {
+            interfaces[request.key] = Interface(payload: request.originalPayload,
+                                                deliveredFileNames: deliveredFileNames, rules: rules,
+                                                interface: interface)
+        }
+        return interface
+    }
+
+    /// Drops readings for requests that have left, once there are more
+    /// readings than requests.
+    func keepOnly(_ keys: [RequestKey]) {
+        lock.withLock {
+            guard interfaces.count > keys.count || contents.count > keys.count else { return }
+            let current = Set(keys)
+            interfaces = interfaces.filter { current.contains($0.key) }
+            contents = contents.filter { current.contains($0.key) }
+        }
+    }
+
+    func canonicalJSON(of request: StoredRequest) -> String { content(of: request).canonicalJSON }
+
+    func progress(of request: StoredRequest) -> MessageProgress? { content(of: request).progress }
+
+    private func content(of request: StoredRequest) -> Content {
+        if let kept = lock.withLock({ contents[request.key] }), kept.payload == request.originalPayload {
+            return kept
+        }
+        let content = Content(payload: request.originalPayload, canonicalJSON: request.originalPayload.canonicalJSON,
+                              progress: MessageProgress.read(from: request.originalPayload))
+        lock.withLock { contents[request.key] = content }
+        return content
     }
 }

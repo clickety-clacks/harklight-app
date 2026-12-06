@@ -338,13 +338,16 @@ public final class ClientRepository: @unchecked Sendable {
             throw AttentionStoreError.fixtureOnlyOperation
         }
         guard cached.identity == context.identity else { throw AttentionStoreError.wrongAccount }
-        let keys = Set(cached.requests.keys)
-            .union(cached.remoteStates.keys)
-            .union(cached.conversations.keys)
-            .union(cached.conversationEvents.values.map { $0.binding.request })
-            .union(cached.inboxReferences.keys)
-            .union(cached.pendingRelayOverlays.values.compactMap { Self.requestKey(in: $0) })
-        guard keys.allSatisfy({ $0.accountScope == context.identity.personID }) else {
+        // Checked collection by collection: a large inbox is restored on every
+        // published change, and gathering the keys into one set first costs
+        // more than the check.
+        let account = context.identity.personID
+        func isOwn(_ key: RequestKey) -> Bool { key.accountScope == account }
+        guard cached.requests.keys.allSatisfy(isOwn), cached.remoteStates.keys.allSatisfy(isOwn),
+              cached.conversations.keys.allSatisfy(isOwn),
+              cached.conversationEvents.values.allSatisfy({ isOwn($0.binding.request) }),
+              cached.inboxReferences.keys.allSatisfy(isOwn),
+              cached.pendingRelayOverlays.values.allSatisfy({ Self.requestKey(in: $0).map(isOwn) ?? true }) else {
             throw AttentionStoreError.wrongAccount
         }
         var next = state
@@ -391,7 +394,8 @@ public final class ClientRepository: @unchecked Sendable {
         if let confirmed = cached.chatReadPositions {
             // Thread read positions come from the confirmed map; queued reads
             // are shown from the pending-action queue.
-            for key in Array(conversation.threads.keys) {
+            for (key, thread) in conversation.threads
+            where thread.accountReadThroughConversationSequence != confirmed[key] ?? 0 {
                 conversation.threads[key]?.accountReadThroughConversationSequence = confirmed[key] ?? 0
             }
         }

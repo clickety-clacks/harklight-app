@@ -98,13 +98,22 @@ private func progressStage(_ raw: JSONValue?) -> String? {
     raw?.stringValue?.rawValue
 }
 
-private func progressDate(_ raw: JSONValue?) -> Date? {
-    guard let text = raw?.stringValue?.rawValue else { return nil }
+// Made once: every published change reads every Progress message's dates.
+// ISO8601DateFormatter is thread-safe.
+private nonisolated(unsafe) let fractionalProgressDates: ISO8601DateFormatter = {
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let date = formatter.date(from: text) { return date }
+    return formatter
+}()
+private nonisolated(unsafe) let wholeSecondProgressDates: ISO8601DateFormatter = {
+    let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime]
-    return formatter.date(from: text)
+    return formatter
+}()
+
+private func progressDate(_ raw: JSONValue?) -> Date? {
+    guard let text = raw?.stringValue?.rawValue else { return nil }
+    return fractionalProgressDates.date(from: text) ?? wholeSecondProgressDates.date(from: text)
 }
 
 private func progressNoteIsValid(_ raw: JSONValue?) -> Bool {
