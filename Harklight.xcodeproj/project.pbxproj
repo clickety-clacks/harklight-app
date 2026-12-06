@@ -293,6 +293,7 @@
 		FE2A065783A5D65A8DF3E496 /* WorkspaceViewportFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C423E8F14B07C0993684405 /* WorkspaceViewportFixture.swift */; };
 		FE9A2435E3DEEA8115BA04B5 /* NativeClientDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = F54DF1642676FFC2DDD59474 /* NativeClientDiagnostics.swift */; };
 		FEE0EA389A07D71F0372DFA3 /* MessageMetadataPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDAAC52B9B8BD99B169F9A37 /* MessageMetadataPresentationTests.swift */; };
+		FFE593B48E19687AA0315C51 /* ChatClosePresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 401D3E9EAC81021325130EF9 /* ChatClosePresentationTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -376,6 +377,7 @@
 		396AEC07109CDA54130ED482 /* AnswerStatusPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnswerStatusPresentationTests.swift; sourceTree = "<group>"; };
 		39E1BB13CC8FEFD5FAA3AF27 /* TwoDeviceServerCacheUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TwoDeviceServerCacheUITests.swift; sourceTree = "<group>"; };
 		3DFF574DDDAA420FDCF79D76 /* ConversationJoinTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationJoinTests.swift; sourceTree = "<group>"; };
+		401D3E9EAC81021325130EF9 /* ChatClosePresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatClosePresentationTests.swift; sourceTree = "<group>"; };
 		407E539F1063EFB0E135C9A1 /* DevelopmentPushRegistration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevelopmentPushRegistration.swift; sourceTree = "<group>"; };
 		43C2B235CC920081A8336633 /* LiveRequestDetail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveRequestDetail.swift; sourceTree = "<group>"; };
 		44560C8F04DB1E1AB71A61BD /* RemoteFeatureFlags.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteFeatureFlags.swift; sourceTree = "<group>"; };
@@ -674,6 +676,7 @@
 				E5D08AC0D6D784E9C72FE43E /* AttentionTierClientTests.swift */,
 				9712F7AB55A654940479EAF3 /* BoundedNativeJoinExchangeTests.swift */,
 				FBEB6A9F49BACE4EB7BEBF27 /* CacheBackedActionEligibilityTests.swift */,
+				401D3E9EAC81021325130EF9 /* ChatClosePresentationTests.swift */,
 				5E74397EED841B8F6A5601C9 /* ConversationDomainTests.swift */,
 				54BC39D6385C59BD6A25E1A6 /* ConversationImageImportTests.swift */,
 				3DFF574DDDAA420FDCF79D76 /* ConversationJoinTests.swift */,
@@ -1117,6 +1120,7 @@
 				A27D48651D89DAC048631C30 /* AttentionTierClientTests.swift in Sources */,
 				D6B844DE48ECCF8BC0B53096 /* BoundedNativeJoinExchangeTests.swift in Sources */,
 				9B34D0476AB49D72424EE76F /* CacheBackedActionEligibilityTests.swift in Sources */,
+				FFE593B48E19687AA0315C51 /* ChatClosePresentationTests.swift in Sources */,
 				C2C9693CD9622596022A9C6C /* ConversationDomainTests.swift in Sources */,
 				99A504B223AD76325969BAE7 /* ConversationImageImportTests.swift in Sources */,
 				25687C2E7B8A6FCEA937DE63 /* ConversationJoinTests.swift in Sources */,

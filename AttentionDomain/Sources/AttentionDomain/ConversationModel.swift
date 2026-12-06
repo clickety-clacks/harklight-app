@@ -310,7 +310,7 @@ public struct ConversationDraft: Equatable, Codable, Sendable {
     /// authoritative refusals. Keep its text available without resending it.
     public var isPermanentlyRefused: Bool {
         guard case let .rejected(reason) = disposition else { return false }
-        return reason.rawValue == "closed" || reason.rawValue == "not_found"
+        return reason.rawValue == "closed" || reason.rawValue == "already_closed" || reason.rawValue == "not_found"
     }
 
     public enum Disposition: Equatable, Codable, Sendable {
@@ -513,6 +513,24 @@ public struct ConversationThread: Equatable, Codable, Sendable {
     public var hasNoConversation: Bool?
     /// An incomplete v2 item needs its current detail before offering writes.
     public var v2ChatAvailabilityUnconfirmed: Bool?
+    /// Client API v2 (Server 0.2.45): Chat closes ten minutes after the
+    /// message closes. The Server sends no change at that moment, so the app
+    /// closes Chat on its own clock. Absent from older Servers, which keep
+    /// today's rules. Optional so existing saved state stays readable.
+    public var chatClosesAtMilliseconds: UInt64?
+    /// The Server reports Chat closed: the window passed or the agent closed it.
+    public var chatClosed: Bool?
+
+    public var chatClosesAt: Date? {
+        chatClosesAtMilliseconds.map { Date(timeIntervalSince1970: Double($0) / 1_000) }
+    }
+
+    /// Whether Chat is closed at `now`: reported closed, or past its closing time.
+    public func isChatClosed(at now: Date) -> Bool {
+        if chatClosed == true { return true }
+        guard let chatClosesAt else { return false }
+        return now >= chatClosesAt
+    }
 
     public var isProcessNotice: Bool {
         revisions.values.contains {
@@ -572,8 +590,11 @@ public struct ConversationThread: Equatable, Codable, Sendable {
     public var isRetracted: Bool { retraction != nil || reportedRetractedAtMilliseconds != nil }
 
     /// Answering the request ends its answer flow, not its separate Chat.
-    public var allowsDiscussion: Bool {
+    public var allowsDiscussion: Bool { allowsDiscussion(at: Date()) }
+
+    public func allowsDiscussion(at now: Date) -> Bool {
         if hasNoConversation == true || v2ChatAvailabilityUnconfirmed == true || isProcessNotice { return false }
+        if isChatClosed(at: now) { return false }
         if let shared { return shared.chatWritable && !isRetracted }
         if chatNeverCloses == true { return true }
         guard !isRetracted else { return false }
@@ -583,10 +604,14 @@ public struct ConversationThread: Equatable, Codable, Sendable {
 
     /// Whether the composer is offered: today, only while the request is open
     /// and discussion is allowed; under the v2 chat rules, always.
-    public var isComposerOpen: Bool {
+    /// Under Server 0.2.45, Chat closes at its closing time or when reported closed.
+    public var isComposerOpen: Bool { isComposerOpen(at: Date()) }
+
+    public func isComposerOpen(at now: Date) -> Bool {
         guard hasNoConversation != true, v2ChatAvailabilityUnconfirmed != true, !isProcessNotice else { return false }
-        if shared != nil { return allowsDiscussion }
-        return chatNeverCloses == true || (terminal == nil && allowsDiscussion)
+        if isChatClosed(at: now) { return false }
+        if shared != nil { return allowsDiscussion(at: now) }
+        return chatNeverCloses == true || (terminal == nil && allowsDiscussion(at: now))
     }
 
     public var revisionNumbers: [UInt64] { Set(revisions.keys).union(redactedRevisions ?? []).sorted() }
