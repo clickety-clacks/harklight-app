@@ -888,6 +888,12 @@
           "symbol": "hand.draw",
           "title": "One clear swipe action",
           "detail": "Swiping a message in the Inbox shows just the action that fits: Seen for an FYI, No comment for a request. Clear is gone."
+        },
+        {
+          "id": "swipe-chat-reply-seen",
+          "symbol": "arrowshape.turn.up.left",
+          "title": "Swipe a Chat reply in the Inbox to dismiss it",
+          "detail": "Swipe a Chat reply in the Inbox to mark it Seen. It leaves the Inbox and stays in its message’s Chat."
         }
       ]
     }
