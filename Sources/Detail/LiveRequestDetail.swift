@@ -478,13 +478,13 @@ struct LiveRequestDetail: View {
         }
     }
 
-    /// A confirmed answer shows only the check and the answer; a default
-    /// answer still says so, because that is a reason the person can't see.
     /// The picked pictures' labels, for an answered card with no other answer text.
     static func pictureAnswerText(_ pictures: [AnsweredPicture]) -> String? {
         pictures.isEmpty ? nil : pictures.map(\.label).joined(separator: "\n")
     }
 
+    /// A confirmed answer shows only the check and the answer; a default
+    /// answer still says so, because that is a reason the person can't see.
     static func answeredConfirmationTitle(isDefaultAnswered: Bool) -> LocalizedStringResource? {
         isDefaultAnswered ? "Answered by default" : nil
     }

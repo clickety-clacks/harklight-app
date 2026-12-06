@@ -369,7 +369,9 @@ struct AnswerConfirmationCard: View {
                     .clipShape(RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.small)))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, symbolName == nil ? 0 : symbolWidth + symbolSpacing)
-                    .accessibilityHidden(false)
+                    // The canvas hides itself; this element speaks for the picture.
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityAddTraits(.isImage)
                     .accessibilityLabel(picture.illustration.label.rawValue)
                     .accessibilityIdentifier("\(answerIdentifier ?? "\(identifier)-answer")-picture-\(picture.actionID.rawValue)")
             }

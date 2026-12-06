@@ -566,7 +566,7 @@ private struct LiveProjectedInputView: View {
                     : ""
                 if let artID = action.illustrationID,
                    let illustration = sender.illustrations.first(where: { $0.id == artID }) {
-                    PictureChoiceCard(selected: selected) {
+                    PictureChoiceCard(selected: selected, ownAnswer: action.id.rawValue == "own") {
                         SenderIllustrationCanvas(illustration: illustration, point: nil,
                                                  deliveredFiles: request.deliveredFiles,
                                                  pictureLoader: senderPictureLoader(for: request, store: store))
@@ -595,6 +595,8 @@ private struct LiveProjectedInputView: View {
 /// as the written-reply card holds its label and text.
 private struct PictureChoiceCard<Picture: View, Label: View>: View {
     let selected: Bool
+    /// An own-answer choice keeps its dashed border while unpicked.
+    let ownAnswer: Bool
     @ViewBuilder let picture: Picture
     @ViewBuilder let label: Label
 
@@ -615,7 +617,8 @@ private struct PictureChoiceCard<Picture: View, Label: View>: View {
         .modifier(ChoiceCardSurface(
             selected: selected,
             colors: HarklightDesignSystem.palette(for: colorScheme).message(messageType),
-            drawsSurface: !appearance.usesSystemSurface))
+            drawsSurface: !appearance.usesSystemSurface,
+            unselectedDash: ownAnswer ? HarklightDesignSystem.replyBorderDash : []))
         .contentShape(RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.card)))
     }
 }

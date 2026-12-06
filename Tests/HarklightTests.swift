@@ -2087,6 +2087,67 @@ final class HarklightTests: XCTestCase {
         XCTAssertNotEqual(receipt.answerKind, .noComment, "A picture tap answers with the pick, never No comment.")
     }
 
+    /// Sends a picture pick (or No comment), lets `record` settle the send, then has the
+    /// server report the request answered, and returns what the app presents.
+    private func answeredPictureRequest(noComment: Bool = false,
+                                        record: (ClientRepository, ProfileContext, IntentReceipt) throws -> Void)
+        throws -> PresentedRequest {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+                                       personID: ExactText("person"), deviceID: ExactText("reader"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let model = ServerModelV2Store(fileURL: nil)
+        let document = try pictureChoiceDocumentValue()
+        let files = #"[{"file_id":"teal-file","name":"teal.png","size":585,"sha256":"5824bd0c86456905c2bfdf1d665c33f7a1259e1f6c7b7d4f64c64008d7cb9547","content_type":"image/png"},{"file_id":"orange-file","name":"orange.png","size":585,"sha256":"88b5d6ba41896c8038fef67b009734770079887bf781aab08c41b0c76d20c76d","content_type":"image/png"}]"#
+        func item(rev: Int, terminal: String) -> Data {
+            Data(#"{"item_id":"picture","sender":"sender","rev":\#(rev),"request_revision":1,"message":{"title":"Pick a colour","answer_ui":\#(document.jsonString)},"files":\#(files),"seen":false,"chat":{"available":true,"started":false},"rank":{"key":"a","section":"current"}\#(terminal)}"#.utf8)
+        }
+        try model.apply([.init(rev: 1, kind: "item", data: item(rev: 1, terminal: ""))], cursor: 1)
+        try repository.restoreCachedServerState(ServerModelV2Projection.cachedState(model.snapshot, identity: identity), context: context)
+        let port = AttentionDomainPort(store: repository)
+        let key = try XCTUnwrap(port.observe(context: port.context).requests.first?.key)
+        let selector = try XCTUnwrap(port.inspect(context: port.context, request: key).requests.first?.selector)
+        let receipt = noComment
+            ? try port.submitNoComment(context: port.context, selector: selector, intentID: UUID())
+            : try port.submit(SubmitIntent(context: port.context, selector: selector, intentID: UUID(),
+                inputs: [.responseValue(input: ExactText("pick"), action: ExactText("orange"))]))
+        try record(repository, context, receipt)
+        let terminal = noComment
+            ? #","terminal":{"state":"no_comment","at_ms":300,"answer":{"kind":"no_comment"},"by_this_person":true,"answer_id":"a1"}"#
+            : #","terminal":{"state":"answered","at_ms":300,"answer":{"kind":"result","value":{"pick":"orange"}},"by_this_person":true,"answer_id":"a1"}"#
+        try model.apply([.init(rev: 2, kind: "item", data: item(rev: 2, terminal: terminal))], cursor: 2)
+        try repository.restoreCachedServerState(ServerModelV2Projection.cachedState(model.snapshot, identity: identity), context: context)
+        return try XCTUnwrap(AttentionDomainPort(store: repository).observe(context: port.context).requests.first)
+    }
+
+    func testAnsweredPictureRequestKeepsThisDevicesAcceptedPick() throws {
+        let presented = try answeredPictureRequest { repository, context, receipt in
+            try repository.recordAcceptedOperation(receipt.intentID, operationID: receipt.opID,
+                                                   terminalSequence: 2, context: context)
+        }
+
+        XCTAssertEqual(presented.lifecycleStatus, .answered)
+        XCTAssertNil(presented.submittedAnswer, "The answered state replaces the pending answer.")
+        XCTAssertEqual(presented.acceptedOwnAnswer?.inputs[ExactText("pick")]?.selectedActionID,
+                       ExactText("orange"))
+    }
+
+    func testAnsweredPictureRequestKeepsNoPickThatWasNotAccepted() throws {
+        let unconfirmed = try answeredPictureRequest { _, _, _ in }
+        let refused = try answeredPictureRequest { repository, context, receipt in
+            try repository.recordAnswerRefusedClosed(receipt.intentID, operationID: receipt.opID,
+                                                     context: context)
+        }
+        let noComment = try answeredPictureRequest(noComment: true) { repository, context, receipt in
+            try repository.recordAcceptedOperation(receipt.intentID, operationID: receipt.opID,
+                                                   terminalSequence: 2, context: context)
+        }
+
+        XCTAssertNil(unconfirmed.acceptedOwnAnswer)
+        XCTAssertNil(refused.acceptedOwnAnswer)
+        XCTAssertNil(noComment.acceptedOwnAnswer)
+    }
+
     func testPictureChoiceDocumentAcceptsDeliveredPNGFiles() throws {
         let value = try pictureChoiceDocumentValue()
         let document = try SenderDocument.parse(value, deliveredFileNames: [ExactText("teal.png"), ExactText("orange.png")])

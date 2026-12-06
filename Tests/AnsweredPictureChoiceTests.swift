@@ -51,6 +51,29 @@ final class AnsweredPictureChoiceTests: XCTestCase {
         XCTAssertEqual(LiveRequestDetail.pictureAnswerText(pictures), "Second")
     }
 
+    func testSeveralPictureInputsShowTheirPicksInInputOrder() throws {
+        guard case let .sender(single) = try pictureProjection() else { return XCTFail("Sender projection") }
+        let actions = [
+            ProjectedAction(id: ExactText("first"), label: ExactText("First"), kind: .value,
+                            illustrationID: ExactText("first-art"), value: .string(ExactText("first"))),
+            ProjectedAction(id: ExactText("second"), label: ExactText("Second"), kind: .value,
+                            illustrationID: ExactText("second-art"), value: .string(ExactText("second")))
+        ]
+        let cover = ExactText("cover"), back = ExactText("back")
+        let projection = AdmittedRequestProjection.sender(AdmittedSenderProjection(
+            scene: ProjectedSceneNode(id: "pick", kind: .input(cover, .cards)),
+            inputs: [ProjectedInput(id: cover, label: ExactText("Cover"), kind: .response(actions)),
+                     ProjectedInput(id: back, label: ExactText("Back"), kind: .response(actions))],
+            illustrations: single.illustrations, submissionLabel: ExactText("Send")))
+        let answer = RequestDraft(inputs: [back: InputDraft(selectedActionID: ExactText("first")),
+                                           cover: InputDraft(selectedActionID: ExactText("second"))])
+
+        let pictures = AnsweredPictureChoice.pictures(acceptedOwnAnswer: answer, projection: projection)
+
+        XCTAssertEqual(pictures.map(\.illustration.id.rawValue), ["second-art", "first-art"])
+        XCTAssertEqual(LiveRequestDetail.pictureAnswerText(pictures), "Second\nFirst")
+    }
+
     func testWithoutALocalAnswerTheCardShowsWhatItShowedBefore() throws {
         let pictures = AnsweredPictureChoice.pictures(acceptedOwnAnswer: nil,
                                                       projection: try pictureProjection())
