@@ -87,19 +87,25 @@ public enum ClientAPIWrites {
     /// - An answer made on an `attention-client.ui/1` screen sends its built
     ///   result as `result`, whatever JSON it is, `null` included, and also
     ///   when the screen has no inputs (round 16). The screen's schema
-    ///   decides, never the inputs or the value's shape.
-    public static func answer(_ submission: Submission, answerUI: JSONValue? = nil) throws -> ClientAPIWrite {
+    ///   decides, never the inputs or the value's shape. With
+    ///   `ui1Selections` (`features.ui1_selections`) it also sends what the
+    ///   person chose as `selections`, notes included; an older Server
+    ///   refuses that member, so it is never sent otherwise.
+    public static func answer(_ submission: Submission, answerUI: JSONValue? = nil,
+                              ui1Selections: Bool = false) throws -> ClientAPIWrite {
         guard let revision = submission.requestRevision, revision >= 1 else {
             throw BuildError.missingRequestRevision
         }
         var members = [JSONMember("request_revision", .number(JSONNumber(lexeme: String(revision))))]
         if !submission.isNoComment {
-            members.append(contentsOf: try answerMembers(submission, answerUI: answerUI))
+            members.append(contentsOf: try answerMembers(submission, answerUI: answerUI,
+                                                         ui1Selections: ui1Selections))
         }
         return write(submission.requestKey.messageID, "answer", .post, "answer", body: .object(members))
     }
 
-    private static func answerMembers(_ submission: Submission, answerUI: JSONValue?) throws -> [JSONMember] {
+    private static func answerMembers(_ submission: Submission, answerUI: JSONValue?,
+                                      ui1Selections: Bool) throws -> [JSONMember] {
         let inputs = submission.typedInputs
         if inputs.count == 1, let only = inputs.first {
             switch only {
@@ -123,13 +129,17 @@ public enum ClientAPIWrites {
         let senderScreen = schema?.rawValue == "attention-client.ui/1"
         let senderInputs = inputs.allSatisfy {
             switch $0 {
-            case .responseValue, .responseText, .text, .point: return true
+            case .responseValue, .responseText, .responseNote, .text, .point: return true
             case .compatibilityValue, .compatibilityText, .compatibilityChoiceNote: return false
             }
         }
         guard senderScreen, senderInputs else { throw BuildError.unsupportedAnswer }
         // Present, so `null` is a structured answer whose value is null.
-        return [JSONMember("result", submission.answer)]
+        var members = [JSONMember("result", submission.answer)]
+        if ui1Selections, let selections = UI1Selection.wireValue(for: inputs) {
+            members.append(JSONMember("selections", selections))
+        }
+        return members
     }
 
     /// True for an answer that carries a choice with a note: the one an older
@@ -138,6 +148,14 @@ public enum ClientAPIWrites {
         guard let body = write.body,
               let members = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return false }
         return members["choice"] != nil && members["comment"] != nil
+    }
+
+    /// True for an answer that carries `selections`: the member an older
+    /// Server refuses with `400 invalid_field`.
+    public static func hasSelections(_ write: FrozenWrite) -> Bool {
+        guard let body = write.body,
+              let members = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return false }
+        return members["selections"] != nil
     }
 
     private static func write(_ itemID: ExactText, _ operation: String, _ method: APIRequest.Method,

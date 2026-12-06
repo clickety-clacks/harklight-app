@@ -87,7 +87,8 @@ public struct RequestDraft: Equatable, Codable, Sendable {
             draft.selectedActionID != nil || draft.point != nil ||
                 draft.textByActionID.values.contains(where: { !$0.rawValue.isEmpty }) ||
                 (draft.text.map { !$0.rawValue.isEmpty } ?? false) ||
-                draft.horizontalText != nil || draft.verticalText != nil
+                draft.horizontalText != nil || draft.verticalText != nil ||
+                (draft.note.map { !$0.rawValue.isEmpty } ?? false)
         }
     }
 
@@ -593,6 +594,9 @@ public struct RemoteRequestState: Equatable, Codable, Sendable {
     /// Accepted messages that replaced this message. Optional so existing
     /// schema-2 account state remains readable.
     public var supersededByMessageKeys: [RequestKey]?
+    /// What the person chose on a UI/1 answer, as the terminal serves it
+    /// (`features.ui1_selections`). Nil when it served none.
+    public var selections: [UI1Selection]?
 
     public init(state: TerminalState? = nil,
                 authorizedOriginAnswer: JSONValue? = nil,
@@ -604,7 +608,9 @@ public struct RemoteRequestState: Equatable, Codable, Sendable {
                 attentionTierFeed: AttentionTierFeed? = nil,
                 attentionTierOrigin: ExactText? = nil,
                 supersedesOriginTarget: RequestKey? = nil,
-                supersededByMessageKeys: [RequestKey]? = nil) {
+                supersededByMessageKeys: [RequestKey]? = nil,
+                selections: [UI1Selection]? = nil) {
+        self.selections = selections
         self.state = state
         self.authorizedOriginAnswer = authorizedOriginAnswer
         self.accountAnswerOutcome = accountAnswerOutcome

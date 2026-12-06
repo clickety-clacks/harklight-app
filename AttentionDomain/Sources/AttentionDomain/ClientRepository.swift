@@ -4542,7 +4542,7 @@ private struct PreviousProtocolInput: Codable {
             return answer.typedInputs.compactMap {
                 switch $0 {
                 case let .responseText(_, _, text), let .text(_, text), let .compatibilityText(_, text),
-                     let .compatibilityChoiceNote(_, text): text
+                     let .compatibilityChoiceNote(_, text), let .responseNote(_, _, text): text
                 default: nil
                 }
             }

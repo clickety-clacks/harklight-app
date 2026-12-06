@@ -19,11 +19,16 @@ public struct AnswerScreenRules: Equatable, Sendable {
     /// offers Other as its last choice, and every listed choice may carry a
     /// note. Off keeps every form exactly as the sender sent it.
     public var choiceNotes: Bool
+    /// `GET /v2/me` `features.ui1_selections`: a UI/1 answer also sends what
+    /// the person chose (`selections`), and each pick may carry a note.
+    public var ui1Selections: Bool
 
-    public init(limits: SenderDocumentLimits, degradesUnshowableScreens: Bool, choiceNotes: Bool = false) {
+    public init(limits: SenderDocumentLimits, degradesUnshowableScreens: Bool, choiceNotes: Bool = false,
+                ui1Selections: Bool = false) {
         self.limits = limits
         self.degradesUnshowableScreens = degradesUnshowableScreens
         self.choiceNotes = choiceNotes
+        self.ui1Selections = ui1Selections
     }
 
     public static let today = AnswerScreenRules(limits: .builtIn, degradesUnshowableScreens: false)
@@ -32,7 +37,8 @@ public struct AnswerScreenRules: Equatable, Sendable {
     /// built-in ones if it published no complete set) and degrade the rest.
     public static func v2(_ me: APIMe) -> AnswerScreenRules {
         AnswerScreenRules(limits: me.answerUILimits ?? .builtIn, degradesUnshowableScreens: true,
-                          choiceNotes: me.features["choice_notes"] == true)
+                          choiceNotes: me.features["choice_notes"] == true,
+                          ui1Selections: me.features["ui1_selections"] == true)
     }
 
 }
@@ -235,13 +241,17 @@ public struct InputDraft: Equatable, Codable, Sendable {
     public var point: PointValue?
     public var horizontalText: ExactText?
     public var verticalText: ExactText?
+    /// The person's note on a response pick (`features.ui1_selections`).
+    public var note: ExactText?
 
     public init(selectedActionID: ExactText? = nil,
                 textByActionID: [ExactText: ExactText] = [:],
                 text: ExactText? = nil,
                 point: PointValue? = nil,
                 horizontalText: ExactText? = nil,
-                verticalText: ExactText? = nil) {
+                verticalText: ExactText? = nil,
+                note: ExactText? = nil) {
+        self.note = note
         self.selectedActionID = selectedActionID
         self.textByActionID = textByActionID
         self.text = text

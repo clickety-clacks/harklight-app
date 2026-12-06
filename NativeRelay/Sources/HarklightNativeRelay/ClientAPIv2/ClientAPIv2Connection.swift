@@ -122,9 +122,10 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 await relay.connection?.refreshSettings()
             }
             if entry.operation == "answer", error.token == .invalidField,
-               ClientAPIWrites.isChoiceWithNote(entry.write) {
-                // A Server without `choice_notes` (for example after a downgrade)
-                // refuses a note on a choice. Read its capabilities again, so the
+               (ClientAPIWrites.isChoiceWithNote(entry.write) || ClientAPIWrites.hasSelections(entry.write)) {
+                // A Server without `choice_notes` or `ui1_selections` (for
+                // example after a downgrade) refuses a note on a choice, or
+                // `selections`. Read its capabilities again, so the
                 // note is no longer offered; the person's draft stays editable.
                 _ = try? await relay.connection?.refreshMe()
             }
@@ -1410,19 +1411,23 @@ extension ClientAPIv2Connection {
 
     private func handOffAnswer(_ saved: Submission, retryRefused: Bool) async throws {
         let write: ClientAPIWrite
+        // Read at send time: a Server sends `selections` only when it says so.
+        let ui1Selections = presentation.answerScreenRules?.ui1Selections == true
         do {
-            write = try ClientAPIWrites.answer(saved)
+            write = try ClientAPIWrites.answer(saved, ui1Selections: ui1Selections)
         } catch ClientAPIWrites.BuildError.unsupportedAnswer where saved.answerUISchema == nil {
             guard let revision = saved.requestRevision else { throw ClientAPIWrites.BuildError.missingRequestRevision }
             let itemID = saved.requestKey.messageID
             if let held = model.snapshot.items[itemID], held.requestRevision == revision {
-                write = try ClientAPIWrites.answer(saved, answerUI: held.message.uniqueValue(named: "answer_ui"))
+                write = try ClientAPIWrites.answer(saved, answerUI: held.message.uniqueValue(named: "answer_ui"),
+                                                ui1Selections: ui1Selections)
             } else {
                 let item = ClientAPIWrites.component(itemID)
                 let response = try await transport.send(.get("/v2/items/\(item)/revisions/\(revision)"))
                 let document = try APIRevision(json: JSONValue.parse(response.body))
                 guard document.requestRevision == revision else { throw ClientAPIWrites.BuildError.missingRequestRevision }
-                write = try ClientAPIWrites.answer(saved, answerUI: document.message.uniqueValue(named: "answer_ui"))
+                write = try ClientAPIWrites.answer(saved, answerUI: document.message.uniqueValue(named: "answer_ui"),
+                                                ui1Selections: ui1Selections)
             }
         }
         try Task.checkCancellation()

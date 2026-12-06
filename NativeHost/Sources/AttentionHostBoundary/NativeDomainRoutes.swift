@@ -277,6 +277,12 @@ public final class NativeDomainRoutes: @unchecked Sendable {
                 } else {
                     records.append(.compatibilityText(action: action, text: text))
                 }
+            case "responseNote":
+                guard value.hasExactlyKeys(["kind", "input", "action", "note"]),
+                      let input = value.uniqueValue(named: "input")?.stringValue,
+                      let action = value.uniqueValue(named: "action")?.stringValue,
+                      let note = value.uniqueValue(named: "note")?.stringValue else { return nil }
+                records.append(.responseNote(input: input, action: action, note: note))
             case "compatibilityChoiceNote":
                 guard value.hasExactlyKeys(["kind", "action", "note"]),
                       let action = value.uniqueValue(named: "action")?.stringValue,
@@ -407,6 +413,10 @@ public final class NativeDomainRoutes: @unchecked Sendable {
         case let .responseValue(id, action):
             members = [JSONMember("kind", .string(ExactText("responseValue"))),
                        JSONMember("input", .string(id)), JSONMember("action", .string(action))]
+        case let .responseNote(id, action, note):
+            members = [JSONMember("kind", .string(ExactText("responseNote"))),
+                       JSONMember("input", .string(id)), JSONMember("action", .string(action)),
+                       JSONMember("note", .string(note))]
         case let .responseText(id, action, text):
             members = [JSONMember("kind", .string(ExactText("responseText"))),
                        JSONMember("input", .string(id)), JSONMember("action", .string(action)),
