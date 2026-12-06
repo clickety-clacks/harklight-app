@@ -886,7 +886,7 @@
         {
           "id": "one-swipe-action",
           "symbol": "hand.draw",
-          "title": "One clear swipe action",
+          "title": "One swipe action per message",
           "detail": "Swiping a message in the Inbox shows just the action that fits: Seen for an FYI, No comment for a request. Clear is gone."
         },
         {
