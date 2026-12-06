@@ -561,7 +561,7 @@ struct PointGestureCapture {
     }
 }
 
-private struct DecodedSenderPicture: @unchecked Sendable {
+struct DecodedSenderPicture: @unchecked Sendable {
     let image: CGImage
 }
 
@@ -588,10 +588,11 @@ struct SenderIllustrationCanvas: View {
     let pictureLoader: SenderPictureLoader?
 
     @State private var pictureStates: [ExactText: PictureState] = [:]
+    @State private var currentLoad: UUID?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.harklightMessageType) private var messageType
 
-    private enum PictureState {
+    enum PictureState {
         case loading
         case unavailable
         case ready(DecodedSenderPicture)
@@ -649,6 +650,8 @@ struct SenderIllustrationCanvas: View {
     }
 
     private func loadPictures() async {
+        let load = UUID()
+        currentLoad = load
         pictureStates = [:]
         guard !imageFileNames.isEmpty else { return }
         let filesByName = Dictionary(deliveredFiles.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
@@ -659,18 +662,30 @@ struct SenderIllustrationCanvas: View {
                 continue
             }
             pictureStates[name] = .loading
+            let state = await Self.loadPicture(file, with: pictureLoader)
+            // A newer load, for changed files, owns the pictures now.
+            guard currentLoad == load else { return }
+            pictureStates[name] = state
+        }
+    }
+
+    /// Loads one picture to its end, even when the calling task is cancelled.
+    /// SwiftUI can cancel this view's task while the picture stays on screen
+    /// (opening a message can report it as disappearing) and not start it
+    /// again, so a load tied to that task would leave the picture loading.
+    static func loadPicture(_ file: ConversationFile,
+                            with pictureLoader: @escaping SenderPictureLoader) async -> PictureState {
+        await Task { @MainActor () -> PictureState in
             do {
                 let url = try await pictureLoader(file)
                 let decoded = await Task.detached(priority: .userInitiated) {
                     decodeSenderPicture(at: url)
                 }.value
-                guard !Task.isCancelled else { return }
-                pictureStates[name] = decoded.map(PictureState.ready) ?? .unavailable
+                return decoded.map(PictureState.ready) ?? .unavailable
             } catch {
-                guard !Task.isCancelled else { return }
-                pictureStates[name] = .unavailable
+                return .unavailable
             }
-        }
+        }.value
     }
 
     static func fittedRect(size: CGSize, sourceWidth: Int, sourceHeight: Int) -> CGRect {
