@@ -121,7 +121,6 @@ struct LiveContentView: View {
                 markNoCommentRequest: { key, revision in
                     store.submitNoCommentFromUser(key, requestRevision: revision)
                 },
-                clearRetractedRequest: { store.clearRetracted($0) },
                 requestDetail: { key, context in
                     if let request = store.request(for: key) {
                         let row = store.inboxRow(for: key)

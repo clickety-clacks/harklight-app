@@ -16,7 +16,6 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     let selectRequest: (RequestKey) -> Void
     var markSeenRequest: (RequestKey, UInt64) -> Void = { _, _ in }
     var markNoCommentRequest: (RequestKey, UInt64) -> Void = { _, _ in }
-    var clearRetractedRequest: (RequestKey) -> Void = { _ in }
     @ViewBuilder let requestDetail: (RequestKey, InboxCardContext) -> RequestDetail
     let settingsContent: SettingsContent
     var warnings: [String] = []
@@ -399,20 +398,6 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
     }
 
-    private func clearRetracted(_ id: InboxSelection) {
-        switch id {
-        case let .request(key):
-            guard rows.first(where: { $0.id == id })?.isRetracted == true else { return }
-            clearRetractedRequest(key)
-        case let .sample(sampleID):
-            guard let response = samples.responses[sampleID],
-                  response.inboxRow?.isRetracted == true else { return }
-            response.clearRetractedLocally()
-        case .fyis, .notificationPending:
-            return
-        }
-    }
-
     private func diagnosticSummary(landscape: Bool) -> String {
         let rowSummary = rows.map { row -> String in
             let missingRow: Bool = if case let .example(_, response) = row { response.inboxRow == nil } else { false }
@@ -723,7 +708,6 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                       showSettings: { dismissPendingNotification(); settings = true },
                       markSeen: markSeen,
                       markNoComment: markNoComment,
-                      clearRetracted: clearRetracted,
                       fetchOlderInboxPage: fetchOlderInboxPage,
                       notificationNavigation: visibleNotificationNavigation,
                       notificationPendingPresentation: notificationPendingListPresentation,

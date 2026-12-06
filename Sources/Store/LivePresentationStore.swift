@@ -857,14 +857,6 @@ final class LivePresentationStore {
         clearedRetractions.contains(key)
     }
 
-    func clearRetracted(_ key: RequestKey) {
-        guard isRetracted(key), !clearedRetractions.contains(key) else { return }
-        clearedRetractions.insert(key)
-        if let data = try? JSONEncoder().encode(clearedRetractions) {
-            clearedRetractionDefaults.set(data, forKey: Self.clearedRetractionsDefaultsKey)
-        }
-    }
-
     func conversation(for key: RequestKey) -> ConversationThread? {
         conversationThreads[key]
     }

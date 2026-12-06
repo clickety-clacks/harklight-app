@@ -329,13 +329,30 @@ struct InboxMessageRowContent: View {
     }
 }
 
+/// The one swipe action an Inbox row offers. Seen is for FYIs, which have no
+/// choices; a request offers No comment instead; Progress keeps Dismiss.
+/// Rows that can't act here (Replied, retracted, already answered) have none.
+enum InboxRowSwipeAction: Equatable {
+    case dismissProgress
+    case seen
+    case noComment
+
+    static func applicable(canDismissProgress: Bool, canAct: Bool,
+                           canMarkSeen: Bool, canNoComment: Bool) -> InboxRowSwipeAction? {
+        if canDismissProgress { return .dismissProgress }
+        guard canAct else { return nil }
+        if canMarkSeen { return .seen }
+        if canNoComment { return .noComment }
+        return nil
+    }
+}
+
 /// Commands shared by active rows; the row never retains its parent view.
 @MainActor
 struct InboxMessageActions {
     let dismissProgress: (RequestKey, UInt64) -> Void
     let markSeen: (InboxSelection) -> Void
     let markNoComment: (InboxSelection) -> Void
-    let clearRetracted: (InboxSelection) -> Void
 }
 
 struct InboxMessageRow: View {
@@ -370,54 +387,39 @@ struct InboxMessageRow: View {
 
     @ViewBuilder
     private var swipeActions: some View {
-        let canAct = tab.messageTab == .inbox && !row.belongsToReplied
-        let clearButton = Button { actions.clearRetracted(row.id) } label: {
-            Label("Clear", systemImage: "xmark")
-        }
-        .disabled(!canAct || !row.isRetracted)
-        .tint(designPalette.secondary)
-        .accessibilityIdentifier("inbox-clear-retracted")
-        let seenButton = Button { actions.markSeen(row.id) } label: {
-            Label("Seen", systemImage: "checkmark")
-        }
-        .disabled(!canAct || !row.canMarkSeen)
-        .tint(designPalette.teal)
-        .accessibilityIdentifier("inbox-mark-seen")
-        let noCommentButton = Button { actions.markNoComment(row.id) } label: {
-            Label("No comment", systemImage: "hand.raised")
-        }
-        .disabled(!canAct || !row.canNoComment)
-        .tint(designPalette.secondary)
-        .accessibilityIdentifier("inbox-no-comment")
-
-        // Full swipe invokes the first action. Keep the applicable action first
-        // while retaining the unavailable controls as visible, disabled buttons.
-        // A row that can never act here (Replied: an accepted answer is final)
-        // has no swipe action at all.
-        if case let .request(request) = row, request.canDismissProgress {
-            Button {
-                actions.dismissProgress(request.key, request.requestRevision)
-            } label: { Label("Dismiss", systemImage: "xmark") }
-            .accessibilityIdentifier("progress-dismiss")
-        } else if !canAct {
+        // Only the one action that applies, so a full swipe does what it shows.
+        switch swipeAction {
+        case .dismissProgress?:
+            if case let .request(request) = row {
+                Button {
+                    actions.dismissProgress(request.key, request.requestRevision)
+                } label: { Label("Dismiss", systemImage: "xmark") }
+                .accessibilityIdentifier("progress-dismiss")
+            }
+        case .seen?:
+            Button { actions.markSeen(row.id) } label: {
+                Label("Seen", systemImage: "checkmark")
+            }
+            .tint(designPalette.teal)
+            .accessibilityIdentifier("inbox-mark-seen")
+        case .noComment?:
+            Button { actions.markNoComment(row.id) } label: {
+                Label("No comment", systemImage: "hand.raised")
+            }
+            .tint(designPalette.secondary)
+            .accessibilityIdentifier("inbox-no-comment")
+        case nil:
             EmptyView()
-        } else if row.isRetracted {
-            clearButton
-            seenButton
-            noCommentButton
-        } else if row.canMarkSeen {
-            seenButton
-            clearButton
-            noCommentButton
-        } else if row.canNoComment {
-            noCommentButton
-            clearButton
-            seenButton
-        } else {
-            clearButton
-            seenButton
-            noCommentButton
         }
+    }
+
+    private var swipeAction: InboxRowSwipeAction? {
+        let canDismissProgress = if case let .request(request) = row { request.canDismissProgress } else { false }
+        return InboxRowSwipeAction.applicable(
+            canDismissProgress: canDismissProgress,
+            canAct: tab.messageTab == .inbox && !row.belongsToReplied,
+            canMarkSeen: row.canMarkSeen,
+            canNoComment: row.canNoComment && !row.noCommentUnavailable)
     }
 }
 
@@ -664,7 +666,6 @@ struct InboxList: View {
     let showSettings: () -> Void
     let markSeen: (InboxSelection) -> Void
     let markNoComment: (InboxSelection) -> Void
-    let clearRetracted: (InboxSelection) -> Void
     let fetchOlderInboxPage: (() async -> Bool)?
     let notificationNavigation: NativeInboxNavigation?
     var notificationPendingPresentation: InboxNotificationPendingPresentation? = nil
@@ -1183,7 +1184,7 @@ struct InboxList: View {
                 dismissProgress: { [store = conversationStore] key, revision in
                     store?.dismissProgressFromUser(key, revision: revision)
                 }, markSeen: markSeen,
-                markNoComment: markNoComment, clearRetracted: clearRetracted))
+                markNoComment: markNoComment))
     }
 
     private func threadExpansionBinding(for id: InboxListEntryID) -> Binding<Bool> {
@@ -1238,7 +1239,7 @@ struct InboxList: View {
                     actions: InboxMessageActions(
                         dismissProgress: { [store = conversationStore] key, revision in
                             store?.dismissProgressFromUser(key, revision: revision)
-                        }, markSeen: markSeen, markNoComment: markNoComment, clearRetracted: clearRetracted),
+                        }, markSeen: markSeen, markNoComment: markNoComment),
                     isExpanded: threadExpansionBinding(for: messageEntry.id)) { memberSelection, isVisible in
                     guard memberSelection == members[0].id else { return }
                     if isVisible { visibleThreadGroups.insert(group) }
@@ -1279,7 +1280,7 @@ struct InboxList: View {
                 dismissProgress: { [store = conversationStore] key, revision in
                     store?.dismissProgressFromUser(key, revision: revision)
                 }, markSeen: markSeen,
-                markNoComment: markNoComment, clearRetracted: clearRetracted),
+                markNoComment: markNoComment),
             isExpanded: $isRetractedExpanded)
     }
 

@@ -212,9 +212,6 @@ final class SampleResponse {
         viewModel.isRetracted(key) && viewModel.isRetractionCleared(key)
     }
 
-    func clearRetractedLocally() {
-        viewModel.clearRetracted(key)
-    }
 
     var canMarkSeenLocally: Bool {
         guard let request = viewModel.request(for: key),
