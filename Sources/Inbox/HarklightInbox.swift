@@ -481,6 +481,26 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
     }
 
+    /// Closes the open message after an action. With the list and message
+    /// sharing one column, show the list the way Back does: the message stays
+    /// drawn, toolbar and all, while it slides away, and the list clears its
+    /// selection as the slide ends. Clearing the selection first would swap the
+    /// message out mid-slide and leave its toolbar buttons empty.
+    private func closeDetailToList() {
+        guard splitPresentation.isCollapsed, selection != nil else {
+            navigate(to: nil)
+            return
+        }
+        let leaving = selection
+        preferredCompactColumn = .sidebar
+        // Back clears the list's selection itself; this close has to, once
+        // the message is off screen. UIKit doesn't report the end of this
+        // slide, which takes about half a second.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [self] in
+            if selection == leaving { navigate(to: nil) }
+        }
+    }
+
     private var navigationSelection: Binding<InboxSelection?> {
         Binding(get: { selection }, set: { next in
             guard next != selection else { return }
@@ -843,7 +863,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             notificationChatRouteSerial: chatRouteSerial,
             notificationChatRouteDidOpen: chatRouteDidOpen,
             chatScrollTarget: chatScrollTarget,
-            dismissToList: dismissToList ?? { navigate(to: nil) },
+            dismissToList: dismissToList ?? { closeDetailToList() },
             messageType: rows.first(where: { $0.id == id })?.resolvedMessageType ?? .request) { direction in
                 let currentIDs = detailCardNavigationIDs
                 guard let current = currentIDs.firstIndex(of: id),

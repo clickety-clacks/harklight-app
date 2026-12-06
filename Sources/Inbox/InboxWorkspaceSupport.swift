@@ -22,6 +22,9 @@ final class InboxSplitPresentation {
         if isOverlay != overlay { isOverlay = overlay }
     }
 
+    /// True while the list and the open message share one column.
+    var isCollapsed: Bool { reader?.splitViewController?.isCollapsed ?? false }
+
     func dismissOverlay() {
         guard let split = reader?.splitViewController, !split.isCollapsed else { return }
         switch split.displayMode {
