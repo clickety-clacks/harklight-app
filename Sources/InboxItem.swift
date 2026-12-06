@@ -289,6 +289,15 @@ enum InboxNormalListDisplayEntry: Identifiable {
         case let .heading(heading): .heading(heading)
         }
     }
+
+    /// Whether this entry shows `selection`.
+    func shows(_ selection: InboxSelection) -> Bool {
+        switch self {
+        case let .message(entry): entry.members.contains { $0.id == selection }
+        case let .reply(item): selection == .request(item.key)
+        case .heading: false
+        }
+    }
 }
 
 extension InboxViewListItem {
@@ -426,6 +435,54 @@ enum InboxNormalListProjection {
         let serverReplyKeys = Set(serverItems.filter { $0.kind == .reply }.map(\.key))
         result.append(contentsOf: unreadLocalReplies.compactMap { serverReplyKeys.contains($0.key) ? nil : .reply($0) })
         return sortsByPosted ? postedEntries(result, replyReceiptDate: replyReceiptDate) : result
+    }
+
+    static let historyPageSize = 100
+
+    /// History only grows, so the Inbox's History section and the Replied
+    /// list are shown a page at a time, and the list asks for the next page
+    /// when the last row shown appears. Every other entry is always shown. A
+    /// page always reaches the entries showing `keeping` (the selection and
+    /// the last viewed message). A History heading is shown only above a
+    /// shown History entry.
+    static func pagedHistory(_ entries: [InboxNormalListDisplayEntry], shownHistory: Int,
+                             keeping: [InboxSelection],
+                             isHistory: (InboxNormalListDisplayEntry) -> Bool)
+        -> (entries: [InboxNormalListDisplayEntry], loadsMoreAfter: InboxNormalListDisplayEntry.ID?) {
+        func counts(_ entry: InboxNormalListDisplayEntry) -> Bool {
+            if case .heading = entry { return false }
+            return isHistory(entry)
+        }
+        var limit = shownHistory
+        if !keeping.isEmpty {
+            var count = 0
+            for entry in entries where counts(entry) {
+                count += 1
+                if keeping.contains(where: entry.shows) { limit = max(limit, count) }
+            }
+        }
+        var shown: [InboxNormalListDisplayEntry] = []
+        var count = 0
+        var lastShown: InboxNormalListDisplayEntry.ID?
+        var isCut = false
+        for entry in entries {
+            guard isHistory(entry) else {
+                shown.append(entry)
+                continue
+            }
+            guard counts(entry) else {
+                if count < limit { shown.append(entry) }
+                continue
+            }
+            count += 1
+            if count <= limit {
+                shown.append(entry)
+                lastShown = entry.id
+            } else {
+                isCut = true
+            }
+        }
+        return (shown, isCut ? lastShown : nil)
     }
 
     /// Split an already ordered Inbox, preserving the order within each result.

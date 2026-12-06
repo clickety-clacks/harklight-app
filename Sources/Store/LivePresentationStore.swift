@@ -1668,9 +1668,16 @@ final class LivePresentationStore {
                 return !Self.isRetractionExpired(
                     retractionDate: retractionDate(request), at: retractionVisibilityTime)
             }
+        // Each status's label is looked up once per build, not once per row.
+        var lifecycleLabels: [AppLifecycleStatus: String] = [:]
         let rows = requests.compactMap {
             makeInboxRow(for: $0, skippedMessageRequestTags: skippedMessageRequestTags,
-                         canDismissProgress: canDismissProgress)
+                         canDismissProgress: canDismissProgress) { status in
+                if let label = lifecycleLabels[status] { return label }
+                let label = String(localized: LiveLifecycleTitle(status).label)
+                lifecycleLabels[status] = label
+                return label
+            }
         }
         return (rows, requests.compactMap(\.inboxDueAtMilliseconds))
     }
@@ -1761,7 +1768,10 @@ final class LivePresentationStore {
 
     private func makeInboxRow(for request: PresentedRequest,
                               skippedMessageRequestTags: Set<String>,
-                              canDismissProgress: Bool? = nil) -> InboxRequestRow? {
+                              canDismissProgress: Bool? = nil,
+                              lifecycleLabel: (AppLifecycleStatus) -> String = {
+                                  String(localized: LiveLifecycleTitle($0).label)
+                              }) -> InboxRequestRow? {
         let retracted = isRetracted(request)
         if retracted, clearedRetractions.contains(request.key) { return nil }
         let thread = conversation(for: request.key)
@@ -1791,7 +1801,7 @@ final class LivePresentationStore {
             let lifecycle = retracted ? retractionLabel(for: request) :
                 thread?.sharedAnswerStatusText ??
                     request.defaultAnswerStatusText ??
-                    String(localized: LiveLifecycleTitle(request.lifecycleStatus).label)
+                    lifecycleLabel(request.lifecycleStatus)
             if request.lifecycleStatus != .open || retracted || request.defaultAnswerStatusText != nil ||
                 hasAcceptedSenderRevision {
                 statusParts.append(lifecycle)

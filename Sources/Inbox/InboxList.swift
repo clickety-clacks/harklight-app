@@ -10,6 +10,9 @@ struct AnimatedInboxRows<Row: Identifiable, Content: View>: View {
     let rows: [Row]
     let rollbackKeys: Set<RequestKey>
     let requestKeys: (Row) -> [RequestKey]
+    /// Changes when rows are added that are not news (the next page of
+    /// History): the list takes them as they are, without motion.
+    var quietGeneration = 0
     @ViewBuilder let content: ([Row], Set<Row.ID>) -> Content
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -23,6 +26,7 @@ struct AnimatedInboxRows<Row: Identifiable, Content: View>: View {
     @State private var animating = false
     @State private var generation = 0
     @State private var phaseDeadline: Task<Void, Never>?
+    @State private var adoptedQuietGeneration = 0
 
     var body: some View {
         let ids = rows.map(\.id)
@@ -35,6 +39,11 @@ struct AnimatedInboxRows<Row: Identifiable, Content: View>: View {
             }
             .onChange(of: ids, initial: true) { _, _ in
                 target = rows
+                if quietGeneration != adoptedQuietGeneration {
+                    adoptedQuietGeneration = quietGeneration
+                    snapToTarget()
+                    return
+                }
                 captureRemovalPositions(nextIDs: Set(ids))
                 advance()
             }
@@ -692,6 +701,8 @@ struct InboxList: View {
     @State private var restoreWaitedForAnswer = false
     @State private var restoreWaitingForMount = false
     @State private var visibleThreadGroups: Set<InboxListRowScrollTarget> = []
+    /// How many History entries are shown; see `pagedHistory`.
+    @State private var shownHistory = InboxNormalListProjection.historyPageSize
     // A plain reference: keeping a result must not invalidate the view.
     @State private var listModel = InboxListModel()
 
@@ -1292,7 +1303,15 @@ struct InboxList: View {
         let localReplies = projection.localReplies
         let entries = projection.entries
         let sections = tab == .inbox ? InboxNormalListProjection.inboxSections(entries) : (mixed: entries, retracted: [])
-        let normalEntries = sections.mixed
+        let historyIDs = freeHistoryIDs
+        let isRepliedList = tab.messageTab == .replied
+        let paged = InboxNormalListProjection.pagedHistory(sections.mixed, shownHistory: shownHistory,
+            keeping: [selected, lastViewedSelection].compactMap { $0 }) { entry in
+            if isRepliedList { return true }
+            if case let .heading(heading) = entry { return heading.state == .history }
+            return historyIDs.contains(entry.id)
+        }
+        let normalEntries = paged.entries
         let history = matchingExpiredRetractionRows
         let retractionRows = tab == .inbox
             ? InboxNormalListProjection.retractedRows(current: sections.retracted, history: history,
@@ -1313,11 +1332,12 @@ struct InboxList: View {
                   row.hidesDuringInboxSubmission || row.hasFailedResponse || row.seenFlagFailed else { return nil }
             return row.key
         })
-        AnimatedInboxRows(rows: desired, rollbackKeys: pending, requestKeys: \.requestKeys) {
+        AnimatedInboxRows(rows: desired, rollbackKeys: pending, requestKeys: \.requestKeys,
+                          quietGeneration: shownHistory) {
             shown, shrinking in
             stagedList(for: tab, using: proxy, shown: shown, shrinking: shrinking,
                        progressRowCount: progressRows.count, localReplies: localReplies,
-                       desiredNormalEntries: normalEntries)
+                       desiredNormalEntries: normalEntries, loadsMoreHistoryAfter: paged.loadsMoreAfter)
         }
         .id(tab)
     }
@@ -1325,7 +1345,8 @@ struct InboxList: View {
     private func stagedList(for tab: InboxWorkspaceTab, using proxy: ScrollViewProxy,
                             shown: [AnimatedRow], shrinking: Set<AnimatedRow.ID>,
                             progressRowCount: Int, localReplies: [ReplyItemEntry],
-                            desiredNormalEntries: [InboxNormalListDisplayEntry]) -> some View {
+                            desiredNormalEntries: [InboxNormalListDisplayEntry],
+                            loadsMoreHistoryAfter: InboxNormalListDisplayEntry.ID?) -> some View {
         let repliesByParent = Dictionary(uniqueKeysWithValues: localReplies.map { ($0.parent, $0) })
         let shownProgressRows = shown.compactMap {
             if case let .progress(row) = $0 { return row }
@@ -1410,6 +1431,11 @@ struct InboxList: View {
                               threadMembers: threadMembers, shrinking: shrinking, using: proxy)
                     .opacity(historyIDs.contains(entry.id) ? 0.7 : 1)
                     .inboxRowMotion(shrinking: shrinking.contains(.normal(entry.id)))
+                    .onAppear {
+                        if entry.id == loadsMoreHistoryAfter {
+                            shownHistory += InboxNormalListProjection.historyPageSize
+                        }
+                    }
             }
             // Row modifiers inside the conditional row builders do not reach
             // the list, so the list-row surface is set on each ForEach.
