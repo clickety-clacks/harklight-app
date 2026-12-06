@@ -2057,6 +2057,36 @@ final class HarklightTests: XCTestCase {
         XCTAssertTrue(try presented().deliveredFiles.isEmpty)
     }
 
+    func testV2PictureChoiceSubmitsWithFilesOnlyOnTheItem() throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+                                       personID: ExactText("person"), deviceID: ExactText("reader"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let model = ServerModelV2Store(fileURL: nil)
+        let document = try pictureChoiceDocumentValue()
+        let files = #"[{"file_id":"teal-file","name":"teal.png","size":585,"sha256":"5824bd0c86456905c2bfdf1d665c33f7a1259e1f6c7b7d4f64c64008d7cb9547","content_type":"application/octet-stream"},{"file_id":"orange-file","name":"orange.png","size":585,"sha256":"88b5d6ba41896c8038fef67b009734770079887bf781aab08c41b0c76d20c76d","content_type":"application/octet-stream"}]"#
+        let item = Data(#"{"item_id":"picture","sender":"sender","rev":1,"request_revision":1,"message":{"title":"Pick a colour","answer_ui":\#(document.jsonString)},"files":\#(files),"seen":false,"chat":{"available":true,"started":false},"rank":{"key":"a","section":"current"}}"#.utf8)
+        try model.apply([.init(rev: 1, kind: "item", data: item)], cursor: 1)
+        // Chat is never opened, so the files exist only on Item.files.
+        XCTAssertTrue(model.snapshot.orderedEntries(of: ExactText("picture")).isEmpty)
+        try repository.restoreCachedServerState(ServerModelV2Projection.cachedState(model.snapshot, identity: identity), context: context)
+        let port = AttentionDomainPort(store: repository)
+        let presented = try XCTUnwrap(port.observe(context: port.context).requests.first)
+        guard case .sender = presented.projection else { return XCTFail("Picture cards must render.") }
+        // The app binds a selector by inspecting the request before it submits.
+        let inspected = try XCTUnwrap(port.inspect(context: port.context, request: presented.key).requests.first)
+        let selector = try XCTUnwrap(inspected.selector)
+        let pick: [TypedInputRecord] = [.responseValue(input: ExactText("pick"), action: ExactText("orange"))]
+
+        XCTAssertEqual(try port.preview(context: port.context, selector: selector, inputs: pick),
+                       try JSONValue.parse(Data(#"{"pick":"orange"}"#.utf8)))
+        let receipt = try port.submit(SubmitIntent(context: port.context, selector: selector,
+                                                   intentID: UUID(), inputs: pick))
+        XCTAssertEqual(receipt.selector.request, presented.key)
+        XCTAssertEqual(receipt.exactAnswer, try JSONValue.parse(Data(#"{"pick":"orange"}"#.utf8)))
+        XCTAssertNotEqual(receipt.answerKind, .noComment, "A picture tap answers with the pick, never No comment.")
+    }
+
     func testPictureChoiceDocumentAcceptsDeliveredPNGFiles() throws {
         let value = try pictureChoiceDocumentValue()
         let document = try SenderDocument.parse(value, deliveredFileNames: [ExactText("teal.png"), ExactText("orange.png")])

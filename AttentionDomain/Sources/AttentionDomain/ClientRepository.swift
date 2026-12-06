@@ -3566,13 +3566,12 @@ public final class ClientRepository: @unchecked Sendable {
                           rules: state.answerScreenRules)
     }
 
+    /// The same file set presentation uses: v2 Item.files when present,
+    /// otherwise the legacy original-revision turn.
     private static func deliveredFileNames(for request: RequestKey,
                                            in conversation: ConversationState?) -> Set<ExactText> {
         guard let thread = conversation?.threads[request] else { return [] }
-        return Set(thread.turns
-            .filter { $0.author == .origin && $0.kind == .revision && $0.binding.revision == 1 }
-            .flatMap(\.files)
-            .map(\.name))
+        return Set(thread.answerScreenFiles.map(\.name))
     }
 
     private func effectiveRequest(for key: RequestKey) -> StoredRequest? {
