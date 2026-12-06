@@ -1444,6 +1444,8 @@ struct LiveRequestDetail: View {
 
     private var submitReplyButton: some View {
         Button {
+            // While the send is in flight the button only shows its spinner.
+            guard !submissionIsSendingAnswer else { return }
             let submitted: Bool
             if let fixtureStore {
                 let sent: Bool
@@ -1501,7 +1503,9 @@ struct LiveRequestDetail: View {
         }
         .buttonStyle(.glassProminent)
         .tint(HarklightDesignSystem.palette(for: colorScheme).inverse)
-        .disabled(submissionIsSendingAnswer || (isEditingLocalReply
+        // Not disabled while sending: a disabled button turns grey and its
+        // spinner disappears against it. A tap does nothing meanwhile.
+        .disabled(!submissionIsSendingAnswer && (isEditingLocalReply
                   ? !canSubmitCurrentAnswer
                   : (fixtureStore.map { !$0.canSend(for: request.key) } ?? !canSubmitCurrentAnswer)))
         .accessibilityLabel(submissionIsSendingAnswer ? Text("Sending") : Text(submitLabel))
