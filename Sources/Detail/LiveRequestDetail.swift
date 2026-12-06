@@ -478,6 +478,11 @@ struct LiveRequestDetail: View {
         }
     }
 
+    /// The picked pictures' labels, for an answered card with no other answer text.
+    static func pictureAnswerText(_ pictures: [AnsweredPicture]) -> String? {
+        pictures.isEmpty ? nil : pictures.map(\.label).joined(separator: "\n")
+    }
+
     /// A confirmed answer shows only the check and the answer; a default
     /// answer still says so, because that is a reason the person can't see.
     static func answeredConfirmationTitle(isDefaultAnswered: Bool) -> LocalizedStringResource? {
@@ -766,16 +771,21 @@ struct LiveRequestDetail: View {
                 request.receiptFacts?.ownOutcome == .accepted || request.accountAnswerOutcome != nil
             let symbol = confirmsAnswer || request.isDefaultAnswered
                 ? MessageIconRole.answered.token.sfSymbol : "questionmark.circle"
+            let pictures = request.isDefaultAnswered ? [] : AnsweredPictureChoice.pictures(
+                acceptedOwnAnswer: request.acceptedOwnAnswer, projection: request.projection)
             return AnswerConfirmationCard(
                 title: Self.answeredConfirmationTitle(isDefaultAnswered: request.isDefaultAnswered),
-                answer: confirmedAnswerText,
+                answer: confirmedAnswerText ?? Self.pictureAnswerText(pictures),
                 identifier: "request-answered",
                 accessibilityValue: "Completed",
                 symbolName: symbol,
                 answerIdentifier: request.isDefaultAnswered
                     ? "request-default-answer" : "request-account-answer",
                 note: AnswerConfirmationText.note(accountAnswerOutcome: request.accountAnswerOutcome),
-                showsSentMark: !request.isDefaultAnswered && confirmsAnswer)
+                showsSentMark: !request.isDefaultAnswered && confirmsAnswer,
+                pictures: pictures,
+                deliveredFiles: request.deliveredFiles,
+                pictureLoader: senderPictureLoader(for: request, store: store))
         } else if showsNoCommentConfirmation {
             return AnswerConfirmationCard(title: "No comment", answer: nil,
                 identifier: "request-no-comment-status",

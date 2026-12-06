@@ -313,6 +313,9 @@ public struct PresentedRequest: Equatable, Sendable {
     /// The submitted answer projected from its durable intent, not from
     /// editable draft storage.
     public let submittedAnswer: RequestDraft?
+    /// The answer this device sent and the server accepted, kept after the
+    /// request is answered so the answered card can show which choice it was.
+    public let acceptedOwnAnswer: RequestDraft?
     /// What a definitively failed operation sent, while it is the request's
     /// latest one. That operation is not the presented submission, so this is
     /// how its control keeps showing the sent answer until Edit or a new answer.
@@ -398,6 +401,7 @@ public struct PresentedRequest: Equatable, Sendable {
                 selector: BoundDocumentSelector?,
                 draft: RequestDraft,
                 submittedAnswer: RequestDraft? = nil,
+                acceptedOwnAnswer: RequestDraft? = nil,
                 failedAnswer: RequestDraft? = nil,
                 ownAnswerWasRefusedByRetraction: Bool = false,
                 lifecycleStatus: AppLifecycleStatus,
@@ -446,6 +450,7 @@ public struct PresentedRequest: Equatable, Sendable {
         self.selector = selector
         self.draft = draft
         self.submittedAnswer = submittedAnswer
+        self.acceptedOwnAnswer = acceptedOwnAnswer
         self.failedAnswer = failedAnswer
         self.ownAnswerWasRefusedByRetraction = ownAnswerWasRefusedByRetraction
         self.lifecycleStatus = lifecycleStatus
@@ -1441,6 +1446,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                 draft: draft,
                                 submittedAnswer: hasAccountTerminal || (session == nil && status != .pending) ? nil :
                                     submittedAnswer(for: submission, interface: interface),
+                                acceptedOwnAnswer: acceptedOwnAnswer(for: submission, interface: interface),
                                 failedAnswer: submittedAnswer(for: failedSubmission, interface: interface),
                                 ownAnswerWasRefusedByRetraction: ownAnswerWasRefusedByRetraction,
                                 lifecycleStatus: status,
@@ -1486,6 +1492,13 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                 supersededByMessageKeys: supersededByMessageKeys,
                                 customAnswerScreenNotShown: request.customAnswerScreenNotShown(
                                     deliveredFileNames: Set(deliveredFiles.map(\.name)), rules: rules), choiceNotes: rules.choiceNotes)
+    }
+
+    private func acceptedOwnAnswer(for submission: Submission?,
+                                   interface: RequestInterface) -> RequestDraft? {
+        guard let submission, case .accepted = submission.disposition,
+              !submission.isNoComment else { return nil }
+        return submittedAnswer(for: submission, interface: interface)
     }
 
     private func submittedAnswer(for submission: Submission?,
