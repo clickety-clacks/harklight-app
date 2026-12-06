@@ -187,6 +187,29 @@ public struct APIItem: Equatable, Codable, Sendable {
     /// The effective group thread for adjacent inbox items from the same sender.
     public let thread: ExactText?
     public let shared: APISharedItem?
+    /// The proven connection the item came through; absent from older Servers.
+    public var via: APIVia? = nil
+}
+
+/// The proven connection a message or Chat entry came through. The sender
+/// label is only a friendly name the agent picks; this is the identity.
+public struct APIVia: Equatable, Codable, Sendable {
+    /// device, connector or harklight. Unknown kinds are kept as sent.
+    public let kind: String
+    /// The connection's current name, shown beside the sender label.
+    public let label: ExactText
+    /// Opaque, for grouping and debugging; never displayed.
+    public let id: ExactText?
+
+    public init(kind: String, label: ExactText, id: ExactText? = nil) {
+        self.kind = kind
+        self.label = label
+        self.id = id
+    }
+
+    /// The one rule for a genuine Harklight notice. Only the Server produces
+    /// this kind; a sender label never establishes it.
+    public var isHarklightNotice: Bool { kind == "harklight" }
 }
 
 public struct APIEntryDelivery: Equatable, Codable, Sendable {
@@ -233,6 +256,9 @@ public struct APIEntry: Equatable, Codable, Sendable {
     public let result: APIOriginResult?
     /// For an agent reply: its priority from the server's view (round 7).
     public let priority: APIPriority?
+    /// The proven connection an agent-, connector- or Harklight-authored entry
+    /// came through. Person-authored entries and older Servers omit it.
+    public var via: APIVia? = nil
 }
 
 public struct APICounts: Equatable, Codable, Sendable {
@@ -438,6 +464,14 @@ extension APISharedItem {
     }
 }
 
+extension APIVia {
+    fileprivate init(_ reader: Reader) throws {
+        kind = try reader.string("kind").rawValue
+        label = try reader.string("label")
+        id = try reader.optionalString("id")
+    }
+}
+
 extension APITerminal {
     fileprivate init(_ reader: Reader) throws {
         state = try reader.string("state").rawValue
@@ -498,6 +532,7 @@ extension APIItem {
         arrival = try reader.optionalUnsigned("arrival")
         thread = try reader.optionalString("thread")
         shared = try reader.optionalObject("shared").map(APISharedItem.init)
+        via = try reader.optionalObject("via").map(APIVia.init)
         guard rev >= 1 else { throw ClientAPIModelError.invalid("item.rev") }
     }
 }
@@ -540,6 +575,7 @@ extension APIEntry {
                             revision: try result.unsigned("revision"))
         }
         priority = try reader.optionalObject("priority").map(APIPriority.init)
+        via = try reader.optionalObject("via").map(APIVia.init)
         guard rev >= 1, position >= 1 else { throw ClientAPIModelError.invalid("entry.rev") }
     }
 }

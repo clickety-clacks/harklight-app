@@ -1830,6 +1830,7 @@ final class LivePresentationStore {
             sender: request.key.senderID.rawValue,
             status: statusParts.joined(separator: " · "),
             senderDisplayName: request.senderDisplayName?.rawValue,
+            senderVia: request.via,
             bodyText: request.body?.rawValue,
             symbol: request.informationalSeenStatus == nil ? "envelope" : "info.circle",
             isResolved: progress != nil ? request.isResolved :

@@ -726,10 +726,10 @@ struct LiveRequestDetail: View {
                                         senderID: request.key.senderID.rawValue)
     }
 
-    private var detailSenderLabel: String {
-        if let localExample { return localExample.message.sender }
-        return InboxSenderDisplay.detailLabel(displayName: request.senderDisplayName?.rawValue,
-                                              senderID: request.key.senderID.rawValue)
+    /// The header's sender label followed by the connection it came through.
+    private var senderLine: String {
+        if localExample != nil { return senderLabel }
+        return SenderLine.text(label: senderLabel, via: request.via)
     }
 
     private var senderInitials: String {
@@ -819,7 +819,7 @@ struct LiveRequestDetail: View {
                                focusedReplyActionID = nil
                            }) {
             VStack(alignment: .leading, spacing: 12) {
-                MessageHeading(sender: senderLabel, initials: senderInitials,
+                MessageHeading(sender: senderLine, initials: senderInitials,
                     title: request.title?.rawValue ?? "Message", createdAt: request.createdAt,
                     messageType: context.messageType,
                     metadata: MessageMetadataPresentation(declaredType: request.messageType, kind: request.messageKind,
@@ -836,7 +836,7 @@ struct LiveRequestDetail: View {
                    store.observedConversation(for: request.key)?.hasSavedDiscussion == true {
                     DisclosureGroup("Saved conversation", isExpanded: $detailState.savedHistoryExpanded) {
                         ConversationPanel(store: store, key: request.key,
-                            sender: detailSenderLabel, title: request.title?.rawValue ?? "",
+                            sender: senderLabel, title: request.title?.rawValue ?? "",
                             initialScrollTarget: pendingChatScrollTarget,
                             showsSavedHistoryOnly: true)
                         .frame(minHeight: savedConversationHeight)
@@ -1563,7 +1563,7 @@ struct LiveRequestDetail: View {
     }
 
     private var requestDetailsSheet: RequestDetailsSheet {
-        RequestDetailsSheet(sender: detailSenderLabel, messageID: request.key.messageID.rawValue,
+        RequestDetailsSheet(sender: senderLabel, messageID: request.key.messageID.rawValue,
             originalContentJSON: request.originalContentJSON,
             answerJSON: request.intentReceipt?.exactAnswerJSON,
             receiptEvidence: request.receiptFacts?.evidenceLabel,
@@ -1580,7 +1580,7 @@ struct LiveRequestDetail: View {
 
     private var conversationPanel: ConversationPanel {
         ConversationPanel(store: store, key: request.key,
-            sender: detailSenderLabel, title: request.title?.rawValue ?? "",
+            sender: senderLabel, title: request.title?.rawValue ?? "",
             initialScrollTarget: pendingChatScrollTarget,
             testNotificationRouter: testNotificationRouter,
             testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,

@@ -854,6 +854,12 @@
           "detail": "Picture questions show their attached images when you open them."
         },
         {
+          "id": "sender-via-connection",
+          "symbol": "link",
+          "title": "See which connection a message came through",
+          "detail": "Messages and Chat replies now show the connection they came through next to the sender’s name."
+        },
+        {
           "id": "whats-new-shows-only-new",
           "symbol": "sparkles",
           "title": "What’s New shows only what’s new",

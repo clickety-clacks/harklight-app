@@ -576,7 +576,7 @@ struct InboxThreadGroupRow: View {
         let sender = members.first.map { item -> String in
             switch item {
             case let .request(row): row.senderLabel
-            case let .example(message, _): InboxSenderDisplay.name(for: message.sender)
+            case let .example(message, _): message.sender
             }
         } ?? String(localized: "Sender")
         return HStack(spacing: 10) {
@@ -746,7 +746,9 @@ struct InboxList: View {
 
         var id: RequestKey { reference.key }
         var parentTitle: String { parent?.title ?? reference.key.messageID.rawValue }
-        var senderLabel: String { parent?.senderLabel ?? reference.key.senderID.rawValue }
+        var senderLabel: String {
+            InboxRequestRow.replySenderLine(parent: parent, senderID: reference.key.senderID.rawValue)
+        }
     }
 
     private var designPalette: HarklightDesignSource.Appearance {

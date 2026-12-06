@@ -626,6 +626,9 @@ public struct StoredRequest: Equatable, Codable, Sendable {
     public let originalPayload: JSONValue
     /// Native durable order assigned when C first accepts this item.
     public let acceptanceOrder: UInt64?
+    /// The proven connection the message came through (`Item.via`); absent
+    /// from older Servers and caches.
+    public var via: APIVia? = nil
 
     public init(key: RequestKey, originalPayload: JSONValue) {
         self.key = key
@@ -707,7 +710,15 @@ public struct StoredRequest: Equatable, Codable, Sendable {
     }
 
     func assigningAcceptanceOrder(_ acceptanceOrder: UInt64) -> StoredRequest {
-        StoredRequest(key: key, originalPayload: originalPayload, acceptanceOrder: acceptanceOrder)
+        var request = StoredRequest(key: key, originalPayload: originalPayload, acceptanceOrder: acceptanceOrder)
+        request.via = via
+        return request
+    }
+
+    func assigningVia(_ via: APIVia?) -> StoredRequest {
+        var request = self
+        request.via = via
+        return request
     }
 
     public var answerDescription: JSONValue? {

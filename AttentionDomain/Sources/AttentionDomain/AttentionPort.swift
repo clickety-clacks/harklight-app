@@ -291,6 +291,8 @@ public struct PresentedRequest: Equatable, Sendable {
     public let key: RequestKey
     /// Optional sender-authored display text. It never supplies request identity.
     public let senderDisplayName: ExactText?
+    /// The proven connection the message came through; nil from older Servers.
+    public let via: APIVia?
     public let isProcessNotice: Bool
     /// The exact sender-authored version represented by this projection.
     public let requestRevision: UInt64
@@ -384,6 +386,7 @@ public struct PresentedRequest: Equatable, Sendable {
 
     public init(key: RequestKey,
                 senderDisplayName: ExactText? = nil,
+                via: APIVia? = nil,
                 isProcessNotice: Bool = false,
                 requestRevision: UInt64 = 1,
                 acceptanceOrder: UInt64,
@@ -431,6 +434,7 @@ public struct PresentedRequest: Equatable, Sendable {
                 customAnswerScreenNotShown: Bool = false, choiceNotes: Bool = false) {
         self.key = key
         self.senderDisplayName = senderDisplayName
+        self.via = via
         self.isProcessNotice = isProcessNotice
         self.requestRevision = requestRevision
         self.acceptanceOrder = acceptanceOrder
@@ -604,7 +608,8 @@ public final class AttentionDomainPort: @unchecked Sendable {
             viewSlot?.entry
         }
         let deliveredFiles = thread.answerScreenFiles
-        return try present(StoredRequest(key: key, originalPayload: payload), acceptanceOrder: stored.acceptanceOrder ?? 0,
+        return try present(StoredRequest(key: key, originalPayload: payload).assigningVia(stored.via),
+            acceptanceOrder: stored.acceptanceOrder ?? 0,
             draft: draft, deliveredFiles: deliveredFiles, rules: snapshot.answerScreenRules,
             session: nil, remote: nil, submission: nil, selector: nil,
             requestRevision: revision, supersedesMessageIDs: stored.supersedesMessageIDs,
@@ -1005,14 +1010,14 @@ public final class AttentionDomainPort: @unchecked Sendable {
             let projectedRequest: StoredRequest
             if let payload = thread?.revisions[presentedRevision] {
                 projectedRequest = StoredRequest(key: item.request.key, originalPayload: payload)
-                    .assigningAcceptanceOrder(item.order)
+                    .assigningAcceptanceOrder(item.order).assigningVia(item.request.via)
             } else {
                 projectedRequest = item.request
             }
             let currentRevisionRequest: StoredRequest
             if let payload = thread?.revisions[conversationRevision] {
                 currentRevisionRequest = StoredRequest(key: item.request.key, originalPayload: payload)
-                    .assigningAcceptanceOrder(item.order)
+                    .assigningAcceptanceOrder(item.order).assigningVia(item.request.via)
             } else {
                 currentRevisionRequest = item.request
             }
@@ -1374,7 +1379,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                     readable = members.filter { ["title", "body"].contains($0.key.rawValue) }
                 }
                 return try present(StoredRequest(key: request.key, originalPayload: .object(readable))
-                                       .assigningAcceptanceOrder(acceptanceOrder),
+                                       .assigningAcceptanceOrder(acceptanceOrder).assigningVia(request.via),
                                    acceptanceOrder: acceptanceOrder, draft: draft, deliveredFiles: [], rules: rules,
                                    session: session, remote: remote, submission: submission, selector: selector,
                                    requestRevision: requestRevision, inboxStateIsCurrent: inboxStateIsCurrent,
@@ -1423,6 +1428,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
 
         return PresentedRequest(key: request.key,
                                 senderDisplayName: request.senderDisplayName,
+                                via: request.via,
                                 isProcessNotice: request.isProcessNotice,
                                 requestRevision: requestRevision,
                                 acceptanceOrder: acceptanceOrder,

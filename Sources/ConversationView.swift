@@ -1977,7 +1977,10 @@ private struct ConversationTurnView: View {
         }
     }
 
-    private var authorLabel: String {
+    /// Non-person entries show the connection they came through (`entry.via`).
+    private var authorLabel: String { SenderLine.text(label: authorName, via: turn.via) }
+
+    private var authorName: String {
         switch turn.author {
         case .person:
             if isOwnTurn {
