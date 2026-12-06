@@ -870,6 +870,12 @@
           "symbol": "keyboard",
           "title": "Smoother typing in long Chat messages",
           "detail": "Typing stays quick as a Chat message gets longer, because the message box no longer remeasures the whole message on every keystroke."
+        },
+        {
+          "id": "consistent-note-fields",
+          "symbol": "text.alignleft",
+          "title": "Consistent text fields",
+          "detail": "Note fields now look like the other text fields, and a picked choice shares one border with its note."
         }
       ]
     }
