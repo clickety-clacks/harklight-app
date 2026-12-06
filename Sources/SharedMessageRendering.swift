@@ -561,21 +561,69 @@ struct PointGestureCapture {
     }
 }
 
-private struct DecodedSenderPicture: @unchecked Sendable {
+struct DecodedSenderPicture: @unchecked Sendable {
     let image: CGImage
 }
 
-private func decodeSenderPicture(at url: URL) -> DecodedSenderPicture? {
-    let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
-    guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions) else { return nil }
-    let thumbnailOptions = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceThumbnailMaxPixelSize: 4096,
-        kCGImageSourceShouldCacheImmediately: true
-    ] as CFDictionary
-    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions) else { return nil }
-    return DecodedSenderPicture(image: image)
+/// Decoded sender pictures, shared by every picture canvas. A picture is
+/// decoded once for the size it is shown at, not again each time a card
+/// appears, and not at full camera resolution for a small card.
+final class SenderPictureCache: @unchecked Sendable {
+    static let shared = SenderPictureCache()
+
+    private final class Entry: NSObject, @unchecked Sendable {
+        let picture: DecodedSenderPicture
+        init(_ picture: DecodedSenderPicture) { self.picture = picture }
+    }
+
+    private let pictures: NSCache<NSString, Entry> = {
+        let pictures = NSCache<NSString, Entry>()
+        pictures.totalCostLimit = 64 * 1024 * 1024
+        return pictures
+    }()
+
+    /// The largest pixel dimension to decode for a canvas whose longer side is
+    /// `points` long. Rounded up to a 256 pixel step, so small layout changes
+    /// reuse a decode, and never above the 4096 pixels decoded before.
+    static func pixelSize(forPoints points: CGFloat, scale: CGFloat) -> Int {
+        let pixels = Int((points * scale).rounded(.up))
+        guard pixels > 0 else { return 0 }
+        return min(4096, (pixels + 255) / 256 * 256)
+    }
+
+    /// A picture already decoded for this file content and size.
+    func cached(_ file: ConversationFile, maxPixelSize: Int) -> DecodedSenderPicture? {
+        pictures.object(forKey: Self.key(file, maxPixelSize))?.picture
+    }
+
+    /// The cached picture, or decodes the file at `url` and keeps the result.
+    /// Call off the main thread: decoding is slow for large pictures.
+    func picture(for file: ConversationFile, at url: URL, maxPixelSize: Int) -> DecodedSenderPicture? {
+        if let cached = cached(file, maxPixelSize: maxPixelSize) { return cached }
+        guard let decoded = Self.decode(at: url, maxPixelSize: maxPixelSize) else { return nil }
+        pictures.setObject(Entry(decoded), forKey: Self.key(file, maxPixelSize),
+                           cost: decoded.image.bytesPerRow * decoded.image.height)
+        return decoded
+    }
+
+    /// The file's content hash identifies the picture, so a replaced file is
+    /// never shown from an older decode.
+    private static func key(_ file: ConversationFile, _ maxPixelSize: Int) -> NSString {
+        "\(file.sha256.rawValue)/\(file.name.rawValue)/\(maxPixelSize)" as NSString
+    }
+
+    static func decode(at url: URL, maxPixelSize: Int) -> DecodedSenderPicture? {
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions) else { return nil }
+        let thumbnailOptions = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCacheImmediately: true
+        ] as CFDictionary
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions) else { return nil }
+        return DecodedSenderPicture(image: image)
+    }
 }
 
 typealias SenderPictureLoader = @MainActor (ConversationFile) async throws -> URL
@@ -588,7 +636,10 @@ struct SenderIllustrationCanvas: View {
     let pictureLoader: SenderPictureLoader?
 
     @State private var pictureStates: [ExactText: PictureState] = [:]
+    /// The pixel size pictures are decoded at, from the canvas's shown size.
+    @State private var pictureSize = 0
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.harklightMessageType) private var messageType
 
     private enum PictureState {
@@ -628,6 +679,9 @@ struct SenderIllustrationCanvas: View {
         .aspectRatio(CGFloat(illustration.width) / CGFloat(illustration.height), contentMode: .fit)
         .frame(maxWidth: .infinity)
         .accessibilityHidden(true)
+        .onGeometryChange(for: CGFloat.self) { max($0.size.width, $0.size.height) } action: { points in
+            pictureSize = SenderPictureCache.pixelSize(forPoints: points, scale: displayScale)
+        }
         .task(id: pictureTaskID) {
             await loadPictures()
         }
@@ -638,7 +692,7 @@ struct SenderIllustrationCanvas: View {
         return imageFileNames.map { name in
             let file = filesByName[name]
             return [name.rawValue, file?.sha256.rawValue ?? "", String(file?.byteCount ?? 0)].joined(separator: "\u{0}")
-        }.sorted().joined(separator: "\n")
+        }.sorted().joined(separator: "\n") + "\n\(pictureSize)"
     }
 
     private var imageFileNames: Set<ExactText> {
@@ -650,7 +704,9 @@ struct SenderIllustrationCanvas: View {
 
     private func loadPictures() async {
         pictureStates = [:]
-        guard !imageFileNames.isEmpty else { return }
+        // The canvas has no size yet; the task runs again once it has one.
+        guard !imageFileNames.isEmpty, pictureSize > 0 else { return }
+        let pictureSize = pictureSize
         let filesByName = Dictionary(deliveredFiles.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         for name in imageFileNames {
             guard case nil = pictureStates[name] else { continue }
@@ -658,11 +714,15 @@ struct SenderIllustrationCanvas: View {
                 pictureStates[name] = .unavailable
                 continue
             }
+            if let cached = SenderPictureCache.shared.cached(file, maxPixelSize: pictureSize) {
+                pictureStates[name] = .ready(cached)
+                continue
+            }
             pictureStates[name] = .loading
             do {
                 let url = try await pictureLoader(file)
                 let decoded = await Task.detached(priority: .userInitiated) {
-                    decodeSenderPicture(at: url)
+                    SenderPictureCache.shared.picture(for: file, at: url, maxPixelSize: pictureSize)
                 }.value
                 guard !Task.isCancelled else { return }
                 pictureStates[name] = decoded.map(PictureState.ready) ?? .unavailable
