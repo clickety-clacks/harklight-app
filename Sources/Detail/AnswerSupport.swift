@@ -25,6 +25,44 @@ struct AnswerFieldStyle: ViewModifier {
     }
 }
 
+extension View {
+    /// Cancels a `TextEditor`'s built-in text insets (its text view's 5 point
+    /// line-fragment padding and 8 point container inset), so its text sits
+    /// where `AnswerFieldStyle` places a text field's text.
+    func cancelingTextEditorInsets() -> some View {
+        padding(.horizontal, -5).padding(.vertical, -8)
+    }
+}
+
+/// The card around a choice and what belongs to it (its label with Other's
+/// written reply or a choice's note): one fill and one border for the unit,
+/// the border in the type color once the choice is picked.
+struct ChoiceCardSurface: ViewModifier {
+    let selected: Bool
+    let colors: HarklightMessageColors
+    /// Off where a sender style gives the choice the system button surface.
+    var drawsSurface = true
+    var unselectedDash: [CGFloat] = []
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.card))
+        content
+            .background {
+                if drawsSurface {
+                    shape.fill(selected ? colors.pickedFill : colors.raised)
+                }
+            }
+            .clipShape(shape)
+            .overlay {
+                if drawsSurface {
+                    shape.strokeBorder(selected ? colors.beam : colors.line,
+                                       style: StrokeStyle(lineWidth: HarklightDesignSystem.shape(.lineWidth),
+                                                          dash: selected ? [] : unselectedDash))
+                }
+            }
+    }
+}
+
 struct SeenActionPresentation: Equatable {
     let status: InformationalSeenStatus
 
@@ -656,6 +694,7 @@ struct ReplyChoiceCard: View {
             if showsEditor {
                 TextEditor(text: $text)
                     .scrollContentBackground(.hidden)
+                    .cancelingTextEditorInsets()
                     .frame(maxWidth: .infinity,
                            minHeight: HarklightDesignSystem.shape(.replyPaneMinHeight),
                            alignment: .topLeading)
@@ -696,19 +735,9 @@ struct ReplyChoiceCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            if !appearance.usesSystemSurface {
-                shape.fill(selected ? messageColors.pickedFill : messageColors.raised)
-            }
-        }
-        .clipShape(shape)
-        .overlay {
-            if !appearance.usesSystemSurface {
-                shape.strokeBorder(selected ? messageColors.beam : messageColors.line,
-                                  style: StrokeStyle(lineWidth: HarklightDesignSystem.shape(.lineWidth),
-                                                     dash: selected ? [] : HarklightDesignSystem.replyBorderDash))
-            }
-        }
+        .modifier(ChoiceCardSurface(selected: selected, colors: messageColors,
+                                    drawsSurface: !appearance.usesSystemSurface,
+                                    unselectedDash: HarklightDesignSystem.replyBorderDash))
         .animation(.smooth(duration: 0.25), value: selected)
 
         if showsEditor || isReadOnly || failedHere {

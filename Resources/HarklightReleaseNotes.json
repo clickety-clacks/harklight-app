@@ -875,7 +875,7 @@
           "id": "consistent-note-fields",
           "symbol": "text.alignleft",
           "title": "Consistent text fields",
-          "detail": "Note fields now look like the other text fields."
+          "detail": "Note fields now look like the other text fields, and a picked choice shares one border with its note."
         }
       ]
     }

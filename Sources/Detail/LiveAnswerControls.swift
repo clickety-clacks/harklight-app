@@ -692,6 +692,9 @@ private struct ChoiceNoteField: View {
     let fieldID: String
     let actionID: String
     let isReadOnly: Bool
+    /// Inside the choice's card, the saved note fills the card's width below
+    /// the label, as Other's saved reply does.
+    var inCard = false
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.harklightMessageType) private var messageType
@@ -714,7 +717,7 @@ private struct ChoiceNoteField: View {
                     .padding(.vertical, HarklightDesignSystem.shape(.replyEditorVerticalPadding))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(messageColors.replyPane,
-                                in: RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.card)))
+                                in: RoundedRectangle(cornerRadius: inCard ? 0 : HarklightDesignSystem.shape(.card)))
             } else {
                 TextField("Add a note", text: $text,
                           prompt: AnswerFieldStyle.prompt(String(localized: "Add a note"), colors: messageColors),
@@ -844,6 +847,33 @@ struct LiveCompatibilityActions: View {
         choiceNotesMode && action.kind == .text ? String(localized: "Other") : action.label.rawValue
     }
 
+    private func choiceButton(_ action: ProjectedAction, option: SampleOption?,
+                              selected isSelected: Bool, drawsSurface: Bool) -> some View {
+        liveChoiceButton(style: style(for: action), selected: isSelected, readOnly: readOnly,
+                         perform: { activate(action) }) {
+            MessageChoiceLabel(title: title(for: action),
+                    detail: option?.detail ?? "",
+                    selected: isSelected, multiple: false,
+                    suggested: option.map { if case .suggested = $0.role { true } else { false } } ?? false,
+                    drawsSurface: drawsSurface)
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityValue(Text(isSelected && submission.isSending(.answer) ? "Sending"
+                                : isSelected && submission.isFailed(.answer) ? "Did not send"
+                                : isSelected ? "Selected" : "Not selected"))
+        .accessibilityIdentifier("request-choice-\(action.id.rawValue)")
+    }
+
+    private func choiceNote(_ action: ProjectedAction, inCard: Bool) -> some View {
+        ChoiceNoteField(
+            text: replyTextBinding(ReplyEditorTarget(inputID: nil, actionID: action.id.rawValue)),
+            focusedID: $focusedReplyActionID,
+            fieldID: "note:" + action.id.rawValue,
+            actionID: action.id.rawValue,
+            isReadOnly: readOnly,
+            inCard: inCard)
+    }
+
     @ViewBuilder
     private func compatibilityChoice(_ action: ProjectedAction,
                                      selected: Bool,
@@ -901,26 +931,24 @@ struct LiveCompatibilityActions: View {
                     if action.kind == .text && (isSelected || hasText) {
                         compatibilityChoice(action, selected: isSelected, detail: option?.detail ?? "")
                     } else {
-                        liveChoiceButton(style: style(for: action), selected: isSelected, readOnly: readOnly,
-                                         perform: { activate(action) }) {
-                            MessageChoiceLabel(title: title(for: action),
-                                    detail: option?.detail ?? "",
-                                    selected: isSelected, multiple: false,
-                                    suggested: option.map { if case .suggested = $0.role { true } else { false } } ?? false)
-                        }
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        .accessibilityValue(Text(isSelected && submission.isSending(.answer) ? "Sending"
-                                                : isSelected && submission.isFailed(.answer) ? "Did not send"
-                                                : isSelected ? "Selected" : "Not selected"))
-                        .accessibilityIdentifier("request-choice-\(action.id.rawValue)")
-                        if choiceNotesMode, Self.isChoice(action), isSelected,
-                           !(readOnly && !hasText) {
-                            ChoiceNoteField(
-                                text: replyTextBinding(ReplyEditorTarget(inputID: nil, actionID: action.id.rawValue)),
-                                focusedID: $focusedReplyActionID,
-                                fieldID: "note:" + action.id.rawValue,
-                                actionID: action.id.rawValue,
-                                isReadOnly: readOnly)
+                        let showsNote = choiceNotesMode && Self.isChoice(action) && isSelected
+                            && !(readOnly && !hasText)
+                        // The picked choice and its note share one card, as
+                        // Other and its written reply do.
+                        let notedCard = showsNote
+                            && !MessageChoiceAppearance(style: style(for: action)).usesSystemSurface
+                        if notedCard {
+                            VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.replyHeaderPaneGap)) {
+                                choiceButton(action, option: option, selected: isSelected, drawsSurface: false)
+                                choiceNote(action, inCard: true)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .modifier(ChoiceCardSurface(selected: isSelected, colors: detailColors))
+                        } else {
+                            choiceButton(action, option: option, selected: isSelected, drawsSurface: true)
+                            if showsNote {
+                                choiceNote(action, inCard: false)
+                            }
                         }
                     }
                 }
