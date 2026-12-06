@@ -603,6 +603,8 @@ struct InboxThreadGroupRow: View {
 struct InboxReplyItemActions {
     let open: (RequestKey, ExactText?, UInt64?) -> Void
     let loadDiscussion: (RequestKey) async -> Void
+    /// Marks the row's replies read; nil while they can't be marked yet.
+    let markSeen: (() -> Void)?
 }
 
 struct InboxReplyItemRow: View {
@@ -612,6 +614,7 @@ struct InboxReplyItemRow: View {
     let content: ReplyItemNormalRowContent
     let rowSurface: Color
     let actions: InboxReplyItemActions
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Button {
@@ -629,6 +632,10 @@ struct InboxReplyItemRow: View {
             await actions.loadDiscussion(reference.key)
         }
         .tint(.clear)
+        // The same Seen swipe as message rows: read through the row's newest
+        // reply, which takes the row out of the list.
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) { seenButton }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) { seenButton }
         .tag(InboxSelection.request(reference.key))
         .id(InboxListRowScrollTarget(tab: tab,
                                      selection: .request(reference.key),
@@ -638,6 +645,15 @@ struct InboxReplyItemRow: View {
         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
         .listRowSeparator(.hidden)
         .listRowBackground(rowSurface)
+    }
+
+    private var seenButton: some View {
+        Button { actions.markSeen?() } label: {
+            Label("Seen", systemImage: "checkmark")
+        }
+        .disabled(actions.markSeen == nil)
+        .tint(HarklightDesignSystem.palette(for: colorScheme).teal)
+        .accessibilityIdentifier("inbox-mark-seen")
     }
 }
 
@@ -855,6 +871,9 @@ struct InboxList: View {
             projection: normalReplyProjection(for: reference),
             parent: parent)
         let targetTurnID = item.projection?.openTargetTurnID ?? local?.earliestUnseenReply?.turnID
+        let readThrough = conversationStore == nil ? nil
+            : ReplyItemDismissal.readThroughTurnID(reference: reference,
+                projection: item.projection, local: local)
         return InboxReplyItemRow(reference: reference, tab: tab, targetTurnID: targetTurnID,
             content: ReplyItemNormalRowContent(
                 reference: item.reference,
@@ -878,6 +897,11 @@ struct InboxList: View {
                 },
                 loadDiscussion: { [store = conversationStore] key in
                     _ = await store?.loadDiscussionOnOpen(key)
+                },
+                markSeen: readThrough.map { turnID in
+                    { [store = conversationStore] in
+                        store?.markConversationRead(reference.key, through: turnID)
+                    }
                 }))
     }
 

@@ -88,6 +88,20 @@ enum ReplyItemNormalRowProjection {
     }
 }
 
+enum ReplyItemDismissal {
+    /// The reply a swiped-away row is marked read through: the newest reply
+    /// the row stands for, so the whole row leaves, however many replies it
+    /// counts. A reply that arrives later is still unread and brings the row
+    /// back. Nil when the row has nothing unread, or while its replies
+    /// aren't loaded yet.
+    static func readThroughTurnID(reference: InboxViewListItem,
+                                  projection: ReplyItemNormalRow?,
+                                  local: ReplyItemEntry?) -> ExactText? {
+        guard (reference.unseenCount ?? 0) > 0 else { return nil }
+        return projection?.quotedReply.id ?? local?.newestUnseenReply?.turnID
+    }
+}
+
 enum ReplyItemPriorityProjection {
     /// Unread rows can fall back from their score to their own level or
     /// the highest level among their unseen replies. History uses its score.
