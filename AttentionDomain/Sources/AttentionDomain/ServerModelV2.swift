@@ -62,18 +62,23 @@ public struct ServerModelV2: Equatable, Codable, Sendable {
         }
     }
 
-    /// The inbox in the server's order: `rank.key` ascending, byte-wise.
+    /// The inbox in the server's order: `rank.key` ascending, byte-wise, then
+    /// `item_id` byte-wise. Each item's key bytes are read once, not on every
+    /// comparison: this runs on every published change, over every held item.
     public var orderedItems: [APIItem] {
-        items.values.sorted {
-            let lhs = Array($0.rank.key.rawValue.utf8), rhs = Array($1.rank.key.rawValue.utf8)
-            if lhs != rhs { return lhs.lexicographicallyPrecedes(rhs) }
-            return Array($0.itemID.rawValue.utf8).lexicographicallyPrecedes(Array($1.itemID.rawValue.utf8))
-        }
+        items.values
+            .map { (rank: Array($0.rank.key.rawValue.utf8), id: Array($0.itemID.rawValue.utf8), item: $0) }
+            .sorted {
+                if $0.rank != $1.rank { return $0.rank.lexicographicallyPrecedes($1.rank) }
+                return $0.id.lexicographicallyPrecedes($1.id)
+            }
+            .map(\.item)
     }
 
     /// An item's entries by creation order.
     public func orderedEntries(of itemID: ExactText) -> [APIEntry] {
-        (entries[itemID] ?? [:]).values.sorted { $0.position < $1.position }
+        guard let held = entries[itemID], !held.isEmpty else { return [] }
+        return held.values.sorted { $0.position < $1.position }
     }
 
     /// True when an agent reply is newer than the person's read position. The

@@ -69,6 +69,16 @@ final class ServerModelV2Tests: XCTestCase {
         XCTAssertThrowsError(try restored.apply([], cursor: 17, generation: stale))
     }
 
+    func testInboxOrderIsRankKeyBytesThenItemIDBytes() throws {
+        var model = ServerModelV2()
+        // Byte order, not String order: "B" (0x42) sorts before "a" (0x61) and
+        // "é" (0xC3 0xA9) after "z". Equal rank keys fall back to item IDs.
+        for (id, rank) in [("i3", "a"), ("i1", "z"), ("i2", "B"), ("i5", "é"), ("tie-b", "m"), ("tie-a", "m")] {
+            model.putForTesting(try APIItem(json: V2Fixture.json(V2Fixture.item(id, rev: 1, rankKey: rank))))
+        }
+        XCTAssertEqual(model.orderedItems.map(\.itemID.rawValue), ["i2", "i3", "tie-a", "tie-b", "i1", "i5"])
+    }
+
     func testAnItemDecodesIgnoringUnknownMembersAndKeepsTheMessageExactly() throws {
         let message = #"{"title":"Deploy","message_type":"fyi","progress":{"percent":40,"stage":""},"score":0.930}"#
         let item = try APIItem(json: V2Fixture.json(V2Fixture.item("i1", rev: 3, rankKey: "a", message: message)))
