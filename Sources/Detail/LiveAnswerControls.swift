@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 
 @MainActor
-private func senderPictureLoader(for request: PresentedRequest,
+func senderPictureLoader(for request: PresentedRequest,
                                  store: LivePresentationStore) -> SenderPictureLoader {
     { file in
         try await store.prepareConversationPreview(file, for: request.key,
@@ -561,16 +561,22 @@ private struct LiveProjectedInputView: View {
         } else {
             liveChoiceButton(style: action.style, selected: selected, readOnly: readOnly,
                              perform: { activate(action) }) {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let artID = action.illustrationID,
-                       let illustration = sender.illustrations.first(where: { $0.id == artID }) {
+                let detail = localExample != nil && action.id.rawValue == "own"
+                    ? "Write it here, or say why none of these fit."
+                    : ""
+                if let artID = action.illustrationID,
+                   let illustration = sender.illustrations.first(where: { $0.id == artID }) {
+                    PictureChoiceCard(selected: selected) {
                         SenderIllustrationCanvas(illustration: illustration, point: nil,
                                                  deliveredFiles: request.deliveredFiles,
                                                  pictureLoader: senderPictureLoader(for: request, store: store))
+                    } label: {
+                        MessageChoiceLabel(title: action.label.rawValue, detail: detail,
+                                           selected: selected, multiple: false, suggested: false,
+                                           ownAnswer: action.id.rawValue == "own",
+                                           drawsSurface: false)
                     }
-                    let detail = localExample != nil && action.id.rawValue == "own"
-                        ? "Write it here, or say why none of these fit."
-                        : ""
+                } else {
                     MessageChoiceLabel(title: action.label.rawValue, detail: detail,
                                        selected: selected, multiple: false, suggested: false,
                                        ownAnswer: action.id.rawValue == "own")
@@ -583,6 +589,35 @@ private struct LiveProjectedInputView: View {
         }
     }
 
+}
+
+/// A picture choice: its picture and its label inside one selection border,
+/// as the written-reply card holds its label and text.
+private struct PictureChoiceCard<Picture: View, Label: View>: View {
+    let selected: Bool
+    @ViewBuilder let picture: Picture
+    @ViewBuilder let label: Label
+
+    @Environment(\.harklightChoiceAppearance) private var appearance
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.harklightMessageType) private var messageType
+    @Environment(\.harklightSubmissionDisplay) private var submission
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            picture
+                .padding([.top, .horizontal], HarklightDesignSystem.shape(.choicePadding))
+                // The label steps back itself while another choice sends.
+                .opacity(submission.isSendingAny && !selected ? 0.45 : 1)
+            label
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(ChoiceCardSurface(
+            selected: selected,
+            colors: HarklightDesignSystem.palette(for: colorScheme).message(messageType),
+            drawsSurface: !appearance.usesSystemSurface))
+        .contentShape(RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.card)))
+    }
 }
 
 @MainActor

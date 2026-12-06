@@ -261,6 +261,7 @@ enum HarklightShape: String, CaseIterable, Sendable {
     case selectionIndent
     case replyPaneMinHeight
     case answeredCardPadding
+    case answeredCardPictureMaxWidth
     case answeredCardStackSpacing
     case answeredCardSymbolGap
     case answeredCardSymbolSize

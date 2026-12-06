@@ -854,6 +854,12 @@
           "detail": "Picture questions show their attached images when you open them, and send your answer when you tap a picture."
         },
         {
+          "id": "picture-choice-shows-pick",
+          "symbol": "checkmark.rectangle",
+          "title": "See which picture you picked",
+          "detail": "Picture choices now show which picture you picked after you answer, and each picture shares one border with its label."
+        },
+        {
           "id": "sender-via-connection",
           "symbol": "link",
           "title": "See which connection a message came through",

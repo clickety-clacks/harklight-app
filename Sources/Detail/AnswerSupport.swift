@@ -263,6 +263,37 @@ enum AnswerConfirmationText {
     }
 }
 
+/// A picked picture choice, shown in the answered card by its picture and label.
+struct AnsweredPicture: Equatable, Identifiable {
+    let actionID: ExactText
+    let label: String
+    let illustration: SenderIllustration
+
+    var id: ExactText { actionID }
+}
+
+enum AnsweredPictureChoice {
+    /// The picture choices this device's accepted answer picked, in input
+    /// order. Empty when there is no local answer or none of its picks has a
+    /// picture, so the card shows what it showed before.
+    static func pictures(acceptedOwnAnswer: RequestDraft?,
+                         projection: AdmittedRequestProjection) -> [AnsweredPicture] {
+        guard let acceptedOwnAnswer, !acceptedOwnAnswer.noCommentSelected,
+              case let .sender(sender) = projection else { return [] }
+        return sender.inputs.compactMap { input in
+            guard case let .response(actions) = input.kind,
+                  let actionID = acceptedOwnAnswer.inputs[input.id]?.selectedActionID,
+                  let action = actions.first(where: { $0.id == actionID }),
+                  action.kind == .value,
+                  let illustrationID = action.illustrationID,
+                  let illustration = sender.illustrations.first(where: { $0.id == illustrationID })
+            else { return nil }
+            return AnsweredPicture(actionID: action.id, label: action.label.rawValue,
+                                   illustration: illustration)
+        }
+    }
+}
+
 struct AnswerConfirmationCard: View {
     /// Nil when the check and the answer say it all, as for a confirmed answer.
     let title: LocalizedStringResource?
@@ -274,6 +305,10 @@ struct AnswerConfirmationCard: View {
     /// The person's note under the chosen answer.
     var note: String? = nil
     var showsSentMark = false
+    /// Picked picture choices, each shown by its picture under the answer.
+    var pictures: [AnsweredPicture] = []
+    var deliveredFiles: [ConversationFile] = []
+    var pictureLoader: SenderPictureLoader? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.harklightMessageType) private var messageType
@@ -324,6 +359,19 @@ struct AnswerConfirmationCard: View {
             if title != nil, let answer, !answer.isEmpty {
                 answerText(answer)
                     .padding(.leading, symbolName == nil ? 0 : symbolWidth + symbolSpacing)
+            }
+            ForEach(pictures) { picture in
+                SenderIllustrationCanvas(illustration: picture.illustration, point: nil,
+                                         deliveredFiles: deliveredFiles,
+                                         pictureLoader: pictureLoader)
+                    .frame(maxWidth: HarklightDesignSystem.shape(.answeredCardPictureMaxWidth),
+                           alignment: .leading)
+                    .clipShape(RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.small)))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, symbolName == nil ? 0 : symbolWidth + symbolSpacing)
+                    .accessibilityHidden(false)
+                    .accessibilityLabel(picture.illustration.label.rawValue)
+                    .accessibilityIdentifier("\(answerIdentifier ?? "\(identifier)-answer")-picture-\(picture.actionID.rawValue)")
             }
             if let note, !note.isEmpty {
                 Text(note)
