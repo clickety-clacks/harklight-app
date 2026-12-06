@@ -8,6 +8,13 @@ public struct ExactText: Hashable, Codable, Sendable {
     }
 
     public static func == (lhs: ExactText, rhs: ExactText) -> Bool {
+        // Two copies of the same string share their representation, and
+        // identical representations hold identical bytes. Dictionary lookups
+        // by request key mostly compare such copies.
+        if unsafeBitCast(lhs.rawValue, to: (UInt64, UInt64).self) ==
+            unsafeBitCast(rhs.rawValue, to: (UInt64, UInt64).self) {
+            return true
+        }
         var lhsValue = lhs.rawValue
         var rhsValue = rhs.rawValue
         return lhsValue.withUTF8 { lhsBytes in

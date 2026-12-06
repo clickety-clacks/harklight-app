@@ -1326,8 +1326,7 @@ struct InboxList: View {
         let progressRows = projection.progressRows
         let shownProgressRows = ProgressInboxProjection.shown(progressRows, expanded: isProgressExpanded)
         let localReplies = projection.localReplies
-        let entries = projection.entries
-        let sections = tab == .inbox ? InboxNormalListProjection.inboxSections(entries) : (mixed: entries, retracted: [])
+        let sections = projection.sections
         let historyIDs = freeHistoryIDs
         let isRepliedList = tab.messageTab == .replied
         let paged = InboxNormalListProjection.pagedHistory(sections.mixed, shownHistory: shownHistory,

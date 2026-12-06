@@ -587,6 +587,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
     private let profileContext: ProfileContext
     private let store: ClientRepository
     private let contents = RequestContentMemo()
+    private let presented = PresentedRequestMemo()
 
     public init(store: ClientRepository) {
         self.store = store
@@ -634,8 +635,8 @@ public final class AttentionDomainPort: @unchecked Sendable {
             supersededByMessageKeys: snapshot.remoteStates[key]?.supersededByMessageKeys ?? [],
             currentRevisionByWhenMilliseconds: currentRequest.byWhenMilliseconds,
             inboxViewEntry: inboxViewEntry,
-            inboxReplyPriorities: Self.replyPriorities(for: key, in: snapshot.inboxView),
-            inboxReplyScores: Self.replyScores(for: key, in: snapshot.inboxView))
+            inboxReplyPriorities: Self.replyPriorities(in: (snapshot.inboxView?.replies ?? []).filter { $0.key == key }),
+            inboxReplyScores: Self.replyScores(in: (snapshot.inboxView?.replies ?? []).filter { $0.key == key }))
     }
 
     public func saveConversationDraft(_ draft: ConversationDraft, context suppliedContext: PortContext) throws {
@@ -1019,10 +1020,33 @@ public final class AttentionDomainPort: @unchecked Sendable {
         let intentsByRequest = Dictionary(grouping: snapshot.intents.values, by: \.requestKey)
         let opensByRequest = Dictionary(grouping: snapshot.pendingMessageOpens, by: \.requestKey)
         let refusedOpensByRequest = Dictionary(grouping: snapshot.failedMessageOpens, by: \.requestKey)
+        let repliesByKey = Dictionary(grouping: currentView?.replies ?? [], by: \.key)
+        // Only the current presentation is kept: one for a chosen revision or
+        // document selector is always built afresh.
+        let keepsPresented = selectors == nil && revisions == nil
+        var keptPresented: [RequestKey: PresentedRequestMemo.Kept] = [:]
+        if keepsPresented { keptPresented.reserveCapacity(orderedRequests.count) }
         var unprojectable: [RequestKey] = []
         let requests = try orderedRequests.map { item in
+            let key = item.request.key
             let session = snapshot.fixtureSessions[item.request.key]
             let thread = snapshot.conversationThreads[item.request.key]
+            let viewSlot = currentViewSlots[item.request.key]
+            let replies = repliesByKey[key] ?? []
+            let inputs = keepsPresented ? PresentedRequestMemo.Inputs(
+                request: item.request, order: item.order, session: session, thread: thread,
+                intents: intentsByRequest[key] ?? [], draft: snapshot.drafts[key],
+                rules: snapshot.answerScreenRules, remote: snapshot.remoteStates[key],
+                viewEntry: viewSlot?.entry, viewEntryIsInherited: viewSlot?.isInherited ?? false,
+                inboxStateIsCurrent: snapshot.inboxCurrentKeys.map { $0.contains(key) } ?? true,
+                opens: opensByRequest[key] ?? [], refusedOpens: refusedOpensByRequest[key] ?? [],
+                replies: replies) : nil
+            if let inputs, let kept = presented.kept(key, inputs: inputs) {
+                keptPresented[key] = kept
+                if kept.isUnprojectable { unprojectable.append(key) }
+                return kept.request
+            }
+            var isUnprojectable = false
             let deliveredFiles = thread?.answerScreenFiles ?? []
             let deliveredFileNames = Set(deliveredFiles.map(\.name))
             let conversationRevision = thread?.currentRevision ?? 1
@@ -1048,7 +1072,6 @@ public final class AttentionDomainPort: @unchecked Sendable {
             } else {
                 currentRevisionRequest = item.request
             }
-            let viewSlot = currentViewSlots[item.request.key]
             let inboxViewEntry: InboxViewEntry? = if let viewSlot, viewSlot.isInherited {
                 InboxViewEntry(key: item.request.key,
                                priority: viewSlot.entry.priority,
@@ -1112,7 +1135,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                            submittedRevision: submittedRevision,
                                            currentRevision: currentRevision)
             }.sorted { $0.currentRevision < $1.currentRevision }.last
-            return try present(projectedRequest,
+            let request = try present(projectedRequest,
                         acceptanceOrder: item.order,
                         draft: currentDraft,
                         deliveredFiles: deliveredFiles,
@@ -1147,11 +1170,22 @@ public final class AttentionDomainPort: @unchecked Sendable {
                         itemOpenFailed: refusedOpensByRequest[item.request.key]?.contains {
                             $0.requestRevision == presentedRevision
                         } == true,
-                        inboxReplyPriorities: Self.replyPriorities(for: item.request.key, in: currentView),
-                        inboxReplyScores: Self.replyScores(for: item.request.key, in: currentView),
-                        onUnprojectableScene: { unprojectable.append(item.request.key) })
+                        inboxReplyPriorities: Self.replyPriorities(in: replies),
+                        inboxReplyScores: Self.replyScores(in: replies),
+                        onUnprojectableScene: {
+                            unprojectable.append(item.request.key)
+                            isUnprojectable = true
+                        })
+            if let inputs {
+                keptPresented[key] = PresentedRequestMemo.Kept(inputs: inputs, request: request,
+                                                               isUnprojectable: isUnprojectable)
+            }
+            return request
         }
-        if selectors == nil && revisions == nil { contents.keepOnly(requests.map(\.key)) }
+        if keepsPresented {
+            presented.keep(keptPresented)
+            contents.keepOnly(requests.map(\.key))
+        }
         let displayRequests = requests.indices.sorted { leftIndex, rightIndex in
             let left = requests[leftIndex]
             let right = requests[rightIndex]
@@ -1229,20 +1263,18 @@ public final class AttentionDomainPort: @unchecked Sendable {
         return result
     }
 
-    private static func replyPriorities(for key: RequestKey,
-                                        in view: InboxView?) -> [UInt64: InboxMessagePriority] {
+    /// One message's reply priorities, from its replies in the view's order.
+    private static func replyPriorities(in replies: [InboxViewReply]) -> [UInt64: InboxMessagePriority] {
         var priorities: [UInt64: InboxMessagePriority] = [:]
-        for reply in view?.replies ?? [] where reply.key == key {
+        for reply in replies {
             if let priority = reply.priority { priorities[reply.conversationSequence] = priority }
         }
         return priorities
     }
 
-    private static func replyScores(for key: RequestKey,
-                                    in view: InboxView?) -> [UInt64: Double] {
-        guard let replies = view?.replies, !replies.isEmpty else { return [:] }
+    private static func replyScores(in replies: [InboxViewReply]) -> [UInt64: Double] {
         var scores: [UInt64: Double] = [:]
-        for reply in replies where reply.key == key {
+        for reply in replies {
             if let score = reply.score { scores[reply.conversationSequence] = score }
         }
         return scores
@@ -1673,6 +1705,53 @@ private extension SenderActionKind {
 /// for the answer screen, its delivered files and rules) stays the same.
 /// Every published change presents every request again; these readings are
 /// pure functions of their inputs, so an unchanged request is not read again.
+/// Each request's last presentation, reused while everything it is
+/// presented from stays the same. A live change then presents only the
+/// requests it touched.
+final class PresentedRequestMemo: @unchecked Sendable {
+    struct Inputs: Equatable {
+        let request: StoredRequest
+        let order: UInt64
+        let session: RequestSession?
+        let thread: ConversationThread?
+        let intents: [Submission]
+        let draft: RequestDraft?
+        let rules: AnswerScreenRules
+        let remote: RemoteRequestState?
+        let viewEntry: InboxViewEntry?
+        let viewEntryIsInherited: Bool
+        let inboxStateIsCurrent: Bool
+        let opens: [PendingMessageOpen]
+        let refusedOpens: [PendingMessageOpen]
+        let replies: [InboxViewReply]
+    }
+
+    final class Kept {
+        let inputs: Inputs
+        let request: PresentedRequest
+        let isUnprojectable: Bool
+        init(inputs: Inputs, request: PresentedRequest, isUnprojectable: Bool) {
+            self.inputs = inputs
+            self.request = request
+            self.isUnprojectable = isUnprojectable
+        }
+    }
+
+    private let lock = NSLock()
+    private var kept: [RequestKey: Kept] = [:]
+
+    func kept(_ key: RequestKey, inputs: Inputs) -> Kept? {
+        guard let kept = lock.withLock({ kept[key] }), kept.inputs == inputs else { return nil }
+        return kept
+    }
+
+    /// Replaces the kept presentations with one presentation's, so requests
+    /// that have gone are not kept.
+    func keep(_ presentations: [RequestKey: Kept]) {
+        lock.withLock { kept = presentations }
+    }
+}
+
 final class RequestContentMemo: @unchecked Sendable {
     private struct Interface {
         let payload: JSONValue
