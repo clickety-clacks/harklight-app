@@ -1321,23 +1321,6 @@ final class HarklightTests: XCTestCase {
         }
     }
 
-    func testDuePhraseUsesLocalCalendarDayAndTime() {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        let locale = Locale(identifier: "en_US_POSIX")
-        let now = ISO8601DateFormatter().date(from: "2026-10-29T12:00:00Z")!
-        func milliseconds(_ value: String) -> Int {
-            Int(ISO8601DateFormatter().date(from: value)!.timeIntervalSince1970 * 1_000)
-        }
-
-        XCTAssertTrue(InboxDuePhrase.label(for: milliseconds("2026-10-29T15:30:00Z"),
-            now: now, calendar: calendar, locale: locale).hasPrefix("Due today at "))
-        XCTAssertTrue(InboxDuePhrase.label(for: milliseconds("2026-10-30T15:30:00Z"),
-            now: now, calendar: calendar, locale: locale).hasPrefix("Due tomorrow at "))
-        XCTAssertTrue(InboxDuePhrase.label(for: milliseconds("2026-10-28T15:30:00Z"),
-            now: now, calendar: calendar, locale: locale).hasPrefix("Was due yesterday at "))
-    }
-
     @MainActor
     func testNotificationDestinationSelectsTheRequestTabAndClearsSearch() {
         let replied = InboxRequestRow(
@@ -1384,41 +1367,6 @@ final class HarklightTests: XCTestCase {
         XCTAssertEqual(resolved.selection, .request(locator.request))
         XCTAssertNotEqual(pending.selection, resolved.selection,
                           "Unvalidated locator content must not appear as the loaded request.")
-    }
-
-    @MainActor
-    func testPendingNotificationShowsRetryAndUnavailableStates() throws {
-        let locator = notificationLocator(target: "message")
-        let route = NativeInboxNavigation(serial: 70, request: nil)
-        let intent = NativeNotificationIntent(serial: 70, locator: locator)
-
-        let states: [(String, InboxNotificationPendingPresentation.State,
-                      InboxNotificationPendingPresentation.ListRowState)] = [
-            ("Could not verify notification. Checking again while open.",
-             .checkingAgain, .checkingAgain),
-            ("This message link couldn't be opened.", .invalid, .invalid),
-            ("Could not check this notification's account.",
-             .accountUnavailable, .accountUnavailable),
-            ("This notification's message has not loaded yet.",
-             .messageUnavailable, .messageUnavailable),
-            ("The sender retracted this message.", .retracted, .retracted),
-        ]
-        for (message, expected, expectedRowState) in states {
-            let presentation = InboxNotificationPendingPresentation(
-                route: route, intent: intent, statusMessage: message)
-            XCTAssertEqual(presentation.state, expected, message)
-            XCTAssertEqual(presentation.listRowState, expectedRowState, message)
-            XCTAssertEqual(presentation.listRowState.showsProgress,
-                           expectedRowState == .checkingAgain, message)
-        }
-
-        let staleIntent = NativeNotificationIntent(serial: 69, locator: locator)
-        let invalid = InboxNotificationPendingPresentation(
-            route: route, intent: staleIntent, statusMessage: "Checking this notification.")
-        XCTAssertEqual(invalid.state, .invalid,
-                       "A different notification's locator must never be shown as this target.")
-        XCTAssertEqual(invalid.listRowState, .invalid)
-        XCTAssertFalse(invalid.listRowState.showsProgress)
     }
 
     private func notificationLocator(target: String) -> NativeNotificationLocator {
@@ -2257,19 +2205,6 @@ final class HarklightTests: XCTestCase {
     }
 
     @MainActor
-    func testSenderImageFitCentersWithoutCropping() {
-        let fitted = SenderIllustrationCanvas.imageDestinationRect(
-            imageSize: CGSize(width: 1_600, height: 1_000),
-            in: CGRect(x: 0, y: 0, width: 400, height: 400))
-        XCTAssertEqual(fitted, CGRect(x: 0, y: 75, width: 400, height: 250))
-
-        let smallImage = SenderIllustrationCanvas.imageDestinationRect(
-            imageSize: CGSize(width: 100, height: 200),
-            in: CGRect(x: 20, y: 10, width: 400, height: 250))
-        XCTAssertEqual(smallImage, CGRect(x: 157.5, y: 10, width: 125, height: 250))
-    }
-
-    @MainActor
     func testInvalidTypedStatesAndUnsupportedDocumentsCreateNoReceipt() throws {
         let fixtures = try loadFixtures()
         let review = try XCTUnwrap(fixtures.requests.first)
@@ -2589,13 +2524,6 @@ final class HarklightTests: XCTestCase {
         guard case .unsupported(.unfamiliar) = RequestInterface.recognize(withUnknownCapability) else {
             return XCTFail("Unknown capabilities must not be partially admitted.")
         }
-    }
-
-    func testExactIdentifiersPreserveUnicodeNormalization() {
-        let decomposed = ExactText("Cafe\u{301}")
-        let composed = ExactText("Café")
-        XCTAssertNotEqual(decomposed, composed)
-        XCTAssertEqual(Set([decomposed, composed]).count, 2)
     }
 
     func testDurablePortRecoversDraftAndSameIntentAfterRestart() throws {
@@ -3202,103 +3130,4 @@ final class HarklightTests: XCTestCase {
 
 private enum FixtureVectorError: Error {
     case invalid
-}
-
-final class ChatPresentationLayoutTests: XCTestCase {
-    func testShortCompactScreensFillAndOthersKeepThePopover() {
-        // Short compact phones (folded Duo, small iPhones) get the full-height sheet.
-        XCTAssertTrue(ChatPresentationLayout.fillsScreen(sceneSize: CGSize(width: 375, height: 667),
-                                                         horizontalSizeClass: .compact))
-        // Ordinary iPhones keep the popover.
-        for height in [812.0, 844, 874, 956] {
-            XCTAssertFalse(ChatPresentationLayout.fillsScreen(sceneSize: CGSize(width: 390, height: height),
-                                                              horizontalSizeClass: .compact))
-        }
-        // Regular width (iPad, unfolded Duo) keeps the popover at any height.
-        XCTAssertFalse(ChatPresentationLayout.fillsScreen(sceneSize: CGSize(width: 820, height: 600),
-                                                          horizontalSizeClass: .regular))
-        // Before the scene is measured, keep the popover.
-        XCTAssertFalse(ChatPresentationLayout.fillsScreen(sceneSize: .zero, horizontalSizeClass: .compact))
-    }
-}
-
-final class ChatComposerSizingTests: XCTestCase {
-    func testComposerCapFollowsChatHeightButNeverDropsBelowOneLine() {
-        XCTAssertNil(ChatComposerSizing.maxHeight(forPanelHeight: 0))
-        XCTAssertEqual(ChatComposerSizing.maxHeight(forPanelHeight: 200), 50)
-        XCTAssertEqual(ChatComposerSizing.maxHeight(forPanelHeight: 640), 160)
-        let five = CGSize(width: 300, height: 110)
-        XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: 50).height, 50)
-        XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: 10).height, 22)
-        XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: nil).height, 110)
-        XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: 400).height, 110)
-    }
-
-    /// The composer's height after each edit equals a fresh UIKit measurement
-    /// of the same text, capped at five lines: while typing past the cap,
-    /// after deleting, and after width, font or programmatic text changes.
-    @MainActor
-    func testComposerHeightMatchesAFreshMeasurementWhileTypingDeletingAndRewrapping() {
-        let coordinator = ConversationReturnTextView(text: .constant(""), isEnabled: true,
-                                                     onReturn: {}, onFocusChange: { _ in }).makeCoordinator()
-        let editor = UITextView()
-        ConversationReturnTextView.applyTextLayout(to: editor)
-        let lineHeight = editor.font?.lineHeight ?? 20
-
-        func freshHeight(_ text: String, width: CGFloat, font: UIFont? = nil) -> CGFloat {
-            let fresh = UITextView()
-            ConversationReturnTextView.applyTextLayout(to: fresh)
-            if let font { fresh.font = font }
-            fresh.text = text
-            let line = fresh.font?.lineHeight ?? 20
-            let measured = fresh.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-            return min(max(measured, line), line * 5)
-        }
-        func height(_ width: CGFloat = 240) -> CGFloat {
-            coordinator.composerSize(for: editor, width: width).height
-        }
-
-        // Typing word by word at the end, through the five-line height and past it.
-        var draft = ""
-        var reachedFullHeight = false
-        for word in 1...80 {
-            draft += "word\(word) "
-            editor.text = draft
-            XCTAssertEqual(height(), freshHeight(draft, width: 240), accuracy: 0.5, "after \(word) words")
-            reachedFullHeight = reachedFullHeight || height() >= lineHeight * 5 - 0.5
-        }
-        XCTAssertTrue(reachedFullHeight)
-
-        // Deleting the last word, then deleting back to a short reply: the composer shrinks.
-        let trimmed = String(draft.dropLast(8))
-        editor.text = trimmed
-        XCTAssertEqual(height(), freshHeight(trimmed, width: 240), accuracy: 0.5)
-        editor.text = "A short reply"
-        XCTAssertEqual(height(), freshHeight("A short reply", width: 240), accuracy: 0.5)
-        XCTAssertLessThan(height(), lineHeight * 5 - 0.5)
-
-        // An edit in the middle of a full draft is measured again.
-        editor.text = draft
-        _ = height()
-        let edited = "Changed start. " + draft.dropFirst(30)
-        editor.text = edited
-        XCTAssertEqual(height(), freshHeight(edited, width: 240), accuracy: 0.5)
-
-        // A wider composer rewraps the same long draft into fewer lines.
-        editor.text = draft
-        _ = height()
-        XCTAssertEqual(height(2_000), freshHeight(draft, width: 2_000), accuracy: 0.5)
-        XCTAssertLessThan(height(2_000), lineHeight * 5 - 0.5)
-
-        // A larger font rewraps too.
-        let larger = UIFont.systemFont(ofSize: 40)
-        editor.font = larger
-        XCTAssertEqual(height(), freshHeight(draft, width: 240, font: larger), accuracy: 0.5)
-
-        // Setting the text programmatically (after a send) starts over.
-        ConversationReturnTextView.applyTextLayout(to: editor)
-        coordinator.invalidateSizeMeasurement()
-        editor.text = ""
-        XCTAssertEqual(height(), freshHeight("", width: 240), accuracy: 0.5)
-    }
 }

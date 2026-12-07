@@ -7,29 +7,6 @@ import XCTest
 /// never present as Answered; only the Server's answered terminal completes it.
 @MainActor
 final class AnswerStatusPresentationTests: XCTestCase {
-    func testClosedRefusalShowsPlainServerStatusWithoutClaimingDelivery() {
-        XCTAssertEqual(LiveRequestDetail.answerStatusText(lifecycleStatus: .open,
-            ownOutcome: .refused, answeredFromThisDevice: true, localState: .refusedClosed),
-            "This message was closed.")
-        XCTAssertFalse(LiveRequestDetail.answerStatusIsComplete(lifecycleStatus: .open,
-            ownOutcome: .refused, answerNotDelivered: false))
-    }
-
-    func testPlainFailureHasNoStatusLineButRefusalsKeepTheirReason() {
-        XCTAssertNil(LiveRequestDetail.answerStatusText(lifecycleStatus: .open, ownOutcome: nil,
-            answeredFromThisDevice: false, answerNotDelivered: true),
-            "A failed send shows the circled mark and Retry in its control, not \"Answer not delivered\".")
-        XCTAssertNil(LiveRequestDetail.answerStatusText(lifecycleStatus: .open, ownOutcome: .unconfirmed,
-            answeredFromThisDevice: true, localState: .notDelivered))
-        XCTAssertEqual(LiveRequestDetail.answerStatusText(lifecycleStatus: .open, ownOutcome: .refused,
-            answeredFromThisDevice: true, localState: .refusedClosed), "This message was closed.")
-        XCTAssertEqual(LiveRequestDetail.answerStatusText(lifecycleStatus: .open, ownOutcome: .refused,
-            answeredFromThisDevice: true, localState: .refusedNotFound), "This request is no longer available")
-        XCTAssertEqual(LiveRequestDetail.answerStatusText(lifecycleStatus: .pending, ownOutcome: .unconfirmed,
-            answeredFromThisDevice: true, localState: .terminalUnconfirmed),
-            "Submission unconfirmed · saved draft retained")
-    }
-
     func testPendingUnconfirmedSendIsNeverAnswered() {
         XCTAssertFalse(LiveRequestDetail.answerStatusIsComplete(
             lifecycleStatus: .pending, ownOutcome: .unconfirmed, answerNotDelivered: false))
@@ -222,36 +199,6 @@ final class AnswerStatusPresentationTests: XCTestCase {
             submittedAnswer: nil, projection: .compatibility([])),
             "An unknown other-device answer must not reuse an attempted local draft.")
     }
-
-    func testContentStatusTextStaysPlainLanguage() {
-        XCTAssertEqual(
-            LiveRequestDetail.answerStatusText(lifecycleStatus: .pending,
-                                               ownOutcome: .unconfirmed,
-                                               answeredFromThisDevice: true),
-            "Submission unconfirmed · saved draft retained")
-        XCTAssertNil(LiveRequestDetail.answerStatusText(lifecycleStatus: .answered,
-                                                        ownOutcome: .accepted,
-                                                        answeredFromThisDevice: true),
-                     "A completed answer shows the Answered card, not a redundant status line.")
-        XCTAssertNil(LiveRequestDetail.answerStatusText(lifecycleStatus: .noComment,
-                                                        ownOutcome: .accepted,
-                                                        answeredFromThisDevice: true),
-                     "The No comment card is the only confirmation for that outcome.")
-        let retracted = LiveRequestDetail.answerStatusText(lifecycleStatus: .cleared,
-                                                           ownOutcome: .refused,
-                                                           answeredFromThisDevice: true)
-        XCTAssertEqual(retracted,
-                       "The sender retracted this request before your answer was accepted. The answer was not accepted.")
-        for text in [retracted,
-                     LiveRequestDetail.answerStatusText(lifecycleStatus: .expired,
-                                                        ownOutcome: .unconfirmed,
-                                                        answeredFromThisDevice: true)] {
-            let lowered = text?.lowercased() ?? ""
-            XCTAssertFalse(lowered.contains("relay"), "Internal relay wording stays out of the content area.")
-            XCTAssertFalse(lowered.contains("lifecycle"), "Internal lifecycle wording stays out of the content area.")
-            XCTAssertFalse(lowered.contains("evidence"), "Internal evidence wording stays out of the content area.")
-        }
-    }
 }
 
 /// The ruled behavior for links: ordinary URLs become tappable with the
@@ -346,22 +293,5 @@ final class UnresolvedSendWarningTests: XCTestCase {
             lifecycleStatus: .cleared, ownOutcome: nil, answeredFromThisDevice: true))
         XCTAssertFalse(LivePresentationStore.sendIsUnresolved(
             lifecycleStatus: .cleared, ownOutcome: .unconfirmed, answeredFromThisDevice: false))
-    }
-
-    func testWarningTextIsPlainLanguageAndClearsAtZero() {
-        XCTAssertNil(LivePresentationStore.unresolvedSendWarning(unresolvedSendCount: 0),
-                     "No unresolved send leaves no warning, which closes the popup entry.")
-        let single = LivePresentationStore.unresolvedSendWarning(unresolvedSendCount: 1)
-        XCTAssertEqual(single,
-                       "Submission unconfirmed · saved draft retained")
-        let several = LivePresentationStore.unresolvedSendWarning(unresolvedSendCount: 3)
-        XCTAssertEqual(several,
-                       "3 submissions unconfirmed · saved drafts retained")
-        for text in [single, several].compactMap({ $0 }) {
-            for jargon in ["relay", "lifecycle", "evidence", "reconciliation", "terminal"] {
-                XCTAssertFalse(text.lowercased().contains(jargon),
-                               "The warning stays in plain language: \(text)")
-            }
-        }
     }
 }

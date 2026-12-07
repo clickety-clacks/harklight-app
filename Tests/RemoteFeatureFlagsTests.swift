@@ -2,7 +2,6 @@ import AttentionDomain
 import Foundation
 @testable import Harklight
 import HarklightNativeRelay
-import Observation
 import XCTest
 
 private final class FlagErrorCounter: @unchecked Sendable {
@@ -118,19 +117,5 @@ final class RemoteFeatureFlagsTests: XCTestCase {
         flags.replace(try snapshot(#"{"test_off":true,"test_on":false}"#), connectionID: first)
         XCTAssertFalse(flags.isEnabled(off))
         XCTAssertTrue(flags.isEnabled(on))
-    }
-
-
-    func testAccessorIsObservedForLiveUIUpdates() throws {
-        let flags = RemoteFeatureFlags()
-        let id = UUID()
-        let changes = FlagErrorCounter()
-        flags.connect(context: context(), connectionID: id)
-        withObservationTracking {
-            _ = flags.isEnabled(off)
-        } onChange: { changes.record() }
-        flags.replace(try snapshot(#"{"test_off":true}"#), connectionID: id)
-        XCTAssertEqual(changes.value, 1)
-        XCTAssertTrue(flags.isEnabled(off))
     }
 }

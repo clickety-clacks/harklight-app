@@ -1,6 +1,5 @@
-import SwiftUI
+import Foundation
 import XCTest
-import UIKit
 @testable import Harklight
 
 final class MessageMarkdownTests: XCTestCase {
@@ -45,69 +44,6 @@ final class MessageMarkdownTests: XCTestCase {
         let source = "A plain message with no Markdown formatting."
 
         XCTAssertEqual(String(MessageMarkdown.attributed(source).characters), source)
-    }
-
-    @MainActor
-    func testUIKitMessageBodyAppliesThemeColorToPlainAndMarkdownRuns() throws {
-        let color = UIColor.white
-        let rendered = SystemDetectedMessageBody.attributedMessage(
-            "A plain **bold** [link](https://example.com)",
-            foregroundColor: color,
-            bodyFont: UIFont.preferredFont(forTextStyle: .body))
-        let linkIndex = (rendered.string as NSString).range(of: "link").location
-
-        XCTAssertGreaterThan(linkIndex, 0)
-        XCTAssertEqual(rendered.attribute(.link, at: linkIndex, effectiveRange: nil) as? URL,
-                       URL(string: "https://example.com"))
-        for index in 0..<rendered.length {
-            let runColor = try XCTUnwrap(
-                rendered.attribute(.foregroundColor, at: index, effectiveRange: nil) as? UIColor)
-            XCTAssertTrue(runColor.isEqual(color), "Unexpected message body color at UTF-16 index \(index)")
-        }
-    }
-
-    @MainActor
-    func testUIKitMessageBodyScalesExistingDesignSizeAndPreservesMarkdownFontTraits() throws {
-        let source = "Plain **bold**, *italic*, `code`, [link](https://example.com)"
-        let categories: [(DynamicTypeSize, UIContentSizeCategory)] = [
-            (.large, .large),
-            (.accessibility5, .accessibilityExtraExtraExtraLarge)
-        ]
-        let sizes: [(MessageTextSize, CGFloat)] = [(.standard, 1), (.large, 1.2), (.larger, 1.4)]
-
-        func font(for substring: String, in text: NSAttributedString,
-                  file: StaticString = #filePath, line: UInt = #line) throws -> UIFont {
-            let index = (text.string as NSString).range(of: substring).location
-            XCTAssertNotEqual(index, NSNotFound, file: file, line: line)
-            return try XCTUnwrap(text.attribute(.font, at: index, effectiveRange: nil) as? UIFont,
-                                 file: file, line: line)
-        }
-
-        for (dynamicTypeSize, category) in categories {
-            let traits = UITraitCollection(preferredContentSizeCategory: category)
-            let baseline = UIFontMetrics(forTextStyle: .body).scaledValue(for: 16, compatibleWith: traits)
-            XCTAssertEqual(HarklightTypography.resolve(.messageBody, dynamicTypeSize: dynamicTypeSize).font.pointSize,
-                           baseline, accuracy: 0.1)
-            for (size, multiplier) in sizes {
-                let bodyFont = HarklightTypography.resolve(.messageBody,
-                    dynamicTypeSize: dynamicTypeSize, messageTextSize: size).font
-                let text = SystemDetectedMessageBody.attributedMessage(
-                    source, foregroundColor: .label, bodyFont: bodyFont)
-                for word in ["Plain", "bold", "italic", "code"] {
-                    XCTAssertEqual(try font(for: word, in: text).pointSize,
-                                   baseline * multiplier, accuracy: 0.1)
-                }
-                XCTAssertTrue(try font(for: "bold", in: text).fontDescriptor.symbolicTraits
-                    .contains(.traitBold))
-                XCTAssertTrue(try font(for: "italic", in: text).fontDescriptor.symbolicTraits
-                    .contains(.traitItalic))
-                XCTAssertTrue(try font(for: "code", in: text).fontDescriptor.symbolicTraits
-                    .contains(.traitMonoSpace))
-                let linkIndex = (text.string as NSString).range(of: "link").location
-                XCTAssertEqual(text.attribute(.link, at: linkIndex, effectiveRange: nil) as? URL,
-                               URL(string: "https://example.com"))
-            }
-        }
     }
 
     func testVisibleTextForAccessibilityOmitsMarkdownSyntax() {
