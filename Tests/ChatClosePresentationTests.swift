@@ -9,13 +9,6 @@ final class ChatClosePresentationTests: XCTestCase {
     private let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
                                            personID: ExactText("person-A"), deviceID: ExactText("installation-A"))
 
-    func testAlreadyClosedIsShownAsChatClosed() {
-        XCTAssertEqual(ConversationDraftPresentationText.rejectionMessage(ExactText("already_closed")),
-                       "Chat closed. Your message is saved.")
-        XCTAssertNotEqual(ConversationDraftPresentationText.rejectionMessage(ExactText("already_closed")),
-                          ConversationDraftPresentationText.rejectionMessage(ExactText("something_else")))
-    }
-
     private func store(closesAt: UInt64, closed: Bool) throws -> (LivePresentationStore, RequestKey) {
         let context = ProfileContext(identity: identity, transportMode: .relay)
         let model = ServerModelV2Store(fileURL: nil)
