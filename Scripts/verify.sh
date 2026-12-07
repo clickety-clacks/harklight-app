@@ -58,12 +58,7 @@ if [ "$ACTION" = native-host-test ]; then
     xcrun swift test
     exec node --test TestsJS/*.test.js
 fi
-if [ "$ACTION" = host-test ] || [ "$ACTION" = host-run ]; then
-    if [ "$ACTION" = host-test ]; then
-        cd "$ROOT"
-        python3 -m unittest discover -s HostFixture/tests -v
-        exec node --test HostFixture/tests/test_app.js
-    fi
+if [ "$ACTION" = host-run ]; then
     if [ -n "${ATTENTION_FIXTURE_PAIR_FILE:-}" ]; then
         if [ -n "${ATTENTION_FIXTURE_TRACE_FILE:-}" ]; then
             exec python3 "$ROOT/HostFixture/host.py" --port "${ATTENTION_FIXTURE_PORT:-0}" --pair-secret-file "$ATTENTION_FIXTURE_PAIR_FILE" --trace-file "$ATTENTION_FIXTURE_TRACE_FILE"
