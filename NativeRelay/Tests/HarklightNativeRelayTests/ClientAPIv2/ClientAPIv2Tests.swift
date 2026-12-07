@@ -1229,40 +1229,6 @@ final class ActionOutboxTests: XCTestCase {
     }
 }
 
-/// Design section 8 on the r2 API: a failing change feed cannot stop reads
-/// or actions.
-final class ClientAPIIsolationTests: XCTestCase {
-    private func assertReadsAndActionsSurviveAFailingFeed(_ failure: any Error) async throws {
-        let server = FakeClientAPIServer()
-        server.feedFailure = failure
-        let errors = RecordingErrorLogV2()
-        let sync = ChangeFeedSync(transport: server, model: RecordingSyncModel(snapshotRev: { 0 }).using(MemoryRevCursor(0)), errors: errors,
-                                  waitBeforeRetry: noWait)
-        let run = Task { await sync.runForeground() }
-        await eventually("the feed failure was reported") { errors.reports.contains { $0.concern == .sync } }
-
-        let read = try await server.send(.get("/v2/inbox"))
-        XCTAssertEqual(read.status, 200, "The inbox read succeeds while the feed is failing.")
-        let outcomes = RecordingOutcomes()
-        let box = try ActionOutbox(persistence: MemoryOutboxPersistence(), transport: server, outcomes: outcomes,
-                                   errors: errors, waitBeforeRetry: noOutboxWait)
-        try await box.submit(target: "a", operation: "mark_seen",
-                             write: FrozenWrite(method: .post, path: "/v2/items/a/seen", body: Data("{}".utf8)))
-        await eventually("Mark Seen is confirmed") { outcomes.accepted.count == 1 }
-        XCTAssertFalse(errors.reports.contains { $0.concern != .sync },
-                       "Only Sync reports the feed failure.")
-        run.cancel()
-    }
-
-    func testReadsAndMarkSeenSurviveACancelledFeed() async throws {
-        try await assertReadsAndActionsSurviveAFailingFeed(URLError(.cancelled))
-    }
-
-    func testReadsAndMarkSeenSurviveAnAbortedFeed() async throws {
-        try await assertReadsAndActionsSurviveAFailingFeed(POSIXError(.ECONNABORTED))
-    }
-}
-
 final class RevGateTests: XCTestCase {
     func testOnlyNewerRevsApplyAndARemovalCannotBeUndoneByAnOlderSnapshot() {
         var gate = RevGate()

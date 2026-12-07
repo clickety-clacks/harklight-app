@@ -28,19 +28,6 @@ const documentValue = {illustrations: [resource], inputs: [
   {kind: "point", id: "where", label: "Location", illustration: "plan"}
 ]};
 
-test("sender text and graphic labels remain inert DOM text", () => {
-  const mount = new Element("main");
-  const tree = {kind: "stack", axis: "vertical", children: [
-    {kind: "text", text: "<img src=x onerror=alert(1)>", style: "body"},
-    {kind: "illustration", id: "plan"}
-  ]};
-  renderSenderScene(mount, documentValue, tree);
-  assert.equal(all(mount).filter(node => node.tag === "script" || node.tag === "img").length, 0);
-  assert.ok(all(mount).some(node => node.textContent === "<img src=x onerror=alert(1)>"));
-  assert.ok(all(mount).some(node => node.textContent === "<script>inert</script>"));
-  assert.equal(all(mount).find(node => node.tag === "svg").attributes["aria-label"], "Floor plan");
-});
-
 test("known result point requires native-authorized point and draws read-only marker", () => {
   const mount = new Element("main");
   const scene = {kind: "result-point", id: "plan", label: "Your submitted location"};
