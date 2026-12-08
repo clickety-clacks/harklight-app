@@ -1544,8 +1544,13 @@ final class NativeAppLaunch {
         let result = try await api.redeem(redemption)
         if pending.addingAccount == true { try persistDraftsBeforeChangingAccounts() }
         if result.oldDevice != .attached {
+            // Signing in again as the saved account replaces it, so its unsent
+            // replies move to the new sign-in like a revoked account's.
+            let replaced = pending.addingAccount == true ? nil : try enrollment.load().flatMap {
+                $0.v2Revoked != true && $0.isSameAccount(origin: pending.origin, personID: result.personID) ? $0 : nil
+            }
             try await restoreAuthorizedOutboxes(origin: pending.origin, result: result, proof: redemption.proof,
-                                                  provedDeviceID: legacy?.deviceID)
+                                                  provedDeviceID: legacy?.deviceID, replaced: replaced)
         }
         let record = try enrollment.retainSignedInSession(origin: pending.origin, proof: redemption.proof,
                                                            result: result, label: label, attachedLegacy: legacy,
@@ -1562,19 +1567,19 @@ final class NativeAppLaunch {
     }
 
     private func restoreAuthorizedOutboxes(origin: URL, result: NativeSignInAPI.Result,
-                                           proof: NativeSessionProof, provedDeviceID: String?) async throws {
+                                           proof: NativeSessionProof, provedDeviceID: String?,
+                                           replaced: NativeEnrollmentRecord? = nil) async throws {
         let candidates = archivedAccountDepartures.filter {
             $0.record.v2Revoked == true && $0.v2SignOut != true &&
                 NativeAuthorityBinding.samePerson($0.record.personID, result.personID)
-        }
+        }.map(\.record) + [replaced].compactMap { $0 }
         guard !candidates.isEmpty else { return }
         let transport = try HTTPSClientAPITransport(origin: origin, bearer: proof.bearer)
         defer { transport.close() }
         let api = NativeSignInAPI(transport: transport)
         let destination = ProfileIdentity(trustedRelayAuthority: ExactText(origin.absoluteString),
                                            personID: ExactText(result.personID), deviceID: ExactText(result.deviceID))
-        for candidate in candidates {
-            let record = candidate.record
+        for record in candidates {
             let authorized: Bool
             if let savedOrigin = record.signedInOrigin {
                 authorized = savedOrigin == origin

@@ -140,6 +140,12 @@ struct NativeEnrollmentRecord: Codable, Equatable {
         return origin.scheme == "https" && origin.host?.lowercased() == host.lowercased()
     }
 
+    /// Whether a sign-in at this server as this person is the saved account
+    /// signing in again, which replaces it instead of adding another.
+    func isSameAccount(origin: URL, personID: String) -> Bool {
+        matchesRecoveryOrigin(origin) && NativeAuthorityBinding.samePerson(self.personID, personID)
+    }
+
     func removalArchiveRecord() -> Self {
         Self(host: host, enrollmentPort: enrollmentPort, relayPort: relayPort,
              trustedRootDER: trustedRootDER, identityLabel: identityLabel,
@@ -231,7 +237,8 @@ struct NativeEnrollmentStore {
             throw NativeEnrollmentError.invalidIdentity
         }
         let current = try load()
-        guard addingAccount || current == nil || current?.v2Revoked == true else {
+        guard addingAccount || current == nil || current?.v2Revoked == true ||
+                current?.isSameAccount(origin: origin, personID: result.personID) == true else {
             throw NativeJoinError.existingAccount
         }
         let port = origin.port ?? 443

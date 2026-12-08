@@ -839,7 +839,7 @@
           "id": "reconnect-after-locked-launch",
           "symbol": "lock.open",
           "title": "Stay signed in after your phone was locked",
-          "detail": "If Harklight starts while your phone is locked, it no longer shows the sign-in screen. It reconnects by itself once you unlock."
+          "detail": "If Harklight starts while your phone is locked, it no longer shows the sign-in screen. It reconnects by itself once you unlock. Signing in again to the account already on your phone also works."
         },
         {
           "id": "chat-closes-ten-minutes-after-message",

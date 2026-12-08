@@ -385,6 +385,30 @@ final class V2RevocationRecoveryTests: XCTestCase {
         XCTAssertFalse(launch.accountOpenFailed)
     }
 
+    func testSigningInAgainAsTheSavedAccountReplacesItAndAnotherPersonIsStillRefused() throws {
+        let namespace = "sign-in-again-test-" + UUID().uuidString
+        let store = NativeEnrollmentStore(service: namespace)
+        defer { _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                                  kSecAttrService as String: namespace] as CFDictionary) }
+        let origin = try XCTUnwrap(URL(string: "https://session.example"))
+        func result(person: String, device: String) throws -> NativeSignInAPI.Result {
+            try JSONDecoder().decode(NativeSignInAPI.Result.self, from:
+                Data("{\"person_id\":\"\(person)\",\"device_id\":\"\(device)\",\"duplicate\":false}".utf8))
+        }
+        let saved = try store.retainSignedInSession(origin: origin, proof: NativeSessionProof(),
+            result: result(person: "person", device: "device"), label: "Phone", attachedLegacy: nil)
+
+        XCTAssertThrowsError(try store.retainSignedInSession(origin: origin, proof: NativeSessionProof(),
+            result: result(person: "another-person", device: "another-device"), label: "Phone",
+            attachedLegacy: nil))
+        XCTAssertEqual(try store.load(), saved)
+
+        let again = try store.retainSignedInSession(origin: origin, proof: NativeSessionProof(),
+            result: result(person: "person", device: "new-device"), label: "Phone", attachedLegacy: nil)
+        XCTAssertEqual(try store.accounts(), [again])
+        XCTAssertEqual(try store.load(), again)
+    }
+
     @MainActor
     func testLegacyEnrollmentSurvivesAddingSwitchingAndRemovingAnotherAccount() throws {
         let namespace = "account-upgrade-test-" + UUID().uuidString

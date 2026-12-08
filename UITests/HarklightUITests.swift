@@ -45,8 +45,10 @@ final class HarklightUITests: XCTestCase {
         // the store can be read.
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 60), app.debugDescription)
         XCTAssertFalse(app.staticTexts["Sign in"].exists)
-        XCTAssertGreaterThan(host.openedFeeds, feedsBeforeRelaunch,
-                             "The reopened account must reconnect to its server.")
+        let reconnected = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in host.openedFeeds > feedsBeforeRelaunch }, object: nil)
+        let outcome = await XCTWaiter.fulfillment(of: [reconnected], timeout: 30)
+        XCTAssertEqual(outcome, .completed, "The reopened account must reconnect to its server.")
     }
 
     /// Signs in through the real form with a one-time code and waits for Inbox.
