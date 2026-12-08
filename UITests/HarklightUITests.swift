@@ -15,6 +15,48 @@ final class HarklightUITests: XCTestCase {
         let host = try SignInLoopbackHost(personID: namespace)
         defer { host.close() }
         let port = try await host.start()
+        let app = signInWithCode(namespace: namespace, port: port)
+        XCTAssertFalse(app.staticTexts["Welcome to Harklight"].exists)
+        XCTAssertTrue(host.completedSignIn, "The form must verify a code and redeem a real sign-in transaction.")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Sign in"].exists)
+        XCTAssertFalse(app.staticTexts["Welcome to Harklight"].exists)
+    }
+
+    func testUnreadableStoreAtLaunchKeepsSignedInPhoneOutOfSignInAndReconnects() async throws {
+        let namespace = "Harklight.sign-in-ui." + UUID().uuidString
+        let host = try SignInLoopbackHost(personID: namespace)
+        defer { host.close() }
+        let port = try await host.start()
+        let app = signInWithCode(namespace: namespace, port: port)
+        app.terminate()
+        let feedsBeforeRelaunch = host.openedFeeds
+
+        // This launch cannot read the account's local store at first, as on a
+        // phone that is still locked.
+        app.launchArguments.append("--harklight-test-unreadable-store-at-launch")
+        app.launch()
+        XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 8), app.debugDescription)
+        // Nothing is tapped: the app opens the saved account by itself once
+        // the store can be read, and never offers sign-in on the way.
+        let inbox = workspaceTab("Inbox", in: app)
+        let deadline = Date().addingTimeInterval(60)
+        while !inbox.exists, Date() < deadline {
+            XCTAssertFalse(app.textFields["Server"].exists, "A signed-in phone must not be offered sign-in.")
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        XCTAssertTrue(inbox.exists, app.debugDescription)
+        XCTAssertFalse(app.textFields["Server"].exists)
+        let reconnected = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in host.openedFeeds > feedsBeforeRelaunch }, object: nil)
+        let outcome = await XCTWaiter.fulfillment(of: [reconnected], timeout: 30)
+        XCTAssertEqual(outcome, .completed, "The reopened account must reconnect to its server.")
+    }
+
+    /// Signs in through the real form with a one-time code and waits for Inbox.
+    private func signInWithCode(namespace: String, port: UInt16) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-real-sign-in"]
         app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = namespace
@@ -37,13 +79,7 @@ final class HarklightUITests: XCTestCase {
         code.typeText("123456")
         app.buttons["Sign in with code"].tap()
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertFalse(app.staticTexts["Welcome to Harklight"].exists)
-        XCTAssertTrue(host.completedSignIn, "The form must verify a code and redeem a real sign-in transaction.")
-        app.terminate()
-        app.launch()
-        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertFalse(app.staticTexts["Sign in"].exists)
-        XCTAssertFalse(app.staticTexts["Welcome to Harklight"].exists)
+        return app
     }
 
     func testSignedOutFormStartsNeutral() throws {
@@ -1114,7 +1150,10 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     private let lock = NSLock()
     private var verifiedCode = false
     private var redeemed = false
+    private var feeds = 0
     var completedSignIn: Bool { lock.withLock { verifiedCode && redeemed } }
+    /// How many times a signed-in app has opened its live change feed.
+    var openedFeeds: Int { lock.withLock { feeds } }
 
     init(personID: String) throws {
         self.personID = personID
@@ -1184,6 +1223,7 @@ private final class SignInLoopbackHost: @unchecked Sendable {
 
     private func reply(_ connection: NWConnection, path: String, header: String, body: Data) {
         if path == "/v2/changes", header.lowercased().contains("text/event-stream") {
+            lock.withLock { feeds += 1 }
             connection.send(content: Data("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: keep-alive\r\n\r\n".utf8),
                             completion: .contentProcessed { _ in })
             return

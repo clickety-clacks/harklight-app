@@ -47,7 +47,7 @@ enum AppRoute: Equatable {
         var isRestoring = false
         var isOpeningAccount = false
         var accountOpenFailed = false
-        var waitingForStoredCredential = false
+        var waitingForStoredAccount = false
         var hasSelectedArchive = false
         var showsEnrollment = false
         var hasJoinProgress = false
@@ -60,7 +60,7 @@ enum AppRoute: Equatable {
         if input.isOpeningAccount && !input.hasInbox { return .restoring }
         if input.isRestoring && !input.hasInbox && !input.hasSelectedArchive &&
             !input.hasDisconnectedArchive && !input.hasJoinProgress { return .restoring }
-        if input.waitingForStoredCredential && !input.hasInbox { return .restoring }
+        if input.waitingForStoredAccount && !input.hasInbox { return .restoring }
         if input.accountOpenFailed { return .recovery }
         if input.state == .reenrolmentRequired { return .signIn }
         if input.hasSelectedArchive { return .archive }
@@ -153,7 +153,11 @@ final class NativeAppLaunch {
     @ObservationIgnored private let guidedJoinStore: NativeGuidedJoinStore
     @ObservationIgnored private let notifications = NativeNotificationPermission.system
     @ObservationIgnored private var didRestore = false
-    private(set) var waitingForStoredCredential = false { didSet { updateRoute() } }
+    /// The saved account is intact, but its Keychain credential or local
+    /// store cannot be read yet, as happens while the phone is locked.
+    private(set) var waitingForStoredAccount = false { didSet { updateRoute() } }
+    /// Whether the restore attempt in progress found the account unreadable.
+    @ObservationIgnored private var storedAccountIsUnreadable = false
     @ObservationIgnored private var activationGeneration = UUID()
     @ObservationIgnored private let archivedPersistence: @MainActor () throws -> any PendingActionPersistence
     @ObservationIgnored private let accountPersistence: @Sendable () throws -> any PendingActionPersistence
@@ -198,7 +202,12 @@ final class NativeAppLaunch {
             ?? NativeGuidedJoinStore()
         self.enrollment = enrollment
         self.archivedPersistence = archivedPersistence
+        #if DEBUG
+        self.accountPersistence = arguments.contains("--harklight-test-unreadable-store-at-launch")
+            ? Self.unreadableAtLaunch(accountPersistence) : accountPersistence
+        #else
         self.accountPersistence = accountPersistence
+        #endif
         self.departureLifecycle = departureLifecycle
         guidedJoinStore = joinStore
         hasPriorAppState = fixture ? false : NativeInstallationHistory.hasPriorAppState(
@@ -341,6 +350,9 @@ final class NativeAppLaunch {
         guidedJoin.notificationChoice = { [weak self] enabled in
             await self?.chooseNotifications(enabled)
         }
+        guidedJoin.didFindApprovedAccountUnreadable = { [weak self] in
+            self?.waitForStoredAccount()
+        }
         guidedJoinStore.prepareV2Removal = { [weak self] record in
             guard let self else { throw NativeJoinError.superseded }
             try await self.prepareV2Removal(record)
@@ -400,7 +412,7 @@ final class NativeAppLaunch {
             isRestoring: !didFinishRestoring,
             isOpeningAccount: isOpeningAccount && guidedJoin.screen == .welcome,
             accountOpenFailed: accountOpenFailed && kind == .enrollmentRequired && guidedJoin.screen == .welcome,
-            waitingForStoredCredential: waitingForStoredCredential,
+            waitingForStoredAccount: waitingForStoredAccount,
             hasSelectedArchive: selectedArchivedPresentation != nil && selectedArchivedAccount != nil,
             showsEnrollment: showsEnrollment,
             hasJoinProgress: guidedJoin.isShowing && guidedJoin.screen != .welcome,
@@ -423,13 +435,14 @@ final class NativeAppLaunch {
         if isIsolatedRelayTestSeed { return }
 #endif
         try? guidedJoinStore.resumeArchivedDepartureCleanup()
+        // A retry keeps waiting until it has opened the account or found it
+        // still unreadable, so opening it never shows sign-in in between.
+        storedAccountIsUnreadable = false
+        defer { waitingForStoredAccount = storedAccountIsUnreadable }
         let storedRecord: NativeEnrollmentRecord?
         do { storedRecord = try enrollment.load() }
         catch NativeEnrollmentError.credentialUnavailable {
-            // Keychain data can be unavailable until the phone is unlocked.
-            // Keep restoration retryable instead of offering a new sign-in.
-            waitingForStoredCredential = true
-            accountOpenFailed = false
+            waitForStoredAccount()
             return
         } catch {
             // Retain the existing handling for missing or invalid saved data.
@@ -440,12 +453,10 @@ final class NativeAppLaunch {
         catch NativeEnrollmentError.credentialUnavailable {
             activeEnrollmentRecord = storedRecord
             state = .enrollmentRequired
-            waitingForStoredCredential = true
-            accountOpenFailed = false
+            waitForStoredAccount()
             return
         } catch { canOpen = false }
         if let record = storedRecord, !canOpen {
-            waitingForStoredCredential = false
             accountOpenFailed = false
             refreshArchivedAccounts()
             let archived = NativeAccountDeparture(record: record, replacement: nil, removed: true)
@@ -455,7 +466,6 @@ final class NativeAppLaunch {
             state = .reenrolmentRequired(record)
             return
         }
-        waitingForStoredCredential = false
         accountOpenFailed = false
         refreshArchivedAccounts()
         if let departure = try? guidedJoinStore.departure(),
@@ -514,12 +524,21 @@ final class NativeAppLaunch {
             do { try await connectSignedInSession(record) }
             catch {
                 diagnostics.record(area: .connection, phase: .approvedConnection, transition: .failed, error: error)
+                if case AttentionStoreError.persistence = error { waitForStoredAccount() }
             }
             await guidedJoin.restorePendingAddition()
             return
         }
         await guidedJoin.restore()
         await guidedJoin.restorePendingAddition()
+    }
+
+    /// Keychain data and the local store can be unreadable until the phone is
+    /// unlocked. Keep restoration retryable instead of offering a new sign-in.
+    private func waitForStoredAccount() {
+        storedAccountIsUnreadable = true
+        waitingForStoredAccount = true
+        accountOpenFailed = false
     }
 
     func disconnectCurrentAccount() async {
@@ -1600,7 +1619,7 @@ final class NativeAppLaunch {
     func requestAccountOpeningRetry() { accountOpenRetryID = UUID() }
 
     func retryStoredInstallationIfNeeded() async {
-        guard waitingForStoredCredential, !isOpeningAccount else { return }
+        guard waitingForStoredAccount, !isOpeningAccount else { return }
         isOpeningAccount = true
         defer { isOpeningAccount = false }
         await restoreStoredInstallation()
@@ -1608,7 +1627,7 @@ final class NativeAppLaunch {
     }
 
     func retryAccountOpening() async {
-        if waitingForStoredCredential {
+        if waitingForStoredAccount {
             await retryStoredInstallationIfNeeded()
             return
         }
@@ -1966,6 +1985,20 @@ final class NativeAppLaunch {
 
 #if DEBUG
 extension NativeAppLaunch {
+    /// UI-test seam: the saved account's local store cannot be read for the
+    /// first seconds of this launch, as happens while the phone is locked.
+    static func unreadableAtLaunch(
+        _ open: @escaping @Sendable () throws -> any PendingActionPersistence
+    ) -> @Sendable () throws -> any PendingActionPersistence {
+        let readableAt = ProcessInfo.processInfo.systemUptime + 10
+        return {
+            if ProcessInfo.processInfo.systemUptime < readableAt {
+                throw AttentionStoreError.persistence("The local store is unreadable in this test.")
+            }
+            return try open()
+        }
+    }
+
     static func makeFYITestStore(includeProgress: Bool = false, progressPercent: Int? = nil,
                                  progressSeen: Bool = false, progressTerminal: String = "",
                                  messageKindFixture: MessageKindValue? = nil,

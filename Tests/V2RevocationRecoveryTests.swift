@@ -291,7 +291,7 @@ final class V2RevocationRecoveryTests: XCTestCase {
                 let launch = NativeAppLaunch(arguments: [], enrollmentStore: lockedEnrollment, joinStore: join)
                 await launch.restoreInstallation()
                 XCTAssertEqual(launch.route, .restoring, "A temporary Keychain error must quietly reconnect.")
-                XCTAssertTrue(launch.waitingForStoredCredential)
+                XCTAssertTrue(launch.waitingForStoredAccount)
                 XCTAssertFalse(launch.accountOpenFailed)
                 XCTAssertEqual(try enrollment.load(), record)
                 XCTAssertTrue(try join.archivedDepartures().isEmpty)
@@ -322,6 +322,50 @@ final class V2RevocationRecoveryTests: XCTestCase {
     }
 
     @MainActor
+    func testUnreadableLocalStoreKeepsApprovedDeviceEnrolledAndReconnectsAfterUnlock() async throws {
+        let namespace = "locked-store-test-" + UUID().uuidString
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        let join = NativeGuidedJoinStore(namespace: namespace)
+        let identities = NativeInstallationIdentityStore(namespace: namespace + ".key.fixture")
+        defer {
+            try? identities.retire()
+            _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                               kSecAttrService as String: namespace] as CFDictionary)
+        }
+        let identity = try identities.loadOrCreate()
+        let record = NativeEnrollmentRecord(host: "relay.example", enrollmentPort: 18444, relayPort: 18443,
+            trustedRootDER: identity.certificateDER, identityLabel: identity.label, deviceID: identity.deviceID,
+            approvalCode: "", statusSecret: "", expiresAt: nil, statusExpiresAt: nil, personID: "person")
+        try enrollment.retainAccount(record)
+        let store = TemporarilyUnreadableStore()
+        let launch = NativeAppLaunch(arguments: [], enrollmentStore: enrollment, joinStore: join,
+            accountPersistence: { try store.open() })
+        await launch.restoreInstallation()
+        XCTAssertEqual(launch.route, .restoring, "An approved phone must not be offered sign-in.")
+        XCTAssertTrue(launch.waitingForStoredAccount)
+        XCTAssertEqual(try enrollment.load(), record)
+        // The protected-data event and foreground loop use this same path.
+        await launch.retryStoredInstallationIfNeeded()
+        XCTAssertEqual(launch.route, .restoring, "A retry before unlock preserves the enrollment.")
+
+        let lifecycle = NativeRelayLifecycle(enrollment: enrollment)
+        launch.guidedJoin.connectApproved = { restored in
+            XCTAssertEqual(restored, record)
+            XCTAssertEqual(launch.route, .restoring, "Opening the account must not show sign-in.")
+            try await launch.activate(enrollment.material(from: restored), lifecycle: lifecycle)
+            return true
+        }
+        store.unlock()
+        await launch.retryStoredInstallationIfNeeded()
+        XCTAssertEqual(launch.route, .inbox)
+        XCTAssertEqual(launch.inboxPresentation?.notificationContext.identity, record.accountIdentity)
+        XCTAssertFalse(launch.waitingForStoredAccount)
+        XCTAssertEqual(try enrollment.load(), record)
+        launch.guidedJoin.connectApproved = nil
+        await lifecycle.deactivate()
+    }
+
+    @MainActor
     func testKnownRevokedCredentialStillRequiresSignInWhileKeychainIsLocked() async throws {
         let namespace = "revoked-locked-test-" + UUID().uuidString
         let enrollment = NativeEnrollmentStore(service: namespace)
@@ -340,6 +384,57 @@ final class V2RevocationRecoveryTests: XCTestCase {
         XCTAssertEqual(launch.route, .signIn)
         guard case .reenrolmentRequired = launch.state else { return XCTFail("Expected revoked recovery.") }
         XCTAssertFalse(launch.accountOpenFailed)
+    }
+
+    func testSigningInAgainAsTheSavedAccountWorksAndAnotherPersonIsStillRefused() throws {
+        let origin = try XCTUnwrap(URL(string: "https://session.example"))
+        func result(person: String, device: String, oldDevice: String = "unknown") throws -> NativeSignInAPI.Result {
+            try JSONDecoder().decode(NativeSignInAPI.Result.self, from: Data(
+                "{\"person_id\":\"\(person)\",\"device_id\":\"\(device)\",\"duplicate\":false,\"old_device\":\"\(oldDevice)\"}".utf8))
+        }
+        func signIn(_ store: NativeEnrollmentStore, _ result: NativeSignInAPI.Result,
+                    attachedLegacy: NativeEnrollmentRecord? = nil) throws -> NativeEnrollmentRecord {
+            try store.retainSignedInSession(origin: origin, proof: NativeSessionProof(), result: result,
+                                            label: "Phone", attachedLegacy: attachedLegacy)
+        }
+        // An invitation-approved phone, as in the report, and a signed-in one.
+        let approved = NativeEnrollmentRecord(host: "session.example", enrollmentPort: 18444, relayPort: 18443,
+            trustedRootDER: Data([1]), identityLabel: "certificate", deviceID: "device",
+            approvalCode: "", statusSecret: "", expiresAt: nil, statusExpiresAt: nil, personID: "person")
+        for savesApprovedDevice in [true, false] {
+            let namespace = "sign-in-again-test-" + UUID().uuidString
+            let store = NativeEnrollmentStore(service: namespace)
+            defer { _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                                      kSecAttrService as String: namespace] as CFDictionary) }
+            let saved: NativeEnrollmentRecord
+            if savesApprovedDevice {
+                try store.retainAccount(approved)
+                saved = approved
+            } else {
+                saved = try signIn(store, result(person: "person", device: "device"))
+            }
+
+            XCTAssertThrowsError(try signIn(store, result(person: "another-person", device: "another-device")))
+            XCTAssertEqual(try store.accounts(), [saved])
+
+            // A new device from the server is kept beside the saved account,
+            // so the earlier sign-in and what it saved stay reachable.
+            let again = try signIn(store, result(person: "person", device: "new-device"))
+            XCTAssertEqual(try store.accounts(), [saved, again])
+            XCTAssertEqual(try store.load(), again)
+        }
+
+        // A server that attaches the session to the approved device keeps one account.
+        let namespace = "sign-in-again-test-" + UUID().uuidString
+        let store = NativeEnrollmentStore(service: namespace)
+        defer { _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                                  kSecAttrService as String: namespace] as CFDictionary) }
+        try store.retainAccount(approved)
+        let attached = try signIn(store, result(person: "person", device: "device", oldDevice: "attached"),
+                                  attachedLegacy: approved)
+        XCTAssertEqual(attached.accountIdentity, approved.accountIdentity)
+        XCTAssertEqual(try store.accounts(), [attached])
+        XCTAssertEqual(try store.load(), attached)
     }
 
     @MainActor
@@ -544,6 +639,22 @@ private struct HostedRecoveryExchange: ClientAPITransport {
 
 /// Returns the OS status seen while protected Keychain data is unavailable,
 /// then reads the same real fixture identity after unlock.
+/// Fails the way the protected unsent-actions file does while the phone is locked.
+private final class TemporarilyUnreadableStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private let persistence = MemoryPendingActionPersistence()
+    private var isLocked = true
+
+    func unlock() { lock.withLock { isLocked = false } }
+
+    func open() throws -> any PendingActionPersistence {
+        if lock.withLock({ isLocked }) {
+            throw AttentionStoreError.persistence("The file is protected while the phone is locked.")
+        }
+        return persistence
+    }
+}
+
 private final class TemporarilyUnreadableKeychain: @unchecked Sendable {
     private let lock = NSLock()
     private let itemClass: CFString
