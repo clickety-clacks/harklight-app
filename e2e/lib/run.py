@@ -1,0 +1,230 @@
+"""The app repository's e2e entry point (harklight-e2e contract C2).
+
+Runs one suite, chosen by HARKLIGHT_E2E_SUITE:
+
+  app-lib     the app's networking and data library (NativeRelay) on this Mac,
+              through `swift test`, against the Server in stack.json
+  ios-iphone  the app on an iPhone simulator, through XCUITest
+  ios-ipad    the app on an iPad simulator, through XCUITest
+
+Each journey is listed once in e2e/journeys.json with its C3 areas and the
+test that runs it. result.json is written before anything runs, with every
+selected journey `not_run`, and rewritten as each one finishes.
+"""
+import argparse
+import datetime
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import time
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+AREAS = ["enroll", "send", "answer", "chat", "feed", "files", "inbox", "fyi-progress", "focus-priority",
+         "push", "shared-groups", "mcp", "hosted-account", "hosted-billing", "hosted-onboarding",
+         "upgrade", "install", "tightbeam"]
+SUITES = ("app-lib", "ios-iphone", "ios-ipad")
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def git_commit():
+    try:
+        return subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+class Usage(Exception):
+    pass
+
+
+def parse(argv):
+    p = argparse.ArgumentParser(prog="e2e/run", add_help=True)
+    p.add_argument("--stack", required=True)
+    p.add_argument("--select", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--suite", help="by hand only; the runner sets HARKLIGHT_E2E_SUITE")
+    try:
+        a = p.parse_args(argv)
+    except SystemExit:
+        raise Usage("bad options")
+    a.suite = os.environ.get("HARKLIGHT_E2E_SUITE") or a.suite or "app-lib"
+    if a.suite not in SUITES:
+        raise Usage(f"unknown suite {a.suite}; expected one of {', '.join(SUITES)}")
+    if a.select == "all":
+        a.areas = "all"
+    else:
+        a.areas = [x.strip() for x in a.select.split(",") if x.strip()]
+        unknown = [x for x in a.areas if x not in AREAS]
+        if unknown or not a.areas:
+            raise Usage(f"unknown areas: {', '.join(unknown) or '(none)'}")
+    a.stack = os.path.abspath(a.stack)
+    a.out = os.path.abspath(a.out)
+    return a
+
+
+class Report:
+    def __init__(self, a, journeys, stack):
+        self.path = pathlib.Path(a.out) / "result.json"
+        servers = {name: {"version": s.get("version", ""), "package_sha256": s.get("package_sha256"),
+                          "source_commit": s.get("source_commit")}
+                   for name, s in (stack.get("servers") or {}).items()}
+        main = (stack.get("servers") or {}).get("main", {})
+        self.data = {
+            "schema": 1,
+            "suite": a.suite,
+            "suite_commit": git_commit(),
+            "select": a.areas,
+            "versions": {k: v for k, v in {"server": main.get("version"), "app": git_commit()}.items() if v},
+            "servers": servers,
+            "started_at": now(),
+            "finished_at": None,
+            "operations": [{"name": j["name"], "areas": j["areas"], "status": "not_run", "detail": "not reached",
+                            "duration_ms": None, "evidence": None, "stands_in": j.get("stands_in", [])}
+                           for j in journeys],
+            "passed": False,
+        }
+        self.save()
+
+    def row(self, index, **fields):
+        self.data["operations"][index].update(fields)
+        self.save()
+
+    def finish(self):
+        ops = self.data["operations"]
+        self.data["passed"] = all(o["status"] == "pass" for o in ops)
+        self.data["finished_at"] = now()
+        self.save()
+        return self.data["passed"]
+
+    def save(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.data, indent=2) + "\n")
+        tmp.replace(self.path)
+
+
+def agent_version(agent):
+    if not agent:
+        return None
+    try:
+        out = subprocess.run([agent, "--version"], capture_output=True, text=True, timeout=30).stdout
+    except OSError:
+        return None
+    m = re.search(r"(\d+\.\d+\.\d+\S*)", out)
+    return m.group(1) if m else None
+
+
+def first_failure(text):
+    for pattern in (r"error: .*", r"XCTAssert\w*.*failed.*", r"failed - .*", r"Timed out.*", r"skipped.*"):
+        m = re.search(pattern, text)
+        if m:
+            return m.group(0)[:500]
+    return "failed; see the evidence log"
+
+
+def log_tail(path, lines=200):
+    try:
+        return "\n".join(pathlib.Path(path).read_text(errors="replace").splitlines()[-lines:])
+    except OSError:
+        return ""
+
+
+def run_logged(argv, log, env=None, cwd=None, timeout=None):
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "w") as f:
+        f.write("$ " + " ".join(argv) + "\n")
+        f.flush()
+        try:
+            return subprocess.run(argv, stdout=f, stderr=subprocess.STDOUT, env=env, cwd=cwd, timeout=timeout).returncode
+        except subprocess.TimeoutExpired:
+            f.write(f"\n[e2e/run] timed out after {timeout}s\n")
+            return 124
+
+
+# ---------------------------------------------------------------- app-lib
+def run_app_lib(a, journeys, report, env):
+    package = REPO / "NativeRelay"
+    out = pathlib.Path(a.out)
+    build_log = out / "evidence" / "build" / "swift-build.log"
+    code = run_logged(["swift", "build", "--build-tests", "--package-path", str(package)], build_log, env=env)
+    if code != 0:
+        detail = "build failed: " + first_failure(log_tail(build_log))
+        for i, _ in enumerate(journeys):
+            report.row(i, status="not_run", detail=detail, evidence="evidence/build/")
+        return
+    for i, j in enumerate(journeys):
+        slug = j["name"].split(" ", 1)[0]
+        evidence = out / "evidence" / slug
+        evidence.mkdir(parents=True, exist_ok=True)
+        log = evidence / "swift-test.log"
+        test_env = dict(env, HARKLIGHT_E2E_EVIDENCE=str(evidence))
+        start = time.monotonic()
+        code = run_logged(["swift", "test", "--skip-build", "--package-path", str(package),
+                           "--filter", "^" + re.escape(j["test"]) + "$"], log, env=test_env,
+                          timeout=j.get("timeout_s", 1200))
+        ms = int((time.monotonic() - start) * 1000)
+        text = log_tail(log, 400)
+        ran = re.search(r"Executed [1-9]\d* tests?", text)
+        skipped = re.search(r"Test Case .* skipped", text) or re.search(r"with [1-9]\d* tests? skipped", text)
+        if code == 0 and ran and not skipped:
+            report.row(i, status="pass", detail="", duration_ms=ms, evidence=f"evidence/{slug}/")
+        elif code == 0 and not ran:
+            report.row(i, status="not_run", detail="the test was not found", duration_ms=ms,
+                       evidence=f"evidence/{slug}/")
+        else:
+            report.row(i, status="fail", detail=first_failure(text), duration_ms=ms, evidence=f"evidence/{slug}/")
+
+
+# ---------------------------------------------------------------- simulator
+def run_simulator(a, journeys, report, env):
+    for i, _ in enumerate(journeys):
+        report.row(i, status="not_run", detail="simulator journeys are not built yet")
+
+
+def main(argv):
+    try:
+        a = parse(argv)
+    except Usage as e:
+        print(f"e2e/run: {e}", file=sys.stderr)
+        return 2
+    manifest = json.loads((REPO / "e2e" / "journeys.json").read_text())
+    every = manifest["suites"].get(a.suite, [])
+    journeys = [j for j in every if a.areas == "all" or set(j["areas"]) & set(a.areas)]
+    try:
+        stack = json.loads(pathlib.Path(a.stack).read_text())
+    except (OSError, ValueError) as e:
+        print(f"e2e/run: cannot read the stack: {e}", file=sys.stderr)
+        stack = {}
+    report = Report(a, journeys, stack)
+    agent = os.environ.get("HARKLIGHT_E2E_AGENT")
+    if (v := agent_version(agent)):
+        report.data["versions"]["agent"] = v
+        report.save()
+    env = dict(os.environ, HARKLIGHT_E2E_STACK_JSON=a.stack)
+    if journeys and stack:
+        missing = [k for k in ("HARKLIGHT_E2E_STACK_TOOL", "HARKLIGHT_E2E_AGENT") if not os.environ.get(k)]
+        if missing:
+            for i, _ in enumerate(journeys):
+                report.row(i, detail="missing " + ", ".join(missing))
+        elif a.suite == "app-lib":
+            run_app_lib(a, journeys, report, env)
+        else:
+            run_simulator(a, journeys, report, env)
+    elif journeys:
+        for i, _ in enumerate(journeys):
+            report.row(i, detail="no readable stack.json")
+    passed = report.finish()
+    for o in report.data["operations"]:
+        print(f"{o['status']:7} {o['name']}" + (f"  ({o['detail']})" if o.get("detail") else ""))
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

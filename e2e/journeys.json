@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "suites": {
+    "app-lib": [
+      {
+        "name": "AL-01 connect, sign in, sync the inbox, resume the feed",
+        "areas": ["enroll", "feed"],
+        "test": "HarklightNativeRelayE2ETests.AL01ConnectSyncTests/testConnectSyncAndResumeTheFeed"
+      }
+    ],
+    "ios-iphone": [],
+    "ios-ipad": []
+  }
+}

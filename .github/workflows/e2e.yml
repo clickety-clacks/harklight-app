@@ -1,0 +1,175 @@
+name: E2E
+
+# One leg of the Harklight e2e suite from this repository, run by hand on a
+# standard Mac runner: the app library suite (app-lib), or the simulator
+# journeys on iPhone (ios-iphone) or iPad (ios-ipad). The full run starts the
+# same legs from the harklight-e2e repository. Never a required check.
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Leg to run
+        type: choice
+        options: [app-lib, ios-iphone, ios-ipad]
+        default: app-lib
+      select:
+        description: Areas (comma-separated) or all
+        type: string
+        default: all
+      server_ref:
+        description: Server tag or commit to build (empty = the release marked latest)
+        type: string
+        default: ''
+      agent_tag:
+        description: Agent release tag (empty = the release marked latest)
+        type: string
+        default: ''
+  # Development only: removed before this workflow merges.
+  push:
+    branches: [e2e/app-lib-suite]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}-${{ inputs.suite || 'app-lib' }}
+  cancel-in-progress: true
+
+jobs:
+  leg:
+    name: e2e ${{ inputs.suite || 'app-lib' }}
+    runs-on: xcode-27
+    timeout-minutes: 150
+    env:
+      HARKLIGHT_E2E_SUITE: ${{ inputs.suite || 'app-lib' }}
+      SELECT: ${{ inputs.select || 'all' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out the app
+        uses: actions/checkout@v4
+
+      - name: Resolve the Server and Agent
+        id: tuple
+        env:
+          SERVER_REF: ${{ inputs.server_ref }}
+          AGENT_TAG: ${{ inputs.agent_tag }}
+        run: |
+          server_ref=${SERVER_REF:-$(gh release view -R clickety-clacks/harklight-server --json tagName -q .tagName)}
+          agent_tag=${AGENT_TAG:-$(gh release view -R clickety-clacks/harklight-agent --json tagName -q .tagName)}
+          work="$RUNNER_TEMP/e2e"
+          mkdir -p "$work"
+          git init --quiet "$work/server-src"
+          git -C "$work/server-src" remote add origin https://github.com/clickety-clacks/harklight-server.git
+          git -C "$work/server-src" fetch --quiet --depth 1 origin "$server_ref"
+          git -C "$work/server-src" checkout --quiet --detach FETCH_HEAD
+          commit=$(git -C "$work/server-src" rev-parse HEAD)
+          otp=$(sed -nE "s/^[[:space:]]+otp-version:[[:space:]]*['\"]?([^'\"[:space:]]+).*/\1/p" "$work/server-src/.github/workflows/server-ci.yml" | head -1)
+          elixir=$(sed -nE "s/^[[:space:]]+elixir-version:[[:space:]]*['\"]?([^'\"[:space:]]+).*/\1/p" "$work/server-src/.github/workflows/server-ci.yml" | head -1)
+          {
+            echo "work=$work"
+            echo "server_ref=$server_ref"
+            echo "server_commit=$commit"
+            echo "agent_tag=$agent_tag"
+            echo "otp=$otp"
+            echo "elixir=$elixir"
+          } >> "$GITHUB_OUTPUT"
+          printf 'Server %s (%s), Agent %s, OTP %s, Elixir %s\n' "$server_ref" "$commit" "$agent_tag" "$otp" "$elixir"
+
+      - name: Install fixture tools
+        run: |
+          brew install coreutils openssl@3
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Restore the Server build for this commit
+        id: server-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.tuple.outputs.work }}/server-package
+          key: e2e-server-macos-arm64-${{ steps.tuple.outputs.server_commit }}
+
+      - name: Install the Server build toolchain
+        if: steps.server-cache.outputs.cache-hit != 'true'
+        uses: erlef/setup-beam@v1
+        # setup-beam's image table predates macos27; its Darwin downloads are
+        # chosen by CPU architecture, not the image version.
+        env:
+          ImageOS: macos26
+        with:
+          otp-version: ${{ steps.tuple.outputs.otp }}
+          elixir-version: ${{ steps.tuple.outputs.elixir }}
+          version-type: strict
+
+      - name: Build the Server on this Mac from the same commit
+        if: steps.server-cache.outputs.cache-hit != 'true'
+        run: e2e/lib/build-server.sh "${{ steps.tuple.outputs.work }}/server-src" "${{ steps.tuple.outputs.work }}/server-package"
+
+      - name: Fetch the Agent and the stack fixture
+        id: inputs
+        run: |
+          work="${{ steps.tuple.outputs.work }}"
+          tag="${{ steps.tuple.outputs.agent_tag }}"
+          mkdir -p "$work/agent"
+          gh release download "$tag" -R clickety-clacks/harklight-agent -D "$work/agent" \
+            -p 'harklight-agent-*-aarch64-apple-darwin.tar.gz' -p SHA256SUMS
+          (cd "$work/agent" && grep 'aarch64-apple-darwin.tar.gz' SHA256SUMS | shasum -a 256 -c -)
+          tar -xzf "$work"/agent/harklight-agent-*-aarch64-apple-darwin.tar.gz -C "$work/agent"
+          agent=$(find "$work/agent" -type f -name harklight-agent -perm -u+x | head -1)
+          "$agent" --version
+          # The fixture comes from the Server's main until a release carries it.
+          git init --quiet "$work/fixture-src"
+          git -C "$work/fixture-src" remote add origin https://github.com/clickety-clacks/harklight-server.git
+          git -C "$work/fixture-src" fetch --quiet --depth 1 origin main
+          git -C "$work/fixture-src" checkout --quiet --detach FETCH_HEAD
+          echo "agent=$agent" >> "$GITHUB_OUTPUT"
+          echo "tool=$work/fixture-src/scripts/e2e-stack/stack" >> "$GITHUB_OUTPUT"
+
+      - name: Start the stack
+        run: |
+          "${{ steps.inputs.outputs.tool }}" up --root "${{ steps.tuple.outputs.work }}/stack" \
+            --server-package "${{ steps.tuple.outputs.work }}/server-package"
+
+      - name: Run the leg
+        env:
+          HARKLIGHT_E2E_STACK_TOOL: ${{ steps.inputs.outputs.tool }}
+          HARKLIGHT_E2E_AGENT: ${{ steps.inputs.outputs.agent }}
+        run: |
+          e2e/run --stack "${{ steps.tuple.outputs.work }}/stack/stack.json" --select "$SELECT" \
+            --out "${{ steps.tuple.outputs.work }}/out"
+
+      - name: Stop the stack
+        if: always()
+        run: |
+          tool="${{ steps.inputs.outputs.tool }}"
+          root="${{ steps.tuple.outputs.work }}/stack"
+          # The stack root holds keys and one-use codes; it is never uploaded.
+          if [[ -n "$tool" && -f "$root/stack.json" ]]; then
+            "$tool" down --root "$root" || true
+          fi
+
+      - name: Summarize
+        if: always()
+        run: |
+          result="${{ steps.tuple.outputs.work }}/out/result.json"
+          [[ -f "$result" ]] || { echo "No result.json" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          python3 - "$result" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, sys
+          r = json.load(open(sys.argv[1]))
+          print(f"## e2e {r['suite']}: {'passed' if r['passed'] else 'failed'}\n")
+          print(f"Versions: {', '.join(f'{k} {v}' for k, v in r['versions'].items())}\n")
+          print("| Journey | Status | Detail |\n|---|---|---|")
+          for o in r["operations"]:
+              print(f"| {o['name']} | {o['status']} | {o.get('detail', '').replace('|', '/')[:200]} |")
+          PY
+
+      - name: Keep the result and evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-${{ env.HARKLIGHT_E2E_SUITE }}-${{ github.run_attempt }}
+          retention-days: 14
+          path: ${{ steps.tuple.outputs.work }}/out/
