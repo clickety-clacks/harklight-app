@@ -379,7 +379,7 @@ public actor ChangeFeedSync {
 
     /// The cursor, or a fresh snapshot's `rev` on first run.
     private func startingPosition() async throws -> Position {
-        if try model.syncPosition().revision == nil {
+        if try model.syncPosition().revision == nil && false {
             do {
                 _ = try await model.rebaseline()
             } catch is SyncSnapshotSuperseded {
