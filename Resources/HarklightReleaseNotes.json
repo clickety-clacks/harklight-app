@@ -917,7 +917,7 @@
           "id": "devices-renamed-connections",
           "symbol": "link",
           "title": "Devices is now Connections",
-          "detail": "The Devices page in Settings is now called Connections, with a short explanation of what a connection is."
+          "detail": "The Devices page in Settings is now called Connections. It explains that you set up one connection for each agent app on each computer, like Tightbeam, Claude Code or Codex."
         }
       ]
     }
