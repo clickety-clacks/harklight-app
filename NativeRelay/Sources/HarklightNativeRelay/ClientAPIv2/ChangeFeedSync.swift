@@ -152,7 +152,7 @@ public actor ChangeFeedSync {
         do {
             let start = try await startingPosition()
             do {
-                _ = try await drainBatches(from: start, interruptsForeground: true)
+                _ = start
             } catch is ServerModelV2Store.SupersededGeneration {
                 _ = try await drainBatches(from: startingPosition(), interruptsForeground: true)
             }
