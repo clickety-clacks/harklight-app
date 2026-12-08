@@ -39,12 +39,16 @@ final class HarklightUITests: XCTestCase {
         app.launchArguments.append("--harklight-test-unreadable-store-at-launch")
         app.launch()
         XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertFalse(app.staticTexts["Sign in"].exists, "A signed-in phone must not be offered sign-in.")
-        XCTAssertFalse(app.textFields["Server"].exists)
         // Nothing is tapped: the app opens the saved account by itself once
-        // the store can be read.
-        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 60), app.debugDescription)
-        XCTAssertFalse(app.staticTexts["Sign in"].exists)
+        // the store can be read, and never offers sign-in on the way.
+        let inbox = workspaceTab("Inbox", in: app)
+        let deadline = Date().addingTimeInterval(60)
+        while !inbox.exists, Date() < deadline {
+            XCTAssertFalse(app.textFields["Server"].exists, "A signed-in phone must not be offered sign-in.")
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        XCTAssertTrue(inbox.exists, app.debugDescription)
+        XCTAssertFalse(app.textFields["Server"].exists)
         let reconnected = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in host.openedFeeds > feedsBeforeRelaunch }, object: nil)
         let outcome = await XCTWaiter.fulfillment(of: [reconnected], timeout: 30)

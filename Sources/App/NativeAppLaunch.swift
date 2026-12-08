@@ -156,6 +156,8 @@ final class NativeAppLaunch {
     /// The saved account is intact, but its Keychain credential or local
     /// store cannot be read yet, as happens while the phone is locked.
     private(set) var waitingForStoredAccount = false { didSet { updateRoute() } }
+    /// Whether the restore attempt in progress found the account unreadable.
+    @ObservationIgnored private var storedAccountIsUnreadable = false
     @ObservationIgnored private var activationGeneration = UUID()
     @ObservationIgnored private let archivedPersistence: @MainActor () throws -> any PendingActionPersistence
     @ObservationIgnored private let accountPersistence: @Sendable () throws -> any PendingActionPersistence
@@ -433,13 +435,14 @@ final class NativeAppLaunch {
         if isIsolatedRelayTestSeed { return }
 #endif
         try? guidedJoinStore.resumeArchivedDepartureCleanup()
+        // A retry keeps waiting until it has opened the account or found it
+        // still unreadable, so opening it never shows sign-in in between.
+        storedAccountIsUnreadable = false
+        defer { waitingForStoredAccount = storedAccountIsUnreadable }
         let storedRecord: NativeEnrollmentRecord?
         do { storedRecord = try enrollment.load() }
         catch NativeEnrollmentError.credentialUnavailable {
-            // Keychain data can be unavailable until the phone is unlocked.
-            // Keep restoration retryable instead of offering a new sign-in.
-            waitingForStoredAccount = true
-            accountOpenFailed = false
+            waitForStoredAccount()
             return
         } catch {
             // Retain the existing handling for missing or invalid saved data.
@@ -450,12 +453,10 @@ final class NativeAppLaunch {
         catch NativeEnrollmentError.credentialUnavailable {
             activeEnrollmentRecord = storedRecord
             state = .enrollmentRequired
-            waitingForStoredAccount = true
-            accountOpenFailed = false
+            waitForStoredAccount()
             return
         } catch { canOpen = false }
         if let record = storedRecord, !canOpen {
-            waitingForStoredAccount = false
             accountOpenFailed = false
             refreshArchivedAccounts()
             let archived = NativeAccountDeparture(record: record, replacement: nil, removed: true)
@@ -465,7 +466,6 @@ final class NativeAppLaunch {
             state = .reenrolmentRequired(record)
             return
         }
-        waitingForStoredAccount = false
         accountOpenFailed = false
         refreshArchivedAccounts()
         if let departure = try? guidedJoinStore.departure(),
@@ -533,9 +533,10 @@ final class NativeAppLaunch {
         await guidedJoin.restorePendingAddition()
     }
 
-    /// The local store can be unreadable until the phone is unlocked. Keep
-    /// restoration retryable instead of offering a new sign-in.
+    /// Keychain data and the local store can be unreadable until the phone is
+    /// unlocked. Keep restoration retryable instead of offering a new sign-in.
     private func waitForStoredAccount() {
+        storedAccountIsUnreadable = true
         waitingForStoredAccount = true
         accountOpenFailed = false
     }
@@ -1544,13 +1545,8 @@ final class NativeAppLaunch {
         let result = try await api.redeem(redemption)
         if pending.addingAccount == true { try persistDraftsBeforeChangingAccounts() }
         if result.oldDevice != .attached {
-            // Signing in again as the saved account replaces it, so its unsent
-            // replies move to the new sign-in like a revoked account's.
-            let replaced = pending.addingAccount == true ? nil : try enrollment.load().flatMap {
-                $0.v2Revoked != true && $0.isSameAccount(origin: pending.origin, personID: result.personID) ? $0 : nil
-            }
             try await restoreAuthorizedOutboxes(origin: pending.origin, result: result, proof: redemption.proof,
-                                                  provedDeviceID: legacy?.deviceID, replaced: replaced)
+                                                  provedDeviceID: legacy?.deviceID)
         }
         let record = try enrollment.retainSignedInSession(origin: pending.origin, proof: redemption.proof,
                                                            result: result, label: label, attachedLegacy: legacy,
@@ -1567,19 +1563,19 @@ final class NativeAppLaunch {
     }
 
     private func restoreAuthorizedOutboxes(origin: URL, result: NativeSignInAPI.Result,
-                                           proof: NativeSessionProof, provedDeviceID: String?,
-                                           replaced: NativeEnrollmentRecord? = nil) async throws {
+                                           proof: NativeSessionProof, provedDeviceID: String?) async throws {
         let candidates = archivedAccountDepartures.filter {
             $0.record.v2Revoked == true && $0.v2SignOut != true &&
                 NativeAuthorityBinding.samePerson($0.record.personID, result.personID)
-        }.map(\.record) + [replaced].compactMap { $0 }
+        }
         guard !candidates.isEmpty else { return }
         let transport = try HTTPSClientAPITransport(origin: origin, bearer: proof.bearer)
         defer { transport.close() }
         let api = NativeSignInAPI(transport: transport)
         let destination = ProfileIdentity(trustedRelayAuthority: ExactText(origin.absoluteString),
                                            personID: ExactText(result.personID), deviceID: ExactText(result.deviceID))
-        for record in candidates {
+        for candidate in candidates {
+            let record = candidate.record
             let authorized: Bool
             if let savedOrigin = record.signedInOrigin {
                 authorized = savedOrigin == origin

@@ -351,6 +351,7 @@ final class V2RevocationRecoveryTests: XCTestCase {
         let lifecycle = NativeRelayLifecycle(enrollment: enrollment)
         launch.guidedJoin.connectApproved = { restored in
             XCTAssertEqual(restored, record)
+            XCTAssertEqual(launch.route, .restoring, "Opening the account must not show sign-in.")
             try await launch.activate(enrollment.material(from: restored), lifecycle: lifecycle)
             return true
         }
@@ -385,28 +386,55 @@ final class V2RevocationRecoveryTests: XCTestCase {
         XCTAssertFalse(launch.accountOpenFailed)
     }
 
-    func testSigningInAgainAsTheSavedAccountReplacesItAndAnotherPersonIsStillRefused() throws {
+    func testSigningInAgainAsTheSavedAccountWorksAndAnotherPersonIsStillRefused() throws {
+        let origin = try XCTUnwrap(URL(string: "https://session.example"))
+        func result(person: String, device: String, oldDevice: String = "unknown") throws -> NativeSignInAPI.Result {
+            try JSONDecoder().decode(NativeSignInAPI.Result.self, from: Data(
+                "{\"person_id\":\"\(person)\",\"device_id\":\"\(device)\",\"duplicate\":false,\"old_device\":\"\(oldDevice)\"}".utf8))
+        }
+        func signIn(_ store: NativeEnrollmentStore, _ result: NativeSignInAPI.Result,
+                    attachedLegacy: NativeEnrollmentRecord? = nil) throws -> NativeEnrollmentRecord {
+            try store.retainSignedInSession(origin: origin, proof: NativeSessionProof(), result: result,
+                                            label: "Phone", attachedLegacy: attachedLegacy)
+        }
+        // An invitation-approved phone, as in the report, and a signed-in one.
+        let approved = NativeEnrollmentRecord(host: "session.example", enrollmentPort: 18444, relayPort: 18443,
+            trustedRootDER: Data([1]), identityLabel: "certificate", deviceID: "device",
+            approvalCode: "", statusSecret: "", expiresAt: nil, statusExpiresAt: nil, personID: "person")
+        for savesApprovedDevice in [true, false] {
+            let namespace = "sign-in-again-test-" + UUID().uuidString
+            let store = NativeEnrollmentStore(service: namespace)
+            defer { _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                                      kSecAttrService as String: namespace] as CFDictionary) }
+            let saved: NativeEnrollmentRecord
+            if savesApprovedDevice {
+                try store.retainAccount(approved)
+                saved = approved
+            } else {
+                saved = try signIn(store, result(person: "person", device: "device"))
+            }
+
+            XCTAssertThrowsError(try signIn(store, result(person: "another-person", device: "another-device")))
+            XCTAssertEqual(try store.accounts(), [saved])
+
+            // A new device from the server is kept beside the saved account,
+            // so the earlier sign-in and what it saved stay reachable.
+            let again = try signIn(store, result(person: "person", device: "new-device"))
+            XCTAssertEqual(try store.accounts(), [saved, again])
+            XCTAssertEqual(try store.load(), again)
+        }
+
+        // A server that attaches the session to the approved device keeps one account.
         let namespace = "sign-in-again-test-" + UUID().uuidString
         let store = NativeEnrollmentStore(service: namespace)
         defer { _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
                                   kSecAttrService as String: namespace] as CFDictionary) }
-        let origin = try XCTUnwrap(URL(string: "https://session.example"))
-        func result(person: String, device: String) throws -> NativeSignInAPI.Result {
-            try JSONDecoder().decode(NativeSignInAPI.Result.self, from:
-                Data("{\"person_id\":\"\(person)\",\"device_id\":\"\(device)\",\"duplicate\":false}".utf8))
-        }
-        let saved = try store.retainSignedInSession(origin: origin, proof: NativeSessionProof(),
-            result: result(person: "person", device: "device"), label: "Phone", attachedLegacy: nil)
-
-        XCTAssertThrowsError(try store.retainSignedInSession(origin: origin, proof: NativeSessionProof(),
-            result: result(person: "another-person", device: "another-device"), label: "Phone",
-            attachedLegacy: nil))
-        XCTAssertEqual(try store.load(), saved)
-
-        let again = try store.retainSignedInSession(origin: origin, proof: NativeSessionProof(),
-            result: result(person: "person", device: "new-device"), label: "Phone", attachedLegacy: nil)
-        XCTAssertEqual(try store.accounts(), [again])
-        XCTAssertEqual(try store.load(), again)
+        try store.retainAccount(approved)
+        let attached = try signIn(store, result(person: "person", device: "device", oldDevice: "attached"),
+                                  attachedLegacy: approved)
+        XCTAssertEqual(attached.accountIdentity, approved.accountIdentity)
+        XCTAssertEqual(try store.accounts(), [attached])
+        XCTAssertEqual(try store.load(), attached)
     }
 
     @MainActor

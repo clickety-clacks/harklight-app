@@ -141,7 +141,7 @@ struct NativeEnrollmentRecord: Codable, Equatable {
     }
 
     /// Whether a sign-in at this server as this person is the saved account
-    /// signing in again, which replaces it instead of adding another.
+    /// signing in again.
     func isSameAccount(origin: URL, personID: String) -> Bool {
         matchesRecoveryOrigin(origin) && NativeAuthorityBinding.samePerson(self.personID, personID)
     }
@@ -237,8 +237,11 @@ struct NativeEnrollmentStore {
             throw NativeEnrollmentError.invalidIdentity
         }
         let current = try load()
-        guard addingAccount || current == nil || current?.v2Revoked == true ||
-                current?.isSameAccount(origin: origin, personID: result.personID) == true else {
+        // Signing in again as the saved account is kept beside it like an
+        // added account, so nothing saved under the earlier sign-in is lost.
+        let signingInAgain = current?.v2Revoked != true &&
+            current?.isSameAccount(origin: origin, personID: result.personID) == true
+        guard addingAccount || signingInAgain || current == nil || current?.v2Revoked == true else {
             throw NativeJoinError.existingAccount
         }
         let port = origin.port ?? 443
@@ -254,7 +257,7 @@ struct NativeEnrollmentStore {
         record.signedInOrigin = origin
         if let name = result.displayName, !name.isEmpty { record.accountDisplayName = name }
         record.sessionMigration = .active(origin: origin, proof: proof)
-        if addingAccount {
+        if addingAccount || signingInAgain {
             try retainAccount(record)
         } else {
             try save(record)
