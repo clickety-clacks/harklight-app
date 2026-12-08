@@ -1,0 +1,170 @@
+import AttentionDomain
+import Foundation
+import HarklightNativeRelay
+import XCTest
+
+extension E2EClient {
+    /// Reads `/v2/me` (the answer-screen rules) and takes a full baseline, so
+    /// the repository holds what the app's screens would show.
+    func connectAndCatchUp() async throws {
+        _ = try await connection.refreshMe()
+        try await connection.catchUp()
+    }
+
+    var port: AttentionDomainPort { AttentionDomainPort(store: repository) }
+
+    func presented(titled title: String) throws -> PresentedRequest? {
+        let port = self.port
+        return try port.observe(context: port.context).requests.first { $0.title?.rawValue == title }
+    }
+
+    func compatibilityActions(titled title: String) throws -> [ProjectedAction] {
+        let request = try XCTUnwrap(presented(titled: title), "\(title) is presented")
+        guard case let .compatibility(actions) = request.projection else {
+            XCTFail("\(title) is not a choices screen: \(request.projection)")
+            return []
+        }
+        return actions
+    }
+}
+
+/// AL-02: decode and project what a real Server sends (area: inbox).
+///
+/// Every kind of message a real Agent sends is decoded by the library and
+/// projected into what the app shows: an FYI with Seen, a request with its
+/// choices and Other, a request for a written reply, and a Progress message
+/// with its bar.
+final class AL02DecodeProjectTests: XCTestCase {
+    func testEveryMessageKindIsDecodedAndProjected() async throws {
+        let stack = try E2EStack.load()
+        let agent = try stack.enrollAgent("al02-bot")
+        let client = try E2EClient(device: try stack.enrollDevice("al02-phone"))
+        defer { client.stop() }
+
+        let fyi = try agent.send("fyi", title: "AL-02 FYI", body: "Plain **FYI** body")
+        let choice = try agent.send("request", title: "AL-02 choice",
+                                    extra: ["--choice", "Proceed", "--choice", "Defer"])
+        let reply = try agent.send("request", title: "AL-02 written reply", extra: ["--reply"])
+        let progress = try agent.send("progress", title: "AL-02 progress",
+                                      extra: ["--progress", "30", "--progress-stage", "Build"])
+        try await client.connectAndCatchUp()
+
+        let fyiShown = try XCTUnwrap(client.presented(titled: fyi.title), "the FYI is in the inbox")
+        XCTAssertEqual(fyiShown.messageType, .fyi)
+        XCTAssertEqual(fyiShown.body?.rawValue, "Plain **FYI** body", "the body arrives exactly as sent")
+        XCTAssertEqual(fyiShown.informationalSeenStatus, .available, "an FYI offers Seen")
+
+        let choices = try client.compatibilityActions(titled: choice.title)
+        XCTAssertEqual(Array(choices.map(\.label.rawValue).prefix(2)), ["Proceed", "Defer"],
+                       "the sender's choices, in order")
+        XCTAssertEqual(choices.last?.kind, .text, "Other is the last choice")
+        XCTAssertEqual(try client.presented(titled: choice.title)?.messageType, .request)
+
+        let replyActions = try client.compatibilityActions(titled: reply.title)
+        XCTAssertTrue(replyActions.contains { $0.kind == .text }, "a written-reply request takes text")
+
+        let progressShown = try XCTUnwrap(client.presented(titled: progress.title), "the Progress message is held")
+        XCTAssertEqual(progressShown.messageType, .progress)
+        let bar = try XCTUnwrap(progressShown.messageProgress?.snapshot, "the Progress bar is readable")
+        XCTAssertEqual(bar.percent, 30, accuracy: 0.001)
+        XCTAssertEqual(bar.stage, "Build")
+
+        // The model holds each item once, in the Server's order.
+        let held = client.connection.model.snapshot.orderedItems.compactMap(\.title)
+        for title in [fyi.title, choice.title, reply.title, progress.title] {
+            XCTAssertEqual(held.filter { $0 == title }.count, 1, "\(title) is held once")
+        }
+    }
+}
+
+/// AL-03: answer shapes (area: answer).
+///
+/// The person answers through the same path a tap takes (the port records a
+/// durable intent; the connection hands it to the outbox), and the agent
+/// reads back exactly what was chosen: a choice with a note, Other with
+/// text, a written reply, and No comment.
+final class AL03AnswerShapesTests: XCTestCase {
+    private func answer(_ client: E2EClient, title: String,
+                        inputs: (([ProjectedAction]) throws -> [TypedInputRecord])?) async throws {
+        let request = try XCTUnwrap(client.presented(titled: title))
+        let port = client.port
+        // Opening the request binds the answer screen to its current revision, as the detail view does.
+        let opened = try port.inspect(context: port.context, request: request.key).requests.first
+        let selector = try XCTUnwrap(opened?.selector, "\(title) can be answered")
+        let intent = UUID()
+        if let inputs {
+            let actions = try client.compatibilityActions(titled: title)
+            _ = try port.submit(SubmitIntent(context: port.context, selector: selector, intentID: intent,
+                                             inputs: try inputs(actions)))
+        } else {
+            _ = try port.submitNoComment(context: port.context, selector: selector, intentID: intent)
+        }
+        try await client.connection.sendSavedAnswer(intent)
+    }
+
+    private func agentSees(_ agent: E2EAgent, _ sent: E2EAgent.Sent, _ fragments: [String]) async throws {
+        let itemID = try XCTUnwrap(sent.itemID, "the send returned an item id")
+        _ = try await E2E.eventually("the agent reads the answer to \(sent.title)", timeout: .seconds(45)) {
+            let text = try agent.run(["message-get", "--item-id", itemID]).stdout
+            return fragments.allSatisfy(text.contains) && text.contains("\"answer") ? text : nil
+        }
+    }
+
+    func testEachAnswerShapeReachesTheAgent() async throws {
+        let stack = try E2EStack.load()
+        let agent = try stack.enrollAgent("al03-bot")
+        let client = try E2EClient(device: try stack.enrollDevice("al03-phone"))
+        defer { client.stop() }
+
+        let withNote = try agent.send("request", title: "AL-03 choice with note",
+                                      extra: ["--choice", "Proceed", "--choice", "Defer"])
+        let other = try agent.send("request", title: "AL-03 other", extra: ["--choice", "Proceed", "--choice", "Defer"])
+        let written = try agent.send("request", title: "AL-03 written", extra: ["--reply"])
+        let noComment = try agent.send("request", title: "AL-03 no comment", extra: ["--choice", "Proceed"])
+        try await client.connectAndCatchUp()
+        let me = try await client.connection.refreshMe()
+        let notes = me.features["choice_notes"] == true
+        client.startForeground()
+        _ = try await E2E.eventually("the feed goes live") { client.isLive ? true : nil }
+
+        let note = "Only on Friday \(E2E.run)"
+        try await answer(client, title: withNote.title) { actions in
+            let proceed = try XCTUnwrap(actions.first { $0.label.rawValue == "Proceed" })
+            return notes ? [.compatibilityChoiceNote(action: proceed.id, note: ExactText(note))]
+                         : [.compatibilityValue(action: proceed.id)]
+        }
+        let otherText = "Neither, wait \(E2E.run)"
+        try await answer(client, title: other.title) { actions in
+            let text = try XCTUnwrap(actions.last { $0.kind == .text })
+            return [.compatibilityText(action: text.id, text: ExactText(otherText))]
+        }
+        let writtenText = "Written reply \(E2E.run)"
+        try await answer(client, title: written.title) { actions in
+            let text = try XCTUnwrap(actions.first { $0.kind == .text })
+            return [.compatibilityText(action: text.id, text: ExactText(writtenText))]
+        }
+        try await answer(client, title: noComment.title, inputs: nil)
+
+        try await agentSees(agent, withNote, notes ? ["choice", note] : ["choice"])
+        try await agentSees(agent, other, [otherText])
+        try await agentSees(agent, written, [writtenText])
+        try await agentSees(agent, noComment, [])
+
+        // The app sees each request answered once the Server confirms it.
+        for title in [withNote.title, other.title, written.title, noComment.title] {
+            _ = try await E2E.eventually("\(title) shows answered") {
+                try client.presented(titled: title)?.isResolved == true ? true : nil
+            }
+        }
+    }
+
+    /// The answer limits come from the Server, not from built-in defaults.
+    func testAnswerLimitsAreReadFromTheServer() async throws {
+        let stack = try E2EStack.load()
+        let client = try E2EClient(device: try stack.enrollDevice("al03-limits"))
+        defer { client.stop() }
+        let me = try await client.connection.refreshMe()
+        XCTAssertNotNil(me.answerUILimits, "the Server reports answer-screen limits")
+        XCTAssertNotNil(me.uploadCap, "the Server reports the upload cap")
+    }
+}

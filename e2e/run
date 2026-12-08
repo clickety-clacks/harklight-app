@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# The app repository's e2e entry point (contract C2 in harklight-e2e):
+#   e2e/run --stack <stack.json> --select <areas|all> --out <dir>
+# HARKLIGHT_E2E_SUITE picks the suite: app-lib, ios-iphone or ios-ipad.
+# See e2e/README.md.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd -P)
+exec python3 "$here/lib/run.py" "$@"
