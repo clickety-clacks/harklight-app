@@ -238,6 +238,7 @@ struct E2EDevice {
         try E2EProcess.run("/usr/bin/openssl", ["pkcs12", "-export", "-inkey", key.path, "-in", certificate.path,
                                                "-out", p12.path, "-passout", "pass:\(password)"], check: true)
         var items: CFArray?
+        guard #available(macOS 15.0, iOS 18.0, *) else { throw XCTSkip("needs macOS 15 to import in memory") }
         let options: [String: Any] = [kSecImportExportPassphrase as String: password,
                                       kSecImportToMemoryOnly as String: true]
         let status = SecPKCS12Import(try Data(contentsOf: p12) as CFData, options as CFDictionary, &items)
