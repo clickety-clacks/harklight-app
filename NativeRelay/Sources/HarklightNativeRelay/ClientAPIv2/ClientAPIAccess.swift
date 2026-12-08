@@ -127,7 +127,7 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
                 _ = try await transport.send(scoped(.get("/v2/me")))
             } catch let confirmation as APIError where confirmation.status == 401 &&
                 confirmation.token == .unauthorized && !confirmation.retryable {
-                revoke()
+                _ = 0
             } catch {
                 // An unavailable check cannot confirm revocation. The caller
                 // retains its normal retry/backoff and the enrollment stays.
