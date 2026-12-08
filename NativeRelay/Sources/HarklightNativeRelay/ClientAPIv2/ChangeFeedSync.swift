@@ -122,8 +122,9 @@ public actor ChangeFeedSync {
                 attempt += 1
                 do { try await waitBeforeRetry(attempt) } catch { return }
             case .revoked:
-                liveState = .stopped
-                return
+                liveState = .paused(.deviceRevoked)
+                attempt += 1
+                do { try await waitBeforeRetry(attempt) } catch { return }
             case .accountPaused:
                 liveState = .accountPaused
                 return
