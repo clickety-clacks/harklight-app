@@ -4,8 +4,34 @@
     "app-lib": [
       {
         "name": "AL-01 connect, sign in, sync the inbox, resume the feed",
-        "areas": ["enroll", "feed"],
+        "areas": [
+          "enroll",
+          "feed"
+        ],
         "test": "HarklightNativeRelayE2ETests.AL01ConnectSyncTests/testConnectSyncAndResumeTheFeed"
+      },
+      {
+        "name": "AL-02 decode and project what a real Server sends",
+        "areas": [
+          "inbox",
+          "send",
+          "fyi-progress"
+        ],
+        "test": "HarklightNativeRelayE2ETests.AL02DecodeProjectTests/testEveryMessageKindIsDecodedAndProjected"
+      },
+      {
+        "name": "AL-03 answer shapes reach the agent",
+        "areas": [
+          "answer"
+        ],
+        "test": "HarklightNativeRelayE2ETests.AL03AnswerShapesTests/testEachAnswerShapeReachesTheAgent"
+      },
+      {
+        "name": "AL-03 answer limits read from the Server",
+        "areas": [
+          "answer"
+        ],
+        "test": "HarklightNativeRelayE2ETests.AL03AnswerShapesTests/testAnswerLimitsAreReadFromTheServer"
       }
     ],
     "ios-iphone": [],
