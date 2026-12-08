@@ -24,9 +24,6 @@ on:
         description: Agent release tag (empty = the release marked latest)
         type: string
         default: ''
-  # Development only: removed before this workflow merges.
-  push:
-    branches: [e2e/app-lib-suite]
 
 permissions:
   contents: read
