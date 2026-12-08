@@ -576,7 +576,8 @@ final class V2RevocationRecoveryTests: XCTestCase {
         let failures: [(String, any Error)] = [
             ("server refuses the device", APIError(status: 401, token: .unauthorized, retryable: false, requestID: nil)),
             ("device key missing or mismatched", NativeEnrollmentError.invalidIdentity),
-            ("server rejects the request", APIError(status: 400, token: .invalidField, retryable: false, requestID: nil))
+            ("server rejects the request", APIError(status: 400, token: .invalidField, retryable: false, requestID: nil)),
+            ("server identity can't be verified", URLError(.serverCertificateUntrusted))
         ]
         for (name, failure) in failures {
             try await openApprovedDevice(failingFirstWith: failure) { launch, _ in

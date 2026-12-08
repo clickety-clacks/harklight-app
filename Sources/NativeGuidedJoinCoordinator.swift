@@ -127,8 +127,12 @@ final class NativeGuidedJoinCoordinator {
     /// this device, still leads to sign-in.
     static func isTransientOpeningFailure(_ error: any Error) -> Bool {
         switch error {
-        case NativeEnrollmentError.credentialUnavailable, AttentionStoreError.persistence, NativeJoinError.superseded, is URLError:
+        case NativeEnrollmentError.credentialUnavailable, AttentionStoreError.persistence, NativeJoinError.superseded:
             return true
+        case let error as URLError:
+            // A server identity that can't be verified won't fix itself.
+            return ![.serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid,
+                     .serverCertificateHasUnknownRoot, .secureConnectionFailed].contains(error.code)
         case let error as APIError:
             return error.retryable || error.status >= 500 || error.status == 429
         case let error as CocoaError:
