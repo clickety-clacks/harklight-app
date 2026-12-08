@@ -912,6 +912,12 @@
           "symbol": "photo.badge.plus",
           "title": "Add a note to any pick",
           "detail": "On custom answer screens, including picture choices, you can add a note to what you pick. Everyone sees the pick and your note once it’s answered."
+        },
+        {
+          "id": "devices-renamed-connections",
+          "symbol": "link",
+          "title": "Devices is now Connections",
+          "detail": "The Devices page in Settings is now called Connections, with a short explanation of what a connection is."
         }
       ]
     }
