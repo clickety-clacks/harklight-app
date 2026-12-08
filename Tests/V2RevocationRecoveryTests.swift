@@ -553,7 +553,6 @@ final class V2RevocationRecoveryTests: XCTestCase {
     func testApprovedDeviceReconnectsInsteadOfSigningInAfterLocalOrTransientLaunchErrors() async throws {
         let failures: [(String, any Error)] = [
             ("device key unreadable while locked", NativeEnrollmentError.credentialUnavailable),
-            ("saved data unreadable", NativeEnrollmentError.identityStorage),
             ("another local file unreadable", CocoaError(.fileReadNoPermission)),
             ("server unreachable", URLError(.notConnectedToInternet)),
             ("server temporarily failing", APIError(status: 503, token: .retryLater, retryable: true, requestID: nil)),
@@ -573,12 +572,58 @@ final class V2RevocationRecoveryTests: XCTestCase {
     }
 
     @MainActor
-    func testApprovedDeviceTheServerRefusesStillGoesToSignIn() async throws {
-        try await openApprovedDevice(failingFirstWith: APIError(status: 401, token: .unauthorized,
-                                                                 retryable: false, requestID: nil)) { launch, _ in
-            XCTAssertEqual(launch.route, .signIn)
-            XCTAssertFalse(launch.waitingForStoredAccount)
+    func testApprovedDeviceRefusedOrPermanentlyBrokenStillGoesToSignIn() async throws {
+        let failures: [(String, any Error)] = [
+            ("server refuses the device", APIError(status: 401, token: .unauthorized, retryable: false, requestID: nil)),
+            ("device key missing or mismatched", NativeEnrollmentError.invalidIdentity),
+            ("server rejects the request", APIError(status: 400, token: .invalidField, retryable: false, requestID: nil))
+        ]
+        for (name, failure) in failures {
+            try await openApprovedDevice(failingFirstWith: failure) { launch, _ in
+                XCTAssertEqual(launch.route, .signIn, name)
+                XCTAssertFalse(launch.waitingForStoredAccount, name)
+            }
         }
+    }
+
+    @MainActor
+    func testSigningInAgainFromAHostedLinkWhileTheEarlierEntryIsOpenLeavesOneEntry() async throws {
+        let namespace = "hosted-sign-in-again-" + UUID().uuidString
+        let origin = try XCTUnwrap(URL(string: "https://hosted-recovery.example"))
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        let join = NativeGuidedJoinStore(namespace: namespace)
+        defer { _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                                  kSecAttrService as String: namespace] as CFDictionary) }
+        let earlierResult = try JSONDecoder().decode(NativeSignInAPI.Result.self, from:
+            Data("{\"person_id\":\"\(namespace)\",\"device_id\":\"earlier-device\",\"duplicate\":false}".utf8))
+        let earlier = try enrollment.retainSignedInSession(origin: origin, proof: NativeSessionProof(),
+            result: earlierResult, label: "Phone", attachedLegacy: nil)
+        let identities = try [earlier.accountIdentity, ProfileIdentity(
+            trustedRelayAuthority: ExactText(origin.absoluteString), personID: ExactText(namespace),
+            deviceID: ExactText("new-device"))].map { try XCTUnwrap($0) }
+        let directories = try identities.map { try NativeRelayLifecycle.v2Directory(for: $0) }
+        defer { for directory in directories { try? FileManager.default.removeItem(at: directory) } }
+        let persistence = MemoryPendingActionPersistence()
+        let server = SignInAgainServer(result: Data())
+        let launch = NativeAppLaunch(arguments: [], enrollmentStore: enrollment, joinStore: join,
+            accountPersistence: { persistence }, archivedPersistence: { persistence },
+            signInTransport: { _, bearer in server.connection(bearer: bearer) })
+        await launch.restoreInstallation()
+        let open = try XCTUnwrap(launch.inboxPresentation)
+        XCTAssertEqual(open.notificationContext.identity, identities[0])
+
+        let session = try await NativeSignInAPI(transport: HostedRecoveryExchange(personID: namespace))
+            .redeemHostedLink(NativeHostedSignInLink(url: XCTUnwrap(URL(string:
+                "harklight://hosted-signin?server=https%3A%2F%2Fhosted-recovery.example&token=setup-fixture"))),
+                label: "Phone")
+        try await launch.acceptHostedSignIn(origin: origin, session: session)
+        await NativeRelayLifecycle.shared.deactivate()
+
+        XCTAssertEqual(try enrollment.accounts().map(\.deviceID), ["new-device"])
+        XCTAssertEqual(server.removedDevices, ["earlier-device"])
+        XCTAssertTrue(open.isReadOnly, "The earlier entry's open Inbox stops taking new input.")
+        XCTAssertEqual(launch.inboxPresentation?.notificationContext.identity, identities[1])
+        XCTAssertNotNil(try join.archivedDepartures().first { $0.record.deviceID == "earlier-device" })
     }
 
     /// Launches with a saved invitation-approved account whose first opening

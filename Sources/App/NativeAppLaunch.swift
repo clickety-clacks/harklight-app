@@ -1605,6 +1605,7 @@ final class NativeAppLaunch {
             do { try await api.removeDevice(record.deviceID) }
             catch let error as APIError where error.status == 404 {}
         }
+        let selected = try enrollment.load()
         for record in earlier {
             guard let identity = record.accountIdentity else { continue }
             let isOpen = activeEnrollmentRecord?.sameNotificationProfile(as: record) == true
@@ -1613,6 +1614,12 @@ final class NativeAppLaunch {
             try enrollment.markV2Revoked(record)
             try guidedJoinStore.archiveRevokedInstallation(record, stagedText: isOpen ? staged : [],
                                                            clearActive: true)
+        }
+        // Another account that was selected stays selected until the new
+        // sign-in is saved, so a later failure still reopens it.
+        if let selected, selected.v2Revoked != true, let identity = selected.accountIdentity,
+           !earlier.contains(where: { $0.accountIdentity == identity }) {
+            try enrollment.selectAccount(identity)
         }
         refreshArchivedAccounts()
         guard let replacedPresentation else { return }

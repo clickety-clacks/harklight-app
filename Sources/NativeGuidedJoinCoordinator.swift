@@ -106,7 +106,7 @@ final class NativeGuidedJoinCoordinator {
             diagnostics?.record(area: .localStore, phase: .projectionRefresh, transition: .failed,
                                 error: error, attemptID: epoch)
             guard generation == epoch else { return }
-            if Self.keepsApprovedAccount(error, approvedAccountIsSaved: (try? store.approvedRecord())?.isApproved == true) {
+            if Self.isTransientOpeningFailure(error) {
                 // Return to the state before restore so it can run again
                 // once the phone is unlocked or the server can be reached.
                 screen = .welcome
@@ -119,17 +119,22 @@ final class NativeGuidedJoinCoordinator {
         }
     }
 
-    /// Whether a failure to reopen the saved account leaves it to reconnect
-    /// rather than sign in again. Only the server refusing this device ends
-    /// it; local and transient failures, such as data that cannot be read
-    /// while the phone is locked or a server that cannot be reached, do not.
-    /// Saved data that cannot be read while locked keeps an account that may
-    /// be approved even before the approval itself can be read.
-    static func keepsApprovedAccount(_ error: any Error, approvedAccountIsSaved: Bool) -> Bool {
-        if let error = error as? APIError, error.status == 401 { return false }
+    /// Whether a failure to reopen the saved account is local or transient,
+    /// so the account reconnects instead of offering sign-in: data that can't
+    /// be read while the phone is locked, a file that can't be opened, a server
+    /// that can't be reached or is failing for now, or the saved account
+    /// changing while it opens. Anything else, including the server refusing
+    /// this device, still leads to sign-in.
+    static func isTransientOpeningFailure(_ error: any Error) -> Bool {
         switch error {
-        case NativeEnrollmentError.credentialUnavailable, AttentionStoreError.persistence: return true
-        default: return approvedAccountIsSaved
+        case NativeEnrollmentError.credentialUnavailable, AttentionStoreError.persistence, NativeJoinError.superseded, is URLError:
+            return true
+        case let error as APIError:
+            return error.retryable || error.status >= 500 || error.status == 429
+        case let error as CocoaError:
+            return error.isFileError
+        default:
+            return false
         }
     }
 
