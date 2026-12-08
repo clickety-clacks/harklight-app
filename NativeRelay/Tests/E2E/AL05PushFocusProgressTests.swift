@@ -19,7 +19,7 @@ final class AL05PushFocusProgressTests: XCTestCase {
             _ = try await client.connection.push.register(token: ExactText(String(repeating: "cd", count: 32)),
                 environment: .sandbox, revision: before.revision + 1, idempotencyKey: UUID())
         } catch let error as APIError where error.token == .unsupported {
-            throw XCTSkip("this stack has no push sink (ATTENTION_SERVER_PUSH_RELAY_URL), so the Server refuses push")
+            throw XCTSkip("this stack has no push sink (stack up --push-sink), so the Server refuses push")
         }
         let token = ExactText(String(repeating: "ab", count: 32))
         let registered = try await client.connection.push.register(
@@ -28,6 +28,13 @@ final class AL05PushFocusProgressTests: XCTestCase {
         XCTAssertNotNil(registered.bindingID, "the Server binds the address to this device")
         let read = try await client.connection.push.status()
         XCTAssertEqual(read.bindingID, registered.bindingID, "a fresh read reports the same binding")
+        // The Server hands the registration on to the push relay: the stack's capture sink sees it.
+        let sink = try XCTUnwrap(stack.server["push_sink"] as? [String: Any], "the stack has a push sink")
+        let captures = URL(fileURLWithPath: try XCTUnwrap(sink["captures"] as? String))
+        _ = try await E2E.eventually("the push relay receives this Server's registration", timeout: .seconds(60)) {
+            let text = (try? String(contentsOf: captures, encoding: .utf8)) ?? ""
+            return text.split(separator: "\n").contains { $0.contains("/push-relay/v1/servers") } ? true : nil
+        }
         let removed = try await client.connection.push.remove(idempotencyKey: UUID())
         XCTAssertNil(removed.bindingID, "after removal the device has no push binding")
     }

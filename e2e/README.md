@@ -28,6 +28,8 @@ It also reads:
 | `HARKLIGHT_E2E_AGENT` | The `harklight-agent` binary under test. Journeys enroll their own agent senders and devices with it |
 
 The leg needs Python 3.12 or later and OpenSSL 3 on `PATH` for the fixture.
+Start the stack with `stack up --push-sink`: the push journeys read the relay
+requests it captures (`servers.<name>.push_sink` in `stack.json`).
 By hand, `--suite <name>` stands in for `HARKLIGHT_E2E_SUITE`.
 
 `result.json` is written before anything runs, with every selected journey
