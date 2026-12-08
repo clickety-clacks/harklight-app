@@ -162,6 +162,8 @@ final class NativeAppLaunch {
     @ObservationIgnored private let archivedPersistence: @MainActor () throws -> any PendingActionPersistence
     @ObservationIgnored private let accountPersistence: @Sendable () throws -> any PendingActionPersistence
     @ObservationIgnored private let departureLifecycle: NativeRelayLifecycle
+    /// Opens the connection used to sign in at a server, with an optional session bearer.
+    @ObservationIgnored private let signInTransport: (_ origin: URL, _ bearer: String?) throws -> any ClientAPITransport
 
     init(arguments: [String] = ProcessInfo.processInfo.arguments,
          enrollmentStore: NativeEnrollmentStore? = nil,
@@ -181,6 +183,9 @@ final class NativeAppLaunch {
          },
          archivedPersistence: @escaping @MainActor () throws -> any PendingActionPersistence = {
              try FilePendingActionPersistence.applicationSupport()
+         },
+         signInTransport: @escaping (URL, String?) throws -> any ClientAPITransport = {
+             try HTTPSClientAPITransport(origin: $0, bearer: $1)
          }) {
         #if DEBUG
         let failureSeed = SubmissionFailureTestSeed.requestedKind(in: arguments)
@@ -209,6 +214,7 @@ final class NativeAppLaunch {
         self.accountPersistence = accountPersistence
         #endif
         self.departureLifecycle = departureLifecycle
+        self.signInTransport = signInTransport
         guidedJoinStore = joinStore
         hasPriorAppState = fixture ? false : NativeInstallationHistory.hasPriorAppState(
             enrollment: enrollment, guidedJoin: joinStore)
@@ -350,7 +356,7 @@ final class NativeAppLaunch {
         guidedJoin.notificationChoice = { [weak self] enabled in
             await self?.chooseNotifications(enabled)
         }
-        guidedJoin.didFindApprovedAccountUnreadable = { [weak self] in
+        guidedJoin.didFailToReopenApprovedAccount = { [weak self] in
             self?.waitForStoredAccount()
         }
         guidedJoinStore.prepareV2Removal = { [weak self] record in
@@ -1493,6 +1499,8 @@ final class NativeAppLaunch {
     func acceptHostedSignIn(origin: URL, session: NativeSignInAPI.HostedSession) async throws {
         guard !signingOutSession, disconnectRemovalBusyIDs.isEmpty else { throw NativeJoinError.superseded }
         try persistDraftsBeforeChangingAccounts()
+        try await replaceEarlierEntries(origin: origin, result: session.result, proof: session.proof,
+                                        provedDeviceID: nil)
         if session.result.oldDevice != .attached {
             try await restoreAuthorizedOutboxes(origin: origin, result: session.result,
                 proof: session.proof, provedDeviceID: nil)
@@ -1507,7 +1515,7 @@ final class NativeAppLaunch {
 
     func beginSharedSignIn(origin: URL, rememberMethod: Bool, allowsLegacyRecovery: Bool,
                            addingAccount: Bool = false) async throws -> NativePendingSignIn {
-        let transport = try HTTPSClientAPITransport(origin: origin)
+        let transport = try signInTransport(origin, nil)
         defer { transport.close() }
         let transaction = try await NativeSignInAPI(transport: transport).begin()
         let pending = NativePendingSignIn(origin: origin, transaction: transaction,
@@ -1523,7 +1531,7 @@ final class NativeAppLaunch {
               pending.transaction.verifier == expected.transaction.verifier else {
             throw NativeJoinError.superseded
         }
-        let transport = try HTTPSClientAPITransport(origin: pending.origin)
+        let transport = try signInTransport(pending.origin, nil)
         defer { transport.close() }
         let api = NativeSignInAPI(transport: transport)
         if let code {
@@ -1544,6 +1552,8 @@ final class NativeAppLaunch {
         guard let redemption = pending.redemption else { throw NativeEnrollmentError.invalidIdentity }
         let result = try await api.redeem(redemption)
         if pending.addingAccount == true { try persistDraftsBeforeChangingAccounts() }
+        try await replaceEarlierEntries(origin: pending.origin, result: result, proof: redemption.proof,
+                                        provedDeviceID: legacy?.deviceID)
         if result.oldDevice != .attached {
             try await restoreAuthorizedOutboxes(origin: pending.origin, result: result, proof: redemption.proof,
                                                   provedDeviceID: legacy?.deviceID)
@@ -1562,6 +1572,62 @@ final class NativeAppLaunch {
         try await connectSignedInSession(record)
     }
 
+    /// Signing in again as a saved account leaves one entry for that person.
+    /// When the server gives this sign-in a new device, each earlier entry
+    /// for the same person at this server is removed on the server, so it
+    /// gets no more notifications, and is kept as a signed-out account. Its
+    /// unsent replies then move to the new sign-in and its drafts stay
+    /// readable, as they do for a revoked account. An earlier device the
+    /// server already reports as removed is only signed out here.
+    private func replaceEarlierEntries(origin: URL, result: NativeSignInAPI.Result,
+                                       proof: NativeSessionProof, provedDeviceID: String?) async throws {
+        let removedOnServer = result.oldDevice == .removed ? provedDeviceID : nil
+        let earlier = signedInAccounts.filter {
+            $0.deviceID != result.deviceID && $0.isSameAccount(origin: origin, personID: result.personID)
+        }
+        guard !earlier.isEmpty else { return }
+        try persistDraftsBeforeChangingAccounts()
+        // An open earlier entry stops before its device is removed, so the
+        // removal is not also handled as that account being revoked.
+        var replacedPresentation: LivePresentationStore?
+        var staged: [ExactText] = []
+        if case let .live(presentation) = state, let active = activeEnrollmentRecord,
+           earlier.contains(where: { $0.sameNotificationProfile(as: active) }) {
+            staged = presentation.prepareRevokedTextRecovery().staged
+            replacedPresentation = presentation
+            activationGeneration = UUID()
+            await NativeRelayLifecycle.shared.deactivate()
+        }
+        let transport = try signInTransport(origin, proof.bearer)
+        defer { transport.close() }
+        let api = NativeSignInAPI(transport: transport)
+        for record in earlier where record.deviceID != removedOnServer {
+            do { try await api.removeDevice(record.deviceID) }
+            catch let error as APIError where error.status == 404 {}
+        }
+        let selected = try enrollment.load()
+        for record in earlier {
+            guard let identity = record.accountIdentity else { continue }
+            let isOpen = activeEnrollmentRecord?.sameNotificationProfile(as: record) == true
+            // Archiving works on the selected entry.
+            try enrollment.selectAccount(identity)
+            try enrollment.markV2Revoked(record)
+            try guidedJoinStore.archiveRevokedInstallation(record, stagedText: isOpen ? staged : [],
+                                                           clearActive: true)
+        }
+        // Another account that was selected stays selected until the new
+        // sign-in is saved, so a later failure still reopens it.
+        if let selected, selected.v2Revoked != true, let identity = selected.accountIdentity,
+           !earlier.contains(where: { $0.accountIdentity == identity }) {
+            try enrollment.selectAccount(identity)
+        }
+        refreshArchivedAccounts()
+        guard let replacedPresentation else { return }
+        replacedPresentation.enterReadOnlyMode()
+        activeEnrollmentRecord = nil
+        state = .enrollmentRequired
+    }
+
     private func restoreAuthorizedOutboxes(origin: URL, result: NativeSignInAPI.Result,
                                            proof: NativeSessionProof, provedDeviceID: String?) async throws {
         let candidates = archivedAccountDepartures.filter {
@@ -1569,7 +1635,7 @@ final class NativeAppLaunch {
                 NativeAuthorityBinding.samePerson($0.record.personID, result.personID)
         }
         guard !candidates.isEmpty else { return }
-        let transport = try HTTPSClientAPITransport(origin: origin, bearer: proof.bearer)
+        let transport = try signInTransport(origin, proof.bearer)
         defer { transport.close() }
         let api = NativeSignInAPI(transport: transport)
         let destination = ProfileIdentity(trustedRelayAuthority: ExactText(origin.absoluteString),

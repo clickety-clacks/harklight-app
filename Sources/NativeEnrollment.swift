@@ -237,8 +237,10 @@ struct NativeEnrollmentStore {
             throw NativeEnrollmentError.invalidIdentity
         }
         let current = try load()
-        // Signing in again as the saved account is kept beside it like an
-        // added account, so nothing saved under the earlier sign-in is lost.
+        // Signing in again as the saved account updates it in place when the
+        // server attaches the session to the same device. Sign-in gives a new
+        // device only after the earlier entry has been signed out
+        // (NativeAppLaunch.replaceEarlierEntries), so one person keeps one entry.
         let signingInAgain = current?.v2Revoked != true &&
             current?.isSameAccount(origin: origin, personID: result.personID) == true
         guard addingAccount || signingInAgain || current == nil || current?.v2Revoked == true else {
