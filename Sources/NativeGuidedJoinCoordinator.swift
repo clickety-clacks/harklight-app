@@ -36,8 +36,8 @@ final class NativeGuidedJoinCoordinator {
     @ObservationIgnored var didRemoveCurrentAccount: (() async -> Void)?
     @ObservationIgnored var didKeepCurrentAccount: ((NativeEnrollmentRecord) async throws -> Void)?
     @ObservationIgnored var departureRecordsDidChange: (() -> Void)?
-    /// The approved account is intact, but its local store cannot be read yet.
-    @ObservationIgnored var didFindApprovedAccountUnreadable: (() -> Void)?
+    /// The approved account is intact, but could not be opened yet.
+    @ObservationIgnored var didFailToReopenApprovedAccount: (() -> Void)?
 
     init(store: NativeGuidedJoinStore = NativeGuidedJoinStore(),
          deviceName: String, isShowing: Bool = true,
@@ -106,17 +106,30 @@ final class NativeGuidedJoinCoordinator {
             diagnostics?.record(area: .localStore, phase: .projectionRefresh, transition: .failed,
                                 error: error, attemptID: epoch)
             guard generation == epoch else { return }
-            if case AttentionStoreError.persistence = error {
-                // Only the local store could not be read, as happens while
-                // the phone is locked. Return to the state before restore so
-                // it can run again once the store is readable.
+            if Self.keepsApprovedAccount(error, approvedAccountIsSaved: (try? store.approvedRecord())?.isApproved == true) {
+                // Return to the state before restore so it can run again
+                // once the phone is unlocked or the server can be reached.
                 screen = .welcome
                 isShowing = true
-                didFindApprovedAccountUnreadable?()
+                didFailToReopenApprovedAccount?()
                 return
             }
             screen = .refused
             message = "The saved join could not be opened. Your existing identity has been kept."
+        }
+    }
+
+    /// Whether a failure to reopen the saved account leaves it to reconnect
+    /// rather than sign in again. Only the server refusing this device ends
+    /// it; local and transient failures, such as data that cannot be read
+    /// while the phone is locked or a server that cannot be reached, do not.
+    /// Saved data that cannot be read while locked keeps an account that may
+    /// be approved even before the approval itself can be read.
+    static func keepsApprovedAccount(_ error: any Error, approvedAccountIsSaved: Bool) -> Bool {
+        if let error = error as? APIError, error.status == 401 { return false }
+        switch error {
+        case NativeEnrollmentError.credentialUnavailable, AttentionStoreError.persistence: return true
+        default: return approvedAccountIsSaved
         }
     }
 
