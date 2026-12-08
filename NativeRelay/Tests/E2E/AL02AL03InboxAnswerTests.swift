@@ -102,12 +102,28 @@ final class AL03AnswerShapesTests: XCTestCase {
         try await client.connection.sendSavedAnswer(intent)
     }
 
-    private func agentSees(_ agent: E2EAgent, _ sent: E2EAgent.Sent, _ fragments: [String]) async throws {
+    /// The agent reads the request as answered, with exactly this outcome
+    /// (`terminal.outcome` of `message-get`).
+    private func agentSees(_ agent: E2EAgent, _ sent: E2EAgent.Sent, _ outcome: [String: String]) async throws {
         let itemID = try XCTUnwrap(sent.itemID, "the send returned an item id")
-        _ = try await E2E.eventually("the agent reads the answer to \(sent.title)", timeout: .seconds(45)) {
-            let text = try agent.run(["message-get", "--item-id", itemID]).stdout
-            return fragments.allSatisfy(text.contains) && text.contains("\"answer") ? text : nil
+        let terminal = try await E2E.eventually("the agent reads the answer to \(sent.title)", timeout: .seconds(45)) {
+            Self.terminal(in: try agent.json(["message-get", "--item-id", itemID]))
         }
+        XCTAssertEqual(terminal["state"] as? String, "answered", sent.title)
+        // The Server's own choice id is not compared; what the person chose and wrote is.
+        let actual = (terminal["outcome"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
+            .filter { ["kind", "label", "note", "text"].contains($0.key) }
+        XCTAssertEqual(actual, outcome, "the agent reads the outcome the person gave for \(sent.title)")
+    }
+
+    private static func terminal(in object: Any) -> [String: Any]? {
+        if let dict = object as? [String: Any] {
+            if let terminal = dict["terminal"] as? [String: Any], terminal["outcome"] != nil { return terminal }
+            for value in dict.values { if let found = terminal(in: value) { return found } }
+        } else if let array = object as? [Any] {
+            for value in array { if let found = terminal(in: value) { return found } }
+        }
+        return nil
     }
 
     func testEachAnswerShapeReachesTheAgent() async throws {
@@ -145,10 +161,12 @@ final class AL03AnswerShapesTests: XCTestCase {
         }
         try await answer(client, title: noComment.title, inputs: nil)
 
-        try await agentSees(agent, withNote, notes ? ["choice", note] : ["choice"])
-        try await agentSees(agent, other, [otherText])
-        try await agentSees(agent, written, [writtenText])
-        try await agentSees(agent, noComment, [])
+        var proceed = ["kind": "choice", "label": "Proceed"]
+        if notes { proceed["note"] = note }
+        try await agentSees(agent, withNote, proceed)
+        try await agentSees(agent, other, ["kind": "reply", "text": otherText])
+        try await agentSees(agent, written, ["kind": "reply", "text": writtenText])
+        try await agentSees(agent, noComment, ["kind": "no_comment"])
 
         // The app sees each request answered once the Server confirms it.
         for title in [withNote.title, other.title, written.title, noComment.title] {
