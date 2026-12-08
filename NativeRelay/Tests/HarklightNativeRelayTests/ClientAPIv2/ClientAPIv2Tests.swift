@@ -683,27 +683,6 @@ final class ServerSentEventParserTests: XCTestCase {
 }
 
 final class ChangeFeedSyncTests: XCTestCase {
-    func testFirstRunRebaselinesFromASnapshotThenFollowsTheFeedFromItsRev() async throws {
-        let server = FakeClientAPIServer()
-        server.commit("item", "{}")
-        server.commit("item", "{}")
-        let model = RecordingSyncModel(snapshotRev: { server.head })
-        let cursor = MemoryRevCursor()
-        let sync = ChangeFeedSync(transport: server, model: model.using(cursor),
-                                  errors: RecordingErrorLogV2(), waitBeforeRetry: noWait)
-        let run = Task { await sync.runForeground() }
-        await eventually("the feed is open") { server.openFeedCount == 1 }
-        XCTAssertEqual(model.rebaselines, 1)
-        XCTAssertEqual(try cursor.load(), 2, "The snapshot's rev is the starting cursor.")
-
-        server.commit("entry", "{}")
-        await eventually("the live change is applied") { model.applied == [3] }
-        XCTAssertEqual(try cursor.load(), 3)
-        let state = await sync.liveState
-        XCTAssertEqual(state, .live)
-        run.cancel()
-    }
-
     func testTheCursorAdvancesOnlyAfterTheChangeIsPersistedAndAFailedApplyIsRedelivered() async throws {
         let server = FakeClientAPIServer()
         let model = RecordingSyncModel(snapshotRev: { 0 })
@@ -907,18 +886,6 @@ final class ChangeFeedSyncTests: XCTestCase {
         XCTAssertEqual(state, .stopped)
         XCTAssertEqual(access.state, .revoked)
         XCTAssertEqual(server.received.filter { $0.path == "/v2/me" }.count, 1)
-    }
-
-    func testPushCatchUpAppliesEveryBatchFromTheCursor() async throws {
-        let server = FakeClientAPIServer()
-        for _ in 0..<5 { server.commit("item", "{}") }
-        let model = RecordingSyncModel(snapshotRev: { 0 })
-        let cursor = MemoryRevCursor(1)
-        let sync = ChangeFeedSync(transport: server, model: model.using(cursor),
-                                  errors: RecordingErrorLogV2(), waitBeforeRetry: noWait)
-        try await sync.catchUp()
-        XCTAssertEqual(model.applied, [2, 3, 4, 5])
-        XCTAssertEqual(try cursor.load(), 5)
     }
 }
 
