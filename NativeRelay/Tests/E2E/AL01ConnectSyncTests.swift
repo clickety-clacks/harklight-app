@@ -59,7 +59,7 @@ final class AL01ConnectSyncTests: XCTestCase {
     }
 
     /// The owner revokes a device that is following the feed: its feed ends,
-    /// the device knows it is revoked, and it makes no further request.
+    /// the device knows it is revoked, and a later account read is refused.
     func testOwnerRevokeEndsTheFeedAndEveryLaterRequest() async throws {
         let stack = try E2EStack.load()
         let agent = try stack.enrollAgent("al01r-bot")
@@ -77,7 +77,7 @@ final class AL01ConnectSyncTests: XCTestCase {
             client.connection.access.state == .revoked && client.liveStates.last == .stopped ? true : nil
         }
 
-        // A later request, or a fresh foreground run, does not reach the Server.
+        // A later account read is refused as unauthorized, and a fresh foreground run stays revoked.
         do {
             _ = try await client.connection.refreshMe()
             XCTFail("a revoked device must not read its account")
