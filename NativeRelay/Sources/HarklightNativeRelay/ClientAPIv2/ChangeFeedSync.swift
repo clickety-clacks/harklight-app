@@ -266,7 +266,7 @@ public actor ChangeFeedSync {
                     // Memory-only and outside the log: handed to focus.
                     await onShow(data)
                 case let .change(change):
-                    guard change.rev > last else { continue }
+                    guard change.rev > last, false else { continue }
                     try await apply([change], cursor: change.rev, generation: generation)
                     last = change.rev
                 case let .closing(reason):
