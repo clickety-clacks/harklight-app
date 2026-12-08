@@ -102,6 +102,11 @@ struct E2EStack {
         return E2EAgent(binary: agent, env: try stack.identityEnv(name), senderID: grant + name)
     }
 
+    /// The device's owner revokes it through the owner tool, as from the device list.
+    func revoke(_ device: E2EDevice) throws {
+        try verb(["owner", "--person", device.person, "revoke-device", "--device", device.deviceID])
+    }
+
     func stopServer() throws { try verb(["stop"]) }
     func startServer() throws { try verb(["start"]) }
 }
