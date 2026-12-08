@@ -40,7 +40,7 @@ struct NativeSignedInDevicesView: View {
         NavigationStack {
             List {
                 Section {
-                    Text("You set up one connection for each way your agents reach Harklight: one for Tightbeam (covering all its agents), one for agents you run yourself, like Claude Code or Codex, and one for the Claude.ai connector. So Tightbeam plus your own Claude Code and Codex is 2 connections. Each agent hears only the conversations it asks for, and your answer goes to the agent that asked.")
+                    Text("You set up one connection for each agent app on each computer: one for Tightbeam (covering all its agents), one for each app you run yourself, like Claude Code or Codex, and one for the Claude.ai connector. So Tightbeam plus your own Claude Code and Codex is 3 connections. Each agent hears only the conversations it asks for, and your answer goes to the agent that asked.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
