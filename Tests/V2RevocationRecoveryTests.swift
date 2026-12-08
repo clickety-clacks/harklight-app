@@ -291,7 +291,7 @@ final class V2RevocationRecoveryTests: XCTestCase {
                 let launch = NativeAppLaunch(arguments: [], enrollmentStore: lockedEnrollment, joinStore: join)
                 await launch.restoreInstallation()
                 XCTAssertEqual(launch.route, .restoring, "A temporary Keychain error must quietly reconnect.")
-                XCTAssertTrue(launch.waitingForStoredCredential)
+                XCTAssertTrue(launch.waitingForStoredAccount)
                 XCTAssertFalse(launch.accountOpenFailed)
                 XCTAssertEqual(try enrollment.load(), record)
                 XCTAssertTrue(try join.archivedDepartures().isEmpty)
@@ -319,6 +319,49 @@ final class V2RevocationRecoveryTests: XCTestCase {
                 await lifecycle.deactivate()
             }
         }
+    }
+
+    @MainActor
+    func testUnreadableLocalStoreKeepsApprovedDeviceEnrolledAndReconnectsAfterUnlock() async throws {
+        let namespace = "locked-store-test-" + UUID().uuidString
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        let join = NativeGuidedJoinStore(namespace: namespace)
+        let identities = NativeInstallationIdentityStore(namespace: namespace + ".key.fixture")
+        defer {
+            try? identities.retire()
+            _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                               kSecAttrService as String: namespace] as CFDictionary)
+        }
+        let identity = try identities.loadOrCreate()
+        let record = NativeEnrollmentRecord(host: "relay.example", enrollmentPort: 18444, relayPort: 18443,
+            trustedRootDER: identity.certificateDER, identityLabel: identity.label, deviceID: identity.deviceID,
+            approvalCode: "", statusSecret: "", expiresAt: nil, statusExpiresAt: nil, personID: "person")
+        try enrollment.retainAccount(record)
+        let store = TemporarilyUnreadableStore()
+        let launch = NativeAppLaunch(arguments: [], enrollmentStore: enrollment, joinStore: join,
+            accountPersistence: { try store.open() })
+        await launch.restoreInstallation()
+        XCTAssertEqual(launch.route, .restoring, "An approved phone must not be offered sign-in.")
+        XCTAssertTrue(launch.waitingForStoredAccount)
+        XCTAssertEqual(try enrollment.load(), record)
+        // The protected-data event and foreground loop use this same path.
+        await launch.retryStoredInstallationIfNeeded()
+        XCTAssertEqual(launch.route, .restoring, "A retry before unlock preserves the enrollment.")
+
+        let lifecycle = NativeRelayLifecycle(enrollment: enrollment)
+        launch.guidedJoin.connectApproved = { restored in
+            XCTAssertEqual(restored, record)
+            try await launch.activate(enrollment.material(from: restored), lifecycle: lifecycle)
+            return true
+        }
+        store.unlock()
+        await launch.retryStoredInstallationIfNeeded()
+        XCTAssertEqual(launch.route, .inbox)
+        XCTAssertEqual(launch.inboxPresentation?.notificationContext.identity, record.accountIdentity)
+        XCTAssertFalse(launch.waitingForStoredAccount)
+        XCTAssertEqual(try enrollment.load(), record)
+        launch.guidedJoin.connectApproved = nil
+        await lifecycle.deactivate()
     }
 
     @MainActor
@@ -544,6 +587,22 @@ private struct HostedRecoveryExchange: ClientAPITransport {
 
 /// Returns the OS status seen while protected Keychain data is unavailable,
 /// then reads the same real fixture identity after unlock.
+/// Fails the way the protected unsent-actions file does while the phone is locked.
+private final class TemporarilyUnreadableStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private let persistence = MemoryPendingActionPersistence()
+    private var isLocked = true
+
+    func unlock() { lock.withLock { isLocked = false } }
+
+    func open() throws -> any PendingActionPersistence {
+        if lock.withLock({ isLocked }) {
+            throw AttentionStoreError.persistence("The file is protected while the phone is locked.")
+        }
+        return persistence
+    }
+}
+
 private final class TemporarilyUnreadableKeychain: @unchecked Sendable {
     private let lock = NSLock()
     private let itemClass: CFString

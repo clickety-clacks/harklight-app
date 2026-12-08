@@ -1,3 +1,4 @@
+import AttentionDomain
 import Foundation
 import HarklightNativeRelay
 import Observation
@@ -35,6 +36,8 @@ final class NativeGuidedJoinCoordinator {
     @ObservationIgnored var didRemoveCurrentAccount: (() async -> Void)?
     @ObservationIgnored var didKeepCurrentAccount: ((NativeEnrollmentRecord) async throws -> Void)?
     @ObservationIgnored var departureRecordsDidChange: (() -> Void)?
+    /// The approved account is intact, but its local store cannot be read yet.
+    @ObservationIgnored var didFindApprovedAccountUnreadable: (() -> Void)?
 
     init(store: NativeGuidedJoinStore = NativeGuidedJoinStore(),
          deviceName: String, isShowing: Bool = true,
@@ -102,10 +105,18 @@ final class NativeGuidedJoinCoordinator {
         } catch {
             diagnostics?.record(area: .localStore, phase: .projectionRefresh, transition: .failed,
                                 error: error, attemptID: epoch)
-            if generation == epoch {
-                screen = .refused
-                message = "The saved join could not be opened. Your existing identity has been kept."
+            guard generation == epoch else { return }
+            if case AttentionStoreError.persistence = error {
+                // Only the local store could not be read, as happens while
+                // the phone is locked. Return to the state before restore so
+                // it can run again once the store is readable.
+                screen = .welcome
+                isShowing = true
+                didFindApprovedAccountUnreadable?()
+                return
             }
+            screen = .refused
+            message = "The saved join could not be opened. Your existing identity has been kept."
         }
     }
 

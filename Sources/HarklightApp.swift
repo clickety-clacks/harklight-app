@@ -298,8 +298,8 @@ private struct AppRouteContent: View {
         switch launch.route {
         case .restoring:
             VStack(spacing: 16) {
-                ProgressView(launch.waitingForStoredCredential ? "Reconnecting…" : "Opening Harklight…")
-                if launch.waitingForStoredCredential {
+                ProgressView(launch.waitingForStoredAccount ? "Reconnecting…" : "Opening Harklight…")
+                if launch.waitingForStoredAccount {
                     Button("Retry") { launch.requestAccountOpeningRetry() }
                 }
             }

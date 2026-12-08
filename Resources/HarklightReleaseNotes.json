@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "reconnect-after-locked-launch",
+          "symbol": "lock.open",
+          "title": "Stay signed in after your phone was locked",
+          "detail": "If Harklight starts while your phone is locked, it no longer shows the sign-in screen. It reconnects by itself once you unlock."
+        },
+        {
           "id": "chat-closes-ten-minutes-after-message",
           "symbol": "clock",
           "title": "Chat closes 10 minutes after a message closes",
