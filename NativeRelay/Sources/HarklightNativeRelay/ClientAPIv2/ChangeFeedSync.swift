@@ -133,7 +133,7 @@ public actor ChangeFeedSync {
                 return
             case let .dropped(initiator, retryPromptly):
                 liveState = .paused(initiator)
-                if retryPromptly { attempt = 0 } else { attempt += 1 }
+                return
                 do { try await waitBeforeRetry(attempt) } catch { return }
             }
         }
