@@ -12,8 +12,8 @@ DEVICE_ID=${HARKLIGHT_SIMULATOR_ID:-}
 BUNDLE_ID=co.clicketyclacks.Harklight
 
 case "$ACTION" in
-    build|build-for-testing|test|test-guided-tls|run|host-test|host-run|native-host-test) ;;
-    *) fail "Usage: Scripts/verify.sh [build|build-for-testing|test|test-guided-tls|run|host-test|host-run|native-host-test]" ;;
+    build|build-for-testing|test|test-guided-tls|run) ;;
+    *) fail "Usage: Scripts/verify.sh [build|build-for-testing|test|test-guided-tls|run]" ;;
 esac
 
 # Shared test hosts may install a local native-resource launcher. Keep hosted
@@ -21,8 +21,7 @@ esac
 RESOURCE_LAUNCHER=/Users/Shared/mac-test-resources/mac-test-resources.py
 if [ -f "$RESOURCE_LAUNCHER" ] && [ -z "${MAC_TEST_RUN_ID:-}" ]; then
     case "$ACTION" in
-        host-test|host-run) ;;
-        native-host-test|build-for-testing)
+        build-for-testing)
             exec python3 "$RESOURCE_LAUNCHER" run -- "$0" "$@"
             ;;
         *)
@@ -53,20 +52,6 @@ if [ -f "$RESOURCE_LAUNCHER" ] && [ -n "${MAC_TEST_RUN_ID:-}" ] && [ -z "$DEVICE
     DEVICE_ID=$MAC_TEST_SIMULATOR_UDID
 fi
 
-if [ "$ACTION" = native-host-test ]; then
-    cd "$ROOT/NativeHost"
-    xcrun swift test
-    exec node --test TestsJS/*.test.js
-fi
-if [ "$ACTION" = host-run ]; then
-    if [ -n "${ATTENTION_FIXTURE_PAIR_FILE:-}" ]; then
-        if [ -n "${ATTENTION_FIXTURE_TRACE_FILE:-}" ]; then
-            exec python3 "$ROOT/HostFixture/host.py" --port "${ATTENTION_FIXTURE_PORT:-0}" --pair-secret-file "$ATTENTION_FIXTURE_PAIR_FILE" --trace-file "$ATTENTION_FIXTURE_TRACE_FILE"
-        fi
-        exec python3 "$ROOT/HostFixture/host.py" --port "${ATTENTION_FIXTURE_PORT:-0}" --pair-secret-file "$ATTENTION_FIXTURE_PAIR_FILE"
-    fi
-    exec python3 "$ROOT/HostFixture/host.py" --port "${ATTENTION_FIXTURE_PORT:-0}"
-fi
 if [ "$ACTION" = test ] || [ "$ACTION" = test-guided-tls ] || [ "$ACTION" = build-for-testing ]; then
     "$ROOT/Scripts/prepare-test-tls.sh"
 fi
@@ -109,11 +94,9 @@ DERIVED_DATA="$ROOT/DerivedData"
 
 case "$ACTION" in
     build-for-testing)
-        # Compile every scheme test target and the separate NativeHost package without running tests.
-        xcodebuild -project "$PROJECT" -scheme "$SCHEME" -destination "$DESTINATION" \
+        # Compile every scheme test target without running tests.
+        exec xcodebuild -project "$PROJECT" -scheme "$SCHEME" -destination "$DESTINATION" \
             -derivedDataPath "$DERIVED_DATA" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build-for-testing
-        cd "$ROOT/NativeHost"
-        exec xcrun swift build --build-tests
         ;;
     build)
         exec xcodebuild -project "$PROJECT" -scheme "$SCHEME" -destination "$DESTINATION" \

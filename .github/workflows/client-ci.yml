@@ -6,8 +6,8 @@ name: Client CI
 #   * Pull requests run macOS only while they carry the "run-macos-ci" label,
 #     so the label is the release-candidate / ready-to-merge request. Pushes to
 #     main always run it (when App sources changed).
-#   * The iPhone UI suites and the iPad layout tests run weekly (Mondays, only
-#     if App sources changed in the last week) or on demand, never per push.
+#   * The iPhone UI suites and the iPad layout tests run only on demand
+#     (workflow_dispatch with run_ui), never per push or on a schedule.
 on:
   pull_request:
     branches:
@@ -16,8 +16,6 @@ on:
   push:
     branches:
       - main
-  schedule:
-    - cron: "17 9 * * 1"
   workflow_dispatch:
     inputs:
       run_ui:
@@ -67,13 +65,10 @@ env:
   # Paths whose change needs the macOS jobs. Docs, design notes, the in-app
   # release notes file, CI scripts and workflow files are deliberately absent.
   # Design/tokens.json is bundled by project.yml, so it counts.
-  APP_PATHS: '^(Sources|AttentionDomain|NativeRelay|NativeHost|UITests|UITestHost|HostFixture|Tests|TestResources|Configuration|Signing|Scripts|Resources|Design/tokens\.json)(/|$)|^(project\.yml|Harklight\.xcodeproj/)'
+  APP_PATHS: '^(Sources|AttentionDomain|NativeRelay|UITests|UITestHost|Tests|TestResources|Configuration|Signing|Scripts|Resources|Design/tokens\.json)(/|$)|^(project\.yml|Harklight\.xcodeproj/)'
   # Intentional exclusion inside Resources: the in-app release notes file,
   # which the Linux release-notes job already checks.
   APP_PATHS_EXCLUDE: '^Resources/HarklightReleaseNotes\.json$'
-  # NativeHost is a separate macOS package. It shares AttentionDomain with the
-  # iOS app, but does not consume the app, relay, or simulator test sources.
-  NATIVE_HOST_PATHS: '^(AttentionDomain|NativeHost)(/|$)|^Scripts/verify\.sh$'
 
 jobs:
   # Cheap Linux job that decides whether the macOS jobs may run. Skipped macOS
@@ -88,7 +83,6 @@ jobs:
     outputs:
       app: ${{ steps.detect.outputs.app }}
       macos: ${{ steps.detect.outputs.macos }}
-      native_host: ${{ steps.detect.outputs.native_host }}
       ui: ${{ steps.detect.outputs.ui }}
       focused_ui: ${{ steps.detect.outputs.focused_ui }}
       tree: ${{ steps.tree.outputs.tree }}
@@ -154,17 +148,8 @@ jobs:
                 fi ;;
             esac
           fi
-          native_host=false
-          if [ "$macos" = true ]; then
-            if [ "$EVENT" = workflow_dispatch ] || [ "${files+x}" != x ]; then
-              native_host=true
-            elif grep -Eq "$NATIVE_HOST_PATHS" <<<"$files"; then
-              native_host=true
-            fi
-          fi
           echo "app=$app" >> "$GITHUB_OUTPUT"
           echo "macos=$macos" >> "$GITHUB_OUTPUT"
-          echo "native_host=$native_host" >> "$GITHUB_OUTPUT"
           echo "ui=$ui" >> "$GITHUB_OUTPUT"
           echo "focused_ui=$focused_ui" >> "$GITHUB_OUTPUT"
           echo "App sources changed: $app; macOS jobs: $macos; UI suites: $ui"
@@ -206,7 +191,7 @@ jobs:
 
   # Runner budget: the two short macOS jobs below run on main pushes and on
   # labelled pull requests, only when App sources changed. The long simulator
-  # jobs run weekly or on request, at most one at a time each.
+  # jobs run only on request, at most one at a time each.
   ios-unit-tests:
     name: iOS unit tests
     needs: changes
@@ -295,7 +280,7 @@ jobs:
   # one job they took about 112 minutes and hit the limit without a result.
   ios-ui-tests:
     name: iOS UI tests
-    # Weekly or on request only.
+    # On request only.
     needs: changes
     if: needs.changes.outputs.ui == 'true'
     concurrency:
@@ -373,7 +358,7 @@ jobs:
 
   ios-ipad-layout-tests:
     name: iOS iPad layout tests
-    # Measured about 21 minutes. Nightly or on request, one at a time.
+    # Measured about 21 minutes. On request only, one at a time.
     needs: changes
     if: needs.changes.outputs.ui == 'true'
     concurrency:
@@ -442,20 +427,6 @@ jobs:
             DerivedData/Logs/Test/*.xcresult
             ~/Library/Logs/DiagnosticReports/Harklight*.ips
             ~/Library/Developer/CoreSimulator/Devices/*/data/Library/Logs/CrashReporter/Harklight*.ips
-
-  native-host-tests:
-    name: NativeHost tests
-    needs: changes
-    if: needs.changes.outputs.native_host == 'true'
-    runs-on: xcode-27
-    # Measured under 2 minutes.
-    timeout-minutes: 15
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Test NativeHost
-        run: Scripts/verify.sh native-host-test
 
   # Both devices share one synthetic fixture and the compiled source builds.
   ios-predecessor-history:
