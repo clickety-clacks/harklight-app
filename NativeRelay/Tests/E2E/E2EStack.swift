@@ -280,13 +280,18 @@ final class E2EClient: @unchecked Sendable {
         let box = StateBox()
         connection = try ClientAPIv2Connection(transport: device.transport(), repository: repository,
             context: context, directory: self.directory, errors: NoopErrorLog(), foregroundOnlyWrites: true,
-            onLiveState: { box.client?.record($0) })
+            onLiveState: { box.client?.record($0) },
+            onShow: { data in box.client?.recordShow(data) })
         box.client = self
     }
 
     private final class StateBox: @unchecked Sendable { weak var client: E2EClient? }
 
+    private var showData: [Data] = []
     private func record(_ state: ChangeFeedSync.LiveState) { lock.withLock { states.append(state) } }
+    private func recordShow(_ data: Data) { lock.withLock { showData.append(data) } }
+    /// `show` requests delivered on the feed (an agent asking the app to open a message).
+    var shows: [Data] { lock.withLock { showData } }
     var liveStates: [ChangeFeedSync.LiveState] { lock.withLock { states } }
     var isLive: Bool { lock.withLock { states.last == .live } }
 

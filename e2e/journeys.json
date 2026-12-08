@@ -32,6 +32,43 @@
           "answer"
         ],
         "test": "HarklightNativeRelayE2ETests.AL03AnswerShapesTests/testAnswerLimitsAreReadFromTheServer"
+      },
+      {
+        "name": "AL-04 chat both ways with files",
+        "areas": [
+          "chat",
+          "files"
+        ],
+        "test": "HarklightNativeRelayE2ETests.AL04ChatFilesTests/testChatBothWaysWithFiles"
+      },
+      {
+        "name": "AL-05 push registration round trip",
+        "areas": [
+          "push"
+        ],
+        "test": "HarklightNativeRelayE2ETests.AL05PushFocusProgressTests/testPushRegistrationRoundTrip"
+      },
+      {
+        "name": "AL-05 focus reaches the agent and show reaches the app",
+        "areas": [
+          "focus-priority"
+        ],
+        "test": "HarklightNativeRelayE2ETests.AL05PushFocusProgressTests/testFocusReachesTheAgentAndShowReachesTheApp"
+      },
+      {
+        "name": "AL-05 priority levels read and applied",
+        "areas": [
+          "focus-priority",
+          "inbox"
+        ],
+        "test": "HarklightNativeRelayE2ETests.AL05PushFocusProgressTests/testPriorityLevelsAreReadAndApplied"
+      },
+      {
+        "name": "AL-05 Progress dismissal and reappearance",
+        "areas": [
+          "fyi-progress"
+        ],
+        "test": "HarklightNativeRelayE2ETests.AL05PushFocusProgressTests/testProgressDismissalAndReappearance"
       }
     ],
     "ios-iphone": [],
