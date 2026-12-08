@@ -173,7 +173,11 @@ def run_app_lib(a, journeys, report, env):
         text = log_tail(log, 400)
         ran = re.search(r"Executed [1-9]\d* tests?", text)
         skipped = re.search(r"Test Case .* skipped", text) or re.search(r"with [1-9]\d* tests? skipped", text)
-        if code == 0 and ran and not skipped:
+        if code == 0 and skipped:
+            reason = re.search(r"skipped[^\n]*?[-:] (.*)", text)
+            report.row(i, status="not_run", detail="skipped: " + (reason.group(1)[:300] if reason else "see the log"),
+                       duration_ms=ms, evidence=f"evidence/{slug}/")
+        elif code == 0 and ran:
             report.row(i, status="pass", detail="", duration_ms=ms, evidence=f"evidence/{slug}/")
         elif code == 0 and not ran:
             report.row(i, status="not_run", detail="the test was not found", duration_ms=ms,

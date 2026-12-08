@@ -87,8 +87,10 @@ final class AL03AnswerShapesTests: XCTestCase {
     private func answer(_ client: E2EClient, title: String,
                         inputs: (([ProjectedAction]) throws -> [TypedInputRecord])?) async throws {
         let request = try XCTUnwrap(client.presented(titled: title))
-        let selector = try XCTUnwrap(request.selector, "\(title) can be answered")
         let port = client.port
+        // Opening the request binds the answer screen to its current revision, as the detail view does.
+        let opened = try port.inspect(context: port.context, request: request.key).requests.first
+        let selector = try XCTUnwrap(opened?.selector, "\(title) can be answered")
         let intent = UUID()
         if let inputs {
             let actions = try client.compatibilityActions(titled: title)

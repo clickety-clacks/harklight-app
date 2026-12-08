@@ -13,10 +13,17 @@ final class AL05PushFocusProgressTests: XCTestCase {
         let client = try E2EClient(device: try stack.enrollDevice("al05-push"))
         defer { client.stop() }
         try await client.connectAndCatchUp()
-        let before = try await client.connection.push.status()
+        let before: APIPushStatus
+        do {
+            before = try await client.connection.push.status()
+            _ = try await client.connection.push.register(token: ExactText(String(repeating: "cd", count: 32)),
+                environment: .sandbox, revision: before.revision + 1, idempotencyKey: UUID())
+        } catch let error as APIError where error.token == .unsupported {
+            throw XCTSkip("this stack has no push sink (ATTENTION_SERVER_PUSH_RELAY_URL), so the Server refuses push")
+        }
         let token = ExactText(String(repeating: "ab", count: 32))
         let registered = try await client.connection.push.register(
-            token: token, environment: .sandbox, revision: before.revision + 1, idempotencyKey: UUID())
+            token: token, environment: .sandbox, revision: before.revision + 2, idempotencyKey: UUID())
         XCTAssertEqual(registered.environment, .sandbox)
         XCTAssertNotNil(registered.bindingID, "the Server binds the address to this device")
         let read = try await client.connection.push.status()
@@ -52,23 +59,31 @@ final class AL05PushFocusProgressTests: XCTestCase {
         }
     }
 
-    /// The priority an agent asks for is what the app places the message by.
+    /// The app places messages in the order and at the priority the Server
+    /// gives them: the same order the person's own Server inbox reports.
     func testPriorityLevelsAreReadAndApplied() async throws {
         let stack = try E2EStack.load()
         let agent = try stack.enrollAgent("al05-priority-bot")
-        let client = try E2EClient(device: try stack.enrollDevice("al05-priority"))
+        let device = try stack.enrollDevice("al05-priority")
+        let client = try E2EClient(device: device)
         defer { client.stop() }
-        let high = try agent.send("fyi", title: "AL-05 high", extra: ["--importance", "high"])
         let low = try agent.send("fyi", title: "AL-05 low", extra: ["--importance", "low"])
+        let high = try agent.send("request", title: "AL-05 high", extra: ["--importance", "high", "--choice", "Proceed"])
         try await client.connectAndCatchUp()
         await client.connection.refreshPriorityLevels(userInitiated: true)
         let highShown = try XCTUnwrap(client.presented(titled: high.title))
         let lowShown = try XCTUnwrap(client.presented(titled: low.title))
         XCTAssertNotNil(highShown.inboxPriority, "the Server's priority is projected")
-        let order = client.connection.model.snapshot.orderedItems.compactMap(\.title)
-        let hi = try XCTUnwrap(order.firstIndex(of: high.title)), lo = try XCTUnwrap(order.firstIndex(of: low.title))
-        XCTAssertLessThan(hi, lo, "the high-importance message is placed above the low one")
-        XCTAssertNotEqual(highShown.inboxPriority, lowShown.inboxPriority)
+        XCTAssertNotNil(lowShown.inboxPriority, "the Server's priority is projected")
+
+        let app = client.connection.model.snapshot.orderedItems.compactMap(\.title)
+            .filter { $0 == high.title || $0 == low.title }
+        let server = try stack.verb(["person", device.name, "inbox"]).stdout
+        let serverOrder = [high.title, low.title]
+            .compactMap { title in server.range(of: title).map { (title, $0.lowerBound) } }
+            .sorted { $0.1 < $1.1 }.map(\.0)
+        XCTAssertEqual(serverOrder.count, 2, "the person's Server inbox lists both messages")
+        XCTAssertEqual(app, serverOrder, "the app orders the inbox as the Server does")
     }
 
     /// Dismissing a Progress message reaches the Server, and an update

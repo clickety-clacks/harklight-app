@@ -46,7 +46,10 @@
         "areas": [
           "push"
         ],
-        "test": "HarklightNativeRelayE2ETests.AL05PushFocusProgressTests/testPushRegistrationRoundTrip"
+        "test": "HarklightNativeRelayE2ETests.AL05PushFocusProgressTests/testPushRegistrationRoundTrip",
+        "stands_in": [
+          "apns"
+        ]
       },
       {
         "name": "AL-05 focus reaches the agent and show reaches the app",
@@ -56,7 +59,7 @@
         "test": "HarklightNativeRelayE2ETests.AL05PushFocusProgressTests/testFocusReachesTheAgentAndShowReachesTheApp"
       },
       {
-        "name": "AL-05 priority levels read and applied",
+        "name": "AL-05 inbox order and priority as the Server gives them",
         "areas": [
           "focus-priority",
           "inbox"
