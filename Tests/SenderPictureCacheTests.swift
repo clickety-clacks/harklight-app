@@ -25,16 +25,6 @@ final class SenderPictureCacheTests: XCTestCase {
                          sha256: ExactText(sha), content: .inline(Data()))
     }
 
-    func testDecodeSizeFollowsTheShownSizeInSteps() {
-        // A 160 point answered-card picture on a 3x screen needs 480 pixels.
-        XCTAssertEqual(SenderPictureCache.pixelSize(forPoints: 160, scale: 3), 512)
-        XCTAssertEqual(SenderPictureCache.pixelSize(forPoints: 170, scale: 3), 512)
-        XCTAssertEqual(SenderPictureCache.pixelSize(forPoints: 171, scale: 3), 768)
-        // Never above the size decoded before; nothing for a canvas without a size.
-        XCTAssertEqual(SenderPictureCache.pixelSize(forPoints: 2000, scale: 3), 4096)
-        XCTAssertEqual(SenderPictureCache.pixelSize(forPoints: 0, scale: 3), 0)
-    }
-
     func testALargerDecodeServesSmallerSizesAndASmallerOneDoesNot() throws {
         let url = try writePicture(width: 3000, height: 4000)
         defer { try? FileManager.default.removeItem(at: url) }

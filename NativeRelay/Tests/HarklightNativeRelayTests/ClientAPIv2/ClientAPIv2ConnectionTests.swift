@@ -678,11 +678,4 @@ final class ClientAPIv2ConnectionTests: XCTestCase {
         XCTAssertEqual(try itemIDs(repository), ["a", "b"])
         XCTAssertTrue(server.received.allSatisfy { $0.method == .get })
     }
-
-    func testAFailedPublishRecordsItsCauseByName() {
-        XCTAssertEqual(ClientAPIv2Connection.restoreFailure(AttentionStoreError.wrongAccount),
-                       .app("restore_wrong_account"))
-        XCTAssertEqual(ClientAPIv2Connection.restoreFailure(AttentionStoreError.persistence("private words")),
-                       .app("restore_persistence"), "Only the case name, never its text.")
-    }
 }

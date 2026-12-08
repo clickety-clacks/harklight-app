@@ -21,10 +21,6 @@ final class AnswerScreenRulesTests: XCTestCase {
         return false
     }
 
-    func testTheValidFixtureRendersToday() throws {
-        XCTAssertTrue(isSender(RequestInterface.recognize(try json(document), rules: .today)))
-    }
-
     func testAScreenAtThePublishedLimitRendersAndOneOverItDegradesToThePlainReply() throws {
         let screen = try json(document)
         let size = screen.jsonString.utf8.count

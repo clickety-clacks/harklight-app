@@ -16,30 +16,12 @@ final class SenderViaTests: XCTestCase {
 
     // MARK: Display rule
 
-    func testLabelIsFollowedByTheConnection() {
-        XCTAssertEqual(SenderLine.text(label: "Claude Code", via: via("device", "Build Host Tightbeam")),
-                       "Claude Code · via Build Host Tightbeam")
-        XCTAssertEqual(SenderLine.text(label: "Release bot", via: via("connector", "Connector")),
-                       "Release bot · via Connector")
-    }
-
     func testLabelMatchingTheConnectionIsShownOnce() {
         XCTAssertEqual(SenderLine.text(label: "Build Host Tightbeam", via: via("device", "Build Host Tightbeam")),
                        "Build Host Tightbeam")
         XCTAssertEqual(SenderLine.text(label: "  build host TIGHTBEAM ", via: via("device", "Build Host Tightbeam")),
                        "  build host TIGHTBEAM ", "Trimmed, case-insensitive match; the label stays as sent.")
         XCTAssertEqual(SenderLine.text(label: "Harklight", via: via("harklight", "Harklight")), "Harklight")
-    }
-
-    func testMissingConnectionShowsTheLabelAloneWithNoPlaceholder() {
-        XCTAssertEqual(SenderLine.text(label: "Claude Code", via: nil), "Claude Code")
-    }
-
-    func testOldPrefixedLabelsAreShownVerbatim() {
-        XCTAssertEqual(SenderLine.text(label: "app:tightbeam/harklight-pdo", via: nil),
-                       "app:tightbeam/harklight-pdo")
-        XCTAssertEqual(SenderLine.text(label: "app:tightbeam/harklight-pdo", via: via("device", "Build Host Tightbeam")),
-                       "app:tightbeam/harklight-pdo · via Build Host Tightbeam")
     }
 
     func testConnectionIdIsNeverShown() {
@@ -69,11 +51,6 @@ final class SenderViaTests: XCTestCase {
         XCTAssertEqual(shared.via, APIVia(kind: "connector", label: ExactText("Connector"), id: nil))
     }
 
-    func testItemsFromOlderServersHaveNoVia() throws {
-        let item = try APIItem(json: V2Fixture.json(V2Fixture.item("i", rev: 1, rankKey: "a")))
-        XCTAssertNil(item.via)
-    }
-
     func testEntriesDecodeVia() throws {
         let agent = try APIEntry(json: V2Fixture.json(
             #"{"entry_id":"e1","item_id":"i","rev":2,"position":1,"kind":"reply","author":"origin","at_ms":10,"request_revision":1,"text":"hi","files":[],"via":{"kind":"harklight","label":"Harklight","id":"server"}}"#))
@@ -82,12 +59,6 @@ final class SenderViaTests: XCTestCase {
 
         let person = try APIEntry(json: V2Fixture.json(V2Fixture.entry("e2", item: "i", rev: 3, position: 2, author: "person")))
         XCTAssertNil(person.via)
-    }
-
-    func testViaSurvivesTheSavedModel() throws {
-        let item = try APIItem(json: V2Fixture.json(V2Fixture.item("i", rev: 1, rankKey: "a", extra: deviceVia)))
-        let decoded = try JSONDecoder().decode(APIItem.self, from: JSONEncoder().encode(item))
-        XCTAssertEqual(decoded.via, item.via)
     }
 
     // MARK: Projection

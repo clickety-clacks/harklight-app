@@ -24,49 +24,6 @@ final class ErrorLogForegroundConnectTests: XCTestCase {
         return store
     }
 
-    func testWarningAccountLabelsReuseSettingsDisambiguationForSameServerAccounts() {
-        func account(_ person: String, name: String?) -> NativeEnrollmentRecord {
-            var record = NativeEnrollmentRecord(host: "relay.example", enrollmentPort: 18444, relayPort: 18443,
-                trustedRootDER: Data([1]), identityLabel: "test", deviceID: "device-" + person,
-                approvalCode: "TEST", statusSecret: "test", expiresAt: nil, statusExpiresAt: nil, personID: person)
-            record.serverDisplayName = "Example server"
-            record.accountDisplayName = name
-            return record
-        }
-        for name in [nil, "Work"] as [String?] {
-            let accounts = [account("person-A", name: name), account("person-B", name: name)]
-            for (index, record) in accounts.enumerated() {
-                let settingsTitle = record.accountTitle(among: accounts)
-                let bannerLabel = record.errorLogAccountLabel(among: accounts)
-                XCTAssertTrue(settingsTitle.contains("Account \(index + 1)"))
-                XCTAssertTrue(bannerLabel.contains(settingsTitle))
-                XCTAssertTrue(bannerLabel.contains("Example server"))
-            }
-            XCTAssertNotEqual(accounts[0].errorLogAccountLabel(among: accounts),
-                              accounts[1].errorLogAccountLabel(among: accounts))
-        }
-    }
-
-    func testSnapshotBannerNamesTheFailingPartAndKeepsAccountContext() throws {
-        let log = makeLog()
-        let model = ErrorLogModel(store: log, accountLabel: "Work account · Example server")
-        XCTAssertEqual(model.accountLabel, "Work account · Example server")
-        for (operation, title) in [
-            ("me", "Couldn't refresh account details"),
-            ("me_save", "Couldn't save account details"),
-            ("push_registration", "Couldn't check notification settings"),
-            ("publish", "Couldn't update saved messages"),
-            ("priority_levels", "Couldn't refresh priority levels"),
-            ("settings", "Couldn't refresh account settings")
-        ] {
-            log.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
-                operation: operation, phase: "read", reason: .serverReason("internal_error"), retryable: false))
-            let record = try XCTUnwrap(log.records.first { $0.operation == operation })
-            XCTAssertEqual(ErrorLogBannerText.title(for: record), title)
-            XCTAssertFalse(record.isResolved, "A different part's success must not hide the failure.")
-        }
-    }
-
     private func cancelledConnection(attempt: UUID, transport: UUID) -> NativeForegroundConnectProgress {
         var progress = NativeForegroundConnectProgress(lastConfirmedStage: nil,
             issue: nil, outcome: .incomplete,

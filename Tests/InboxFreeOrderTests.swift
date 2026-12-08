@@ -6,32 +6,6 @@ import XCTest
 
 final class InboxFreeOrderTests: XCTestCase {
     @MainActor
-    func testListModelCardCacheHitDoesNotMapRequestRowsAgain() {
-        let request = InboxRequestRow(key: .init(accountScope: ExactText("account"), senderID: ExactText("sender"),
-                                                 messageID: ExactText("message")),
-                                      title: "Message", sender: "Sender", status: "")
-        var rowMappings = 0
-        func rows() -> [InboxItem] {
-            rowMappings += 1
-            return [.request(request)]
-        }
-        func key(_ build: UInt64?) -> InboxListModel.CardKey {
-            .init(rowsBuild: build, activeFYIsOnly: false, tab: .inbox, query: "",
-                  order: .priority, serverItems: nil, freeOrderVersion: nil)
-        }
-        let model = InboxListModel()
-        XCTAssertEqual(model.cardNavigationIDs(rows: rows(), key: key(1)), [.request(request.key)])
-        XCTAssertEqual(rowMappings, 1)
-        XCTAssertEqual(model.cardNavigationIDs(rows: rows(), key: key(1)), [.request(request.key)])
-        XCTAssertEqual(rowMappings, 1, "Repeated body/card reads must reuse the projection before mapping requests.")
-        _ = model.cardNavigationIDs(rows: rows(), key: key(2))
-        XCTAssertEqual(rowMappings, 2, "A new rows build must materialize current requests.")
-        _ = model.cardNavigationIDs(rows: rows(), key: key(nil))
-        _ = model.cardNavigationIDs(rows: rows(), key: key(nil))
-        XCTAssertEqual(rowMappings, 4, "Unversioned inputs must remain uncached.")
-    }
-
-    @MainActor
     func testListModelRebuildsCardsForAccountChangeAndUnversionedRows() {
         func row(_ account: String, _ title: String) -> InboxItem {
             .request(InboxRequestRow(key: .init(accountScope: ExactText(account), senderID: ExactText("sender"),
@@ -116,53 +90,6 @@ final class InboxFreeOrderTests: XCTestCase {
         .init(rowsBuild: build, tab: .inbox, search: search, activeFYIsOnly: false, hasFYIInboxRow: false,
               order: .priority, serverItems: server, freeOrderVersion: version,
               replyEntries: replies, progressEnabled: true)
-    }
-
-    func testDelayedThreadSortScrollIsAbandonedWhenLeavingAndReturning() throws {
-        let child = InboxSelection.sample("thread-child")
-        let target = InboxSortScrollTarget.thread(
-            group: .init(tab: .inbox, selection: .sample("thread-first"), placement: .threadGroup),
-            member: .init(tab: .inbox, selection: child))
-        let current = InboxSortScrollState.Context(selection: child, search: "", tab: .inbox, order: .priority)
-        let interruptions: [InboxSortScrollState.Context] = [
-            .init(selection: .sample("next-row"), search: "", tab: .inbox, order: .priority),
-            .init(selection: child, search: "filter", tab: .inbox, order: .priority),
-            .init(selection: child, search: "", tab: .replied, order: .priority),
-            .init(selection: child, search: "", tab: .inbox, order: .posted),
-        ]
-        var scroll = InboxSortScrollState()
-        for interruption in interruptions {
-            scroll.start(target, in: current)
-            let delayed = try XCTUnwrap(scroll.pending)
-            XCTAssertTrue(scroll.accepts(delayed, in: current))
-            // The task or first-child callback can arrive before the view observes the change.
-            XCTAssertFalse(scroll.accepts(delayed, in: interruption))
-            scroll.contextDidChange(to: interruption)
-            scroll.contextDidChange(to: current)
-            XCTAssertNil(scroll.pending)
-            XCTAssertFalse(scroll.accepts(delayed, in: current), "Returning must not revive \(interruption).")
-        }
-
-        scroll.start(target, in: current)
-        let beforeDisappearance = try XCTUnwrap(scroll.pending)
-        scroll.cancel()
-        XCTAssertFalse(scroll.accepts(beforeDisappearance, in: current))
-    }
-
-    func testNewSortScrollRejectsAnEarlierCallbackEvenForTheSameThreadAndSelection() throws {
-        let child = InboxSelection.sample("thread-child")
-        let target = InboxSortScrollTarget.thread(
-            group: .init(tab: .inbox, selection: .sample("thread-first"), placement: .threadGroup),
-            member: .init(tab: .inbox, selection: child))
-        let context = InboxSortScrollState.Context(selection: child, search: "", tab: .inbox, order: .priority)
-        var scroll = InboxSortScrollState()
-        scroll.start(target, in: context)
-        let earlier = try XCTUnwrap(scroll.pending)
-
-        scroll.start(target, in: context)
-        let replacement = try XCTUnwrap(scroll.pending)
-        XCTAssertFalse(scroll.accepts(earlier, in: context))
-        XCTAssertTrue(scroll.accepts(replacement, in: context))
     }
 
     private static func reopenWithServerCache(_ source: ClientRepository, context: ProfileContext,

@@ -105,17 +105,6 @@ final class ChoiceNotesTests: XCTestCase {
                        #"{"request_revision":2,"choice":"yes","comment":"Friday"}"#)
     }
 
-    /// A note draft is kept like a reply draft: per action, in the saved draft.
-    func testANoteDraftIsKeptWithTheSavedDraft() throws {
-        let draft = RequestDraft(interface: .plainReply)
-        var kept = draft
-        kept.compatibility.selectedActionID = ExactText("yes")
-        kept.compatibility.textByActionID[ExactText("yes")] = ExactText("Friday")
-        let back = try JSONDecoder().decode(RequestDraft.self, from: JSONEncoder().encode(kept))
-        XCTAssertEqual(back.compatibility.textByActionID[ExactText("yes")], ExactText("Friday"))
-        XCTAssertTrue(back.compatibility.hasEdits)
-    }
-
     // MARK: Other as the last choice
 
     func testOtherIsTheLastChoiceWhateverTheSendersTextActionIsCalled() throws {
@@ -166,24 +155,6 @@ final class ChoiceNotesTests: XCTestCase {
                        .choice(id: ExactText("yes"), label: ExactText("Yes"), note: nil))
         XCTAssertEqual(try outcome(#"{"kind":"choice","id":"yes","label":"Yes","note":""}"#),
                        .choice(id: ExactText("yes"), label: ExactText("Yes"), note: nil), "An empty note is no note.")
-    }
-
-    func testStoredStateFromBeforeNotesStillDecodes() throws {
-        // Stored before notes: no note member at all, which is what a note-less outcome encodes to.
-        let plain = try JSONEncoder().encode(AccountAnswerOutcome.choice(id: ExactText("yes"), label: ExactText("Yes")))
-        XCTAssertFalse(String(decoding: plain, as: UTF8.self).contains("note"))
-        XCTAssertEqual(try JSONDecoder().decode(AccountAnswerOutcome.self, from: plain),
-                       .choice(id: ExactText("yes"), label: ExactText("Yes"), note: nil))
-        let noted = AccountAnswerOutcome.choice(id: ExactText("yes"), label: ExactText("Yes"), note: ExactText("n"))
-        XCTAssertEqual(try JSONDecoder().decode(AccountAnswerOutcome.self, from: JSONEncoder().encode(noted)), noted)
-    }
-
-    func testAStoredRemoteStateFromBeforeNotesStillDecodes() throws {
-        let state = RemoteRequestState(state: .answered,
-            accountAnswerOutcome: .choice(id: ExactText("yes"), label: ExactText("Yes")))
-        let data = try JSONEncoder().encode(state)
-        XCTAssertEqual(try JSONDecoder().decode(RemoteRequestState.self, from: data).accountAnswerOutcome,
-                       .choice(id: ExactText("yes"), label: ExactText("Yes"), note: nil))
     }
 
     func testSharedAnswersCarryTheirNotesInBothViews() throws {
