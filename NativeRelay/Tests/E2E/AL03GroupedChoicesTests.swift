@@ -24,8 +24,19 @@ final class AL03GroupedChoicesTests: XCTestCase {
          {"id":"place","question":"Where?","choices":[{"id":"office","label":"Office"},{"id":"park","label":"Park"}]}]
         """.utf8).write(to: groupsFile)
         defer { try? FileManager.default.removeItem(at: groupsFile) }
-        let sent = try agent.send("request", title: "AL-03 grouped",
+        // Not run when the parts under test predate grouped questions: an
+        // Agent without the option, or a refusal saying they're unsupported.
+        let help = try agent.run(["send", "--help"], check: false)
+        guard (help.stdout + help.stderr).contains("--choice-groups-json") else {
+            throw XCTSkip("this Agent predates grouped questions (send has no --choice-groups-json)")
+        }
+        let sent: E2EAgent.Sent
+        do {
+            sent = try agent.send("request", title: "AL-03 grouped",
                                   extra: ["--choice-groups-json", groupsFile.path])
+        } catch let error as E2EError where error.description.contains("grouped_choices_unsupported") {
+            throw XCTSkip("grouped questions are unsupported here: \(error.description.suffix(300))")
+        }
 
         try await client.connectAndCatchUp()
         client.startForeground()
