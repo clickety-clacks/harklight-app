@@ -113,6 +113,10 @@ struct ProgressRenderedHost: View {
                 ["id": "seen", "label": "Seen", "kind": "value", "value": ["acknowledgment": "seen"]]]]
         ]
         if let progress { payload["progress"] = progress }
+        // The Progress page orders bars by sender urgency after unseen.
+        if id == "progress-3", ProcessInfo.processInfo.arguments.contains("--progress-page") {
+            payload["urgency"] = "high"
+        }
         return StoredRequest(key: RequestKey(accountScope: context.identity.personID,
             senderID: ExactText("studio"), messageID: ExactText(id)),
             originalPayload: try JSONValue.parse(JSONSerialization.data(withJSONObject: payload)))

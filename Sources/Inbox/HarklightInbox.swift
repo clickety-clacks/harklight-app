@@ -619,14 +619,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                         ContentUnavailableView("Message not available", systemImage: "folder")
                     }
                 case let .progressBar(key):
-                    if let store = conversationStore, let request = store.request(for: key) {
-                        ConversationPanel(store: store, key: key,
-                            sender: InboxSenderDisplay.label(displayName: request.senderDisplayName?.rawValue,
-                                                             senderID: key.senderID.rawValue),
-                            title: request.title?.rawValue ?? "")
+                    if let store = conversationStore, store.request(for: key) != nil, !store.isRetracted(key) {
+                        requestDetail(key, cardContext(for: .request(key), inlineChat: false,
+                            dismissToList: { relatedMessageNavigationPath.removeAll() }))
                             .id(key)
-                            .navigationTitle(request.title?.rawValue ?? "Progress")
-                            .navigationBarTitleDisplayMode(.inline)
                     } else {
                         ContentUnavailableView("Message not available", systemImage: "folder")
                     }

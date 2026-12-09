@@ -66,6 +66,11 @@ final class ProgressRenderedUITests: XCTestCase {
             XCTAssertTrue(app.buttons["progress-clear-completed"].exists)
             let second = app.descendants(matching: .any)["progress-bar-progress-2"].firstMatch
             XCTAssertTrue(second.exists, app.debugDescription)
+            let urgent = app.descendants(matching: .any)["progress-bar-progress-3"].firstMatch
+            XCTAssertTrue(urgent.exists, app.debugDescription)
+            XCTAssertTrue(urgent.frame.minY < first.frame.minY ||
+                          (urgent.frame.minY == first.frame.minY && urgent.frame.minX < first.frame.minX),
+                          "The high-urgency bar comes first. \(app.debugDescription)")
             if page.frame.width >= 2 * 300 + 46 {
                 let bars = (0..<7).map { app.descendants(matching: .any)["progress-bar-progress-\($0)"].firstMatch }
                     .filter(\.exists)
@@ -77,7 +82,7 @@ final class ProgressRenderedUITests: XCTestCase {
         }
     }
 
-    func testProgressPageBarOpensItsChat() {
+    func testProgressPageBarOpensItsDetailAndChat() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchArguments = ["--progress-rendered", "--progress-chat-projection", "--progress-page"]
@@ -88,6 +93,10 @@ final class ProgressRenderedUITests: XCTestCase {
         let bar = app.descendants(matching: .any)["progress-bar-progress-0"].firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 5), app.debugDescription)
         bar.tap()
+        XCTAssertTrue(app.scrollViews["progress.detail"].waitForExistence(timeout: 5), app.debugDescription)
+        let chat = app.buttons["Chat"]
+        XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
+        chat.tap()
         let history = app.scrollViews["conversation-history-scroll"].firstMatch
         XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(history.staticTexts["Studio agent conversation"].waitForExistence(timeout: 5))
