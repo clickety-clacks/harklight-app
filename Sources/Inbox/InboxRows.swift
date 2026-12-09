@@ -23,6 +23,10 @@ struct InboxRequestRow: Identifiable {
     var declaredMessageKind: MessageKindValue? = nil
     var progress: MessageProgress? = nil
     var progressDismissed = false
+    /// From Servers with progress_reminders; otherwise the due time defaults
+    /// to one day after the latest update.
+    var progressNextUpdateDueAt: Date? = nil
+    var progressUpdatedAt: Date? = nil
     var canDismissProgress = false
     var canMarkSeen = false
     var canNoComment = false

@@ -87,8 +87,15 @@ struct ProgressRenderedHost: View {
             "sender_kind": process ? "process" : "agent",
             "display_name": process ? "Studio monitor" : "Studio agent",
         ]
+        // Server due times: bar 2 is past its next-update time, so it draws grey;
+        // bar 1 is in its final quarter, so it is fading.
+        let now = UInt64(Date().timeIntervalSince1970 * 1000)
+        let hour: UInt64 = 3_600_000
+        let updated = index == 0 ? now : now - 3 * hour
+        let due = index == 0 ? now + 24 * hour : (index == 1 ? now + hour / 2 : now - hour)
         let item: [String: Any] = [
             "item_id": id, "rev": savedReply ? 2 : 1, "sender": "studio", "request_revision": 1,
+            "next_update_due_at_ms": due, "progress_updated_at_ms": updated,
             "message": message, "files": [], "seen": false,
             "chat": ["available": !process, "started": savedReply],
             "rank": ["key": id, "section": "current"],

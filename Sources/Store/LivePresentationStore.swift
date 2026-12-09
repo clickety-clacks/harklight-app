@@ -2026,6 +2026,10 @@ final class LivePresentationStore {
 
         if row.isProgress {
             row.progressDismissed = inboxEntry?.progressDismissed == true
+            row.progressNextUpdateDueAt = inboxEntry?.progressNextUpdateDueAtMilliseconds
+                .map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) }
+            row.progressUpdatedAt = inboxEntry?.progressUpdatedAtMilliseconds
+                .map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) }
             row.canDismissProgress = request.supportsProgressDismissal && !row.progressDismissed &&
                 !retracted && canSendToCurrentServer &&
                 (canDismissProgress ?? NativeRelayLifecycle.shared.canDismissProgress(expected: profileContext))

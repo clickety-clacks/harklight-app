@@ -197,6 +197,10 @@ public struct APIItem: Equatable, Codable, Sendable {
     public let shared: APISharedItem?
     /// The proven connection the item came through; absent from older Servers.
     public var via: APIVia? = nil
+    /// Progress: when the sender expects its next update, and when the Server
+    /// accepted the latest one. Absent from Servers without progress_reminders.
+    public var nextUpdateDueAtMs: UInt64? = nil
+    public var progressUpdatedAtMs: UInt64? = nil
 }
 
 /// The proven connection a message or Chat entry came through. The sender
@@ -509,6 +513,8 @@ extension APIItem {
         files = try APIFileRef.list(reader.array("files"), "item.files")
         seen = try reader.bool("seen")
         progressDismissed = try reader.optionalBool("progress_dismissed")
+        nextUpdateDueAtMs = try reader.optionalUnsigned("next_update_due_at_ms")
+        progressUpdatedAtMs = try reader.optionalUnsigned("progress_updated_at_ms")
         recipientAs = try reader.optionalString("as")?.rawValue
         let chat = try reader.object("chat")
         self.chat = APIChat(available: try chat.optionalBool("available"), started: try chat.bool("started"),
