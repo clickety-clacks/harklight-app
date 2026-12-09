@@ -266,6 +266,27 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(details.label.contains("operation: me"))
     }
 
+    func testReconnectingLiveUpdatesIsPlainStatusWithNothingToTap() {
+        let app = launchFreshApp(additionalArguments: ["--harklight-test-settings-diagnostics",
+                                                       "--harklight-test-live-reconnecting"])
+        let status = app.staticTexts["Reconnecting live updates…"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Live updates paused"].exists)
+        XCTAssertFalse(app.buttons["Try again"].exists)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'live updates'")).firstMatch.exists)
+        XCTAssertFalse(app.images["pause.circle"].exists)
+        attachScreenshot("Reconnecting live updates", from: app)
+    }
+
+    func testPushForAnotherAccountDoesNotShowLiveUpdatesStatus() {
+        let app = launchFreshApp(additionalArguments: ["--harklight-test-settings-diagnostics",
+                                                       "--harklight-test-live-reconnecting",
+                                                       "--harklight-test-push-mismatch-only"])
+        XCTAssertTrue(app.buttons["inbox-settings"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Reconnecting live updates…"].exists)
+        XCTAssertFalse(app.staticTexts["Live updates paused"].exists)
+    }
+
     func testDiagnosticsDetailsAreAvailableOnlyThroughSettings() {
         let app = launchFreshApp(additionalArguments: ["--harklight-test-settings-diagnostics"])
         let status = app.staticTexts["Live updates paused"].firstMatch

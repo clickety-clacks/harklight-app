@@ -57,7 +57,7 @@ private extension ErrorLogConcern {
     var symbol: String {
         switch self {
         case .snapshot: "arrow.triangle.2.circlepath"
-        case .sync: "pause.circle"
+        case .sync: "exclamationmark.circle"
         case .actions: "exclamationmark.bubble"
         }
     }
@@ -70,6 +70,7 @@ private func errorLogTime(_ date: Date) -> String {
 /// Names the part that still failed when another part of refresh succeeded.
 enum ErrorLogBannerText {
     static func title(for record: ErrorLogRecord) -> String {
+        if isReconnecting(record) { return "Reconnecting live updates…" }
         guard record.concern == .snapshot else {
             return record.concern == .actions && record.code == APIErrorToken.internalError.rawValue
                 ? "Delivery unconfirmed" : record.concern.failureTitle
@@ -87,6 +88,12 @@ enum ErrorLogBannerText {
         default: return "Couldn't refresh messages"
         }
     }
+
+    /// Live updates reconnect on their own; only an internal error waits for
+    /// Try again. A reconnect is plain status with nothing to tap.
+    static func isReconnecting(_ record: ErrorLogRecord) -> Bool {
+        record.concern == .sync && record.code != APIErrorToken.internalError.rawValue
+    }
 }
 
 /// A current failure and its recovery action. History and details live in Settings.
@@ -99,9 +106,14 @@ struct ErrorLogContextBanner: View {
            case let .failing(record)? = ErrorLogDisplay.inContext(
                records: model.records, surface: surface, now: Date()) {
             HStack(alignment: .top, spacing: 8) {
-                Image(systemName: record.concern.symbol)
-                    .foregroundStyle(.hkCoral)
-                    .accessibilityHidden(true)
+                if ErrorLogBannerText.isReconnecting(record) {
+                    ProgressView()
+                        .accessibilityHidden(true)
+                } else {
+                    Image(systemName: record.concern.symbol)
+                        .foregroundStyle(.hkCoral)
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(ErrorLogBannerText.title(for: record))
                         .font(.callout.weight(.semibold))

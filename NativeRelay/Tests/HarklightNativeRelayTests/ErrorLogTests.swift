@@ -238,7 +238,8 @@ final class ErrorLogTests: XCTestCase {
         }
 
         try FileManager.default.removeItem(at: blocker)
-        store.report(report(.sync, operation: "subscribe_conversation"))
+        store.report(report(.sync, operation: "change_feed"))
+        store.report(report(.sync, operation: "push_wake"))
         store.flush()
         XCTAssertEqual(store.persistenceStatus, .saved)
         XCTAssertEqual(makeStore(file: blocker.appendingPathComponent("error-log.json"), clock: clock).records.count, 3)
@@ -555,7 +556,8 @@ final class ErrorLogTests: XCTestCase {
         let operationID = UUID()
         store.report(report(.snapshot, operation: "read_inbox"))
         store.report(report(.snapshot, operation: ErrorLogOperation.readEntries, reason: .urlError(-1009)))
-        store.report(report(.sync, operation: "subscribe_conversation"))
+        store.report(report(.sync, operation: "change_feed"))
+        store.report(report(.sync, operation: "push_wake"))
         store.report(report(.actions, operation: "send_reply",
                             correlation: ErrorLogCorrelation(clientOperationID: operationID)))
         let records = store.records
@@ -564,8 +566,8 @@ final class ErrorLogTests: XCTestCase {
                        "read_inbox")
         XCTAssertEqual(ErrorLogDisplay.inContext(records: records, surface: .thread, now: clock.now)?.record.operation,
                        ErrorLogOperation.readEntries)
-        XCTAssertEqual(ErrorLogDisplay.inContext(records: records, surface: .liveIndicator, now: clock.now)?.record.concern,
-                       .sync)
+        XCTAssertEqual(ErrorLogDisplay.inContext(records: records, surface: .liveIndicator, now: clock.now)?.record.operation,
+                       "change_feed", "A push for another account is not a live-updates failure.")
         XCTAssertEqual(ErrorLogDisplay.inContext(records: records, surface: .item(clientOperationID: operationID),
                                                  now: clock.now)?.record.operation, "send_reply")
         XCTAssertNil(ErrorLogDisplay.inContext(records: records, surface: .item(clientOperationID: UUID()),

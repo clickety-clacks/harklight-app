@@ -789,13 +789,26 @@ public enum ErrorLogDisplay {
         case .thread:
             return inContext(records: records.filter(isThreadRead), concern: .snapshot, now: now)
         case .liveIndicator:
-            let failures = records.filter { $0.concern == .sync && !$0.isResolved }
+            let connection = records.filter(isLiveConnection)
+            let failures = connection.filter { $0.concern == .sync && !$0.isResolved }
             if failures.count == 1, let first = failures.first, isFirstOpenedFeedDrop(first) { return nil }
-            return inContext(records: records, concern: .sync, now: now)
+            return inContext(records: connection, concern: .sync, now: now)
         case let .item(clientOperationID):
             return inContext(records: records, concern: .actions,
                              clientOperationID: clientOperationID, now: now)
         }
+    }
+
+    /// Operations that keep live updates flowing. Other sync records (a push
+    /// for another saved account, one change or entry that could not be read)
+    /// are one-off events: live updates continue, nothing resolves them, and
+    /// they stay in Settings diagnostics only.
+    public static let liveConnectionOperations: Set<String> = ["change_feed", "catch_up", "foreground_connect"]
+
+    private static func isLiveConnection(_ record: ErrorLogRecord) -> Bool {
+        guard record.concern == .sync, liveConnectionOperations.contains(record.operation) else { return false }
+        // A revoked device or paused account stops the feed on purpose; their own screens say so.
+        return !(record.operation == "change_feed" && ["revoked", "account_paused"].contains(record.code))
     }
 
     private static func isFirstOpenedFeedDrop(_ record: ErrorLogRecord) -> Bool {
