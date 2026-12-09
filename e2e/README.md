@@ -34,7 +34,10 @@ A journey that skips with a message starting `does not apply:` is for a
 feature the builds under test predate: it writes no row, its reason goes in
 `result.json`'s `note`, and the leg can still pass. The grouped-questions
 journey does this when the Agent under test has no `send --choice-groups-json`,
-or when the send is refused with `grouped_choices_unsupported`.
+or when the Agent itself refuses the send with `grouped_choices_unsupported`
+because the Server doesn't offer grouped questions. A refusal from the Server
+(a device of the person, such as this app, declares an API version before
+grouped questions) fails the journey.
 By hand, `--suite <name>` stands in for `HARKLIGHT_E2E_SUITE`.
 
 `result.json` is written before anything runs, with every selected journey

@@ -25,8 +25,8 @@ final class AL03GroupedChoicesTests: XCTestCase {
         """.utf8).write(to: groupsFile)
         defer { try? FileManager.default.removeItem(at: groupsFile) }
         // Does not apply when the parts under test predate grouped questions:
-        // an Agent without the option, or a refusal saying they're
-        // unsupported. e2e/run leaves the row out and says why in `note`.
+        // an Agent without the option, or a Server that doesn't offer them.
+        // e2e/run leaves the row out and says why in `note`.
         let help = try agent.run(["send", "--help"])
         guard (help.stdout + help.stderr).contains("--choice-groups-json") else {
             throw XCTSkip("does not apply: this Agent predates grouped questions (send has no --choice-groups-json)")
@@ -40,8 +40,13 @@ final class AL03GroupedChoicesTests: XCTestCase {
             .compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }.first
             ?? (try? JSONSerialization.jsonObject(with: Data(output.stdout.utf8)) as? [String: Any])
         guard output.status == 0 else {
-            if let result, E2EAgent.find(result, "reason") == "grouped_choices_unsupported" {
-                throw XCTSkip("does not apply: grouped questions are unsupported here: \(output.stderr.suffix(300))")
+            // Only the Agent's own refusal (the Server under test doesn't offer
+            // grouped questions; it carries no request_id) does not apply. A
+            // refusal the Server sent means a device, such as this app, declares
+            // an API version before grouped questions: that fails.
+            if let result, E2EAgent.find(result, "reason") == "grouped_choices_unsupported",
+               E2EAgent.find(result, "request_id") == nil {
+                throw XCTSkip("does not apply: the Server under test does not offer grouped questions")
             }
             throw E2EError("grouped send exited \(output.status): \(output.stdout.suffix(600))\(output.stderr.suffix(600))")
         }

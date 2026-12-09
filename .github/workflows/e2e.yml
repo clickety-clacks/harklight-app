@@ -157,6 +157,8 @@ jobs:
           print("| Journey | Status | Detail |\n|---|---|---|")
           for o in r["operations"]:
               print(f"| {o['name']} | {o['status']} | {o.get('detail', '').replace('|', '/')[:200]} |")
+          if r.get("note"):
+              print(f"\nNote: {r['note']}")
           PY
 
       - name: Keep the result and evidence
