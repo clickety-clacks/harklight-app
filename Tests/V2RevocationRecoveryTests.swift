@@ -243,7 +243,8 @@ final class V2RevocationRecoveryTests: XCTestCase {
     /// Two accounts on one phone: Hosted is open, and the person's own Server
     /// isn't. That account's saved data has its push binding but no Server ID,
     /// as data saved by an earlier app version does. Its pushes still show a
-    /// banner while the app is open, and tapping one opens that account.
+    /// banner while the app is open, and tapping one opens that account. Then
+    /// tapping a Hosted push opens Hosted and shows its message.
     @MainActor
     func testPushForTheAccountThatIsNotOpenShowsAndOpensWithoutACachedServerID() async throws {
         let namespace = "inactive-account-push-test-" + UUID().uuidString
@@ -299,16 +300,26 @@ final class V2RevocationRecoveryTests: XCTestCase {
         await NativeRelayLifecycle.shared.deactivate()
         let lifecycle = NativeRelayLifecycle(v2NotificationPermission: NativeNotificationPermission(
             status: { .authorized }, request: { true }, register: {}), enrollment: enrollment)
-        let banner = await lifecycle.inactivePushRecipient(try push(to: ownIdentity, from: ownServer))
-        XCTAssertEqual(banner?.accountIdentity, ownIdentity,
-            "With the app open, the other account's push shows a banner.")
-        let otherServer = await lifecycle.inactivePushRecipient(try push(to: hostedIdentity, from: ownServer))
-        XCTAssertNil(otherServer, "A cached Server ID that differs still rules the account out.")
+        let ownPush = try push(to: ownIdentity, from: ownServer)
+        let recipient = await lifecycle.pushRecipient(ownPush)
+        XCTAssertEqual(recipient, .account(own), "The push belongs to the account it names.")
+        let quiet = await lifecycle.pushIsForOpenAccount(ownPush)
+        XCTAssertFalse(quiet, "With the app open, the other account's push shows a banner.")
+        let otherServer = await lifecycle.pushRecipient(try push(to: hostedIdentity, from: ownServer))
+        XCTAssertEqual(otherServer, .missing, "A cached Server ID that differs still rules the account out.")
 
-        router.pendingV2Tap = try push(to: ownIdentity, from: ownServer)
+        router.pendingV2Tap = ownPush
         await launch.handleNotification(lifecycle: lifecycle)
         XCTAssertEqual(try enrollment.load()?.accountIdentity, ownIdentity)
         XCTAssertEqual(launch.inboxPresentation?.notificationContext.identity, ownIdentity)
+
+        // Now Hosted isn't open. Tapping its push opens Hosted and shows that message.
+        router.pendingV2Tap = try push(to: hostedIdentity, from: hostedServer)
+        await launch.handleNotification(lifecycle: lifecycle)
+        XCTAssertEqual(try enrollment.load()?.accountIdentity, hostedIdentity)
+        XCTAssertEqual(launch.inboxPresentation?.notificationContext.identity, hostedIdentity)
+        XCTAssertEqual(launch.notificationNavigation?.request,
+            RequestKey(accountScope: hostedIdentity.personID, senderID: ExactText("sender"), messageID: ExactText("item")))
         await lifecycle.deactivate()
     }
 

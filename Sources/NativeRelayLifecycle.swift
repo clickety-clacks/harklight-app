@@ -1086,10 +1086,20 @@ final class NativeRelayLifecycle {
         return recipient
     }
 
-    func inactivePushRecipient(_ payload: JSONValue) async -> NativeEnrollmentRecord? {
-        guard case let .account(record) = await pushRecipient(payload),
-              record.accountIdentity != context?.identity else { return nil }
-        return record
+    /// Whether a push belongs to the open account, which shows it in the app.
+    /// Every other push, including one the app can't match, shows a banner.
+    func pushIsForOpenAccount(_ payload: JSONValue) async -> Bool {
+        guard let connection = v2Connection, let context, await allowsV2PushRouting(connection),
+              v2Connection === connection else { return false }
+        return ClientAPIv2Connection.matchPush(payload, snapshot: connection.model.snapshot,
+                                               identity: context.identity) != nil
+    }
+
+    /// An account opened from a push may have saved data without its Server
+    /// ID. Read it so the push can find its message.
+    func readMissingPushIdentity() async {
+        guard let connection = v2Connection, connection.model.snapshot.pushPrincipal == nil else { return }
+        _ = try? await connection.refreshMe()
     }
 
     static func cachedNotificationSnapshot(_ identity: ProfileIdentity) -> ServerModelV2? {

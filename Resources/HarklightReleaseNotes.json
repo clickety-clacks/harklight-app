@@ -839,7 +839,7 @@
           "id": "notifications-for-every-account",
           "symbol": "bell.badge",
           "title": "Notifications for every account",
-          "detail": "With more than one account on your phone, notifications for an account you aren't looking at now show while Harklight is open, and tapping one opens that account."
+          "detail": "With more than one account on your phone, notifications for an account you aren't looking at now alert while Harklight is open. Tapping one opens that account and shows the message."
         },
         {
           "id": "reconnect-after-locked-launch",

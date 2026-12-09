@@ -454,6 +454,18 @@ final class HarklightTests: XCTestCase {
             v2NotificationPermission: NativeNotificationPermission(status: { .authorized },
                                                                    request: { true }, register: {}))
         on.installV2Connection(connection, context: context)
+        // In the foreground only the open account's push stays quiet; it shows in
+        // the app. Another account's push, or one nothing matches, alerts.
+        let openAccount = await on.pushIsForOpenAccount(try payload(person: "person"))
+        let anotherAccount = await on.pushIsForOpenAccount(try payload(person: "other"))
+        let unmatched = await on.pushIsForOpenAccount(try payload(person: "missing"))
+        let anotherServer = await on.pushIsForOpenAccount(try payload(person: "person", serverID: "wrong-server"))
+        let unreadable = await on.pushIsForOpenAccount(.null)
+        XCTAssertTrue(openAccount)
+        XCTAssertFalse(anotherAccount)
+        XCTAssertFalse(unmatched)
+        XCTAssertFalse(anotherServer)
+        XCTAssertFalse(unreadable)
         let otherAccount = await on.refreshV2ForPush(try payload(person: "other"))
         let otherServer = await on.refreshV2ForPush(try payload(person: "person", serverID: String(repeating: "b", count: 32)))
         XCTAssertFalse(otherAccount)

@@ -83,13 +83,15 @@ final class DevelopmentPushRegistration: NSObject, UIApplicationDelegate, UNUser
         let payload = Self.notificationNavigationPayload(
             actionIdentifier: UNNotificationDefaultActionIdentifier,
             userInfo: content.userInfo)
-        guard let payload else { completionHandler([]); return }
+        // Only a push for the open account stays quiet, because the app shows
+        // it. Every other push alerts, including one the app can't match.
+        guard let payload else { completionHandler([.banner, .list, .sound]); return }
         let title = content.title
         let body = content.body
 
         Task { @MainActor in
-            if await NativeRelayLifecycle.shared.inactivePushRecipient(payload) != nil {
-                completionHandler([.banner, .list])
+            guard await NativeRelayLifecycle.shared.pushIsForOpenAccount(payload) else {
+                completionHandler([.banner, .list, .sound])
                 return
             }
             completionHandler([])
