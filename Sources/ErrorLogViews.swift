@@ -71,7 +71,7 @@ private func errorLogTime(_ date: Date) -> String {
 enum ErrorLogBannerText {
     static func title(for record: ErrorLogRecord) -> String {
         if isReconnecting(record) { return "Reconnecting live updates…" }
-        if record.concern == .sync, record.code != APIErrorToken.internalError.rawValue {
+        if record.concern == .sync, !stopsLiveUpdates(record) {
             // A catch-up that failed for a reason other than the connection.
             return "Couldn't refresh messages"
         }
@@ -96,11 +96,17 @@ enum ErrorLogBannerText {
     /// Live updates reconnect on their own; only an internal error waits for
     /// Try again. A reconnect is plain status with nothing to tap.
     static func isReconnecting(_ record: ErrorLogRecord) -> Bool {
-        guard record.concern == .sync, record.code != APIErrorToken.internalError.rawValue else { return false }
+        guard record.concern == .sync, !stopsLiveUpdates(record) else { return false }
         if record.operation == "catch_up" {
             return ErrorLogReason.isConnectivityFailure(domain: record.domain, code: record.code)
         }
         return true
+    }
+
+    /// Live updates stay paused: until Try again for an internal error, or
+    /// while the account is paused or the device's access is revoked.
+    private static func stopsLiveUpdates(_ record: ErrorLogRecord) -> Bool {
+        [APIErrorToken.internalError.rawValue, "account_paused", "revoked"].contains(record.code)
     }
 }
 

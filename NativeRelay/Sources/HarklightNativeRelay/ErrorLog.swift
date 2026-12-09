@@ -806,9 +806,7 @@ public enum ErrorLogDisplay {
     public static let liveConnectionOperations: Set<String> = ["change_feed", "catch_up", "foreground_connect"]
 
     private static func isLiveConnection(_ record: ErrorLogRecord) -> Bool {
-        guard record.concern == .sync, liveConnectionOperations.contains(record.operation) else { return false }
-        // A revoked device or paused account stops the feed on purpose; their own screens say so.
-        return !(record.operation == "change_feed" && ["revoked", "account_paused"].contains(record.code))
+        record.concern == .sync && liveConnectionOperations.contains(record.operation)
     }
 
     private static func isFirstOpenedFeedDrop(_ record: ErrorLogRecord) -> Bool {

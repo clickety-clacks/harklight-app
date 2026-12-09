@@ -486,7 +486,7 @@ final class ErrorLogTests: XCTestCase {
             ("change_feed", "stream", .urlError(NSURLErrorClientCertificateRejected), .request("opened")),
             ("change_feed", "apply", .app("decode_failed"), .request("opened")),
             ("change_feed", "stream", .urlError(-1004), .none),
-            ("subscribe_conversation", "stream", .urlError(-1005), .request("opened")),
+            ("foreground_connect", "stream", .urlError(-1005), .request("opened")),
             ("catch_up", "batch", .urlError(-1009), .none)
         ]
         for (operation, phase, reason, correlation) in cases {
