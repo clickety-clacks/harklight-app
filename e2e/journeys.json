@@ -11,6 +11,14 @@
         "test": "HarklightNativeRelayE2ETests.AL01ConnectSyncTests/testConnectSyncAndResumeTheFeed"
       },
       {
+        "name": "AL-01 owner revoke ends the feed and later requests",
+        "areas": [
+          "enroll",
+          "feed"
+        ],
+        "test": "HarklightNativeRelayE2ETests.AL01ConnectSyncTests/testOwnerRevokeEndsTheFeedAndEveryLaterRequest"
+      },
+      {
         "name": "AL-02 decode and project what a real Server sends",
         "areas": [
           "inbox",

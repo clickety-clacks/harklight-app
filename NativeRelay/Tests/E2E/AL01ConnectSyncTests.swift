@@ -57,4 +57,36 @@ final class AL01ConnectSyncTests: XCTestCase {
         }
         second.stop()
     }
+
+    /// The owner revokes a device that is following the feed: its feed ends,
+    /// the device knows it is revoked, and a later account read is refused.
+    func testOwnerRevokeEndsTheFeedAndEveryLaterRequest() async throws {
+        let stack = try E2EStack.load()
+        let agent = try stack.enrollAgent("al01r-bot")
+        let device = try stack.enrollDevice("al01r-phone")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("al01r-\(E2E.run)")
+        let client = try E2EClient(device: device, directory: directory)
+        try await client.connection.catchUp()
+        client.startForeground()
+        _ = try await E2E.eventually("the feed goes live") { client.isLive ? true : nil }
+        let sent = try agent.send("fyi", title: "AL-01 before revoke")
+        _ = try await E2E.eventually("the message arrives before revoke") { client.item(titled: sent.title) }
+
+        try stack.revoke(device)
+        _ = try await E2E.eventually("the device learns it is revoked", timeout: .seconds(60)) {
+            client.connection.access.state == .revoked && client.liveStates.last == .stopped ? true : nil
+        }
+
+        // A later account read is refused as unauthorized, and a fresh foreground run stays revoked.
+        do {
+            _ = try await client.connection.refreshMe()
+            XCTFail("a revoked device must not read its account")
+        } catch let error as APIError {
+            XCTAssertEqual(error.token, .unauthorized)
+        }
+        await client.connection.runForeground()
+        XCTAssertEqual(client.connection.access.state, .revoked)
+        XCTAssertNotNil(client.item(titled: sent.title), "what was held before revoke is not altered by the attempt")
+        client.stop()
+    }
 }
