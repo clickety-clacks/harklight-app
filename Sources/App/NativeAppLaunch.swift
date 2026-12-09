@@ -1978,6 +1978,7 @@ final class NativeAppLaunch {
                 notificationNavigationMessage = "Could not open the account for this notification."
                 return
             }
+            await lifecycle.readMissingPushIdentity()
         case .unresolved:
             break
         }

@@ -71,6 +71,33 @@ final class V2PushPermissionTests: XCTestCase {
         XCTAssertEqual(try enrollment.load(), selected)
     }
 
+    /// An account that isn't open, registered before the app saved Server IDs,
+    /// gets its Server ID the next time the app is open, without registering again.
+    @MainActor
+    func testInactiveAccountWithoutACachedServerIDReadsItWithoutRegisteringAgain() async throws {
+        let (enrollment, inactive, cleanup) = try saveEnrollment()
+        defer { cleanup() }
+        var selected = inactive
+        selected.personID = "selected-person"
+        try enrollment.retainAccount(selected)
+        try enrollment.storeV2APNsToken(Data(repeating: 0x2a, count: 32))
+        let transport = V2PermissionTransport()
+        let lifecycle = NativeRelayLifecycle(enrollment: enrollment)
+        let model = ServerModelV2Store(fileURL: nil)
+        try await lifecycle.reconcileInactivePush(inactive, model: model, allowed: true) { transport }
+        XCTAssertEqual(model.snapshot.pushPrincipal?.serverID, ExactText("server"))
+
+        try model.savePushPrincipal(nil)
+        let registered = try XCTUnwrap(enrollment.accounts().first)
+        XCTAssertEqual(registered.v2PushRegistration?.registration?.accepted, true)
+        XCTAssertNotNil(model.snapshot.routablePushBindingID)
+        try await lifecycle.reconcileInactivePush(registered, model: model, allowed: true) { transport }
+        XCTAssertEqual(model.snapshot.pushPrincipal?.serverID, ExactText("server"))
+        let writes = await transport.writes
+        XCTAssertEqual(writes.count, 1, "The accepted registration is not sent again.")
+        XCTAssertEqual(try enrollment.load(), selected)
+    }
+
     @MainActor
     func testFirstDeniedForegroundLooksUpAndRemovesAnUncachedBinding() async throws {
         let (enrollment, record, cleanup) = try saveEnrollment()

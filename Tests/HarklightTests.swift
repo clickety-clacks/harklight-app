@@ -432,7 +432,8 @@ final class HarklightTests: XCTestCase {
         ) { _ in connection.model.snapshot }, .account(record))
         XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
             try payload(person: "other"), accounts: candidates
-        ) { _ in connection.model.snapshot }, .unresolved)
+        ) { _ in connection.model.snapshot }, .account(another),
+            "Another person's cached Server ID doesn't rule out the account the push names.")
         XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
             try payload(person: "missing"), accounts: candidates
         ) { _ in connection.model.snapshot }, .missing)
@@ -441,7 +442,7 @@ final class HarklightTests: XCTestCase {
         ) { _ in connection.model.snapshot }, .missing)
         XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
             try payload(person: "person"), accounts: candidates
-        ) { _ in nil }, .unresolved, "An enrolled recipient whose Server ID is not yet cached isn't missing.")
+        ) { _ in nil }, .account(record), "An enrolled recipient whose Server ID is not yet cached is still that account.")
         var duplicate = record
         duplicate.host = "another-relay.example"
         XCTAssertNotEqual(duplicate.accountIdentity, record.accountIdentity)
@@ -462,6 +463,34 @@ final class HarklightTests: XCTestCase {
         XCTAssertEqual(transport.counts.batches, 1)
         XCTAssertEqual(transport.counts.opened, 0, "A background push fetches a batch without opening a feed.")
         await on.deactivate()
+    }
+
+    /// An account opened from a push may have saved data without its Server
+    /// ID. The app reads it, so the push can open its message.
+    @MainActor
+    func testAccountOpenedFromAPushReadsItsMissingServerIDToFindTheMessage() async throws {
+        let server = String(repeating: "a", count: 32)
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+                                       personID: ExactText("person"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let store = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let connection = try ClientAPIv2Connection(transport: V2ScenePushTransport(), repository: store,
+                                                    context: context, directory: nil, errors: NoopErrorLog())
+        try await connection.refreshMe()
+        _ = try await connection.push.status()
+        try connection.model.savePushPrincipal(nil)
+        let payload = try JSONValue.parse(Data(#"{"attention":{"v":2,"type":"sync","server":"\#(server)","locator":{"v":2,"binding_id":"00000000-0000-0000-0000-000000000001","person_id":"person","device_id":"device","item_id":"item","rev":1}}}"#.utf8))
+        let lifecycle = NativeRelayLifecycle(
+            v2NotificationPermission: NativeNotificationPermission(status: { .authorized },
+                                                                   request: { true }, register: {}))
+        lifecycle.installV2Connection(connection, context: context)
+
+        let before = await lifecycle.v2DestinationForPush(payload, synchronize: false)
+        XCTAssertNil(before, "Without the Server ID the push can't be matched.")
+        await lifecycle.readMissingPushIdentity()
+        let after = await lifecycle.v2DestinationForPush(payload, synchronize: false)
+        XCTAssertNotNil(after)
+        await lifecycle.deactivate()
     }
 
     @MainActor
@@ -611,8 +640,8 @@ final class HarklightTests: XCTestCase {
         XCTAssertEqual(transport.counts.batches, 1)
         XCTAssertEqual(transport.counts.opened, 0)
 
-        let foregroundLocator = await allowed.v2LocatorForPush(payload)
-        XCTAssertNil(foregroundLocator, "A sync-only alert must not reach foreground chat presentation.")
+        // A push arriving while the app is open catches up without navigating.
+        _ = await allowed.refreshV2ForPush(payload)
         XCTAssertEqual(transport.counts.batches, 2)
         XCTAssertNil(router.intent)
         XCTAssertNil(launch.notificationNavigation)

@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "notifications-for-every-account",
+          "symbol": "bell.badge",
+          "title": "Notifications for every account",
+          "detail": "Notifications now show while Harklight is open, for every account on your phone. Tapping one opens the account it's for."
+        },
+        {
           "id": "reconnect-after-locked-launch",
           "symbol": "lock.open",
           "title": "Stay signed in after your phone was locked",
