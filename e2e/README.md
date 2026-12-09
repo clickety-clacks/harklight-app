@@ -30,9 +30,11 @@ It also reads:
 The leg needs Python 3.12 or later and OpenSSL 3 on `PATH` for the fixture.
 Start the stack with `stack up --push-sink`: without a relay the Server refuses
 push registration and the push journey is `not_run`.
-The grouped-questions journey is `not_run` when the Agent under test has no
-`send --choice-groups-json`, or when the send is refused with
-`grouped_choices_unsupported`.
+A journey that skips with a message starting `does not apply:` is for a
+feature the builds under test predate: it writes no row, its reason goes in
+`result.json`'s `note`, and the leg can still pass. The grouped-questions
+journey does this when the Agent under test has no `send --choice-groups-json`,
+or when the send is refused with `grouped_choices_unsupported`.
 By hand, `--suite <name>` stands in for `HARKLIGHT_E2E_SUITE`.
 
 `result.json` is written before anything runs, with every selected journey

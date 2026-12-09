@@ -9,7 +9,9 @@ Runs one suite, chosen by HARKLIGHT_E2E_SUITE:
 
 Each journey is listed once in e2e/journeys.json with its C3 areas and the
 test that runs it. result.json is written before anything runs, with every
-selected journey `not_run`, and rewritten as each one finishes.
+selected journey `not_run`, and rewritten as each one finishes. A journey
+that skips with a message starting "does not apply:" (a feature the builds
+under test predate) writes no row; its reason goes in result.json's `note`.
 """
 import argparse
 import datetime
@@ -90,14 +92,22 @@ class Report:
                            for j in journeys],
             "passed": False,
         }
+        self.left_out = {}
         self.save()
 
     def row(self, index, **fields):
         self.data["operations"][index].update(fields)
         self.save()
 
+    def leave_out(self, index, reason):
+        self.left_out[index] = reason
+
     def finish(self):
         ops = self.data["operations"]
+        if self.left_out:
+            self.data["note"] = "; ".join(f"{ops[i]['name']}: does not apply: {reason}"
+                                          for i, reason in sorted(self.left_out.items()))
+            ops[:] = [o for i, o in enumerate(ops) if i not in self.left_out]
         self.data["passed"] = all(o["status"] == "pass" for o in ops)
         self.data["finished_at"] = now()
         self.save()
@@ -176,6 +186,10 @@ def run_app_lib(a, journeys, report, env):
         skipped = re.search(r"Test Case .* skipped", text) or re.search(r"with [1-9]\d* tests? skipped", text)
         if code == 0 and skipped:
             reason = re.search(r"skipped[^\n]*?[-:] (.*)", text)
+            not_applicable = reason and re.match(r"does not apply: ?(.*)", reason.group(1))
+            if not_applicable:
+                report.leave_out(i, not_applicable.group(1)[:300] or "see the log")
+                continue
             report.row(i, status="not_run", detail="skipped: " + (reason.group(1)[:300] if reason else "see the log"),
                        duration_ms=ms, evidence=f"evidence/{slug}/")
         elif code == 0 and ran:
