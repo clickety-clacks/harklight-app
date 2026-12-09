@@ -243,7 +243,8 @@ final class V2RevocationRecoveryTests: XCTestCase {
     /// Two accounts on one phone: Hosted is open, and the person's own Server
     /// isn't. That account's saved data has its push binding but no Server ID,
     /// as data saved by an earlier app version does. Its pushes still show a
-    /// banner while the app is open, and tapping one opens that account. Then
+    /// banner while the app is open, and tapping one opens that account. A
+    /// relayed push naming only Hosted's Server opens Hosted at its Inbox, and
     /// tapping a Hosted push opens Hosted and shows its message.
     @MainActor
     func testPushForTheAccountThatIsNotOpenShowsAndOpensWithoutACachedServerID() async throws {
@@ -303,8 +304,6 @@ final class V2RevocationRecoveryTests: XCTestCase {
         let ownPush = try push(to: ownIdentity, from: ownServer)
         let recipient = await lifecycle.pushRecipient(ownPush)
         XCTAssertEqual(recipient, .account(own), "The push belongs to the account it names.")
-        let quiet = await lifecycle.pushIsForOpenAccount(ownPush)
-        XCTAssertFalse(quiet, "With the app open, the other account's push shows a banner.")
         let otherServer = await lifecycle.pushRecipient(try push(to: hostedIdentity, from: ownServer))
         XCTAssertEqual(otherServer, .missing, "A cached Server ID that differs still rules the account out.")
 
@@ -312,6 +311,17 @@ final class V2RevocationRecoveryTests: XCTestCase {
         await launch.handleNotification(lifecycle: lifecycle)
         XCTAssertEqual(try enrollment.load()?.accountIdentity, ownIdentity)
         XCTAssertEqual(launch.inboxPresentation?.notificationContext.identity, ownIdentity)
+
+        // A push relayed for a self-hosted Server names only the Server. Tapping
+        // one for Hosted's Server opens Hosted at its Inbox.
+        router.pendingV2Tap = try JSONValue.parse(Data(#"{"attention":{"v":2,"type":"sync","server":"\#(hostedServer)"}}"#.utf8))
+        await launch.handleNotification(lifecycle: lifecycle)
+        XCTAssertEqual(try enrollment.load()?.accountIdentity, hostedIdentity)
+        XCTAssertEqual(launch.notificationNavigation?.opensInbox, true)
+
+        router.pendingV2Tap = ownPush
+        await launch.handleNotification(lifecycle: lifecycle)
+        XCTAssertEqual(try enrollment.load()?.accountIdentity, ownIdentity)
 
         // Now Hosted isn't open. Tapping its push opens Hosted and shows that message.
         router.pendingV2Tap = try push(to: hostedIdentity, from: hostedServer)

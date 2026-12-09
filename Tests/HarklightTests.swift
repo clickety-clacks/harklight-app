@@ -477,6 +477,34 @@ final class HarklightTests: XCTestCase {
         await on.deactivate()
     }
 
+    /// An account opened from a push may have saved data without its Server
+    /// ID. The app reads it, so the push can open its message.
+    @MainActor
+    func testAccountOpenedFromAPushReadsItsMissingServerIDToFindTheMessage() async throws {
+        let server = String(repeating: "a", count: 32)
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+                                       personID: ExactText("person"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let store = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let connection = try ClientAPIv2Connection(transport: V2ScenePushTransport(), repository: store,
+                                                    context: context, directory: nil, errors: NoopErrorLog())
+        try await connection.refreshMe()
+        _ = try await connection.push.status()
+        try connection.model.savePushPrincipal(nil)
+        let payload = try JSONValue.parse(Data(#"{"attention":{"v":2,"type":"sync","server":"\#(server)","locator":{"v":2,"binding_id":"00000000-0000-0000-0000-000000000001","person_id":"person","device_id":"device","item_id":"item","rev":1}}}"#.utf8))
+        let lifecycle = NativeRelayLifecycle(
+            v2NotificationPermission: NativeNotificationPermission(status: { .authorized },
+                                                                   request: { true }, register: {}))
+        lifecycle.installV2Connection(connection, context: context)
+
+        let before = await lifecycle.v2DestinationForPush(payload, synchronize: false)
+        XCTAssertNil(before, "Without the Server ID the push can't be matched.")
+        await lifecycle.readMissingPushIdentity()
+        let after = await lifecycle.v2DestinationForPush(payload, synchronize: false)
+        XCTAssertNotNil(after)
+        await lifecycle.deactivate()
+    }
+
     @MainActor
     private func pushTapFixture(cached: Bool, transport: V2ScenePushTransport) async throws
         -> (NativeAppLaunch, NativeRelayLifecycle, JSONValue, RequestKey, ClientAPIv2Connection, ClientRepository) {

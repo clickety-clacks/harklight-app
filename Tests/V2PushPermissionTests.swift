@@ -98,6 +98,37 @@ final class V2PushPermissionTests: XCTestCase {
         XCTAssertEqual(try enrollment.load(), selected)
     }
 
+    /// A push relayed for a self-hosted Server names only that Server. With the
+    /// open account alone on it, the app shows the push itself. Once another
+    /// saved account could be on the same Server, the push alerts.
+    @MainActor
+    func testRelayedPushStaysQuietOnlyWhenTheOpenAccountIsAloneOnItsServer() async throws {
+        let (enrollment, record, cleanup) = try saveEnrollment()
+        defer { cleanup() }
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText(record.profileAuthority),
+                                       personID: ExactText("person"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let connection = try ClientAPIv2Connection(transport: V2PermissionTransport(), repository: repository,
+                                                    context: context, directory: nil, errors: NoopErrorLog())
+        _ = try await connection.refreshMe()
+        let lifecycle = NativeRelayLifecycle(
+            v2NotificationPermission: NativeNotificationPermission(status: { .authorized },
+                                                                   request: { true }, register: {}),
+            enrollment: enrollment)
+        lifecycle.installV2Connection(connection, context: context)
+        let relayed = try JSONValue.parse(Data(#"{"attention":{"v":2,"type":"sync","server":"server"}}"#.utf8))
+
+        let alone = await lifecycle.pushIsForOpenAccount(relayed)
+        XCTAssertTrue(alone)
+        var other = record
+        other.personID = "other-person"
+        try enrollment.retainAccount(other)
+        let shared = await lifecycle.pushIsForOpenAccount(relayed)
+        XCTAssertFalse(shared, "The other saved account may be the one on this Server.")
+        await lifecycle.deactivate()
+    }
+
     @MainActor
     func testFirstDeniedForegroundLooksUpAndRemovesAnUncachedBinding() async throws {
         let (enrollment, record, cleanup) = try saveEnrollment()
