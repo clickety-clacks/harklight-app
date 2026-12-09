@@ -53,14 +53,13 @@ final class ClientAPIWritesTests: XCTestCase {
                        #"{"request_revision":1,"comment":"Ship it"}"#)
     }
 
-    func testThePlainReplyOfAnUnshowableScreenIsAComment() throws {
-        // The v2 client degrades a screen it cannot show to the plain reply.
+    func testAnUnshowableScreenTakesNoTextReply() throws {
+        // A screen this build cannot show is the update placeholder: there is
+        // no plain reply to send.
         let unknown = #"{"schema":"attention-client.future/9","anything":true}"#
-        let submission = try submit(message: #"{"title":"Question","answer_ui":\#(unknown)}"#,
+        XCTAssertThrowsError(try submit(message: #"{"title":"Question","answer_ui":\#(unknown)}"#,
             inputs: [.compatibilityText(action: ExactText("reply"), text: ExactText("Later"))],
-            rules: AnswerScreenRules(limits: .builtIn))
-        XCTAssertEqual(body(try ClientAPIWrites.answer(submission, answerUI: try json(unknown))),
-                       #"{"request_revision":1,"comment":"Later"}"#)
+            rules: AnswerScreenRules(limits: .builtIn)))
     }
 
     private func submission(inputs: [TypedInputRecord], answer: JSONValue, kind: SubmissionAnswerKind? = nil,
