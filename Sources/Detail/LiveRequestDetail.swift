@@ -184,7 +184,7 @@ struct LiveRequestDetail: View {
         if request.informationalSeenStatus == nil,
            store.observedConversation(for: request.key)?.shared?.canAnswer == false { return false }
         switch request.projection {
-        case .sender:
+        case .sender, .groups:
             return true
         case let .compatibility(actions):
             if request.informationalSeenStatus != nil {
@@ -537,6 +537,19 @@ struct LiveRequestDetail: View {
             ?? (request.receiptFacts?.ownOutcome == .accepted ? request.submittedAnswer : nil)
     }
 
+    /// A grouped request's answer, one row per question: the Server's
+    /// outcome, so every device shows the same answer, then this device's
+    /// accepted answer.
+    private var answeredGroups: [AnsweredGroup] {
+        guard case .groups = request.projection else { return [] }
+        if case let .groups(outcomes)? = request.accountAnswerOutcome {
+            let rows = AnsweredGroup.rows(outcomes: outcomes, projection: request.projection)
+            if !rows.isEmpty { return rows }
+        }
+        guard let answeredPicks else { return [] }
+        return AnsweredGroup.rows(answer: answeredPicks, projection: request.projection)
+    }
+
     private var confirmedAnswerText: String? {
         AnswerConfirmationText.formatted(
             accountAnswerOutcome: request.accountAnswerOutcome,
@@ -652,9 +665,19 @@ struct LiveRequestDetail: View {
         } else {
             locallyValid = canAnswer
         }
-        guard locallyValid else { return false }
+        guard locallyValid, groupedQuestionsAnswered else { return false }
         if localExample != nil || fixtureStore != nil { return true }
         return store.canSendToCurrentServer
+    }
+
+    /// A grouped request is sent only once every question has an answer: a
+    /// picked choice, or Other with text. No comment needs none.
+    private var groupedQuestionsAnswered: Bool {
+        guard case let .groups(groups) = request.projection, !noCommentSelected else { return true }
+        let draft = localReplySession?.draft
+            ?? store.draft(for: request.key, revision: request.requestRevision)
+            ?? request.draft
+        return groups.allSatisfy { $0.isAnswered(by: draft.inputs[$0.id]) }
     }
 
     private var canOfferNoComment: Bool {
@@ -796,7 +819,8 @@ struct LiveRequestDetail: View {
                 showsSentMark: !request.isDefaultAnswered && confirmsAnswer,
                 pictures: pictures,
                 deliveredFiles: request.deliveredFiles,
-                pictureLoader: senderPictureLoader(for: request, store: store))
+                pictureLoader: senderPictureLoader(for: request, store: store),
+                groups: answeredGroups)
         } else if showsNoCommentConfirmation {
             return AnswerConfirmationCard(title: "No comment", answer: nil,
                 identifier: "request-no-comment-status",

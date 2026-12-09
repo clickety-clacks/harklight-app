@@ -281,7 +281,36 @@ public struct AdmittedSenderProjection: Equatable, Sendable {
 public enum AdmittedRequestProjection: Equatable, Sendable {
     case sender(AdmittedSenderProjection)
     case compatibility([ProjectedAction])
+    /// A grouped request: each question with its choices, Other last.
+    case groups([ProjectedChoiceGroup])
     case unsupported(UnsupportedInterfaceReason)
+}
+
+/// One question of a grouped request as shown: its question and its
+/// choices, with Other as its one text action.
+public struct ProjectedChoiceGroup: Equatable, Sendable, Identifiable {
+    public let id: ExactText
+    public let question: ExactText
+    public let actions: [ProjectedAction]
+
+    public init(id: ExactText, question: ExactText, actions: [ProjectedAction]) {
+        self.id = id
+        self.question = question
+        self.actions = actions
+    }
+
+    /// True when the draft answers this question: a listed choice is
+    /// picked, or the picked written answer has text other than spaces.
+    public func isAnswered(by draft: InputDraft?) -> Bool {
+        guard let draft, let selected = draft.selectedActionID,
+              let action = actions.first(where: { $0.id == selected }) else { return false }
+        switch action.kind {
+        case .value: return true
+        case .text:
+            // Other answers its question only with text, not just spaces.
+            return (draft.textByActionID[selected]?.rawValue ?? "").contains { !$0.isWhitespace }
+        }
+    }
 }
 
 public enum InformationalSeenStatus: Equatable, Sendable {
@@ -986,6 +1015,32 @@ public final class AttentionDomainPort: @unchecked Sendable {
             default:
                 throw AttentionStoreError.invalidSubmission
             }
+        case let .groups(form):
+            var submissions: [InputSubmission] = []
+            var draft = RequestDraft(interface: interface)
+            for record in records {
+                switch record {
+                case let .responseValue(group, action):
+                    submissions.append(InputSubmission(inputID: group, actionID: action))
+                    draft.inputs[group]?.selectedActionID = action
+                case let .responseNote(group, action, note):
+                    submissions.append(InputSubmission(inputID: group, actionID: action))
+                    draft.inputs[group]?.selectedActionID = action
+                    draft.inputs[group]?.note = note
+                case let .responseText(group, action, text):
+                    submissions.append(InputSubmission(inputID: group, actionID: action, text: text))
+                    draft.inputs[group]?.selectedActionID = action
+                    draft.inputs[group]?.textByActionID[action] = text
+                default:
+                    throw AttentionStoreError.invalidSubmission
+                }
+            }
+            // Every question is answered, once.
+            guard records.count == form.groups.count,
+                  Set(submissions.map(\.inputID)) == Set(form.groups.map(\.id)) else {
+                throw AttentionStoreError.invalidSubmission
+            }
+            return (.groups(submissions), draft)
         case .unsupported:
             throw AttentionStoreError.unsupportedInterface
         }
@@ -1307,6 +1362,9 @@ public final class AttentionDomainPort: @unchecked Sendable {
                 action.value?.semanticallyEquals(value) == true {
                 return ProjectedActionReference(inputID: nil, actionID: action.id)
             }
+        case .groups:
+            // A grouped answer's value is keyed by group, never one action's value.
+            break
         case .unsupported:
             break
         }
@@ -1491,6 +1549,16 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                 kind: action.kind == .value ? .value : .text,
                                 value: action.value,
                                 style: request.choiceStyles[action.id])
+            })
+        case let .groups(form):
+            projection = .groups(form.groups.map { group in
+                ProjectedChoiceGroup(id: group.id, question: group.question,
+                                     actions: group.form.actions.map { action in
+                    ProjectedAction(id: action.id,
+                                    label: action.label,
+                                    kind: action.kind == .value ? .value : .text,
+                                    value: action.value)
+                })
             })
         case let .unsupported(reason):
             projection = .unsupported(reason)

@@ -3830,6 +3830,20 @@ public final class ClientRepository: @unchecked Sendable {
                   }),
                   draft.compatibility.selectedActionID.map({ form.action(withID: $0) != nil }) ?? true else { return false }
             return true
+        case let .groups(form):
+            guard draft.inputs.count == form.groups.count,
+                  Set(draft.inputs.keys) == Set(form.groups.map(\.id)),
+                  !draft.compatibility.hasEdits else { return false }
+            for group in form.groups {
+                guard let value = draft.inputs[group.id],
+                      value.text == nil, value.point == nil,
+                      value.horizontalText == nil, value.verticalText == nil,
+                      value.textByActionID.keys.allSatisfy({ id in
+                          group.form.action(withID: id)?.kind == .text
+                      }),
+                      value.selectedActionID.map({ group.form.action(withID: $0) != nil }) ?? true else { return false }
+            }
+            return true
         case .unsupported:
             return draft.inputs.isEmpty && !draft.compatibility.hasEdits
         }
@@ -3905,6 +3919,37 @@ public final class ClientRepository: @unchecked Sendable {
             // represents that action with a null answer, not the descriptor value.
             if request.hasExplicitInformationalSeenAction { return .null }
             return answer
+        case let (.groups(form), .groups(inputs)):
+            // The stored answer is keyed by group id: the picked choice's
+            // value, or the Other text, as the Server stores it.
+            guard inputs.count == form.groups.count,
+                  Set(inputs.map(\.inputID)) == Set(form.groups.map(\.id)) else {
+                throw AttentionStoreError.invalidSubmission
+            }
+            var members: [JSONMember] = []
+            for group in form.groups {
+                guard let input = inputs.first(where: { $0.inputID == group.id }),
+                      let actionID = input.actionID,
+                      let action = group.form.action(withID: actionID),
+                      draft.inputs[group.id]?.selectedActionID == actionID,
+                      input.point == nil else {
+                    throw AttentionStoreError.invalidSubmission
+                }
+                switch action.kind {
+                case .value:
+                    guard input.text == nil else { throw AttentionStoreError.invalidSubmission }
+                case .text:
+                    guard let text = input.text, !text.rawValue.isEmpty,
+                          draft.inputs[group.id]?.textByActionID[actionID] == text else {
+                        throw AttentionStoreError.invalidSubmission
+                    }
+                }
+                guard let value = AnswerComposer.compose(action: action, editedText: input.text ?? ExactText("")) else {
+                    throw AttentionStoreError.invalidSubmission
+                }
+                members.append(JSONMember(key: group.id, value: value))
+            }
+            return .object(members)
         default:
             throw AttentionStoreError.unsupportedInterface
         }
@@ -3955,6 +4000,16 @@ public final class ClientRepository: @unchecked Sendable {
                 JSONMember("action", .string(actionID)),
                 JSONMember("text", text.map(JSONValue.string) ?? .null)
             ])
+        case let (.groups(inputs), .groups(form)):
+            let order = Dictionary(uniqueKeysWithValues: form.groups.enumerated().map { ($1.id, $0) })
+            let sorted = inputs.sorted { (order[$0.inputID] ?? .max) < (order[$1.inputID] ?? .max) }
+            return .array(sorted.map { item in
+                .object([
+                    JSONMember("group", .string(item.inputID)),
+                    JSONMember("action", item.actionID.map(JSONValue.string) ?? .null),
+                    JSONMember("text", item.text.map(JSONValue.string) ?? .null)
+                ])
+            })
         default:
             return .null
         }
@@ -4001,6 +4056,19 @@ public final class ClientRepository: @unchecked Sendable {
                     JSONMember("id", .string(action.id)),
                     JSONMember("kind", .string(ExactText(action.kind == .value ? "value" : "text"))),
                     JSONMember("value", action.value ?? .null)
+                ])
+            })
+        case let .groups(form):
+            signature = .array(form.groups.map { group in
+                .object([
+                    JSONMember("group", .string(group.id)),
+                    JSONMember("actions", .array(group.form.actions.map { action in
+                        .object([
+                            JSONMember("id", .string(action.id)),
+                            JSONMember("kind", .string(ExactText(action.kind == .value ? "value" : "text"))),
+                            JSONMember("value", action.value ?? .null)
+                        ])
+                    }))
                 ])
             })
         case .unsupported:

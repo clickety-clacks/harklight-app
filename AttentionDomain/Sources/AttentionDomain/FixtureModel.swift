@@ -109,6 +109,68 @@ public struct AnswerForm: Equatable, Sendable {
     }
 }
 
+/// One question of an `attention-client.choice-groups/1` request: its
+/// question and its own pick-one choices, with Other as its last choice.
+public struct ChoiceGroup: Equatable, Sendable {
+    public let id: ExactText
+    public let question: ExactText
+    public let form: AnswerForm
+
+    public init(id: ExactText, question: ExactText, form: AnswerForm) {
+        self.id = id
+        self.question = question
+        self.form = form
+    }
+}
+
+/// A grouped request (`attention-client.choice-groups/1`): several
+/// questions, each answered on its own with a choice (and an optional note)
+/// or its Other written answer. Each group follows the single-question
+/// Choices and Other rules, so a group with choices always offers Other as
+/// its last choice.
+public struct ChoiceGroupsForm: Equatable, Sendable {
+    public static let schema = ExactText("attention-client.choice-groups/1")
+
+    public let groups: [ChoiceGroup]
+
+    public init(groups: [ChoiceGroup]) {
+        self.groups = groups
+    }
+
+    public static func recognize(_ description: JSONValue?) -> ChoiceGroupsForm? {
+        guard let description,
+              description.hasExactlyKeys(["schema", "groups"]),
+              case let .string(schema)? = description.uniqueValue(named: "schema"),
+              schema == Self.schema,
+              let groupValues = description.uniqueValue(named: "groups")?.arrayValues,
+              !groupValues.isEmpty else {
+            return nil
+        }
+        var groups: [ChoiceGroup] = []
+        var seenIDs = Set<ExactText>()
+        for value in groupValues {
+            guard value.hasExactlyKeys(["id", "question", "actions"]),
+                  case let .string(id)? = value.uniqueValue(named: "id"),
+                  !id.rawValue.isEmpty, seenIDs.insert(id).inserted,
+                  case let .string(question)? = value.uniqueValue(named: "question"),
+                  !question.rawValue.isEmpty,
+                  let actions = value.uniqueValue(named: "actions"),
+                  let form = AnswerForm.recognize(.object([
+                      JSONMember("schema", .string(ExactText("attention-client.actions/1"))),
+                      JSONMember("actions", actions)
+                  ])) else {
+                return nil
+            }
+            groups.append(ChoiceGroup(id: id, question: question, form: form.withOther()))
+        }
+        return ChoiceGroupsForm(groups: groups)
+    }
+
+    public func group(withID id: ExactText) -> ChoiceGroup? {
+        groups.first(where: { $0.id == id })
+    }
+}
+
 public struct FixtureRequest: Equatable, Identifiable, Sendable {
     public let key: RequestKey
     public let title: ExactText

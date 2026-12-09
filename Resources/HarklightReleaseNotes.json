@@ -936,6 +936,12 @@
           "symbol": "arrow.down.app",
           "title": "Messages from a newer Harklight",
           "detail": "A message this version can’t show now says so, with a link to update Harklight. Its title and sender stay visible."
+        },
+        {
+          "id": "grouped-questions",
+          "symbol": "list.bullet.rectangle",
+          "title": "Several questions in one message",
+          "detail": "An agent can ask a few questions at once. Each has its own choices and Other, and a choice can take a note. Answer every question, then send."
         }
       ]
     }

@@ -101,6 +101,22 @@ struct LiveRequestAnswerControls: View {
                                      openReplyEditor: { openReplyEditor($0) },
                                      closeReplyEditor: closeReplyEditor,
                                      onLocalReplyInteraction: markLocalReplyInteraction)
+        case let .groups(groups):
+            VStack(alignment: .leading, spacing: 10) {
+                LiveChoiceGroupsView(request: request,
+                                     groups: groups,
+                                     store: store,
+                                     readOnly: controlsReadOnly,
+                                     hideAnswerControls: isSupersedesReadOnly,
+                                     focusedReplyActionID: $focusedReplyActionID,
+                                     replyTextBinding: { replyTextBinding($0) },
+                                     localReplyDraftSession: localReplySession,
+                                     activeReplyEditor: activeReplyEditor,
+                                     openReplyEditor: { openReplyEditor($0) },
+                                     closeReplyEditor: closeReplyEditor,
+                                     onLocalReplyInteraction: markLocalReplyInteraction)
+                if canOfferNoComment { noCommentChoice }
+            }
         case .unsupported:
             VStack(alignment: .leading, spacing: 10) {
                 UpdateHarklightPlaceholder(secondaryTextColor: secondaryTextColor)
@@ -1028,6 +1044,174 @@ struct LiveCompatibilityActions: View {
                                        canOpenFailureDetails: canOpenFailureDetails,
                                        onSelect: onSelectNoComment)
                 }
+            }
+        }
+    }
+}
+
+/// A grouped request (`attention-client.choice-groups/1`): each question
+/// with its own choices, Other last, in today's choice look. A picked choice
+/// takes a note and Other takes a written answer, per question, as a single
+/// question's do. The draft keeps each question's answer under its group id.
+@MainActor
+struct LiveChoiceGroupsView: View {
+    let request: PresentedRequest
+    let groups: [ProjectedChoiceGroup]
+    let store: LivePresentationStore
+    let readOnly: Bool
+    var hideAnswerControls = false
+    @FocusState.Binding var focusedReplyActionID: String?
+    var replyTextBinding: (ReplyEditorTarget) -> Binding<String>
+    var localReplyDraftSession: ReplyEditorDraftSession? = nil
+    var activeReplyEditor: ReplyEditorTarget? = nil
+    var openReplyEditor: (ReplyEditorTarget) -> Void = { _ in }
+    var closeReplyEditor: () -> Void = {}
+    var onLocalReplyInteraction: () -> Void = {}
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.harklightMessageType) private var messageType
+    @Environment(\.harklightSubmissionDisplay) private var submission
+
+    private var detailColors: HarklightMessageColors {
+        HarklightDesignSystem.palette(for: colorScheme).message(messageType)
+    }
+
+    /// The answer the controls show: the one sending or that failed to send,
+    /// the one being edited, or the saved draft.
+    private var shownDraft: RequestDraft? {
+        if submission.isSending(.answer) { return request.submittedAnswer }
+        if submission.isFailed(.answer) { return request.failedAnswer }
+        if let localReplyDraftSession { return localReplyDraftSession.draft }
+        return readOnly ? (request.submittedAnswer ?? request.draft)
+            : store.draft(for: request.key, revision: request.requestRevision)
+    }
+
+    private func selected(_ group: ProjectedChoiceGroup) -> ExactText? {
+        if !submission.isSending(.answer), !submission.isFailed(.answer), let localReplyDraftSession {
+            return localReplyDraftSession.inputChoices[group.id]?.selectedActionID
+        }
+        return shownDraft?.inputs[group.id]?.selectedActionID
+    }
+
+    private func hasText(_ action: ProjectedAction, in group: ProjectedChoiceGroup) -> Bool {
+        if !submission.isSending(.answer), !submission.isFailed(.answer), let localReplyDraftSession {
+            return localReplyDraftSession.inputChoices[group.id]?.actionsWithText.contains(action.id) == true
+        }
+        return !(shownDraft?.inputs[group.id]?.textByActionID[action.id]?.rawValue ?? "").isEmpty
+    }
+
+    private func hasNote(_ group: ProjectedChoiceGroup) -> Bool {
+        !(shownDraft?.inputs[group.id]?.note?.rawValue ?? "").isEmpty
+    }
+
+    private static func hasChoices(_ group: ProjectedChoiceGroup) -> Bool {
+        group.actions.contains { $0.kind == .value }
+    }
+
+    private func title(for action: ProjectedAction, in group: ProjectedChoiceGroup) -> String {
+        action.kind == .text && Self.hasChoices(group) ? String(localized: "Other") : action.label.rawValue
+    }
+
+    private func target(_ group: ProjectedChoiceGroup, _ action: ProjectedAction,
+                        isNote: Bool = false) -> ReplyEditorTarget {
+        ReplyEditorTarget(inputID: group.id.rawValue, actionID: action.id.rawValue, isNote: isNote)
+    }
+
+    private func activate(_ action: ProjectedAction, in group: ProjectedChoiceGroup) {
+        withAnimation(.smooth(duration: 0.25), completionCriteria: .logicallyComplete) {
+            if let localReplyDraftSession {
+                localReplyDraftSession.selectAction(action.id, inputID: group.id)
+                onLocalReplyInteraction()
+            } else {
+                store.selectAction(action.id, input: group.id, for: request.key,
+                                   requestRevision: request.requestRevision)
+            }
+        } completion: {
+            if action.kind == .text {
+                openReplyEditor(target(group, action))
+            } else {
+                closeReplyEditor()
+            }
+        }
+    }
+
+    private func choiceButton(_ action: ProjectedAction, in group: ProjectedChoiceGroup,
+                              selected isSelected: Bool, drawsSurface: Bool) -> some View {
+        liveChoiceButton(style: nil, selected: isSelected, readOnly: readOnly,
+                         perform: { activate(action, in: group) }) {
+            MessageChoiceLabel(title: title(for: action, in: group), detail: "",
+                               selected: isSelected, multiple: false, suggested: false,
+                               drawsSurface: drawsSurface)
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityValue(Text(isSelected && submission.isSending(.answer) ? "Sending"
+                                : isSelected && submission.isFailed(.answer) ? "Did not send"
+                                : isSelected ? "Selected" : "Not selected"))
+        .accessibilityIdentifier("request-group-\(group.id.rawValue)-choice-\(action.id.rawValue)")
+    }
+
+    private func note(_ action: ProjectedAction, in group: ProjectedChoiceGroup, inCard: Bool) -> some View {
+        ChoiceNoteField(
+            text: replyTextBinding(target(group, action, isNote: true)),
+            focusedID: $focusedReplyActionID,
+            fieldID: "note:" + group.id.rawValue + ":" + action.id.rawValue,
+            actionID: group.id.rawValue + "-" + action.id.rawValue,
+            isReadOnly: readOnly,
+            inCard: inCard)
+    }
+
+    @ViewBuilder
+    private func actionRow(_ action: ProjectedAction, in group: ProjectedChoiceGroup) -> some View {
+        let isSelected = selected(group) == action.id
+        if action.kind == .text && (isSelected || hasText(action, in: group)) {
+            let target = target(group, action)
+            ReplyChoiceCard(title: title(for: action, in: group), detail: "",
+                            selected: isSelected, text: replyTextBinding(target),
+                            focusedActionID: $focusedReplyActionID,
+                            isEditing: activeReplyEditor == target,
+                            multiple: false, suggested: false, ownAnswer: false,
+                            style: nil, target: target, isReadOnly: readOnly,
+                            onOpen: { activate(action, in: group) })
+        } else {
+            let showsNote = action.kind == .value && isSelected && !(readOnly && !hasNote(group))
+            if showsNote {
+                // The picked choice and its note share one card, as a single
+                // question's do.
+                VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.replyHeaderPaneGap)) {
+                    choiceButton(action, in: group, selected: isSelected, drawsSurface: false)
+                    note(action, in: group, inCard: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .modifier(ChoiceCardSurface(selected: isSelected, colors: detailColors))
+            } else {
+                choiceButton(action, in: group, selected: isSelected, drawsSurface: true)
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.choiceListSpacing) * 3) {
+            ForEach(groups) { group in
+                VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.choiceListSpacing)) {
+                    Text(MessageMarkdown.attributed(group.question.rawValue))
+                        .harklightType(.messageBody, scalesWithMessageText: true)
+                        .fontWeight(.semibold)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .foregroundStyle(detailColors.text)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("request-group-\(group.id.rawValue)-question")
+                    if hideAnswerControls {
+                        ForEach(group.actions, id: \.id) { action in
+                            Text(title(for: action, in: group))
+                        }
+                    } else {
+                        ForEach(group.actions, id: \.id) { action in
+                            actionRow(action, in: group)
+                        }
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("request-group-\(group.id.rawValue)")
             }
         }
     }

@@ -91,6 +91,8 @@ public enum ClientAPIWrites {
     ///   `ui1Selections` (`features.ui1_selections`) it also sends what the
     ///   person chose as `selections`, notes included; an older Server
     ///   refuses that member, so it is never sent otherwise.
+    /// - An answer to a grouped request (`attention-client.choice-groups/1`)
+    ///   sends `groups`, one element per question.
     public static func answer(_ submission: Submission, answerUI: JSONValue? = nil,
                               ui1Selections: Bool = false) throws -> ClientAPIWrite {
         guard let revision = submission.requestRevision, revision >= 1 else {
@@ -126,6 +128,9 @@ public enum ClientAPIWrites {
             }
         }
         let schema = submission.answerUISchema ?? answerUI?.uniqueValue(named: "schema")?.stringValue
+        if schema == ChoiceGroupsForm.schema {
+            return [JSONMember("groups", try groupsValue(inputs))]
+        }
         let senderScreen = schema?.rawValue == "attention-client.ui/1"
         let senderInputs = inputs.allSatisfy {
             switch $0 {
@@ -140,6 +145,30 @@ public enum ClientAPIWrites {
             members.append(JSONMember("selections", selections))
         }
         return members
+    }
+
+    /// A grouped request's answer (`attention-client.choice-groups/1`): one
+    /// element per question. A pick sends `choice`, with its note trimmed as
+    /// `comment` when it has text; the Other answer sends `comment` alone.
+    private static func groupsValue(_ inputs: [TypedInputRecord]) throws -> JSONValue {
+        var elements: [JSONValue] = []
+        for record in inputs {
+            switch record {
+            case let .responseValue(group, action):
+                elements.append(.object([JSONMember("id", .string(group)), JSONMember("choice", .string(action))]))
+            case let .responseNote(group, action, note):
+                var members = [JSONMember("id", .string(group)), JSONMember("choice", .string(action))]
+                let trimmed = note.rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { members.append(JSONMember("comment", .string(ExactText(trimmed)))) }
+                elements.append(.object(members))
+            case let .responseText(group, _, text):
+                elements.append(.object([JSONMember("id", .string(group)), JSONMember("comment", .string(text))]))
+            default:
+                throw BuildError.unsupportedAnswer
+            }
+        }
+        guard !elements.isEmpty else { throw BuildError.unsupportedAnswer }
+        return .array(elements)
     }
 
     /// True for an answer that carries a choice with a note: the one an older

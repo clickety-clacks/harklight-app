@@ -42,6 +42,8 @@ public struct AnswerScreenRules: Equatable, Sendable {
 public enum RequestInterface: Equatable, Sendable {
     case sender(SenderDocument)
     case compatibility(AnswerForm)
+    /// Several questions in one request (`attention-client.choice-groups/1`).
+    case groups(ChoiceGroupsForm)
     case unsupported(UnsupportedInterfaceReason)
 
     /// The app-owned deliberate text reply.
@@ -88,6 +90,11 @@ public enum RequestInterface: Equatable, Sendable {
                 return .unsupported(.unfamiliar)
             }
             return .compatibility(form)
+        case "attention-client.choice-groups/1":
+            guard let form = ChoiceGroupsForm.recognize(description) else {
+                return .unsupported(.unfamiliar)
+            }
+            return .groups(form)
         default:
             return .unsupported(.unfamiliar)
         }
