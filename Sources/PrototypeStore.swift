@@ -99,7 +99,7 @@ final class PrototypeStore {
             let arguments = ProcessInfo.processInfo.arguments
             #if DEBUG
             if arguments.contains("--harklight-test-choice-groups") {
-                let rules = AnswerScreenRules(limits: .builtIn, degradesUnshowableScreens: false, choiceNotes: true)
+                let rules = AnswerScreenRules(limits: .builtIn, choiceNotes: true)
                 return PrototypeStore(fixtures: try choiceGroupsFixtures(from: bundle, rules: rules),
                                       persistence: try FilePendingActionPersistence.applicationSupport(),
                                       resetFixtureAtLaunch: arguments.contains("--reset-attention-fixture"),
