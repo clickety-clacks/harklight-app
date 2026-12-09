@@ -606,7 +606,8 @@ final class PrototypeStore {
                         records.append(.responseValue(input: group.id, action: actionID))
                     }
                 } else {
-                    guard let text = groupDraft.textByActionID[actionID], !text.rawValue.isEmpty else { return nil }
+                    guard let text = groupDraft.textByActionID[actionID],
+                          text.rawValue.contains(where: { !$0.isWhitespace }) else { return nil }
                     records.append(.responseText(input: group.id, action: actionID, text: text))
                 }
             }

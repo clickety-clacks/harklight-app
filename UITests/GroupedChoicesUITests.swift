@@ -133,6 +133,31 @@ final class GroupedChoicesUITests: XCTestCase {
         XCTAssertEqual(element("request-account-answer-group-place-question", in: app).label, "Where?")
         capture("grouped-answered-card")
     }
+
+    /// A grouped answer that did not send keeps each question's answer and
+    /// can be retried as it was sent.
+    func testAFailedGroupedAnswerCanBeRetried() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-relay-failed-groups"]
+        app.launch()
+        // The seeded request keeps the fixture's message id.
+        var row = element("request-row-review-01", in: app)
+        if !row.waitForExistence(timeout: 5) {
+            workspaceTab("Replied", in: app).tap()
+            row = element("request-row-review-01", in: app)
+        }
+        XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+        row.tap()
+        let tuesday = app.buttons["request-group-day-choice-tue"]
+        XCTAssertTrue(tuesday.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(tuesday.value as? String, "Did not send", "The sent pick is kept.")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "The library")).firstMatch.exists,
+                      "The sent Other text is kept.\n\(app.debugDescription)")
+        let retry = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Retry")).firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 5), "A failed grouped answer offers Retry.\n\(app.debugDescription)")
+        XCTAssertTrue(retry.isEnabled)
+        capture("grouped-failed-retry")
+    }
 }
 
 private extension XCUIElement {

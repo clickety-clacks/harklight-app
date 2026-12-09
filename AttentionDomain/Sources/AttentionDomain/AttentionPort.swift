@@ -300,13 +300,15 @@ public struct ProjectedChoiceGroup: Equatable, Sendable, Identifiable {
     }
 
     /// True when the draft answers this question: a listed choice is
-    /// picked, or the picked written answer has text.
+    /// picked, or the picked written answer has text other than spaces.
     public func isAnswered(by draft: InputDraft?) -> Bool {
         guard let draft, let selected = draft.selectedActionID,
               let action = actions.first(where: { $0.id == selected }) else { return false }
         switch action.kind {
         case .value: return true
-        case .text: return !(draft.textByActionID[selected]?.rawValue ?? "").isEmpty
+        case .text:
+            // Other answers its question only with text, not just spaces.
+            return (draft.textByActionID[selected]?.rawValue ?? "").contains { !$0.isWhitespace }
         }
     }
 }

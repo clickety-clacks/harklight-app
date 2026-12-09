@@ -3685,9 +3685,12 @@ final class LivePresentationStore {
     private nonisolated static func retryDraft(for submission: Submission,
                                                request: PresentedRequest) -> RequestDraft? {
         let blankInputs: [ExactText: InputDraft]
-        if case let .sender(sender) = request.projection {
+        switch request.projection {
+        case let .sender(sender):
             blankInputs = Dictionary(uniqueKeysWithValues: sender.inputs.map { ($0.id, InputDraft()) })
-        } else {
+        case let .groups(groups):
+            blankInputs = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, InputDraft()) })
+        default:
             blankInputs = [:]
         }
         var draft = RequestDraft(inputs: blankInputs)
