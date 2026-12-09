@@ -96,7 +96,6 @@ final class ClientAPIv2ConnectionTests: XCTestCase {
         await soon("the baseline is published") { (try? self.itemIDs(repository)) == ["a"] }
         let rules = try repository.snapshot(context: context).answerScreenRules
         XCTAssertEqual(rules.limits.documentBytes, 262_144, "The published limits are in force.")
-        XCTAssertTrue(rules.degradesUnshowableScreens)
 
         await soon("the feed is open") { server.openFeedCount == 1 }
         _ = server.commit("item", V2Fixture.item("b", rev: Int(server.head) + 1, rankKey: "b"))

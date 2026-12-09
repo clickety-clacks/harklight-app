@@ -16,7 +16,7 @@ final class ChoiceNotesTests: XCTestCase {
     private func json(_ text: String) throws -> JSONValue { try JSONValue.parse(Data(text.utf8)) }
 
     private func rules(_ on: Bool) -> AnswerScreenRules {
-        AnswerScreenRules(limits: .builtIn, degradesUnshowableScreens: true, choiceNotes: on)
+        AnswerScreenRules(limits: .builtIn, choiceNotes: on)
     }
 
     private func actions(_ description: String, notes: Bool) throws -> [AnswerAction] {

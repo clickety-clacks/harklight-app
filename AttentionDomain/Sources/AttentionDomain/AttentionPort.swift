@@ -332,6 +332,12 @@ public struct PresentedRequest: Equatable, Sendable {
     public let receiptFacts: ReceiptPresentationFacts?
     public let intentReceipt: IntentReceipt?
     public let projection: AdmittedRequestProjection
+    /// Its message type or answer format came after this build: it is shown
+    /// as "Can't show this message. Please update Harklight."
+    public var needsNewerApp: Bool {
+        if case .unsupported = projection { return true }
+        return false
+    }
     public let informationalSeenStatus: InformationalSeenStatus?
     /// Explicit sender-stated message type, if recognized from the current message.
     public let messageType: MessageTypeValue?
@@ -382,9 +388,6 @@ public struct PresentedRequest: Equatable, Sendable {
     public let supersedesMessageIDs: [ExactText]
     /// Locally received identities of accepted messages that replaced this one.
     public let supersededByMessageKeys: [RequestKey]
-    /// The sender's answer screen cannot be shown and the plain reply is
-    /// offered instead; the person is told so (client API v2, APP-09/10).
-    public let customAnswerScreenNotShown: Bool
     public let choiceNotes: Bool
     /// `features.ui1_selections`: each UI/1 pick may carry a note.
     public let ui1Selections: Bool
@@ -444,7 +447,7 @@ public struct PresentedRequest: Equatable, Sendable {
                 inboxStateIsCurrent: Bool = true,
                 supersedesMessageIDs: [ExactText] = [],
                 supersededByMessageKeys: [RequestKey] = [],
-                customAnswerScreenNotShown: Bool = false, choiceNotes: Bool = false,
+                choiceNotes: Bool = false,
                 ui1Selections: Bool = false, answeredSelections: RequestDraft? = nil) {
         self.ui1Selections = ui1Selections
         self.answeredSelections = answeredSelections
@@ -503,7 +506,6 @@ public struct PresentedRequest: Equatable, Sendable {
         self.inboxStateIsCurrent = inboxStateIsCurrent
         self.supersedesMessageIDs = supersedesMessageIDs
         self.supersededByMessageKeys = supersededByMessageKeys
-        self.customAnswerScreenNotShown = customAnswerScreenNotShown
         self.choiceNotes = choiceNotes
     }
 
@@ -1553,8 +1555,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                 inboxStateIsCurrent: inboxStateIsCurrent,
                                 supersedesMessageIDs: supersedesMessageIDs,
                                 supersededByMessageKeys: supersededByMessageKeys,
-                                customAnswerScreenNotShown: request.customAnswerScreenNotShown(
-                                    deliveredFileNames: Set(deliveredFiles.map(\.name)), rules: rules), choiceNotes: rules.choiceNotes,
+                                choiceNotes: rules.choiceNotes,
                                 ui1Selections: rules.ui1Selections,
                                 answeredSelections: RequestDraft.answered(selections: remote?.selections,
                                                                           projection: projection))

@@ -1924,19 +1924,20 @@ private struct ConversationTurnView: View {
                 Text("Person-authored content is not included in this device projection.")
                     .font(.caption).foregroundStyle(.hkSecondary)
             } else {
+                if turn.kind == .unrecognized { UpdateHarklightPlaceholder(secondaryTextColor: .hkSecondary) }
                 if turn.kind == .revision { Text(turn.binding.revision == 1 ? "Original question" : "Updated").font(.caption.weight(.semibold)) }
                 if turn.kind == .terminal { Text(retracted ? "Retracted" : "Request closed").font(.caption.weight(.semibold)) }
                 if let status = turn.resultStatus {
                     Text("Original answer result: " + status.rawValue).font(.caption.weight(.semibold))
                 }
-                if !turn.text.rawValue.isEmpty {
+                if !turn.text.rawValue.isEmpty, turn.kind != .unrecognized {
                     Text(MessageMarkdown.attributed(turn.text.rawValue))
                         .harklightType(.chatTurn, scalesWithMessageText: true)
                         .foregroundStyle(.hkText)
                         .textSelection(.enabled)
                 }
             }
-            ForEach(turn.files) { file in
+            ForEach(turn.kind == .unrecognized ? [] : turn.files) { file in
                 Button { inspect(file, turn.binding.revision) } label: { Label(file.name.rawValue, systemImage: "doc") }.font(.caption)
                 if isOwnTurn {
                     ConversationFileFacts(transfer: facts.fileTransfers[file.id] ?? .unknown,

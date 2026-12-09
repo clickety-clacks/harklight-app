@@ -122,7 +122,9 @@ public struct ConversationTurn: Equatable, Codable, Identifiable, Sendable {
             (kind == .discussion && author == .person && !isOwnTurn)
     }
 
-    public enum Kind: String, Codable, Sendable { case discussion, reply, revision, result, terminal }
+    /// `unrecognized`: an entry kind added after this build, shown as the
+    /// update placeholder.
+    public enum Kind: String, Codable, Sendable { case discussion, reply, revision, result, terminal, unrecognized }
 
     public init(id: ExactText, binding: ConversationBinding, author: ConversationAuthor,
                 sessionHandle: ExactText, text: ExactText, inReplyTo: ExactText? = nil,
@@ -431,7 +433,7 @@ extension ConversationEvent.Fact {
             case .some(.revision): .revision
             case .some(.result): .result
             case .some(.terminal): .terminal
-            case nil: .turn
+            case .some(.unrecognized), nil: .turn
             }
         case .delivered: .receipt
         case .deliveryAck: .deliveryAck

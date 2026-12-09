@@ -946,7 +946,7 @@ struct LiveRequestDetail: View {
                     Text("The sender retracted this request. Saved work and its original delivery status are retained; no further answer will be sent.")
                         .font(.caption).foregroundStyle(detailColors.secondary)
                 }
-                if let body = request.body {
+                if let body = request.body, !request.needsNewerApp {
                     SystemDetectedMessageBody(text: body.rawValue,
                                                foregroundColor: detailColors.text)
                         .frame(maxWidth: .infinity, alignment: .leading)

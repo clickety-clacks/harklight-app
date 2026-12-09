@@ -767,6 +767,8 @@ public struct APIMe: Equatable, Sendable {
     public let answerUILimits: SenderDocumentLimits?
     /// Nil while the server has not supplied a usable file limit.
     public let uploadCap: APIUploadCap?
+    /// `api`: nil from a Server that predates API versions (it speaks the baseline).
+    public let api: APIVersionRange?
     public let body: JSONValue
 
     public var sharedMessagesServerID: ExactText? {
@@ -805,6 +807,12 @@ public struct APIMe: Equatable, Sendable {
             uploadCap = .bytes(UInt64(bytes))
         } else {
             uploadCap = nil
+        }
+        let rawAPI = reader.raw("api")
+        api = rawAPI?.uniqueValue(named: "version")?.stringValue.map { version in
+            APIVersionRange(version: version.rawValue,
+                            oldest: rawAPI?.uniqueValue(named: "oldest")?.stringValue?.rawValue,
+                            newest: rawAPI?.uniqueValue(named: "newest")?.stringValue?.rawValue)
         }
         body = json
     }

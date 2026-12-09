@@ -58,7 +58,7 @@ final class ClientAPIWritesTests: XCTestCase {
         let unknown = #"{"schema":"attention-client.future/9","anything":true}"#
         let submission = try submit(message: #"{"title":"Question","answer_ui":\#(unknown)}"#,
             inputs: [.compatibilityText(action: ExactText("reply"), text: ExactText("Later"))],
-            rules: AnswerScreenRules(limits: .builtIn, degradesUnshowableScreens: true))
+            rules: AnswerScreenRules(limits: .builtIn))
         XCTAssertEqual(body(try ClientAPIWrites.answer(submission, answerUI: try json(unknown))),
                        #"{"request_revision":1,"comment":"Later"}"#)
     }

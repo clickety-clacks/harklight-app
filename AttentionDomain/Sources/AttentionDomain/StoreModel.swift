@@ -352,6 +352,12 @@ public enum MessageTypeValue: String, Equatable, Sendable {
         message.uniqueValue(named: "message_type")?.stringValue.flatMap { Self(rawValue: $0.rawValue) }
     }
 
+    /// A `message_type` this build does not know (one added after it).
+    static func isUnrecognized(in message: JSONValue) -> Bool {
+        guard let declared = message.uniqueValue(named: "message_type")?.stringValue else { return false }
+        return Self(rawValue: declared.rawValue) == nil
+    }
+
     static func resolve(_ declared: Self?, hasProgress: Bool) -> Self? {
         hasProgress && declared != .request ? .progress : declared
     }
@@ -782,26 +788,17 @@ public struct StoredRequest: Equatable, Codable, Sendable {
         interface(deliveredFileNames: [])
     }
 
+    /// A message type or answer format this build does not know is
+    /// unsupported: the message is shown as the update placeholder.
     public func interface(deliveredFileNames: Set<ExactText>,
                           rules: AnswerScreenRules = .today) -> RequestInterface {
-        guard let members = originalPayload.objectMembers?.filter({ $0.key == ExactText("answer_ui") }),
+        guard !MessageTypeValue.isUnrecognized(in: originalPayload),
+              let members = originalPayload.objectMembers?.filter({ $0.key == ExactText("answer_ui") }),
               members.count <= 1 else {
-            return rules.degradesUnshowableScreens ? .plainReply : .unsupported(.unfamiliar)
+            return .unsupported(.unfamiliar)
         }
         return RequestInterface.recognize(members.first?.value,
                                           deliveredFileNames: deliveredFileNames, rules: rules)
-    }
-
-    /// True when this request's answer screen is not shown and the plain reply
-    /// is offered in its place (client API v2 rules, APP-09/10).
-    public func customAnswerScreenNotShown(deliveredFileNames: Set<ExactText>,
-                                           rules: AnswerScreenRules = .today) -> Bool {
-        guard rules.degradesUnshowableScreens,
-              let members = originalPayload.objectMembers?.filter({ $0.key == ExactText("answer_ui") }),
-              !members.isEmpty else { return false }
-        guard members.count == 1 else { return true }
-        return RequestInterface.customScreenNotShown(members[0].value, deliveredFileNames: deliveredFileNames,
-                                                     rules: rules)
     }
 }
 
