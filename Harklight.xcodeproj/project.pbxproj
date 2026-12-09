@@ -39,6 +39,7 @@
 		253FF6D928101B02B4093646 /* PrototypeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEC8516B5AF186CD58914057 /* PrototypeStore.swift */; };
 		25687C2E7B8A6FCEA937DE63 /* ConversationJoinTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DFF574DDDAA420FDCF79D76 /* ConversationJoinTests.swift */; };
 		27BF57CECC9F7EA25BA3A606 /* DetailChatButtonUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13CD46E1416E0F7FD24B20D0 /* DetailChatButtonUITests.swift */; };
+		2A7B5DEC1996D36C270DEAAF /* ProgressPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B215459C743279983A18A55D /* ProgressPage.swift */; };
 		2B49E00075AB3899F518B1B1 /* HarklightNativeRelay in Frameworks */ = {isa = PBXBuildFile; productRef = 48453C5BED656765F891BB5E /* HarklightNativeRelay */; };
 		2DEFEBC9537467FF109639E3 /* ProgressRenderedUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01CB210035380D4BC90B8748 /* ProgressRenderedUITests.swift */; };
 		3074A0AE64EEF0CFCA9AC11C /* HistoricalVersionViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1B19810BC4B87B9CC4BB494 /* HistoricalVersionViews.swift */; };
@@ -243,6 +244,7 @@
 		DCDD1E4C3DDAB9FC01C5ACCE /* InboxRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B4A7E2D81940F24A1F2CA63 /* InboxRows.swift */; };
 		DD918F8BB96A7A1CA5FC5028 /* InboxProjections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2405090FB08C6113DDE9E7DE /* InboxProjections.swift */; };
 		DDA9D3A4B3197B7794A884DB /* LiveRequestDetail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43C2B235CC920081A8336633 /* LiveRequestDetail.swift */; };
+		E030B1739A056F8664D891A8 /* ProgressPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B215459C743279983A18A55D /* ProgressPage.swift */; };
 		E1293E76ADFDF807073C55CE /* InboxBadgeCountTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A535B54D8F4374D0170AD5B4 /* InboxBadgeCountTests.swift */; };
 		E28A4A1C60774C4785951142 /* HarklightDesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A1BCFA69E2D128C79C15DCF /* HarklightDesignTokens.swift */; };
 		E38A481FFBFBCE5A07ECC09A /* SampleMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = 321798AEF657AEBF709D6F76 /* SampleMedia.swift */; };
@@ -432,6 +434,7 @@
 		B01832C54C511620F90E4A7C /* HarklightSurfaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HarklightSurfaces.swift; sourceTree = "<group>"; };
 		B190A2CC6123E6B2601A49C6 /* tokens.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = tokens.json; sourceTree = "<group>"; };
 		B1B381AC8AA6BF08A0056DEA /* RemoteFeatureFlagsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteFeatureFlagsTests.swift; sourceTree = "<group>"; };
+		B215459C743279983A18A55D /* ProgressPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressPage.swift; sourceTree = "<group>"; };
 		B2289126C589FCD4A3067908 /* MessageMetadataPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageMetadataPresentation.swift; sourceTree = "<group>"; };
 		B3F0434BA70BF47D003E427C /* HarklightUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = HarklightUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B9A7C641814EB1B242D4409A /* UI1SelectionDisplayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UI1SelectionDisplayTests.swift; sourceTree = "<group>"; };
@@ -796,6 +799,7 @@
 				F964802A427A3BAA14507A0B /* PreviousDeviceUnsentTextView.swift */,
 				D268E6BDD6D1441952CE4322 /* ProgressInboxProjection.swift */,
 				4A4B9F502B70A2699C31923E /* ProgressMessageViews.swift */,
+				B215459C743279983A18A55D /* ProgressPage.swift */,
 				AEC8516B5AF186CD58914057 /* PrototypeStore.swift */,
 				051A64DEB3D98D201BE5075B /* ReleaseNotes.swift */,
 				44560C8F04DB1E1AB71A61BD /* RemoteFeatureFlags.swift */,
@@ -977,7 +981,6 @@
 				};
 			};
 			buildConfigurationList = D5AAEC1254AAF5147EC83489 /* Build configuration list for PBXProject "Harklight" */;
-			compatibilityVersion = "Xcode 14.0";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -991,6 +994,7 @@
 				725D27150C4829CA67513F9A /* XCLocalSwiftPackageReference "NativeRelay" */,
 			);
 			preferredProjectObjectVersion = 77;
+			productRefGroup = 6E8E45F8386F230FA1D5124D /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
@@ -1196,6 +1200,7 @@
 				570DC40FD70EFA9BE3053DC1 /* PreviousDeviceUnsentTextView.swift in Sources */,
 				C5D5E6FA2560D197D92D46BA /* ProgressInboxProjection.swift in Sources */,
 				525175974667045FCDFCE81D /* ProgressMessageViews.swift in Sources */,
+				E030B1739A056F8664D891A8 /* ProgressPage.swift in Sources */,
 				F3DD7EB806BA6EAC8DC10AAC /* ProgressRenderedHost.swift in Sources */,
 				253FF6D928101B02B4093646 /* PrototypeStore.swift in Sources */,
 				62C0305EF51871E248765FDC /* ReleaseNotes.swift in Sources */,
@@ -1292,6 +1297,7 @@
 				ED25BF9C6DB3ACF0B6960659 /* PreviousDeviceUnsentTextView.swift in Sources */,
 				3CBE73A1792C54B478C4042D /* ProgressInboxProjection.swift in Sources */,
 				43F0E2FF7B4CDE0052619DD0 /* ProgressMessageViews.swift in Sources */,
+				2A7B5DEC1996D36C270DEAAF /* ProgressPage.swift in Sources */,
 				AA155EE708EDFA1CD6C9FC25 /* PrototypeStore.swift in Sources */,
 				9EBAF1B70940FCCDCC38F0C7 /* ReleaseNotes.swift in Sources */,
 				B7DA35E730FA8875BF5EFF7C /* RemoteFeatureFlags.swift in Sources */,

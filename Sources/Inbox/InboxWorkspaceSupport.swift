@@ -208,11 +208,13 @@ enum InboxSelection: Hashable {
     case request(RequestKey)
     case sample(String)
     case fyis
+    case progress
     case notificationPending(UInt64)
 }
 
 enum RelatedMessageTarget: Hashable {
     case fyi(RequestKey)
+    case progressBar(RequestKey)
     case supersedes(RequestKey)
     case supersedesLookup(RequestKey, ExactText)
     case replacement(RequestKey)

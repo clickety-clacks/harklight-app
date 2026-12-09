@@ -8,7 +8,7 @@ enum NativeFocusSelection {
                        path: [RelatedMessageTarget] = [], isReadOnly: Bool = false) -> FocusReport? {
         guard !isReadOnly else { return nil }
         switch path.last {
-        case let .fyi(key)?, let .supersedes(key)?, let .replacement(key)?:
+        case let .fyi(key)?, let .progressBar(key)?, let .supersedes(key)?, let .replacement(key)?:
             return messageReport(for: key)
         case let .supersedesLookup(replacement, _)?:
             return messageReport(for: replacement)

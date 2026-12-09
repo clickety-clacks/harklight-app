@@ -1,4 +1,5 @@
 import AttentionDomain
+import HarklightNativeRelay
 import SwiftUI
 
 /// Generated local content in the isolated UI-test host, never the product app.
@@ -14,11 +15,24 @@ struct ProgressRenderedHost: View {
                 personID: ExactText("progress-person"), deviceID: ExactText("progress-device"))
             let context = ProfileContext(identity: identity, transportMode: projectsChat ? .relay : .fixture)
             let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+            if ProcessInfo.processInfo.arguments.contains("--progress-page") {
+                // The Server turns the Progress page on; this stands in for its flag.
+                let flags = NativeRelayLifecycle.shared.featureFlags
+                let connection = UUID()
+                flags.connect(context: context, connectionID: connection)
+                flags.replace(RemoteFeatureFlagSnapshot(field: .object([
+                    JSONMember("progress_page", .bool(true))
+                ])), connectionID: connection)
+            }
             let defaults = UserDefaults(suiteName: "progress-ui-\(UUID().uuidString)")!
             var messages: [StoredRequest] = []
             var projection = ServerModelV2Store(fileURL: nil)
             for index in 0..<(projectsChat ? 3 : 7) {
-                let date = "2026-11-09T10:0\(6-index):00Z"
+                // The Progress page fades bars as their next update comes due,
+                // so its captures use fresh updates; index 5 is past due.
+                let date = ProcessInfo.processInfo.arguments.contains("--progress-page")
+                    ? ISO8601DateFormatter().string(from: Date().addingTimeInterval(index == 5 ? -25 * 3600 : -Double(index) * 60))
+                    : "2026-11-09T10:0\(6-index):00Z"
                 let percent = !projectsChat && index == 1 ? 100 : 45
                 let progress: [String: Any] = [
                     "updated_at": date, "percent": percent, "stage": "packaging",

@@ -674,6 +674,9 @@ struct InboxList: View {
     var rowsBuild: UInt64? = nil
     let warnings: [String]
     var fyiInboxRow: FYIInboxRow? = nil
+    var progressInboxRow: ProgressInboxRow? = nil
+    /// With the Progress page, the list shows one Progress entry instead of its Progress section.
+    var showsProgressPage = false
     var activeFYIsOnly = false
     var inboxOrder: Binding<InboxOrder>? = nil
     var showsBasicOrderMarker = false
@@ -1324,7 +1327,8 @@ struct InboxList: View {
                              using proxy: ScrollViewProxy) -> some View {
         let projection = projected
         let progressRows = projection.progressRows
-        let shownProgressRows = ProgressInboxProjection.shown(progressRows, expanded: isProgressExpanded)
+        let shownProgressRows = showsProgressPage ? []
+            : ProgressInboxProjection.shown(progressRows, expanded: isProgressExpanded)
         let localReplies = projection.localReplies
         let sections = projection.sections
         let historyIDs = freeHistoryIDs
@@ -1408,6 +1412,15 @@ struct InboxList: View {
             if let digest {
                 digest
                     .inboxRowMotion(shrinking: shrinking.contains(.digest))
+                    .listRowInsets(EdgeInsets(top: HarklightDesignSystem.shape(.fyiDigestTopInset),
+                                              leading: HarklightDesignSystem.shape(.fyiDigestHorizontalInset),
+                                              bottom: HarklightDesignSystem.shape(.fyiDigestBottomInset),
+                                              trailing: HarklightDesignSystem.shape(.fyiDigestHorizontalInset)))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(rowSurface)
+            }
+            if let progressInboxRow {
+                progressInboxRow
                     .listRowInsets(EdgeInsets(top: HarklightDesignSystem.shape(.fyiDigestTopInset),
                                               leading: HarklightDesignSystem.shape(.fyiDigestHorizontalInset),
                                               bottom: HarklightDesignSystem.shape(.fyiDigestBottomInset),
