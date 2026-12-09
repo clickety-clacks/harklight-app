@@ -242,6 +242,8 @@ def main(argv):
     passed = report.finish()
     for o in report.data["operations"]:
         print(f"{o['status']:7} {o['name']}" + (f"  ({o['detail']})" if o.get("detail") else ""))
+    if report.data.get("note"):
+        print(f"note    {report.data['note']}")
     return 0 if passed else 1
 
 
