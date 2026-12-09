@@ -14,7 +14,7 @@ final class GroupedChoicesUITests: XCTestCase {
 
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--reset-attention-fixture", "--harklight-test-choice-notes"]
+        app.launchArguments = ["--reset-attention-fixture", "--harklight-test-choice-groups"]
         app.launch()
         return app
     }

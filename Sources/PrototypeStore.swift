@@ -98,6 +98,13 @@ final class PrototypeStore {
         do {
             let arguments = ProcessInfo.processInfo.arguments
             #if DEBUG
+            if arguments.contains("--harklight-test-choice-groups") {
+                let rules = AnswerScreenRules(limits: .builtIn, degradesUnshowableScreens: false, choiceNotes: true)
+                return PrototypeStore(fixtures: try choiceGroupsFixtures(from: bundle, rules: rules),
+                                      persistence: try FilePendingActionPersistence.applicationSupport(),
+                                      resetFixtureAtLaunch: arguments.contains("--reset-attention-fixture"),
+                                      answerRules: rules)
+            }
             if arguments.contains("--harklight-test-choice-notes") {
                 let rules = AnswerScreenRules(limits: .builtIn, choiceNotes: true)
                 return PrototypeStore(fixtures: try choiceNotesFixtures(from: bundle, rules: rules),
@@ -139,7 +146,7 @@ final class PrototypeStore {
 
     #if DEBUG
     /// The bundled fixtures plus one request as an older sender wrote it: two
-    /// choices and a Reply, and one grouped request. Choices-plus-Other and notes on choices are on
+    /// choices and a Reply. Choices-plus-Other and notes on choices are on
     /// (`features.choice_notes`), as against a Server that advertises them.
     private static func choiceNotesFixtures(from bundle: Bundle, rules: AnswerScreenRules) throws -> FixtureSet {
         guard let url = bundle.url(forResource: "attention-client-m2-fixtures", withExtension: "json"),
@@ -147,11 +154,32 @@ final class PrototypeStore {
             throw CocoaError(.fileReadCorruptFile)
         }
         // Spliced into the text, so the bundled fixtures stay byte-exact.
-        // A grouped request (`attention-client.choice-groups/1`) sits beside
-        // it: two questions, one whose sender wrote no Other and one whose
-        // written answer becomes its Other.
+        let request = """
+        {"sender_id":"fixture:Choices","message_id":"choices-01","created_at":1791792000000,
+         "title":"Approve the new cover?","body":"Pick one, and add a note if you like.",
+         "answer_ui":{"schema":"attention-client.actions/1","actions":[
+           {"id":"approve","label":"Approve","kind":"value","value":"approve"},
+           {"id":"decline","label":"Decline","kind":"value","value":"decline"},
+           {"id":"reply","label":"Reply","kind":"text"}]}},
+        """
+        let spliced = text
+            .replacingOccurrences(of: "\"requestOrder\": [", with: "\"requestOrder\": [\"choices-01\", ")
+            .replacingOccurrences(of: "\"requests\": [", with: "\"requests\": [" + request)
+        return try FixtureSet.parse(Data(spliced.utf8), rules: rules)
+    }
+
+    /// The bundled fixtures plus one grouped request
+    /// (`attention-client.choice-groups/1`): two questions, one whose sender
+    /// wrote no Other and one whose written answer becomes its Other. Notes on
+    /// choices are on, as against a Server that advertises them.
+    private static func choiceGroupsFixtures(from bundle: Bundle, rules: AnswerScreenRules) throws -> FixtureSet {
+        guard let url = bundle.url(forResource: "attention-client-m2-fixtures", withExtension: "json"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        // Spliced into the text, so the bundled fixtures stay byte-exact.
         let grouped = """
-        {"sender_id":"fixture:Choices","message_id":"groups-01","created_at":1791791999999,
+        {"sender_id":"fixture:Choices","message_id":"groups-01","created_at":1791792000000,
          "title":"Plan the offsite","body":"Answer both, then send.",
          "answer_ui":{"schema":"attention-client.choice-groups/1","groups":[
            {"id":"day","question":"Which day?","actions":[
@@ -162,17 +190,9 @@ final class PrototypeStore {
              {"id":"park","label":"Park","kind":"value","value":{"site":"park"}},
              {"id":"elsewhere","label":"Somewhere else","kind":"text"}]}]}},
         """
-        let request = """
-        {"sender_id":"fixture:Choices","message_id":"choices-01","created_at":1791792000000,
-         "title":"Approve the new cover?","body":"Pick one, and add a note if you like.",
-         "answer_ui":{"schema":"attention-client.actions/1","actions":[
-           {"id":"approve","label":"Approve","kind":"value","value":"approve"},
-           {"id":"decline","label":"Decline","kind":"value","value":"decline"},
-           {"id":"reply","label":"Reply","kind":"text"}]}},
-        """
         let spliced = text
-            .replacingOccurrences(of: "\"requestOrder\": [", with: "\"requestOrder\": [\"choices-01\", \"groups-01\", ")
-            .replacingOccurrences(of: "\"requests\": [", with: "\"requests\": [" + request + grouped)
+            .replacingOccurrences(of: "\"requestOrder\": [", with: "\"requestOrder\": [\"groups-01\", ")
+            .replacingOccurrences(of: "\"requests\": [", with: "\"requests\": [" + grouped)
         return try FixtureSet.parse(Data(spliced.utf8), rules: rules)
     }
     #endif
