@@ -32,7 +32,6 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     var notificationChatRouteDidOpen: (UInt64) -> Void = { _ in }
     var userOpenedMessage: () -> Void = {}
     var testNotificationRouter: NativeNotificationRouter? = nil
-    var testOpenForegroundChatIndicator: (() -> Void)? = nil
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
@@ -1007,8 +1006,6 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     settings = false
                     navigate(to: .request(key))
                 })
-                .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
-                                                 testOpen: testOpenForegroundChatIndicator)
         }
         .alert("The message changed", isPresented: staleAnswerPresentation,
                presenting: conversationStore?.staleAnswerDialog) { dialog in

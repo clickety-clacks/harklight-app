@@ -123,7 +123,6 @@ struct HarklightApp: App {
             #if DEBUG
             .preferredColorScheme(messageKindAcceptanceColorScheme)
             #endif
-            .foregroundChatNotificationLayer()
             .modifier(WorkspaceViewportTestChrome())
             .task {
                 if loadsSampleMessages { samples.populate() }
@@ -175,7 +174,6 @@ struct HarklightApp: App {
                 if !releaseNotes.notesToShow.isEmpty {
                     ReleaseNotesSheet(notes: releaseNotes.notesToShow,
                                       hiddenCount: releaseNotes.hiddenHighlightCount)
-                        .foregroundChatNotificationLayer()
                         .harklightSheetSurface()
                 }
             }

@@ -140,7 +140,6 @@ private struct HistoricalMessageVersionSheet: View {
         .foregroundStyle(messageTextColor)
         .tint(messageTextColor)
         .presentationDetents([.large])
-        .foregroundChatNotificationLayer()
     }
 }
 

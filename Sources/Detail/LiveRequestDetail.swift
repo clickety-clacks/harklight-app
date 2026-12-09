@@ -21,9 +21,6 @@ struct LiveRequestDetail: View {
     var localExample: SampleResponse? = nil
     var fixtureStore: PrototypeStore? = nil
     var noCommentUnavailableOverride: Bool? = nil
-    var testNotificationRouter: NativeNotificationRouter? = nil
-    var testOpenForegroundChatIndicator: (() -> Void)? = nil
-    var testConversationSheetDidAppear: (() -> Void)? = nil
     private var showsNoCommentUnavailable: Bool {
         noCommentUnavailableOverride ?? request.noCommentUnavailable
     }
@@ -108,19 +105,13 @@ struct LiveRequestDetail: View {
          context: InboxCardContext = .standalone,
          localExample: SampleResponse? = nil,
          fixtureStore: PrototypeStore? = nil,
-         noCommentUnavailableOverride: Bool? = nil,
-         testNotificationRouter: NativeNotificationRouter? = nil,
-         testOpenForegroundChatIndicator: (() -> Void)? = nil,
-         testConversationSheetDidAppear: (() -> Void)? = nil) {
+         noCommentUnavailableOverride: Bool? = nil) {
         self.request = request
         self.store = store
         self.context = context
         self.localExample = localExample
         self.fixtureStore = fixtureStore
         self.noCommentUnavailableOverride = noCommentUnavailableOverride
-        self.testNotificationRouter = testNotificationRouter
-        self.testOpenForegroundChatIndicator = testOpenForegroundChatIndicator
-        self.testConversationSheetDidAppear = testConversationSheetDidAppear
         _detailState = State(initialValue: DetailPresentationState(
             storePresentationSnapshot: Self.storePresentationSnapshot(request: request, store: store)))
     }
@@ -1157,8 +1148,6 @@ struct LiveRequestDetail: View {
             requestKey: request.key, store: store,
             failedResponseWarning: failedResponseWarning,
             skippedMessageWarning: skippedMessageWarning,
-            testNotificationRouter: testNotificationRouter,
-            testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
             requestDetailsSheet: { requestDetailsSheet },
             conversationPanel: { conversationPanel }))
         .onAppear { refreshUneditedReplySession() }
@@ -1262,8 +1251,6 @@ struct LiveRequestDetail: View {
         let store: LivePresentationStore
         let failedResponseWarning: LivePresentationStore.FailedResponseWarning?
         let skippedMessageWarning: LivePresentationStore.SkippedMessageWarning?
-        let testNotificationRouter: NativeNotificationRouter?
-        let testOpenForegroundChatIndicator: (() -> Void)?
         let requestDetailsSheet: () -> RequestDetailsSheet
         let conversationPanel: () -> ConversationPanel
 
@@ -1271,13 +1258,9 @@ struct LiveRequestDetail: View {
             content
             .sheet(item: $enlargedPicture) { picture in
                 SamplePictureViewer(initialPicture: picture)
-                    .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
-                                                     testOpen: testOpenForegroundChatIndicator)
             }
             .sheet(isPresented: $requestDetailsPresented) {
                 requestDetailsSheet()
-                    .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
-                                                     testOpen: testOpenForegroundChatIndicator)
             }
             .sheet(item: $warningDialog) { dialogKind in
                 Group {
@@ -1304,8 +1287,6 @@ struct LiveRequestDetail: View {
                         }
                     }
                 }
-                .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
-                                                 testOpen: testOpenForegroundChatIndicator)
             }
         }
     }
@@ -1572,8 +1553,6 @@ struct LiveRequestDetail: View {
             }
         } panel: {
             conversationPanel
-                .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
-                                                 testOpen: testOpenForegroundChatIndicator)
                 // A route is acknowledged only once Chat's content appears.
                 .onAppear { context.notificationChatRouteDidOpen?() }
                 .onDisappear { pendingChatScrollTarget = nil }
@@ -1616,9 +1595,6 @@ struct LiveRequestDetail: View {
         ConversationPanel(store: store, key: request.key,
             sender: senderLabel, title: request.title?.rawValue ?? "",
             initialScrollTarget: pendingChatScrollTarget,
-            testNotificationRouter: testNotificationRouter,
-            testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
-            testConversationSheetDidAppear: testConversationSheetDidAppear,
             discussionUnavailableReason: isSupersedesReadOnly
                 ? ConversationPanelText.supersededReadOnlyReason
                 : nil)

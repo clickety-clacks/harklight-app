@@ -108,9 +108,6 @@ struct ConversationPanel: View {
     let title: String
     /// Scrolls this turn into view when the panel opens from a reply item.
     var initialScrollTarget: ConversationScrollTarget? = nil
-    var testNotificationRouter: NativeNotificationRouter? = nil
-    var testOpenForegroundChatIndicator: (() -> Void)? = nil
-    var testConversationSheetDidAppear: (() -> Void)? = nil
     var onDismissChat: (() -> Void)? = nil
     var discussionUnavailableReason: LocalizedStringResource? = nil
     var showsSavedHistoryOnly = false
@@ -130,7 +127,6 @@ struct ConversationPanel: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.messageTextSize) private var messageTextSize
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.isFYIDetail) private var isFYIDetail
 
@@ -333,30 +329,18 @@ struct ConversationPanel: View {
         } action: { visibleContentTop = $0 }
         .modifier(V2DiscussionOnOpen(store: store, key: key, loadedHistoryKey: $loadedHistoryKey))
         .onAppear {
-            if scenePhase == .active { NativeNotificationRouter.shared.conversationBecameVisible(key) }
             reportEmptyChatFocusIfNeeded()
-            testConversationSheetDidAppear?()
         }
         .onDisappear {
-            NativeNotificationRouter.shared.conversationBecameHidden(key)
             if canReportItemFocus {
                 NativeFocusReporter.shared.conversationDismissed(
                     senderID: key.senderID.rawValue, messageID: key.messageID.rawValue)
             }
         }
-        .onChange(of: key) { oldKey, newKey in
-            NativeNotificationRouter.shared.conversationBecameHidden(oldKey)
-            if scenePhase == .active { NativeNotificationRouter.shared.conversationBecameVisible(newKey) }
+        .onChange(of: key) { _, _ in
             reportEmptyChatFocusIfNeeded()
         }
         .onChange(of: thread == nil) { _, _ in reportEmptyChatFocusIfNeeded() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                NativeNotificationRouter.shared.conversationBecameVisible(key)
-            } else {
-                NativeNotificationRouter.shared.conversationBecameHidden(key)
-            }
-        }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
         .environment(\.chatComposerMaxHeight, ChatComposerSizing.maxHeight(forPanelHeight: panelHeight))
         .accessibilityAction(.escape) { dismissChat() }
@@ -405,8 +389,6 @@ struct ConversationPanel: View {
                 .onDisappear { fileOpenRequest = nil; openingFile = false }
                 .quickLookPreview($previewURL)
             }
-            .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
-                                             testOpen: testOpenForegroundChatIndicator)
         }
     }
 

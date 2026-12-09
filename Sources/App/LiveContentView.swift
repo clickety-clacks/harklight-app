@@ -14,8 +14,6 @@ struct LiveContentView: View {
     let fixtureStore: PrototypeStore?
     var testNotificationNavigation: NativeInboxNavigation? = nil
     var testNotificationRouter: NativeNotificationRouter? = nil
-    var testOpenForegroundChatIndicator: (() -> Void)? = nil
-    var testConversationSheetDidAppear: (() -> Void)? = nil
     var testNotificationChatRouteDidOpen: ((UInt64) -> Void)? = nil
     @State private var replyEditorFocused = false
 #if DEBUG
@@ -29,8 +27,6 @@ struct LiveContentView: View {
          fixtureStore: PrototypeStore? = nil,
          testNotificationNavigation: NativeInboxNavigation? = nil,
          testNotificationRouter: NativeNotificationRouter? = nil,
-         testOpenForegroundChatIndicator: (() -> Void)? = nil,
-         testConversationSheetDidAppear: (() -> Void)? = nil,
          testNotificationChatRouteDidOpen: ((UInt64) -> Void)? = nil) {
         self.store = store
         self.samples = samples
@@ -39,8 +35,6 @@ struct LiveContentView: View {
         self.fixtureStore = fixtureStore
         self.testNotificationNavigation = testNotificationNavigation
         self.testNotificationRouter = testNotificationRouter
-        self.testOpenForegroundChatIndicator = testOpenForegroundChatIndicator
-        self.testConversationSheetDidAppear = testConversationSheetDidAppear
         self.testNotificationChatRouteDidOpen = testNotificationChatRouteDidOpen
     }
 
@@ -138,16 +132,10 @@ struct LiveContentView: View {
                                     ? { _ = store.retrySeen(key, requestRevision: request.requestRevision) }
                                     : nil,
                                 onDismiss: row?.canDismissProgress == true
-                                    ? { store.dismissProgressFromUser(key, revision: request.requestRevision) } : nil,
-                                testNotificationRouter: testNotificationRouter,
-                                testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
-                                testConversationSheetDidAppear: testConversationSheetDidAppear)
+                                    ? { store.dismissProgressFromUser(key, revision: request.requestRevision) } : nil)
                         } else {
                             LiveRequestDetail(request: request, store: store, context: context,
-                                fixtureStore: fixtureStore,
-                                testNotificationRouter: testNotificationRouter,
-                                testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
-                                testConversationSheetDidAppear: testConversationSheetDidAppear)
+                                fixtureStore: fixtureStore)
                         }
                     } else {
                         ContentUnavailableView("Request unavailable", systemImage: "questionmark.folder")
@@ -184,8 +172,7 @@ struct LiveContentView: View {
                     }
                 },
                 userOpenedMessage: { launch?.userOpenedMessage() },
-                testNotificationRouter: testNotificationRouter,
-                testOpenForegroundChatIndicator: testOpenForegroundChatIndicator)
+                testNotificationRouter: testNotificationRouter)
             .environment(\.errorLogModel, launch?.errorLogModel)
             .alert("Connection needs attention", isPresented: failureAlertPresented,
                    presenting: diagnostic) { diagnostic in

@@ -1919,12 +1919,6 @@ final class NativeAppLaunch {
         return shouldCheck
     }
 
-    func openForegroundChatIndicator(id: UUID) async {
-        guard let indicator = notificationRouter.consumeForegroundChatIndicator(id: id) else { return }
-        notificationRouter.pendingV2Tap = indicator.payload
-        await handleNotification()
-    }
-
     private func nextNotificationNavigationSerial(atLeast serial: UInt64) -> UInt64 {
         notificationNavigationSerial = max(notificationNavigationSerial &+ 1, serial)
         return notificationNavigationSerial
