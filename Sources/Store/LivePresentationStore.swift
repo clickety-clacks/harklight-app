@@ -2032,6 +2032,12 @@ final class LivePresentationStore {
             row.progressIsFinished = !retracted && !request.isResolved &&
                 request.messageProgress?.snapshot?.percent == 100
             row.canAnswerProgressSeen = request.usesProgressControls && canAnswerSeen
+            // The Server ranks no level for Progress; bars order by the sender's urgency.
+            if progress != nil {
+                let urgency = (try? JSONValue.parse(Data(request.originalContentJSON.utf8)))?
+                    .uniqueValue(named: "urgency")?.stringValue?.rawValue
+                row.fyiPriority = urgency.flatMap(InboxMessagePriority.init(rawValue:)) ?? .normal
+            }
         } else {
             row.fyiGroupingEnabled = !isReadOnly
             row.fyiAnsweredOtherwise = (request.lifecycleStatus == .answered || request.lifecycleStatus == .noComment) &&
