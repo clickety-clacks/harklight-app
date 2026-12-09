@@ -965,7 +965,7 @@ final class LivePresentationStore {
                   switch turn.kind {
                   case .none, .some(.discussion), .some(.reply):
                       return true // Older chat turns have no kind.
-                  case .some(.revision), .some(.result), .some(.terminal):
+                  case .some(.revision), .some(.result), .some(.terminal), .some(.unrecognized):
                       return false
                   }
               }) else { return nil }
