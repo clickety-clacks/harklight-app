@@ -35,6 +35,13 @@
         "test": "HarklightNativeRelayE2ETests.AL03AnswerShapesTests/testEachAnswerShapeReachesTheAgent"
       },
       {
+        "name": "AL-03 grouped questions: one answer per question reaches the agent",
+        "areas": [
+          "answer"
+        ],
+        "test": "HarklightNativeRelayE2ETests.AL03GroupedChoicesTests/testEachQuestionsAnswerReachesTheAgent"
+      },
+      {
         "name": "AL-03 answer limits read from the Server",
         "areas": [
           "answer"

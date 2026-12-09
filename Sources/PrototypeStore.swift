@@ -139,7 +139,7 @@ final class PrototypeStore {
 
     #if DEBUG
     /// The bundled fixtures plus one request as an older sender wrote it: two
-    /// choices and a Reply. Choices-plus-Other and notes on choices are on
+    /// choices and a Reply, and one grouped request. Choices-plus-Other and notes on choices are on
     /// (`features.choice_notes`), as against a Server that advertises them.
     private static func choiceNotesFixtures(from bundle: Bundle, rules: AnswerScreenRules) throws -> FixtureSet {
         guard let url = bundle.url(forResource: "attention-client-m2-fixtures", withExtension: "json"),
@@ -147,6 +147,21 @@ final class PrototypeStore {
             throw CocoaError(.fileReadCorruptFile)
         }
         // Spliced into the text, so the bundled fixtures stay byte-exact.
+        // A grouped request (`attention-client.choice-groups/1`) sits beside
+        // it: two questions, one whose sender wrote no Other and one whose
+        // written answer becomes its Other.
+        let grouped = """
+        {"sender_id":"fixture:Choices","message_id":"groups-01","created_at":1791791999999,
+         "title":"Plan the offsite","body":"Answer both, then send.",
+         "answer_ui":{"schema":"attention-client.choice-groups/1","groups":[
+           {"id":"day","question":"Which day?","actions":[
+             {"id":"tue","label":"Tuesday","kind":"value","value":"tue"},
+             {"id":"thu","label":"Thursday","kind":"value","value":"thu"}]},
+           {"id":"place","question":"Where?","actions":[
+             {"id":"office","label":"Office","kind":"value","value":{"site":"office"}},
+             {"id":"park","label":"Park","kind":"value","value":{"site":"park"}},
+             {"id":"elsewhere","label":"Somewhere else","kind":"text"}]}]}},
+        """
         let request = """
         {"sender_id":"fixture:Choices","message_id":"choices-01","created_at":1791792000000,
          "title":"Approve the new cover?","body":"Pick one, and add a note if you like.",
@@ -156,8 +171,8 @@ final class PrototypeStore {
            {"id":"reply","label":"Reply","kind":"text"}]}},
         """
         let spliced = text
-            .replacingOccurrences(of: "\"requestOrder\": [", with: "\"requestOrder\": [\"choices-01\", ")
-            .replacingOccurrences(of: "\"requests\": [", with: "\"requests\": [" + request)
+            .replacingOccurrences(of: "\"requestOrder\": [", with: "\"requestOrder\": [\"choices-01\", \"groups-01\", ")
+            .replacingOccurrences(of: "\"requests\": [", with: "\"requests\": [" + request + grouped)
         return try FixtureSet.parse(Data(spliced.utf8), rules: rules)
     }
     #endif
@@ -232,6 +247,15 @@ final class PrototypeStore {
                session.draft.compatibility.textByActionID[actionID] == nil {
                 session.draft.compatibility.textByActionID[actionID] = ExactText("")
             }
+        case let .groups(form):
+            guard let inputID, let group = form.group(withID: inputID),
+                  let action = group.form.action(withID: actionID) else { return }
+            var draft = session.draft.inputs[inputID] ?? InputDraft()
+            draft.selectedActionID = actionID
+            if action.kind == .text, draft.textByActionID[actionID] == nil {
+                draft.textByActionID[actionID] = ExactText("")
+            }
+            session.draft.inputs[inputID] = draft
         case .unsupported:
             return
         }
@@ -422,6 +446,27 @@ final class PrototypeStore {
                     }
                 }
             }
+            // A grouped answer is served back one answer per question, in the
+            // request's group order.
+            if let request = request(for: key), case let .groups(form) = request.interface {
+                let outcomes = form.groups.compactMap { group -> AccountGroupAnswerOutcome? in
+                    for input in submission.typedInputs {
+                        switch input {
+                        case let .responseValue(id, action) where id == group.id:
+                            guard let chosen = group.form.action(withID: action) else { return nil }
+                            return AccountGroupAnswerOutcome(id: id, answer: .choice(id: action, label: chosen.label))
+                        case let .responseNote(id, action, note) where id == group.id:
+                            guard let chosen = group.form.action(withID: action) else { return nil }
+                            return AccountGroupAnswerOutcome(id: id, answer: .choice(id: action, label: chosen.label, note: note))
+                        case let .responseText(id, _, text) where id == group.id:
+                            return AccountGroupAnswerOutcome(id: id, answer: .reply(text))
+                        default: continue
+                        }
+                    }
+                    return nil
+                }
+                if !outcomes.isEmpty { outcome = .groups(outcomes) }
+            }
             terminal = FixtureTerminal(state: submission.isNoComment ? .noComment : .answered,
                                        evidenceLabel: "simulated success for this original operation",
                                        authorizedAnswer: submission.answer,
@@ -528,6 +573,24 @@ final class PrototypeStore {
             }
             guard let text = draft.compatibility.textByActionID[actionID] else { return nil }
             return [.compatibilityText(action: actionID, text: text)]
+        case let .groups(form):
+            var records: [TypedInputRecord] = []
+            for group in form.groups {
+                guard let groupDraft = draft.inputs[group.id],
+                      let actionID = groupDraft.selectedActionID,
+                      let action = group.form.action(withID: actionID) else { return nil }
+                if action.kind == .value {
+                    if let note = groupDraft.note, note.rawValue.contains(where: { !$0.isWhitespace }) {
+                        records.append(.responseNote(input: group.id, action: actionID, note: note))
+                    } else {
+                        records.append(.responseValue(input: group.id, action: actionID))
+                    }
+                } else {
+                    guard let text = groupDraft.textByActionID[actionID], !text.rawValue.isEmpty else { return nil }
+                    records.append(.responseText(input: group.id, action: actionID, text: text))
+                }
+            }
+            return records
         case .unsupported:
             return nil
         }

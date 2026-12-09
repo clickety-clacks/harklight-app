@@ -100,6 +100,15 @@ public struct APIAnswer: Equatable, Codable, Sendable {
     public let label: ExactText?
     /// For `choice` (`features.choice_notes`): the person's optional note on that choice.
     public let note: ExactText?
+    /// For `groups`: one answer per question of a grouped request, in the
+    /// item's group order. Nil for every other kind.
+    public var groups: [APIGroupAnswer]? = nil
+}
+
+/// One question's answer in a `groups` outcome: a `choice` or `reply` answer.
+public struct APIGroupAnswer: Equatable, Codable, Sendable {
+    public let id: ExactText
+    public let answer: APIAnswer
 }
 
 public struct APISpeaker: Equatable, Codable, Sendable {
@@ -440,6 +449,11 @@ extension APIAnswer {
         label = try reader.optionalString("label")
         // An empty note is no note.
         note = try reader.optionalString("note").flatMap { $0.rawValue.isEmpty ? nil : $0 }
+        let groupValues = try reader.array("groups")
+        groups = groupValues.isEmpty ? nil : try groupValues.map { value in
+            let group = try Reader(value, "answer.groups")
+            return APIGroupAnswer(id: try group.string("id"), answer: try APIAnswer(group.object("answer")))
+        }
     }
 }
 

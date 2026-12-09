@@ -76,6 +76,10 @@ public struct RequestDraft: Equatable, Codable, Sendable {
         switch interface {
         case let .sender(document):
             inputs = Dictionary(uniqueKeysWithValues: document.inputs.map { ($0.id, InputDraft.initial(for: $0)) })
+        case let .groups(form):
+            // One draft per question, keyed by group id: its pick, its Other
+            // text (by the Other action's id) and the pick's note.
+            inputs = Dictionary(uniqueKeysWithValues: form.groups.map { ($0.id, InputDraft()) })
         case .compatibility, .unsupported:
             inputs = [:]
         }
@@ -123,6 +127,10 @@ public struct InputSubmission: Equatable, Codable, Sendable {
 public enum TypedSubmission: Equatable, Codable, Sendable {
     case senderInputs([InputSubmission])
     case compatibility(actionID: ExactText, text: ExactText?)
+    /// One answer per group of a grouped request: `inputID` is the group id,
+    /// `actionID` its pick and `text` the Other answer. Notes travel in the
+    /// submission's typed inputs.
+    case groups([InputSubmission])
 }
 
 /// Distinguishes a deliberate No comment answer from an ordinary answer whose
@@ -582,7 +590,7 @@ public enum AttentionTierFeed: String, Equatable, Codable, Sendable {
 
 /// A terminal answer outcome shared by the account-level lifecycle projection.
 /// This is separate from the origin-only legacy answer payload.
-public enum AccountAnswerOutcome: Equatable, Codable, Sendable {
+public indirect enum AccountAnswerOutcome: Equatable, Codable, Sendable {
     case seen
     case reply(ExactText)
     case noComment
@@ -594,6 +602,19 @@ public enum AccountAnswerOutcome: Equatable, Codable, Sendable {
     /// A UI/1 screen's structured result, any JSON, `null` included
     /// (client API v2 round 16).
     case result(JSONValue)
+    /// A grouped request's answer: each question's own answer (a choice with
+    /// its optional note, or the Other reply), in the request's group order.
+    case groups([AccountGroupAnswerOutcome])
+}
+
+public struct AccountGroupAnswerOutcome: Equatable, Codable, Sendable {
+    public let id: ExactText
+    public let answer: AccountAnswerOutcome
+
+    public init(id: ExactText, answer: AccountAnswerOutcome) {
+        self.id = id
+        self.answer = answer
+    }
 }
 
 public struct RemoteRequestState: Equatable, Codable, Sendable {

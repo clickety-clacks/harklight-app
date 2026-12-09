@@ -58,6 +58,7 @@
 		387875BA1E4A0D0B31DAA797 /* HarklightSurfaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = B01832C54C511620F90E4A7C /* HarklightSurfaces.swift */; };
 		3932CD9AA8513FC25B6AF488 /* SubmissionStateUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D6A319375EA0ADFE0EE5EFB /* SubmissionStateUITests.swift */; };
 		3951B94958D7AEAA209F38B2 /* SubmissionFailureTestSeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F26CFB69F4746D76BED852B /* SubmissionFailureTestSeed.swift */; };
+		396EEE2E0198DFE74CD1279D /* GroupedChoicesUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1198EF67D0AFA313EE675963 /* GroupedChoicesUITests.swift */; };
 		39A470B99302838D91211496 /* InboxSearchChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAA0CBE531989BB9BAEADB55 /* InboxSearchChrome.swift */; };
 		3B5256DF599C29BBE67FDC2E /* HarklightConversationUITestHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 641E40458DF87034CD087B52 /* HarklightConversationUITestHost.swift */; };
 		3C13A88E04B3C6CB5B0CBF63 /* SubmissionControlPhaseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DEB8B1B3542EDCBF85369C8 /* SubmissionControlPhaseTests.swift */; };
@@ -322,6 +323,7 @@
 		0F8F742CE377C4E71F4C4844 /* AdaptiveDuoNavigationUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveDuoNavigationUITests.swift; sourceTree = "<group>"; };
 		0FD0F77C018CF082033BCA6E /* ConversationFileStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationFileStorage.swift; sourceTree = "<group>"; };
 		101563F1C380D56320FC993A /* FeatureCatalogueUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureCatalogueUITests.swift; sourceTree = "<group>"; };
+		1198EF67D0AFA313EE675963 /* GroupedChoicesUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupedChoicesUITests.swift; sourceTree = "<group>"; };
 		130EE825A778D0A7E64C7673 /* NativeGuidedTLSTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeGuidedTLSTests.swift; sourceTree = "<group>"; };
 		13CD46E1416E0F7FD24B20D0 /* DetailChatButtonUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailChatButtonUITests.swift; sourceTree = "<group>"; };
 		165E851D0BCFD2B21FD91893 /* NativeFocusSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeFocusSelection.swift; sourceTree = "<group>"; };
@@ -618,6 +620,7 @@
 				13CD46E1416E0F7FD24B20D0 /* DetailChatButtonUITests.swift */,
 				101563F1C380D56320FC993A /* FeatureCatalogueUITests.swift */,
 				5FA6F9EA11480E1E0F9CED4C /* FreeRenderedUITests.swift */,
+				1198EF67D0AFA313EE675963 /* GroupedChoicesUITests.swift */,
 				2C8B4B064109D84BB2B0FBF2 /* HarklightUITests.swift */,
 				DD1D99883B2B159295D24D69 /* InboxStockTabsUITests.swift */,
 				BADD0A60F54087330C56EDF6 /* IsolatedRelayActionUITests.swift */,
@@ -1329,6 +1332,7 @@
 				42C040C0013C5F3C95E08C48 /* ChoiceNotesUITests.swift in Sources */,
 				27BF57CECC9F7EA25BA3A606 /* DetailChatButtonUITests.swift in Sources */,
 				3655B8D5A9E9240BB7EBAB18 /* FeatureCatalogueUITests.swift in Sources */,
+				396EEE2E0198DFE74CD1279D /* GroupedChoicesUITests.swift in Sources */,
 				F36887DCDAA5F75F19215E44 /* HarklightUITests.swift in Sources */,
 				1A2F9ADEFDF798A834AA3BE8 /* InboxStockTabsUITests.swift in Sources */,
 				A22F0A38C5F61DA2314976D5 /* IsolatedRelayActionUITests.swift in Sources */,

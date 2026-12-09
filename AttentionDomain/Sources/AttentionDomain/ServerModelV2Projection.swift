@@ -66,6 +66,11 @@ public enum ServerModelV2Projection {
             // Chosen by the screen, never by the value's shape; null is a value.
             guard let value = answer.value else { return nil }
             return .result(value)
+        case "groups":
+            let groups = (answer.groups ?? []).compactMap { group in
+                answerOutcome(group.answer).map { AccountGroupAnswerOutcome(id: group.id, answer: $0) }
+            }
+            return groups.isEmpty ? nil : .groups(groups)
         default: return nil
         }
     }

@@ -3273,6 +3273,26 @@ final class LivePresentationStore {
                 return [.compatibilityText(action: selected,
                                            text: answerDraft.compatibility.textByActionID[selected] ?? ExactText(""))]
             }
+        case let .groups(groups):
+            // Every question is answered: a pick (with its note when it has
+            // text) or Other with its written answer.
+            return try groups.map { group in
+                guard let draft = answerDraft.inputs[group.id], group.isAnswered(by: draft),
+                      let selected = draft.selectedActionID,
+                      let action = group.actions.first(where: { $0.id == selected }) else {
+                    throw LiveReplyError.incomplete
+                }
+                switch action.kind {
+                case .value:
+                    if let note = draft.note, note.rawValue.contains(where: { !$0.isWhitespace }) {
+                        return .responseNote(input: group.id, action: selected, note: note)
+                    }
+                    return .responseValue(input: group.id, action: selected)
+                case .text:
+                    return .responseText(input: group.id, action: selected,
+                                         text: draft.textByActionID[selected] ?? ExactText(""))
+                }
+            }
         case .unsupported:
             throw LiveReplyError.unsupported
         }
