@@ -26,17 +26,26 @@ final class AL03GroupedChoicesTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: groupsFile) }
         // Not run when the parts under test predate grouped questions: an
         // Agent without the option, or a refusal saying they're unsupported.
-        let help = try agent.run(["send", "--help"], check: false)
+        let help = try agent.run(["send", "--help"])
         guard (help.stdout + help.stderr).contains("--choice-groups-json") else {
             throw XCTSkip("this Agent predates grouped questions (send has no --choice-groups-json)")
         }
-        let sent: E2EAgent.Sent
-        do {
-            sent = try agent.send("request", title: "AL-03 grouped",
-                                  extra: ["--choice-groups-json", groupsFile.path])
-        } catch let error as E2EError where error.description.contains("grouped_choices_unsupported") {
-            throw XCTSkip("grouped questions are unsupported here: \(error.description.suffix(300))")
+        // The Agent prints a refusal's reason on stdout, so read it there.
+        let title = "AL-03 grouped \(E2E.unique("t"))"
+        let output = try agent.run(["send", "--session", "new", "--sender-id", agent.senderID, "--type", "request",
+                                    "--title", title, "--body", "e2e body",
+                                    "--choice-groups-json", groupsFile.path], check: false)
+        let result = output.stdout.split(separator: "\n").reversed().lazy
+            .compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }.first
+            ?? (try? JSONSerialization.jsonObject(with: Data(output.stdout.utf8)) as? [String: Any])
+        guard output.status == 0 else {
+            if let result, E2EAgent.find(result, "reason") == "grouped_choices_unsupported" {
+                throw XCTSkip("grouped questions are unsupported here: \(output.stderr.suffix(300))")
+            }
+            throw E2EError("grouped send exited \(output.status): \(output.stdout.suffix(600))\(output.stderr.suffix(600))")
         }
+        let sent = E2EAgent.Sent(title: title, itemID: result.flatMap { E2EAgent.find($0, "item_id") },
+                                 messageID: result.flatMap { E2EAgent.find($0, "message_id") }, raw: result ?? [:])
 
         try await client.connectAndCatchUp()
         client.startForeground()
