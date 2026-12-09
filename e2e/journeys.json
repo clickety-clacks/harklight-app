@@ -80,6 +80,16 @@
           "fyi-progress"
         ],
         "test": "HarklightNativeRelayE2ETests.AL05PushFocusProgressTests/testProgressDismissalAndReappearance"
+      },
+      {
+        "name": "AL-06 content from a newer Server is shown as the update placeholder",
+        "areas": [
+          "inbox"
+        ],
+        "test": "HarklightNativeRelayE2ETests.AL06UpdatePlaceholderTests/testUnknownAnswerFormatAndMessageTypeAreShownAsThePlaceholder",
+        "stands_in": [
+          "future-message-type"
+        ]
       }
     ],
     "ios-iphone": [],
