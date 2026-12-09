@@ -238,8 +238,7 @@ final class ErrorLogTests: XCTestCase {
         }
 
         try FileManager.default.removeItem(at: blocker)
-        store.report(report(.sync, operation: "change_feed"))
-        store.report(report(.sync, operation: "push_wake"))
+        store.report(report(.sync, operation: "subscribe_conversation"))
         store.flush()
         XCTAssertEqual(store.persistenceStatus, .saved)
         XCTAssertEqual(makeStore(file: blocker.appendingPathComponent("error-log.json"), clock: clock).records.count, 3)

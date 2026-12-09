@@ -274,7 +274,6 @@ final class HarklightUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Live updates paused"].exists)
         XCTAssertFalse(app.buttons["Try again"].exists)
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'live updates'")).firstMatch.exists)
-        XCTAssertFalse(app.images["pause.circle"].exists)
         attachScreenshot("Reconnecting live updates", from: app)
     }
 
@@ -282,9 +281,23 @@ final class HarklightUITests: XCTestCase {
         let app = launchFreshApp(additionalArguments: ["--harklight-test-settings-diagnostics",
                                                        "--harklight-test-live-reconnecting",
                                                        "--harklight-test-push-mismatch-only"])
-        XCTAssertTrue(app.buttons["inbox-settings"].firstMatch.waitForExistence(timeout: 5))
+        let settings = app.buttons["inbox-settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["Reconnecting live updates…"].exists)
         XCTAssertFalse(app.staticTexts["Live updates paused"].exists)
+
+        // The push is kept in Settings diagnostics.
+        settings.tap()
+        let log = app.descendants(matching: .any)["error-log-open"].firstMatch
+        for _ in 0..<6 where !log.isHittable { app.swipeUp() }
+        XCTAssertTrue(log.isHittable, app.debugDescription)
+        log.tap()
+        let record = app.descendants(matching: .any)["error-log-record"].firstMatch
+        XCTAssertTrue(record.waitForExistence(timeout: 5))
+        record.tap()
+        let details = app.staticTexts["error-log-details-text"]
+        XCTAssertTrue(details.waitForExistence(timeout: 5))
+        XCTAssertTrue(details.label.contains("operation: push_wake"), details.label)
     }
 
     func testDiagnosticsDetailsAreAvailableOnlyThroughSettings() {

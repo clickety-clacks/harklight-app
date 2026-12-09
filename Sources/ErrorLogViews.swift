@@ -71,6 +71,10 @@ private func errorLogTime(_ date: Date) -> String {
 enum ErrorLogBannerText {
     static func title(for record: ErrorLogRecord) -> String {
         if isReconnecting(record) { return "Reconnecting live updates…" }
+        if record.concern == .sync, record.code != APIErrorToken.internalError.rawValue {
+            // A catch-up that failed for a reason other than the connection.
+            return "Couldn't refresh messages"
+        }
         guard record.concern == .snapshot else {
             return record.concern == .actions && record.code == APIErrorToken.internalError.rawValue
                 ? "Delivery unconfirmed" : record.concern.failureTitle
@@ -92,7 +96,11 @@ enum ErrorLogBannerText {
     /// Live updates reconnect on their own; only an internal error waits for
     /// Try again. A reconnect is plain status with nothing to tap.
     static func isReconnecting(_ record: ErrorLogRecord) -> Bool {
-        record.concern == .sync && record.code != APIErrorToken.internalError.rawValue
+        guard record.concern == .sync, record.code != APIErrorToken.internalError.rawValue else { return false }
+        if record.operation == "catch_up" {
+            return ErrorLogReason.isConnectivityFailure(domain: record.domain, code: record.code)
+        }
+        return true
     }
 }
 

@@ -274,6 +274,8 @@ struct LiveContentView: View {
                     operation: "me", phase: "read", reason: .serverReason(APIErrorToken.internalError.rawValue),
                     retryable: false, httpStatus: 500))
             } else if arguments.contains("--harklight-test-live-reconnecting") {
+                // The fixture log is saved across launches; start from no catch-up failure.
+                launch.errorLog.resolve(concern: .sync, operation: "catch_up")
                 // A push for another saved account is logged but is not a live-updates failure.
                 launch.errorLog.report(ErrorLogReport(concern: .sync, connectionRole: .request,
                     operation: "push_wake", phase: "match", reason: .app("push_identity_mismatch"),
