@@ -389,6 +389,8 @@ public struct InboxViewEntry: Equatable, Codable, Sendable {
     public let itemCreatedAtMilliseconds: UInt64?
     public let itemSeen: Bool?
     public let progressDismissed: Bool?
+    public var progressNextUpdateDueAtMilliseconds: UInt64? = nil
+    public var progressUpdatedAtMilliseconds: UInt64? = nil
 
     public init(key: RequestKey,
                 priority: InboxMessagePriority? = nil,
@@ -397,7 +399,9 @@ public struct InboxViewEntry: Equatable, Codable, Sendable {
                 dueAtMilliseconds: Int? = nil,
                 reason: ExactText? = nil,
                 itemCreatedAtMilliseconds: UInt64? = nil, itemSeen: Bool? = nil,
-                progressDismissed: Bool? = nil) {
+                progressDismissed: Bool? = nil,
+                progressNextUpdateDueAtMilliseconds: UInt64? = nil,
+                progressUpdatedAtMilliseconds: UInt64? = nil) {
         self.key = key
         self.priority = priority
         self.score = score
@@ -407,6 +411,8 @@ public struct InboxViewEntry: Equatable, Codable, Sendable {
         self.itemCreatedAtMilliseconds = itemCreatedAtMilliseconds
         self.itemSeen = itemSeen
         self.progressDismissed = progressDismissed
+        self.progressNextUpdateDueAtMilliseconds = progressNextUpdateDueAtMilliseconds
+        self.progressUpdatedAtMilliseconds = progressUpdatedAtMilliseconds
     }
 }
 

@@ -58,12 +58,15 @@ enum ProgressDrawnSegments {
 /// A Progress bar drawn as one segment per update message.
 struct ProgressUpdateBar: View {
     let snapshot: ProgressSnapshot
+    /// The Server's acceptance time and due time, when it sends them.
+    var updatedAt: Date? = nil
+    var dueAt: Date? = nil
     var height: CGFloat = 8
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { timeline in
-            bar.saturation(ProgressDrawnSegments.saturation(updatedAt: snapshot.updatedAt,
-                                                            dueAt: nil, now: timeline.date))
+            bar.saturation(ProgressDrawnSegments.saturation(updatedAt: updatedAt ?? snapshot.updatedAt,
+                                                            dueAt: dueAt, now: timeline.date))
         }
         .frame(height: height)
         .accessibilityElement(children: .ignore)
@@ -181,7 +184,8 @@ struct ProgressInboxRow: View {
                             .monospacedDigit()
                             .foregroundStyle(.hkLabel)
                     }
-                    ProgressUpdateBar(snapshot: snapshot, height: 5)
+                    ProgressUpdateBar(snapshot: snapshot, updatedAt: latest.progressUpdatedAt,
+                                      dueAt: latest.progressNextUpdateDueAt, height: 5)
                 }
             }
             .padding(HarklightDesignSystem.shape(.fyiDigestPadding))
@@ -273,7 +277,8 @@ struct ProgressPageBar: View {
                 .foregroundStyle(.hkSecondary)
                 .lineLimit(1)
             if let snapshot {
-                ProgressUpdateBar(snapshot: snapshot, height: 10)
+                ProgressUpdateBar(snapshot: snapshot, updatedAt: row.progressUpdatedAt,
+                                      dueAt: row.progressNextUpdateDueAt, height: 10)
                 HStack(alignment: .firstTextBaseline) {
                     Text([ "\(ProgressPageText.percent(snapshot.percent))%", ProgressPageText.stage(snapshot.stage)]
                         .compactMap { $0 }.joined(separator: " · "))

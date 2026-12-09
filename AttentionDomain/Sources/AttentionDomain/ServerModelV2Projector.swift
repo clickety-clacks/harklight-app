@@ -326,7 +326,9 @@ public final class ServerModelV2Projector: @unchecked Sendable {
                                        thread: item.thread,
                                        dueAtMilliseconds: item.rank.dueAtMs.map { Int($0) },
                                        itemCreatedAtMilliseconds: item.createdAtMs, itemSeen: item.seen,
-                                       progressDismissed: item.progressDismissed)
+                                       progressDismissed: item.progressDismissed,
+                                       progressNextUpdateDueAtMilliseconds: item.nextUpdateDueAtMs,
+                                       progressUpdatedAtMilliseconds: item.progressUpdatedAtMs)
         let state: InboxFreeSection.State = item.rank.section == "resolved" ? .history : .active
         let group: InboxFreeSection.Group = item.rank.group == "earlier_messages" ? .earlierMessages : .common
         let messageRow = InboxViewListItem(kind: .message, key: key,

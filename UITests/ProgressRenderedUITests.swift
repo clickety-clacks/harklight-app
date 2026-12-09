@@ -92,6 +92,8 @@ final class ProgressRenderedUITests: XCTestCase {
         entry.tap()
         let bar = app.descendants(matching: .any)["progress-bar-progress-0"].firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 5), app.debugDescription)
+        // Server due times: bar 0 fresh, bar 1 fading, bar 2 overdue and grey.
+        capture("progress-page-due-times", app)
         bar.tap()
         XCTAssertTrue(app.scrollViews["progress.detail"].waitForExistence(timeout: 5), app.debugDescription)
         let chat = app.buttons["Chat"]
