@@ -10,7 +10,7 @@ public enum HarklightAPIVersion {
     /// The wire as it was before versioning; a Server or saved state that
     /// names no version speaks this one.
     public static let baseline = "2026-12-09"
-    public static let pin = "2026-12-09"
+    public static let pin = "2026-12-10"
 }
 
 /// `GET /v2/me` `api`: the version the Server applied to this request, and the
