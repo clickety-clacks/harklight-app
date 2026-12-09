@@ -19,7 +19,7 @@ final class AL05PushFocusProgressTests: XCTestCase {
             _ = try await client.connection.push.register(token: ExactText(String(repeating: "cd", count: 32)),
                 environment: .sandbox, revision: before.revision + 1, idempotencyKey: UUID())
         } catch let error as APIError where error.token == .unsupported {
-            throw XCTSkip("this stack has no push sink (ATTENTION_SERVER_PUSH_RELAY_URL), so the Server refuses push")
+            throw XCTSkip("this stack has no push sink (stack up --push-sink), so the Server refuses push")
         }
         let token = ExactText(String(repeating: "ab", count: 32))
         let registered = try await client.connection.push.register(

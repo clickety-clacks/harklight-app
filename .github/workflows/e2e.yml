@@ -28,10 +28,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: e2e-${{ github.ref }}-${{ inputs.suite || 'app-lib' }}
-  cancel-in-progress: true
-
 jobs:
   leg:
     name: e2e ${{ inputs.suite || 'app-lib' }}
@@ -128,7 +124,7 @@ jobs:
       - name: Start the stack
         run: |
           "${{ steps.inputs.outputs.tool }}" up --root "${{ steps.tuple.outputs.work }}/stack" \
-            --server-package "${{ steps.tuple.outputs.work }}/server-package"
+            --server-package "${{ steps.tuple.outputs.work }}/server-package" --push-sink
 
       - name: Run the leg
         env:

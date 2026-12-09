@@ -160,7 +160,8 @@ def run_app_lib(a, journeys, report, env):
             report.row(i, status="not_run", detail=detail, evidence="evidence/build/")
         return
     for i, j in enumerate(journeys):
-        slug = j["name"].split(" ", 1)[0]
+        # One folder per journey: several journeys share an id (AL-03, AL-05).
+        slug = j["name"].split(" ", 1)[0] + "-" + j["test"].rsplit("/", 1)[-1]
         evidence = out / "evidence" / slug
         evidence.mkdir(parents=True, exist_ok=True)
         log = evidence / "swift-test.log"

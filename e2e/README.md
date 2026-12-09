@@ -28,11 +28,13 @@ It also reads:
 | `HARKLIGHT_E2E_AGENT` | The `harklight-agent` binary under test. Journeys enroll their own agent senders and devices with it |
 
 The leg needs Python 3.12 or later and OpenSSL 3 on `PATH` for the fixture.
+Start the stack with `stack up --push-sink`: without a relay the Server refuses
+push registration and the push journey is `not_run`.
 By hand, `--suite <name>` stands in for `HARKLIGHT_E2E_SUITE`.
 
 `result.json` is written before anything runs, with every selected journey
 `not_run`, and is rewritten as each one finishes. Each journey's log is under
-`<out>/evidence/<journey id>/`. A journey that needs something the stack lacks
+`<out>/evidence/<journey id>-<test method>/`. A journey that needs something the stack lacks
 (push without a capture sink, for example) is reported `not_run` with the
 reason, and counts against the result.
 
