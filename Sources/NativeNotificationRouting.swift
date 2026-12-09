@@ -84,14 +84,6 @@ struct NativeInboxNavigation: Equatable {
     }
 }
 
-struct NativeForegroundChatIndicator: Identifiable {
-    let id: UUID
-    let request: RequestKey
-    let title: String
-    let body: String
-    let payload: JSONValue
-}
-
 struct NativeMessageDeepLink: Equatable {
     struct Account: Equatable {
         let serverID: ExactText
@@ -198,10 +190,8 @@ struct NativeMessageDeepLink: Equatable {
 final class NativeNotificationRouter {
     static let shared = NativeNotificationRouter()
     private(set) var intent: NativeNotificationIntent?
-    private(set) var foregroundChatIndicator: NativeForegroundChatIndicator?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let key = "harklight.notification.navigation"
-    @ObservationIgnored private var visibleConversationKey: RequestKey?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -216,45 +206,7 @@ final class NativeNotificationRouter {
         NativePushedViewCoordinator.shared.recordOwnOpen()
         let serial = UInt64(defaults.string(forKey: key + ".serial") ?? "0") ?? 0
         intent = NativeNotificationIntent(serial: serial &+ 1, locator: locator)
-        foregroundChatIndicator = nil
         defaults.set(String(serial &+ 1), forKey: key + ".serial")
-    }
-
-    /// A chat alert delivered while the app is active is kept only as
-    /// presentation state until the person taps it. The navigation intent is
-    /// created through the current tap path, never from foreground receipt.
-    @discardableResult
-    func receiveForegroundNotification(_ payload: JSONValue, locator: NativeNotificationLocator,
-                                       title: String, body: String) -> Bool {
-        guard locator.target == "chat" else { return false }
-        guard visibleConversationKey != locator.request else {
-            foregroundChatIndicator = nil
-            return true
-        }
-        foregroundChatIndicator = NativeForegroundChatIndicator(
-            id: UUID(), request: locator.request, title: title, body: body, payload: payload)
-        return true
-    }
-
-    /// Hides only the transient banner. Seen and notification navigation are untouched.
-    func dismissForegroundChatIndicator(id: UUID) {
-        guard foregroundChatIndicator?.id == id else { return }
-        foregroundChatIndicator = nil
-    }
-
-    func consumeForegroundChatIndicator(id: UUID) -> NativeForegroundChatIndicator? {
-        guard let indicator = foregroundChatIndicator, indicator.id == id else { return nil }
-        foregroundChatIndicator = nil
-        return indicator
-    }
-
-    func conversationBecameVisible(_ key: RequestKey) {
-        visibleConversationKey = key
-        if foregroundChatIndicator?.request == key { foregroundChatIndicator = nil }
-    }
-
-    func conversationBecameHidden(_ key: RequestKey) {
-        if visibleConversationKey == key { visibleConversationKey = nil }
     }
 
     func consumed() {
@@ -264,8 +216,6 @@ final class NativeNotificationRouter {
 
     func resetAccountNavigation() {
         consumed()
-        foregroundChatIndicator = nil
-        visibleConversationKey = nil
     }
 
 }

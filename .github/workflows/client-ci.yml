@@ -408,7 +408,6 @@ jobs:
             HarklightUITests/SampleWorkspaceUITests/testFYIDigestAndMarkAllSeenExcludeProgressInUnfoldedDuoLayout
             HarklightConversationUITests/ConversationSampleUITests/testFriendlyChatDatesInWidePhoneLayout
             HarklightConversationUITests/ConversationSampleUITests/testFloatingScrollToBottomInWidePhoneLayout
-            HarklightConversationUITests/ConversationSampleUITests/testForegroundBannerCanCloseWithoutChangingSeenOrNavigation
             HarklightUITests/AdaptiveDuoNavigationUITests/testLandscapeSelectionKeepsListAndDetailVisibleAcrossMessages
             HarklightUITests/AdaptiveDuoNavigationUITests/testSelectingAnotherMessageFromPortraitOverlayUpdatesDetailAndDismissesIt
             HarklightConversationUITests/ConversationSampleUITests/testPriorityRowsAndNewMessageAreaRenderIn250PointListColumn

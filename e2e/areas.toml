@@ -53,7 +53,7 @@ paths = [
 
 [areas.chat]
 paths = [
-  "Sources/Conversation*.swift", "Sources/ReplyItemArea.swift", "Sources/ForegroundChatNotificationIndicator.swift",
+  "Sources/Conversation*.swift", "Sources/ReplyItemArea.swift",
   "AttentionDomain/Sources/AttentionDomain/ConversationModel.swift",
   "NativeRelay/Sources/HarklightNativeRelay/ClientAPIv2/QueuedReplyUploads.swift",
 ]
