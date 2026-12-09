@@ -1059,10 +1059,6 @@ final class NativeRelayLifecycle {
         await connection.checkAcceptedReply(itemID: key.messageID)
     }
 
-    func v2LocatorForPush(_ payload: JSONValue) async -> NativeNotificationLocator? {
-        await v2DestinationForPush(payload)?.locator
-    }
-
     enum PushRecipient: Equatable {
         case unresolved
         case account(NativeEnrollmentRecord)
@@ -1084,25 +1080,6 @@ final class NativeRelayLifecycle {
             return .unresolved
         }
         return recipient
-    }
-
-    /// Whether a push belongs to the open account, which shows it in the app.
-    /// Every other push, including one the app can't match, shows a banner.
-    func pushIsForOpenAccount(_ payload: JSONValue) async -> Bool {
-        guard let connection = v2Connection, let context, await allowsV2PushRouting(connection),
-              v2Connection === connection else { return false }
-        switch ClientAPIv2Connection.matchPush(payload, snapshot: connection.model.snapshot,
-                                               identity: context.identity) {
-        case .located?:
-            return true
-        case .syncOnly?:
-            // A push without a locator names only its Server, which can hold
-            // another saved account too.
-            guard case let .account(record) = await pushRecipient(payload) else { return false }
-            return record.accountIdentity == context.identity
-        case nil:
-            return false
-        }
     }
 
     /// An account opened from a push may have saved data without its Server

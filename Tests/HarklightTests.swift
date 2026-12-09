@@ -454,18 +454,6 @@ final class HarklightTests: XCTestCase {
             v2NotificationPermission: NativeNotificationPermission(status: { .authorized },
                                                                    request: { true }, register: {}))
         on.installV2Connection(connection, context: context)
-        // In the foreground only the open account's push stays quiet; it shows in
-        // the app. Another account's push, or one nothing matches, alerts.
-        let openAccount = await on.pushIsForOpenAccount(try payload(person: "person"))
-        let anotherAccount = await on.pushIsForOpenAccount(try payload(person: "other"))
-        let unmatched = await on.pushIsForOpenAccount(try payload(person: "missing"))
-        let anotherServer = await on.pushIsForOpenAccount(try payload(person: "person", serverID: "wrong-server"))
-        let unreadable = await on.pushIsForOpenAccount(.null)
-        XCTAssertTrue(openAccount)
-        XCTAssertFalse(anotherAccount)
-        XCTAssertFalse(unmatched)
-        XCTAssertFalse(anotherServer)
-        XCTAssertFalse(unreadable)
         let otherAccount = await on.refreshV2ForPush(try payload(person: "other"))
         let otherServer = await on.refreshV2ForPush(try payload(person: "person", serverID: String(repeating: "b", count: 32)))
         XCTAssertFalse(otherAccount)
@@ -652,8 +640,8 @@ final class HarklightTests: XCTestCase {
         XCTAssertEqual(transport.counts.batches, 1)
         XCTAssertEqual(transport.counts.opened, 0)
 
-        let foregroundLocator = await allowed.v2LocatorForPush(payload)
-        XCTAssertNil(foregroundLocator, "A sync-only alert must not reach foreground chat presentation.")
+        // A push arriving while the app is open catches up without navigating.
+        _ = await allowed.refreshV2ForPush(payload)
         XCTAssertEqual(transport.counts.batches, 2)
         XCTAssertNil(router.intent)
         XCTAssertNil(launch.notificationNavigation)
