@@ -7,14 +7,12 @@ public enum UnsupportedInterfaceReason: Equatable, Sendable {
 }
 
 /// How this client shows sender answer screens. Today's client uses the
-/// built-in limits and shows an unshowable screen as unsupported. The client
-/// API v2 client (product rulings APP-09/10) renders up to the Server's
-/// published limits and degrades a screen it still cannot show to the plain
-/// reply, saying the custom screen is not shown. The published limits belong
-/// to the account whose authenticated connection read them.
+/// built-in limits; the client API v2 client renders up to the Server's
+/// published limits. A screen this build still cannot show is unsupported,
+/// and the message is shown as the update placeholder. The published limits
+/// belong to the account whose authenticated connection read them.
 public struct AnswerScreenRules: Equatable, Sendable {
     public var limits: SenderDocumentLimits
-    public var degradesUnshowableScreens: Bool
     /// `GET /v2/me` `features.choice_notes`: a request with choices always
     /// offers Other as its last choice, and every listed choice may carry a
     /// note. Off keeps every form exactly as the sender sent it.
@@ -23,20 +21,18 @@ public struct AnswerScreenRules: Equatable, Sendable {
     /// the person chose (`selections`), and each pick may carry a note.
     public var ui1Selections: Bool
 
-    public init(limits: SenderDocumentLimits, degradesUnshowableScreens: Bool, choiceNotes: Bool = false,
-                ui1Selections: Bool = false) {
+    public init(limits: SenderDocumentLimits, choiceNotes: Bool = false, ui1Selections: Bool = false) {
         self.limits = limits
-        self.degradesUnshowableScreens = degradesUnshowableScreens
         self.choiceNotes = choiceNotes
         self.ui1Selections = ui1Selections
     }
 
-    public static let today = AnswerScreenRules(limits: .builtIn, degradesUnshowableScreens: false)
+    public static let today = AnswerScreenRules(limits: .builtIn)
 
     /// The v2 rules: render up to the limits `GET /v2/me` publishes (the
-    /// built-in ones if it published no complete set) and degrade the rest.
+    /// built-in ones if it published no complete set).
     public static func v2(_ me: APIMe) -> AnswerScreenRules {
-        AnswerScreenRules(limits: me.answerUILimits ?? .builtIn, degradesUnshowableScreens: true,
+        AnswerScreenRules(limits: me.answerUILimits ?? .builtIn,
                           choiceNotes: me.features["choice_notes"] == true,
                           ui1Selections: me.features["ui1_selections"] == true)
     }
@@ -53,18 +49,6 @@ public enum RequestInterface: Equatable, Sendable {
         AnswerAction(id: ExactText("reply"), label: ExactText("Reply"), kind: .text, value: nil)
     ]))
 
-    /// True when the sender sent an answer screen this client cannot show and
-    /// the rules degrade it to the plain reply: the person is told the custom
-    /// screen is not shown.
-    public static func customScreenNotShown(_ description: JSONValue?,
-                                            deliveredFileNames: Set<ExactText> = [],
-                                            rules: AnswerScreenRules = .today) -> Bool {
-        guard rules.degradesUnshowableScreens, description != nil else { return false }
-        if case .unsupported = recognizeAsSent(description, deliveredFileNames: deliveredFileNames,
-                                               limits: rules.limits) { return true }
-        return false
-    }
-
     public static func recognize(_ description: JSONValue?,
                                  deliveredFileNames: Set<ExactText> = [],
                                  rules: AnswerScreenRules = .today) -> RequestInterface {
@@ -72,11 +56,8 @@ public enum RequestInterface: Equatable, Sendable {
         if rules.choiceNotes, case let .compatibility(form) = recognized {
             return .compatibility(form.withOther())
         }
-        if case .unsupported = recognized, rules.degradesUnshowableScreens {
-            // Unknown, over a published limit or malformed: the plain reply
-            // (with Seen and No comment where they apply), never a refusal.
-            return plainReply
-        }
+        // Unknown, over a published limit or malformed stays unsupported:
+        // the message is shown as the update placeholder.
         return recognized
     }
 

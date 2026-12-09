@@ -43,6 +43,32 @@ extension ServerModelV2Store {
 }
 
 final class ServerModelV2Tests: XCTestCase {
+    func testAnotherAPIVersionReadsTheInboxAfreshOnce() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = ServerModelV2Store(fileURL: url)
+        let item = try APIItem(json: V2Fixture.json(V2Fixture.item("a", rev: 2, rankKey: "a")))
+        try store.rebaseline(items: [item], counts: APICounts(unresolved: 1), position: 10)
+        XCTAssertFalse(try store.configureAPIVersion(HarklightAPIVersion.baseline),
+                       "A model saved before versioning was read in the baseline.")
+        XCTAssertEqual(store.heldCursor, 10)
+
+        XCTAssertTrue(try store.configureAPIVersion("2999-01-01"))
+        XCTAssertNil(store.heldCursor, "The next catch-up or feed starts from a new snapshot.")
+        XCTAssertNotNil(store.snapshot.items[ExactText("a")], "What was held stays shown until then.")
+        try store.rebaseline(items: [item], counts: APICounts(unresolved: 1), position: 11)
+
+        let reopened = ServerModelV2Store(fileURL: url)
+        XCTAssertFalse(try reopened.configureAPIVersion("2999-01-01"), "Only once per version.")
+        XCTAssertEqual(reopened.heldCursor, 11)
+    }
+
+    func testMeReportsTheAppliedAPIVersionWhenTheServerHasVersions() throws {
+        let versioned = try APIMe(json: V2Fixture.json(#"{"api":{"version":"2026-12-09","oldest":"2026-12-09","newest":"2026-12-16"}}"#))
+        XCTAssertEqual(versioned.api, APIVersionRange(version: "2026-12-09", oldest: "2026-12-09", newest: "2026-12-16"))
+        XCTAssertNil(try APIMe(json: V2Fixture.json("{}")).api, "An older Server speaks the baseline.")
+    }
+
     func testSharedBaselinePersistsItsContinuationAndDowngradeDropsSharedContent() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

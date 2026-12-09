@@ -1,3 +1,4 @@
+import AttentionDomain
 import Foundation
 import Security
 
@@ -142,6 +143,7 @@ public final class HTTPSClientAPITransport: ClientAPITransport, @unchecked Senda
         urlRequest.httpShouldHandleCookies = false
         if let bearer { urlRequest.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
         urlRequest.setValue(request.accept ?? accept, forHTTPHeaderField: "Accept")
+        urlRequest.setValue(HarklightAPIVersion.pin, forHTTPHeaderField: HarklightAPIVersion.headerName)
         if let contentType = request.contentType { urlRequest.setValue(contentType, forHTTPHeaderField: "Content-Type") }
         if let disposition = request.contentDisposition {
             urlRequest.setValue(disposition, forHTTPHeaderField: "Content-Disposition")

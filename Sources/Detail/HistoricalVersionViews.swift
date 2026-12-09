@@ -256,8 +256,7 @@ private struct HistoricalMessageReadOnlyResponse: View {
                 focusedReplyActionID: $focusedReplyActionID,
                 replyTextBinding: replyTextBinding)
         case .unsupported:
-            Text("This message version uses an unsupported answer format.")
-                .font(.callout).foregroundStyle(.hkSecondary)
+            UpdateHarklightPlaceholder(secondaryTextColor: .hkSecondary)
         }
     }
 }

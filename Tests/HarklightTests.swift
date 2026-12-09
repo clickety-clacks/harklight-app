@@ -1660,7 +1660,7 @@ final class HarklightTests: XCTestCase {
     }
 
     @MainActor
-    func testUnknownV2AnswerFormatOffersPlainReplyAndExplainsTheFallback() throws {
+    func testAnUnknownAnswerFormatOrMessageTypeIsShownAsTheUpdatePlaceholder() throws {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
                                        personID: ExactText("person-A"),
                                        deviceID: ExactText("device-A"))
@@ -1668,22 +1668,26 @@ final class HarklightTests: XCTestCase {
         let store = try ClientRepository(context: context,
                                              persistence: MemoryPendingActionPersistence())
         let model = ServerModelV2Store(fileURL: nil)
-        let item = #"{"item_id":"unsupported","rev":1,"sender":"app:test","request_revision":1,"message":{"title":"Future answer","answer_ui":{"schema":"future.answer/9"}},"files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":false,"started":false}}"#
-        try model.apply([ServerModelV2Store.Change(rev: 1, kind: "item", data: Data(item.utf8))], cursor: 1)
+        let schema = #"{"item_id":"schema","rev":1,"sender":"app:test","request_revision":1,"message":{"title":"Future answer","body":"Hidden","answer_ui":{"schema":"future.answer/9"}},"files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":false,"started":false}}"#
+        let type = #"{"item_id":"type","rev":2,"sender":"app:test","request_revision":1,"message":{"title":"Future type","body":"Hidden","message_type":"poll"},"files":[],"seen":false,"rank":{"key":"b","section":"current"},"chat":{"available":false,"started":false}}"#
+        let known = #"{"item_id":"known","rev":3,"sender":"app:test","request_revision":1,"message":{"title":"Known","message_type":"request"},"files":[],"seen":false,"rank":{"key":"c","section":"current"},"chat":{"available":false,"started":false}}"#
+        try model.apply([ServerModelV2Store.Change(rev: 1, kind: "item", data: Data(schema.utf8)),
+                         ServerModelV2Store.Change(rev: 2, kind: "item", data: Data(type.utf8)),
+                         ServerModelV2Store.Change(rev: 3, kind: "item", data: Data(known.utf8))], cursor: 3)
         let me = try APIMe(json: .object([]))
         let cached = try ServerModelV2Presentation(savedMe: me).cachedState(model.snapshot, identity: identity)
         try store.restoreCachedServerState(cached, context: context)
         let visible = try LivePresentationStore(store: store, context: context)
-        let request = try XCTUnwrap(visible.presentation.requests.first)
-        guard case let .compatibility(actions) = request.projection else {
-            return XCTFail("The v2 client should offer plain reply for an unknown custom screen.")
+        let requests = Dictionary(uniqueKeysWithValues: visible.presentation.requests.map {
+            ($0.key.messageID.rawValue, $0)
+        })
+        for id in ["schema", "type"] {
+            let request = try XCTUnwrap(requests[id])
+            XCTAssertTrue(request.needsNewerApp, id)
+            XCTAssertNotNil(request.title, "The title stays visible.")
         }
-        XCTAssertEqual(actions.map(\.id), [ExactText("reply")])
-        XCTAssertTrue(request.customAnswerScreenNotShown)
-        XCTAssertTrue(LiveRequestDetail(request: request, store: visible).canAnswer)
+        XCTAssertFalse(try XCTUnwrap(requests["known"]).needsNewerApp)
     }
-
-
 
     func testNormativeFixturesAdmitTwoDifferentSenderScenesAndWholeFallback() throws {
         let fixtures = try loadFixtures()

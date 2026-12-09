@@ -137,14 +137,16 @@ public enum ServerModelV2Projection {
 
     /// Replies are chat turns (the person's are discussions); revision entries
     /// mark a new request revision. Lifecycle and availability entries are
-    /// carried on the item instead.
+    /// carried on the item instead. A kind added after this build is shown as
+    /// the update placeholder.
     static func turnKind(_ entry: APIEntry) -> ConversationTurn.Kind? {
         switch entry.kind {
         case "reply": entry.author == "person" ? .discussion : .reply
         case "revision": .revision
         // Today's result status turns (contract round 7).
         case "result": .result
-        default: nil
+        case "lifecycle", "availability": nil
+        default: .unrecognized
         }
     }
 

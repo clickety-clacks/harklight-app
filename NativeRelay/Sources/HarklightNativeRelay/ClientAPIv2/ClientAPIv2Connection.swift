@@ -81,6 +81,9 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         }
         let model = ServerModelV2Store(fileURL: directory?.appendingPathComponent("server-model-v2.json"))
+        // The pin changes only with a new build, so before any feed opens.
+        // If the save fails, the next launch tries again.
+        _ = try? model.configureAPIVersion(HarklightAPIVersion.pin)
         meURL = directory?.appendingPathComponent("me-v2.json")
         let savedMe = directory.flatMap(Self.savedMe(in:))
         Self.saveHandoffCaptionFeature(savedMe?.handoffCaptionsEnabled == true, model: model, errors: errors)

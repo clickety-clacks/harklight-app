@@ -930,6 +930,12 @@
           "symbol": "link",
           "title": "Devices is now Connections",
           "detail": "The Devices page in Settings is now called Connections. It explains that you set up one connection for each agent app on each computer, like Tightbeam, Claude Code or Codex."
+        },
+        {
+          "id": "update-placeholder",
+          "symbol": "arrow.down.app",
+          "title": "Messages from a newer Harklight",
+          "detail": "A message this version can’t show now says so, with a link to update Harklight. Its title and sender stay visible."
         }
       ]
     }

@@ -35,6 +35,9 @@ public struct ServerModelV2: Equatable, Codable, Sendable {
     /// including caches written by an older App against an advertising Server.
     public internal(set) var handoffCaptionsEnabled: Bool?
     public internal(set) var handoffCaptionEntries: Set<ExactText>?
+    /// The API version this model and its cursor were read under. Nil was
+    /// saved before versioning, which is the baseline.
+    public internal(set) var apiVersion: String?
 
     public func needsHandoffCaptionRefresh(_ entry: APIEntry) -> Bool {
         entry.author == "person" && entry.kind == "reply" &&
@@ -282,6 +285,18 @@ public final class ServerModelV2Store: @unchecked Sendable {
                 model.sharedContinuation = nil
                 model.counts = nil
             }
+            return true
+        }
+    }
+
+    /// A build that speaks another API version reads the inbox afresh once:
+    /// the saved cursor was read in the previous version's shape. Clearing it
+    /// makes the next catch-up or feed start from a new snapshot.
+    @discardableResult
+    public func configureAPIVersion(_ version: String) throws -> Bool {
+        try lock.withLock {
+            guard (model.apiVersion ?? HarklightAPIVersion.baseline) != version else { return false }
+            try mutateLocked(cursor: nil, replacingCursor: true) { $0.apiVersion = version }
             return true
         }
     }

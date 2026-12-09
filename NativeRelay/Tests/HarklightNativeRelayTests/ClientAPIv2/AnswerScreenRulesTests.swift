@@ -2,9 +2,9 @@ import AttentionDomain
 import Foundation
 import XCTest
 
-/// Product rulings APP-09/10: a client API v2 client renders sender answer
-/// screens up to the Server's published limits and degrades one it still
-/// cannot show to the plain reply, saying so. Today's rules are unchanged.
+/// A client API v2 client renders sender answer screens up to the Server's
+/// published limits. One it still cannot show is unsupported, and the message
+/// is shown as the update placeholder.
 final class AnswerScreenRulesTests: XCTestCase {
     private let document = #"{"schema":"attention-client.ui/1","requires":["scene/1","result/1"],"illustrations":[],"inputs":[],"open":{"kind":"text","text":"Ready?","style":"body"},"resolved":{"kind":"text","text":"Done","style":"body"},"submission":{"label":"Done","result":{"kind":"literal","value":null}}}"#
 
@@ -13,7 +13,7 @@ final class AnswerScreenRulesTests: XCTestCase {
     private func v2(documentBytes: Int) -> AnswerScreenRules {
         var limits = SenderDocumentLimits.builtIn
         limits.documentBytes = documentBytes
-        return AnswerScreenRules(limits: limits, degradesUnshowableScreens: true)
+        return AnswerScreenRules(limits: limits)
     }
 
     private func isSender(_ interface: RequestInterface) -> Bool {
@@ -21,40 +21,26 @@ final class AnswerScreenRulesTests: XCTestCase {
         return false
     }
 
-    func testAScreenAtThePublishedLimitRendersAndOneOverItDegradesToThePlainReply() throws {
+    func testAScreenAtThePublishedLimitRendersAndOneOverItIsUnsupported() throws {
         let screen = try json(document)
         let size = screen.jsonString.utf8.count
         XCTAssertTrue(isSender(RequestInterface.recognize(screen, rules: v2(documentBytes: size))),
                       "At the cap, the screen renders.")
-        XCTAssertFalse(RequestInterface.customScreenNotShown(screen, rules: v2(documentBytes: size)))
-
-        let over = v2(documentBytes: size - 1)
-        XCTAssertEqual(RequestInterface.recognize(screen, rules: over), .plainReply, "Over the cap, it degrades.")
-        XCTAssertTrue(RequestInterface.customScreenNotShown(screen, rules: over))
+        XCTAssertEqual(RequestInterface.recognize(screen, rules: v2(documentBytes: size - 1)),
+                       .unsupported(.unfamiliar), "Over the cap, it is the update placeholder.")
     }
 
-    func testTodaysRulesStillShowAnOverCapScreenAsUnsupported() throws {
-        var limits = SenderDocumentLimits.builtIn
-        limits.documentBytes = 10
-        let rules = AnswerScreenRules(limits: limits, degradesUnshowableScreens: false)
-        XCTAssertEqual(RequestInterface.recognize(try json(document), rules: rules), .unsupported(.unfamiliar))
-        XCTAssertFalse(RequestInterface.customScreenNotShown(try json(document), rules: rules))
-    }
-
-    func testAnUnknownVersionOrAMalformedScreenDegradesUnderTheV2Rules() throws {
-        let v2Rules = AnswerScreenRules(limits: .builtIn, degradesUnshowableScreens: true)
+    func testAnUnknownSchemaOrAMalformedScreenIsUnsupported() throws {
         for screen in [#"{"schema":"attention-client.ui/9","anything":true}"#,
                        #"{"schema":"attention-client.ui/1","requires":"not-a-list"}"#] {
-            XCTAssertEqual(RequestInterface.recognize(try json(screen), rules: v2Rules), .plainReply)
-            XCTAssertTrue(RequestInterface.customScreenNotShown(try json(screen), rules: v2Rules))
+            XCTAssertEqual(RequestInterface.recognize(try json(screen), rules: AnswerScreenRules(limits: .builtIn)),
+                           .unsupported(.unfamiliar))
             XCTAssertEqual(RequestInterface.recognize(try json(screen), rules: .today), .unsupported(.unfamiliar))
         }
     }
 
-    func testAPlainMessageWithoutAScreenIsNotReportedAsHidden() throws {
-        let v2Rules = AnswerScreenRules(limits: .builtIn, degradesUnshowableScreens: true)
-        XCTAssertEqual(RequestInterface.recognize(nil, rules: v2Rules), .plainReply)
-        XCTAssertFalse(RequestInterface.customScreenNotShown(nil, rules: v2Rules))
+    func testAPlainMessageWithoutAScreenGetsThePlainReply() throws {
+        XCTAssertEqual(RequestInterface.recognize(nil, rules: AnswerScreenRules(limits: .builtIn)), .plainReply)
     }
 
     func testThePublishedLimitsAreReadByTheirServerNames() throws {

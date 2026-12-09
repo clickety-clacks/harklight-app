@@ -965,7 +965,7 @@ final class LivePresentationStore {
                   switch turn.kind {
                   case .none, .some(.discussion), .some(.reply):
                       return true // Older chat turns have no kind.
-                  case .some(.revision), .some(.result), .some(.terminal):
+                  case .some(.revision), .some(.result), .some(.terminal), .some(.unrecognized):
                       return false
                   }
               }) else { return nil }
@@ -1966,7 +1966,7 @@ final class LivePresentationStore {
             status: statusParts.joined(separator: " · "),
             senderDisplayName: request.senderDisplayName?.rawValue,
             senderVia: request.via,
-            bodyText: request.body?.rawValue,
+            bodyText: request.needsNewerApp ? UpdateHarklight.message : request.body?.rawValue,
             symbol: request.informationalSeenStatus == nil ? "envelope" : "info.circle",
             isResolved: progress != nil ? request.isResolved :
                 (request.answerNotDelivered || receiptStatus == .failed || hasDeliveryWarning
