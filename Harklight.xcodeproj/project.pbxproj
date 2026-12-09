@@ -169,6 +169,7 @@
 		9D89298BEE42012D75B28E08 /* ConversationReturnTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 339E15F97694A217F778CAC0 /* ConversationReturnTextView.swift */; };
 		9EBAF1B70940FCCDCC38F0C7 /* ReleaseNotes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 051A64DEB3D98D201BE5075B /* ReleaseNotes.swift */; };
 		9FD4A84FC8F6E688261AFDAD /* NativeFocusReporterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 368833A02633BE557A3E69BA /* NativeFocusReporterTests.swift */; };
+		A02602B52DAD39AB308D494B /* UpdateHarklightPlaceholder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 405CAF77615CD1CC11844B72 /* UpdateHarklightPlaceholder.swift */; };
 		A22F0A38C5F61DA2314976D5 /* IsolatedRelayActionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BADD0A60F54087330C56EDF6 /* IsolatedRelayActionUITests.swift */; };
 		A27D48651D89DAC048631C30 /* AttentionTierClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5D08AC0D6D784E9C72FE43E /* AttentionTierClientTests.swift */; };
 		A381076E981450CE4F263C83 /* OnDeviceMessageSummarizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F82D094B455F0816004E6DE /* OnDeviceMessageSummarizer.swift */; };
@@ -221,6 +222,7 @@
 		CD0262A498E3C4B65C75DD0C /* HarklightReleaseNotes.json in Resources */ = {isa = PBXBuildFile; fileRef = C53020E09FCB150F3594CB99 /* HarklightReleaseNotes.json */; };
 		CDCC4ADE8E460A77E32CABB2 /* ReplyItemAreaTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 856FDEB109A943C216DECB79 /* ReplyItemAreaTests.swift */; };
 		CEDAA3C46BFE0BB3EA685EEF /* InboxRefreshControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B3ACB22502BFFA3CA0DE00C /* InboxRefreshControl.swift */; };
+		CEDB1A9557057D36EFA9B739 /* UpdateHarklightPlaceholder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 405CAF77615CD1CC11844B72 /* UpdateHarklightPlaceholder.swift */; };
 		CFEDB254478361417EE5A71B /* LiveMessageLookupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FFEA5AE9AE5A58D5F4D9624 /* LiveMessageLookupTests.swift */; };
 		D115595E684D1EA54457AEF2 /* NativeEnrollmentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF276C5C5CAA98BC82FE81BB /* NativeEnrollmentView.swift */; };
 		D2B9B315B1309CB8776D1892 /* InboxListColumnCaptureHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8A4AAF824FC77FD72D20CAD /* InboxListColumnCaptureHost.swift */; };
@@ -361,6 +363,7 @@
 		39E1BB13CC8FEFD5FAA3AF27 /* TwoDeviceServerCacheUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TwoDeviceServerCacheUITests.swift; sourceTree = "<group>"; };
 		3DFF574DDDAA420FDCF79D76 /* ConversationJoinTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationJoinTests.swift; sourceTree = "<group>"; };
 		401D3E9EAC81021325130EF9 /* ChatClosePresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatClosePresentationTests.swift; sourceTree = "<group>"; };
+		405CAF77615CD1CC11844B72 /* UpdateHarklightPlaceholder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateHarklightPlaceholder.swift; sourceTree = "<group>"; };
 		407E539F1063EFB0E135C9A1 /* DevelopmentPushRegistration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevelopmentPushRegistration.swift; sourceTree = "<group>"; };
 		43C2B235CC920081A8336633 /* LiveRequestDetail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveRequestDetail.swift; sourceTree = "<group>"; };
 		44560C8F04DB1E1AB71A61BD /* RemoteFeatureFlags.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteFeatureFlags.swift; sourceTree = "<group>"; };
@@ -812,6 +815,7 @@
 				26659F87A4A24076B17759F6 /* SubmissionControlPhase.swift */,
 				5F26CFB69F4746D76BED852B /* SubmissionFailureTestSeed.swift */,
 				8286E1FCE4892900854DCF31 /* UIDiagnostics.swift */,
+				405CAF77615CD1CC11844B72 /* UpdateHarklightPlaceholder.swift */,
 				874281633921320D66759600 /* App */,
 				4428F0CDB67D573F19FBF246 /* Detail */,
 				85074BE9D6CFD742ADAF0E55 /* Inbox */,
@@ -1214,6 +1218,7 @@
 				B9995D6AF5723C4A6CACD4F1 /* SubmissionControlPhase.swift in Sources */,
 				3951B94958D7AEAA209F38B2 /* SubmissionFailureTestSeed.swift in Sources */,
 				45E8CA9F06237BC17E8584CC /* UIDiagnostics.swift in Sources */,
+				A02602B52DAD39AB308D494B /* UpdateHarklightPlaceholder.swift in Sources */,
 				CBE3D73670B858A1730653C7 /* WorkspaceLayout.swift in Sources */,
 				FE2A065783A5D65A8DF3E496 /* WorkspaceViewportFixture.swift in Sources */,
 			);
@@ -1310,6 +1315,7 @@
 				385F686865A3D4F2D2A83ACE /* SubmissionControlPhase.swift in Sources */,
 				F58BA582D8230E578E2A623E /* SubmissionFailureTestSeed.swift in Sources */,
 				583306081ABB5948FB0C9A78 /* UIDiagnostics.swift in Sources */,
+				CEDB1A9557057D36EFA9B739 /* UpdateHarklightPlaceholder.swift in Sources */,
 				4CC926C3FAC3B3B1234F5C4A /* WorkspaceLayout.swift in Sources */,
 				091DC5C27DE82829A6FFF8EF /* WorkspaceViewportFixture.swift in Sources */,
 			);
