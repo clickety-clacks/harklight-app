@@ -1076,7 +1076,7 @@ final class NativeRelayLifecycle {
             return Self.cachedNotificationSnapshot(identity)
         }
         if case .missing = recipient, let active, let liveSnapshot,
-           case .located = ClientAPIv2Connection.matchPush(payload, snapshot: liveSnapshot, identity: active) {
+           ClientAPIv2Connection.matchPush(payload, snapshot: liveSnapshot, identity: active) != nil {
             return .unresolved
         }
         return recipient
