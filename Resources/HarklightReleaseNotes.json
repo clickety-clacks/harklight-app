@@ -854,6 +854,12 @@
           "detail": "You can keep chatting for 10 minutes after a message is answered or closed. Then Chat shows as closed, and anything you typed is kept."
         },
         {
+          "id": "live-updates-reconnecting-status",
+          "symbol": "arrow.triangle.2.circlepath",
+          "title": "Clearer live updates status",
+          "detail": "While Harklight reconnects live updates by itself, the Inbox says Reconnecting live updates instead of showing a pause button you couldn’t use. A notification for another account no longer makes live updates look paused."
+        },
+        {
           "id": "reconnect-after-keychain-unlock",
           "symbol": "arrow.clockwise",
           "title": "Stay signed in when reopening Harklight",

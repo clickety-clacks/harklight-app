@@ -273,6 +273,23 @@ struct LiveContentView: View {
                 launch.errorLog.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
                     operation: "me", phase: "read", reason: .serverReason(APIErrorToken.internalError.rawValue),
                     retryable: false, httpStatus: 500))
+            } else if arguments.contains("--harklight-test-live-reconnecting") {
+                // The fixture log is saved across launches; start from no live-connection failure.
+                for operation in ErrorLogDisplay.liveConnectionOperations {
+                    launch.errorLog.resolve(concern: .sync, operation: operation)
+                }
+                // A push for another saved account is logged but is not a live-updates failure.
+                launch.errorLog.report(ErrorLogReport(concern: .sync, connectionRole: .request,
+                    operation: "push_wake", phase: "match", reason: .app("push_identity_mismatch"),
+                    initiator: .unknown, retryable: false))
+                if !arguments.contains("--harklight-test-push-mismatch-only") {
+                    for _ in 0..<2 {
+                        launch.errorLog.report(ErrorLogReport(concern: .sync, connectionRole: .stream,
+                            operation: "change_feed", phase: "stream",
+                            reason: .from(error: URLError(.networkConnectionLost)),
+                            initiator: .osNetwork, retryable: true))
+                    }
+                }
             } else {
                 launch.errorLog.report(ErrorLogReport(concern: .sync, connectionRole: .stream,
                     operation: "catch_up", phase: "batch",
