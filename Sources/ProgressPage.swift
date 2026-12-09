@@ -4,39 +4,46 @@ import SwiftUI
 /// One drawn piece of a Progress bar: one per update message, in order.
 struct ProgressDrawnSegment: Equatable {
     /// The update's position among all updates, so its colour stays the same
-    /// when later updates truncate the bar.
+    /// when a later update compresses the bar.
     let update: Int
     var width: Double
 }
 
 enum ProgressDrawnSegments {
     /// Each update adds the distance from the bar's previous end to its
-    /// reported percent. An update that moves the bar backwards truncates the
-    /// drawn segments to its value, and its own segment is zero width until a
-    /// later update advances the bar. An update without a reported percent
-    /// adds its sent width.
+    /// reported percent. An update that moves the bar backwards compresses
+    /// every earlier segment proportionally into its value: every update stays
+    /// drawn, and only the overall percent changes. Its own segment is zero
+    /// width. An update without a reported percent adds its sent width.
     static func segments(_ snapshot: ProgressSnapshot) -> [ProgressDrawnSegment] {
         var drawn: [ProgressDrawnSegment] = []
         var end = 0.0
         for (index, visit) in snapshot.visits.enumerated() {
             let target = min(100, max(0, visit.reportedPercent ?? end + visit.width))
             if target < end {
-                var remaining = target
-                drawn = drawn.compactMap { segment in
-                    guard remaining > 0 else { return nil }
-                    var kept = segment
-                    kept.width = min(segment.width, remaining)
-                    remaining -= kept.width
-                    return kept
-                }
-                end = target
+                let scale = target / end
+                drawn = drawn.map { ProgressDrawnSegment(update: $0.update, width: $0.width * scale) }
                 drawn.append(ProgressDrawnSegment(update: index, width: 0))
             } else {
                 drawn.append(ProgressDrawnSegment(update: index, width: target - end))
-                end = target
             }
+            end = target
         }
         return drawn
+    }
+
+    /// A bar keeps full colour until the last quarter of the time between its
+    /// latest update and its next-update due time, then fades to grey at the
+    /// due time and stays grey. Without a due time the default is one day
+    /// after the update.
+    static func saturation(updatedAt: Date, dueAt: Date?, now: Date) -> Double {
+        let due = dueAt ?? updatedAt.addingTimeInterval(24 * 60 * 60)
+        let interval = due.timeIntervalSince(updatedAt)
+        guard interval > 0 else { return now >= due ? 0 : 1 }
+        let fadeStart = updatedAt.addingTimeInterval(interval * 0.75)
+        guard now > fadeStart else { return 1 }
+        guard now < due else { return 0 }
+        return due.timeIntervalSince(now) / (interval * 0.25)
     }
 
     /// Complementary design-system colours, repeated in order, so neighbouring
@@ -54,8 +61,20 @@ struct ProgressUpdateBar: View {
     var height: CGFloat = 8
 
     var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { timeline in
+            bar.saturation(ProgressDrawnSegments.saturation(updatedAt: snapshot.updatedAt,
+                                                            dueAt: nil, now: timeline.date))
+        }
+        .frame(height: height)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Progress")
+        .accessibilityValue("\(ProgressPageText.percent(snapshot.percent)) percent")
+        .accessibilityIdentifier("progress-update-bar")
+    }
+
+    private var bar: some View {
         let segments = ProgressDrawnSegments.segments(snapshot)
-        GeometryReader { geometry in
+        return GeometryReader { geometry in
             HStack(spacing: 0) {
                 ForEach(segments, id: \.update) { segment in
                     if segment.width > 0 {
@@ -69,11 +88,6 @@ struct ProgressUpdateBar: View {
             .background(.hkLine)
             .clipShape(Capsule())
         }
-        .frame(height: height)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Progress")
-        .accessibilityValue("\(ProgressPageText.percent(snapshot.percent)) percent")
-        .accessibilityIdentifier("progress-update-bar")
     }
 }
 

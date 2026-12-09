@@ -28,7 +28,11 @@ struct ProgressRenderedHost: View {
             var messages: [StoredRequest] = []
             var projection = ServerModelV2Store(fileURL: nil)
             for index in 0..<(projectsChat ? 3 : 7) {
-                let date = "2026-11-09T10:0\(6-index):00Z"
+                // The Progress page fades bars as their next update comes due,
+                // so its captures use fresh updates; index 5 is past due.
+                let date = ProcessInfo.processInfo.arguments.contains("--progress-page")
+                    ? ISO8601DateFormatter().string(from: Date().addingTimeInterval(index == 5 ? -25 * 3600 : -Double(index) * 60))
+                    : "2026-11-09T10:0\(6-index):00Z"
                 let percent = !projectsChat && index == 1 ? 100 : 45
                 let progress: [String: Any] = [
                     "updated_at": date, "percent": percent, "stage": "packaging",
