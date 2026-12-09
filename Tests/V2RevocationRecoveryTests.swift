@@ -240,6 +240,78 @@ final class V2RevocationRecoveryTests: XCTestCase {
         await lifecycle.deactivate()
     }
 
+    /// Two accounts on one phone: Hosted is open, and the person's own Server
+    /// isn't. That account's saved data has its push binding but no Server ID,
+    /// as data saved by an earlier app version does. Its pushes still show a
+    /// banner while the app is open, and tapping one opens that account.
+    @MainActor
+    func testPushForTheAccountThatIsNotOpenShowsAndOpensWithoutACachedServerID() async throws {
+        let namespace = "inactive-account-push-test-" + UUID().uuidString
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        let router = NativeNotificationRouter(defaults: try XCTUnwrap(UserDefaults(suiteName: namespace)))
+        let ownServer = String(repeating: "a", count: 32)
+        let hostedServer = String(repeating: "b", count: 32)
+        let binding = "00000000-0000-0000-0000-000000000001"
+        var directories: [URL] = []
+        defer {
+            for directory in directories { try? FileManager.default.removeItem(at: directory) }
+            UserDefaults.standard.removePersistentDomain(forName: namespace)
+            _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                               kSecAttrService as String: namespace] as CFDictionary)
+        }
+
+        func enroll(_ name: String, cachedServer: String?) throws -> NativeEnrollmentRecord {
+            let origin = try XCTUnwrap(URL(string: "https://\(name).example"))
+            let person = "\(namespace)/\(name)"
+            let result = try JSONDecoder().decode(NativeSignInAPI.Result.self, from:
+                Data(#"{"person_id":"\#(person)","device_id":"\#(name)-device","duplicate":false}"#.utf8))
+            let record = try enrollment.retainSignedInSession(origin: origin, proof: NativeSessionProof(),
+                result: result, label: "Phone", attachedLegacy: nil, addingAccount: true)
+            let identity = try XCTUnwrap(record.accountIdentity)
+            let directory = try NativeRelayLifecycle.v2Directory(for: identity)
+            directories.append(directory)
+            let cache = ServerModelV2Store(fileURL: directory.appendingPathComponent("server-model-v2.json"))
+            if let cachedServer {
+                try cache.savePushPrincipal(APIPushPrincipal(serverID: ExactText(cachedServer),
+                    personID: identity.personID, deviceID: identity.deviceID))
+            }
+            try cache.apply([
+                .init(rev: 1, kind: "item", data: Data(#"{"item_id":"item","rev":1,"sender":"sender","request_revision":1,"message":{"title":"Cached"},"files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":true,"started":true}}"#.utf8)),
+                .init(rev: 2, kind: "settings", data: Data(#"{"rev":2,"priority_levels":[],"push":{"state":"ready","revision":2,"environment":"sandbox","binding_id":"\#(binding)"}}"#.utf8))
+            ], cursor: 2)
+            return record
+        }
+
+        let own = try enroll("own", cachedServer: nil)
+        let hosted = try enroll("hosted", cachedServer: hostedServer)
+        let ownIdentity = try XCTUnwrap(own.accountIdentity)
+        let hostedIdentity = try XCTUnwrap(hosted.accountIdentity)
+        let launch = NativeAppLaunch(arguments: [], enrollmentStore: enrollment,
+            joinStore: NativeGuidedJoinStore(namespace: namespace), notificationRouter: router,
+            refreshOperation: { _ in .unavailable })
+        await launch.restoreInstallation()
+        XCTAssertEqual(try enrollment.load()?.accountIdentity, hostedIdentity)
+
+        func push(to identity: ProfileIdentity, from server: String) throws -> JSONValue {
+            try JSONValue.parse(Data(#"{"aps":{"alert":{"title":"Build finished","body":"Ready"},"sound":"default","content-available":1},"attention":{"v":2,"type":"sync","server":"\#(server)","locator":{"v":2,"binding_id":"\#(binding)","person_id":"\#(identity.personID.rawValue)","device_id":"\#(identity.deviceID.rawValue)","item_id":"item","rev":2}}}"#.utf8))
+        }
+
+        await NativeRelayLifecycle.shared.deactivate()
+        let lifecycle = NativeRelayLifecycle(v2NotificationPermission: NativeNotificationPermission(
+            status: { .authorized }, request: { true }, register: {}), enrollment: enrollment)
+        let banner = await lifecycle.inactivePushRecipient(try push(to: ownIdentity, from: ownServer))
+        XCTAssertEqual(banner?.accountIdentity, ownIdentity,
+            "With the app open, the other account's push shows a banner.")
+        let otherServer = await lifecycle.inactivePushRecipient(try push(to: hostedIdentity, from: ownServer))
+        XCTAssertNil(otherServer, "A cached Server ID that differs still rules the account out.")
+
+        router.pendingV2Tap = try push(to: ownIdentity, from: ownServer)
+        await launch.handleNotification(lifecycle: lifecycle)
+        XCTAssertEqual(try enrollment.load()?.accountIdentity, ownIdentity)
+        XCTAssertEqual(launch.inboxPresentation?.notificationContext.identity, ownIdentity)
+        await lifecycle.deactivate()
+    }
+
     @MainActor
     func testStartupRetainsSelectedAccountWithUnavailableCertificate() async throws {
         let namespace = "account-restore-test-" + UUID().uuidString

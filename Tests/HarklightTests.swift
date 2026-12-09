@@ -432,7 +432,8 @@ final class HarklightTests: XCTestCase {
         ) { _ in connection.model.snapshot }, .account(record))
         XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
             try payload(person: "other"), accounts: candidates
-        ) { _ in connection.model.snapshot }, .unresolved)
+        ) { _ in connection.model.snapshot }, .account(another),
+            "Another person's cached Server ID doesn't rule out the account the push names.")
         XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
             try payload(person: "missing"), accounts: candidates
         ) { _ in connection.model.snapshot }, .missing)
@@ -441,7 +442,7 @@ final class HarklightTests: XCTestCase {
         ) { _ in connection.model.snapshot }, .missing)
         XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
             try payload(person: "person"), accounts: candidates
-        ) { _ in nil }, .unresolved, "An enrolled recipient whose Server ID is not yet cached isn't missing.")
+        ) { _ in nil }, .account(record), "An enrolled recipient whose Server ID is not yet cached is still that account.")
         var duplicate = record
         duplicate.host = "another-relay.example"
         XCTAssertNotEqual(duplicate.accountIdentity, record.accountIdentity)

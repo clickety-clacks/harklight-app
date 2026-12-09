@@ -1112,20 +1112,21 @@ final class NativeRelayLifecycle {
             return .unresolved
         }
 
+        // The Server assigned this person and device, so they name the saved
+        // account. A cached Server ID only rules an account out when it differs.
+        // An account that isn't open may have no cached Server ID or binding:
+        // the app refreshes those only while the account is open.
         var knownAccount = false
         var recipients: [NativeEnrollmentRecord] = []
         for account in accounts {
             guard account.v2Revoked != true, let identity = account.accountIdentity,
                   identity.personID == person, identity.deviceID == device else { continue }
-            let saved = snapshot(identity)
-            if let principal = saved?.pushPrincipal,
+            if let principal = snapshot(identity)?.pushPrincipal,
                principal.personID == person, principal.deviceID == device,
                principal.serverID != server { continue }
             knownAccount = true
             guard account.v2PushRegistration?.removalID == nil,
-                  account.v2PushRegistration?.permissionRemovalID == nil,
-                  let saved, case .located = ClientAPIv2Connection.matchPush(payload, snapshot: saved, identity: identity)
-            else { continue }
+                  account.v2PushRegistration?.permissionRemovalID == nil else { continue }
             recipients.append(account)
         }
         if recipients.count > 1 { return .ambiguous }
@@ -1371,9 +1372,13 @@ final class NativeRelayLifecycle {
         let environment: APIPushEnvironment = PushRegistrationProfile.current == .sandbox ? .sandbox : .production
         if allowed, journal?.permissionRemovalID == nil {
             guard let address else { return }
+            // Without the cached Server ID, read /v2/me again so pushes can be
+            // told apart from another Server's.
+            let principal = model.snapshot.pushPrincipal
             if let registration = journal?.registration, registration.accepted,
                registration.token == address, registration.environment == environment,
-               model.snapshot.routablePushBindingID != nil { return }
+               model.snapshot.routablePushBindingID != nil,
+               principal?.personID == identity.personID, principal?.deviceID == identity.deviceID { return }
         }
         if !allowed {
             try model.setPushRoutingEnabled(false)
