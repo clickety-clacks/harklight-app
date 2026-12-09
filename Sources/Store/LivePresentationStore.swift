@@ -321,6 +321,7 @@ final class LivePresentationStore {
     private(set) var retryingCleanupRequests: Set<RequestKey> = []
     @ObservationIgnored private let featureFlags: RemoteFeatureFlags
     var progressInboxEnabled: Bool { featureFlags.isEnabled(.progressInbox) }
+    var progressPageEnabled: Bool { featureFlags.isEnabled(.progressPage) }
     private(set) var presentation: PresentationSnapshot
     // Rows and detail controls repeatedly ask for the same request while rendering.
     // Replace this lookup with each snapshot instead of scanning/copying every request.

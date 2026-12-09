@@ -366,7 +366,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         case let .sample(sampleID):
             guard let response = samples.responses[sampleID], response.canMarkSeenLocally else { return }
             response.finishLocally()
-        case .fyis, .notificationPending:
+        case .fyis, .progress, .notificationPending:
             return
         }
     }
@@ -393,7 +393,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         case let .sample(sampleID):
             guard let response = samples.responses[sampleID], response.canDeclineLocally else { return }
             response.declineLocally()
-        case .fyis, .notificationPending:
+        case .fyis, .progress, .notificationPending:
             return
         }
     }
@@ -434,7 +434,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
 
     private func detailRequest(selection: InboxSelection?, path: [RelatedMessageTarget]) -> RequestKey? {
         switch path.last {
-        case let .fyi(key)?, let .supersedes(key)?, let .replacement(key)?: return key
+        case let .fyi(key)?, let .progressBar(key)?, let .supersedes(key)?, let .replacement(key)?: return key
         case let .supersedesLookup(replacement, originalID)?:
             return conversationStore?.cachedSupersedesTarget(originalID, relativeTo: replacement) ?? replacement
         case nil:
@@ -546,6 +546,12 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     // Replied starts the other one fresh rather than reusing
                     // this one's scroll position.
                     .id(tab)
+                case .progress?:
+                    ProgressPage(bars: progressPageBars, clear: { row in
+                        conversationStore?.dismissProgressFromUser(row.key, revision: row.requestRevision)
+                    }, open: { key in
+                        relatedMessageNavigationPath.append(.progressBar(key))
+                    })
                 case let .notificationPending(serial)?:
                     if let presentation = notificationPendingPresentation(for: serial) {
                         InboxNotificationPendingDetail(
@@ -612,6 +618,18 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     } else {
                         ContentUnavailableView("Message not available", systemImage: "folder")
                     }
+                case let .progressBar(key):
+                    if let store = conversationStore, let request = store.request(for: key) {
+                        ConversationPanel(store: store, key: key,
+                            sender: InboxSenderDisplay.label(displayName: request.senderDisplayName?.rawValue,
+                                                             senderID: key.senderID.rawValue),
+                            title: request.title?.rawValue ?? "")
+                            .id(key)
+                            .navigationTitle(request.title?.rawValue ?? "Progress")
+                            .navigationBarTitleDisplayMode(.inline)
+                    } else {
+                        ContentUnavailableView("Message not available", systemImage: "folder")
+                    }
                 case let .supersedes(key):
                     if conversationStore?.request(for: key) != nil {
                         requestDetail(key, .supersedesTarget)
@@ -668,6 +686,23 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         return .inbox(conversationStore.notificationContext)
     }
 
+    /// The Progress page replaces the list's Progress section when its flag is on.
+    private var showsProgressPage: Bool {
+        guard let conversationStore else { return false }
+        return conversationStore.progressInboxEnabled && conversationStore.progressPageEnabled
+    }
+
+    private var progressPageBars: [InboxRequestRow] {
+        showsProgressPage ? ProgressPageProjection.bars(rows) : []
+    }
+
+    private func progressInboxRow(for tab: InboxWorkspaceTab) -> ProgressInboxRow? {
+        guard tab == .inbox else { return nil }
+        let bars = progressPageBars
+        guard !bars.isEmpty else { return nil }
+        return ProgressInboxRow(bars: bars) { navigationSelection.wrappedValue = .progress }
+    }
+
     private func fyiInboxRow(for tab: InboxWorkspaceTab) -> FYIInboxRow? {
         let projection = fyiProjection(for: tab)
         guard !projection.visibleItems.isEmpty else { return nil }
@@ -692,6 +727,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                   rowsBuild: showsLocalExamples ? nil : requestsBuild,
                   warnings: visibleWarnings,
                   fyiInboxRow: search.isEmpty ? fyiInboxRow(for: tab) : nil,
+                  progressInboxRow: search.isEmpty ? progressInboxRow(for: tab) : nil,
+                  showsProgressPage: showsProgressPage,
                   activeFYIsOnly: activeFYIsOnly,
                   inboxOrder: tab == .inbox ? $inboxOrder : nil,
                   showsBasicOrderMarker: showsBasicOrderMarker, isRefreshing: isRefreshing,

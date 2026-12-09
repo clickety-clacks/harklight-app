@@ -1,0 +1,292 @@
+import AttentionDomain
+import SwiftUI
+
+/// One drawn piece of a Progress bar: one per update message, in order.
+struct ProgressDrawnSegment: Equatable {
+    /// The update's position among all updates, so its colour stays the same
+    /// when later updates truncate the bar.
+    let update: Int
+    var width: Double
+}
+
+enum ProgressDrawnSegments {
+    /// Each update adds the distance from the bar's previous end to its
+    /// reported percent. An update that moves the bar backwards truncates the
+    /// drawn segments to its value, and its own segment is zero width until a
+    /// later update advances the bar. An update without a reported percent
+    /// adds its sent width.
+    static func segments(_ snapshot: ProgressSnapshot) -> [ProgressDrawnSegment] {
+        var drawn: [ProgressDrawnSegment] = []
+        var end = 0.0
+        for (index, visit) in snapshot.visits.enumerated() {
+            let target = min(100, max(0, visit.reportedPercent ?? end + visit.width))
+            if target < end {
+                var remaining = target
+                drawn = drawn.compactMap { segment in
+                    guard remaining > 0 else { return nil }
+                    var kept = segment
+                    kept.width = min(segment.width, remaining)
+                    remaining -= kept.width
+                    return kept
+                }
+                end = target
+                drawn.append(ProgressDrawnSegment(update: index, width: 0))
+            } else {
+                drawn.append(ProgressDrawnSegment(update: index, width: target - end))
+                end = target
+            }
+        }
+        return drawn
+    }
+
+    /// Complementary design-system colours, repeated in order, so neighbouring
+    /// updates always differ.
+    static let colors: [HarklightColor.Token] = [.sky, .amber, .teal, .coral, .violet]
+
+    static func color(forUpdate update: Int) -> HarklightColor {
+        HarklightColor(token: colors[update % colors.count])
+    }
+}
+
+/// A Progress bar drawn as one segment per update message.
+struct ProgressUpdateBar: View {
+    let snapshot: ProgressSnapshot
+    var height: CGFloat = 8
+
+    var body: some View {
+        let segments = ProgressDrawnSegments.segments(snapshot)
+        GeometryReader { geometry in
+            HStack(spacing: 0) {
+                ForEach(segments, id: \.update) { segment in
+                    if segment.width > 0 {
+                        Rectangle()
+                            .fill(ProgressDrawnSegments.color(forUpdate: segment.update))
+                            .frame(width: geometry.size.width * segment.width / 100)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .background(.hkLine)
+            .clipShape(Capsule())
+        }
+        .frame(height: height)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Progress")
+        .accessibilityValue("\(ProgressPageText.percent(snapshot.percent)) percent")
+        .accessibilityIdentifier("progress-update-bar")
+    }
+}
+
+enum ProgressPageText {
+    static func percent(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0...2)))
+    }
+
+    static func stage(_ stage: String) -> String? {
+        let trimmed = stage.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return switch trimmed {
+        case "spec_writing": "Spec writing"
+        case "coding": "Coding"
+        case "review": "Review"
+        default: trimmed
+        }
+    }
+
+    /// The latest update's message: the snapshot note, or the newest update note.
+    static func latestUpdate(_ snapshot: ProgressSnapshot) -> String? {
+        let note = snapshot.note ?? snapshot.visits.last?.note
+        guard let note, !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return note
+    }
+}
+
+enum ProgressPageProjection {
+    /// Every Progress bar that hasn't been cleared, in the Inbox or Replied.
+    static func bars(_ items: [InboxItem]) -> [InboxRequestRow] {
+        let rows = items.compactMap { item -> InboxRequestRow? in
+            guard case let .request(row) = item, row.progressTab != nil, !row.isSuperseded else { return nil }
+            return row
+        }
+        return ordered(rows)
+    }
+
+    /// Unseen first, then by priority, then the most recently updated.
+    static func ordered(_ rows: [InboxRequestRow]) -> [InboxRequestRow] {
+        rows.sorted { left, right in
+            if left.isUnseenProgress != right.isUnseenProgress { return left.isUnseenProgress }
+            if left.fyiRankScore != right.fyiRankScore { return left.fyiRankScore > right.fyiRankScore }
+            let leftDate = left.progress?.snapshot?.updatedAt ?? .distantPast
+            let rightDate = right.progress?.snapshot?.updatedAt ?? .distantPast
+            if leftDate != rightDate { return leftDate > rightDate }
+            return (left.key.senderID.rawValue, left.key.messageID.rawValue) <
+                (right.key.senderID.rawValue, right.key.messageID.rawValue)
+        }
+    }
+
+    static func mostRecentlyUpdated(_ rows: [InboxRequestRow]) -> InboxRequestRow? {
+        rows.max { ($0.progress?.snapshot?.updatedAt ?? .distantPast) < ($1.progress?.snapshot?.updatedAt ?? .distantPast) }
+    }
+}
+
+/// The main list's single Progress entry: the most recently updated bar in
+/// small, and how many bars are unseen.
+struct ProgressInboxRow: View {
+    let bars: [InboxRequestRow]
+    let open: () -> Void
+
+    var body: some View {
+        let latest = ProgressPageProjection.mostRecentlyUpdated(bars)
+        let unseen = bars.filter(\.isUnseenProgress).count
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Text("Progress").font(.caption.weight(.semibold))
+                    if unseen > 0 {
+                        Text("\(unseen) unseen")
+                            .font(.caption2.monospacedDigit())
+                            .padding(.horizontal, HarklightDesignSystem.shape(.fyiDigestBadgeHorizontalPadding))
+                            .padding(.vertical, HarklightDesignSystem.shape(.fyiDigestBadgeVerticalPadding))
+                            .overlay(Capsule().strokeBorder(.hkLine, lineWidth: HarklightDesignSystem.shape(.lineWidth)))
+                            .accessibilityIdentifier("progress-entry-unseen")
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.hkLabel)
+                        .accessibilityHidden(true)
+                }
+                if let latest, let snapshot = latest.progress?.snapshot {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(latest.title)
+                            .harklightType(.rowBody, scalesWithMessageText: true)
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        Text("\(ProgressPageText.percent(snapshot.percent))%")
+                            .harklightType(.rowTime)
+                            .monospacedDigit()
+                            .foregroundStyle(.hkLabel)
+                    }
+                    ProgressUpdateBar(snapshot: snapshot, height: 5)
+                }
+            }
+            .padding(HarklightDesignSystem.shape(.fyiDigestPadding))
+            .foregroundStyle(.hkText)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.hkPanel, in: RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.fyiDigestRadius)))
+            .contentShape(RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.fyiDigestRadius)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(unseen > 0 ? "Progress, \(unseen) unseen" : "Progress"))
+        .accessibilityIdentifier("inbox-progress")
+    }
+}
+
+/// The Progress page in the detail pane. Bars sit side by side when the pane
+/// is wide enough.
+struct ProgressPage: View {
+    let bars: [InboxRequestRow]
+    let clear: (InboxRequestRow) -> Void
+    let open: (RequestKey) -> Void
+
+    @ScaledMetric(relativeTo: .body) private var minimumBarWidth: CGFloat = 300
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: minimumBarWidth), spacing: 14, alignment: .top)],
+                      alignment: .leading, spacing: 14) {
+                ForEach(bars) { row in
+                    ProgressPageBar(row: row, clear: row.canDismissProgress ? { clear(row) } : nil,
+                                    open: { open(row.key) })
+                }
+            }
+            .padding(16)
+        }
+        .background(.hkBackground)
+        .overlay {
+            if bars.isEmpty {
+                ContentUnavailableView("No Progress", systemImage: "chart.bar")
+            }
+        }
+        .navigationTitle("Progress")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Clear Completed") {
+                    for row in bars where row.canDismissProgress && row.progress?.snapshot?.percent == 100 {
+                        clear(row)
+                    }
+                }
+                .disabled(!bars.contains { $0.canDismissProgress && $0.progress?.snapshot?.percent == 100 })
+                .accessibilityIdentifier("progress-clear-completed")
+            }
+        }
+        .accessibilityIdentifier("progress-page")
+    }
+}
+
+struct ProgressPageBar: View {
+    let row: InboxRequestRow
+    let clear: (() -> Void)?
+    let open: () -> Void
+
+    var body: some View {
+        let snapshot = row.progress?.snapshot
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if row.isUnseenProgress {
+                    Circle().fill(.hkAmber).frame(width: 7, height: 7)
+                        .accessibilityLabel("Unseen")
+                }
+                Text(row.title)
+                    .harklightType(.rowTitle, scalesWithMessageText: true)
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                if let clear {
+                    Button(action: clear) {
+                        Label("Clear", systemImage: "xmark")
+                            .labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.hkLabel)
+                    .accessibilityLabel("Clear \(row.title)")
+                    .accessibilityIdentifier("progress-clear-\(row.key.messageID.rawValue)")
+                }
+            }
+            Text(verbatim: row.senderLine)
+                .harklightType(.rowSender)
+                .foregroundStyle(.hkSecondary)
+                .lineLimit(1)
+            if let snapshot {
+                ProgressUpdateBar(snapshot: snapshot, height: 10)
+                HStack(alignment: .firstTextBaseline) {
+                    Text([ "\(ProgressPageText.percent(snapshot.percent))%", ProgressPageText.stage(snapshot.stage)]
+                        .compactMap { $0 }.joined(separator: " · "))
+                    Spacer(minLength: 8)
+                    Text(snapshot.updatedAt, format: .dateTime.hour().minute())
+                }
+                .harklightType(.rowTime)
+                .foregroundStyle(.hkLabel)
+                if let latest = ProgressPageText.latestUpdate(snapshot) {
+                    Text(latest)
+                        .harklightType(.rowBody, scalesWithMessageText: true)
+                        .lineLimit(2)
+                        .accessibilityIdentifier("progress-latest-\(row.key.messageID.rawValue)")
+                }
+            } else {
+                Text("Progress unavailable")
+                    .harklightType(.rowBody)
+                    .foregroundStyle(.hkSecondary)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(.hkText)
+        .background(.hkPanel, in: RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.fyiDigestRadius)))
+        .contentShape(RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.fyiDigestRadius)))
+        .onTapGesture(perform: open)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("progress-bar-\(row.key.messageID.rawValue)")
+    }
+}
