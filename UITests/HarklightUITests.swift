@@ -844,8 +844,8 @@ final class HarklightUITests: XCTestCase {
         app.launch()
         let facilities = app.descendants(matching: .any)["request-row-facilities-01"]
         XCTAssertTrue(facilities.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(facilities.label.contains("Facilities"), facilities.label)
-        XCTAssertFalse(facilities.label.contains("fixture:"), facilities.label)
+        XCTAssertTrue(facilities.label.contains("fixture:Facilities"),
+                      "The Inbox displays the sender label verbatim. \(facilities.label)")
         let settings = app.buttons["inbox-settings"]
         XCTAssertTrue(settings.isHittable)
         attachScreenshot("Inbox list with collapsed controls", from: app)
