@@ -266,6 +266,7 @@ struct SystemDetectedMessageBody: UIViewRepresentable {
     let text: String
     let foregroundColor: Color
     var onPlainTap: (() -> Void)? = nil
+    var lineLimit: Int? = nil
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.messageTextSize) private var messageTextSize
@@ -452,6 +453,7 @@ struct SystemDetectedMessageBody: UIViewRepresentable {
         textView.backgroundColor = .clear
         textView.textContainerInset = .zero
         textView.textContainer.lineFragmentPadding = 0
+        updateLineLimit(on: textView)
         let bodyFont = preferredBodyFont
         textView.adjustsFontForContentSizeCategory = true
         context.coordinator.updateText(text, bodyFont: bodyFont,
@@ -463,6 +465,7 @@ struct SystemDetectedMessageBody: UIViewRepresentable {
 
     func updateUIView(_ textView: UITextView, context: Context) {
         (textView as? MessageTextView)?.onPlainTap = onPlainTap
+        updateLineLimit(on: textView)
         let bodyFont = preferredBodyFont
         context.coordinator.updateText(text, bodyFont: bodyFont,
             foregroundColor: UIColor(foregroundColor), in: textView)
@@ -476,6 +479,14 @@ struct SystemDetectedMessageBody: UIViewRepresentable {
         let fittingSize = uiView.sizeThatFits(
             CGSize(width: width, height: .greatestFiniteMagnitude))
         return CGSize(width: width, height: fittingSize.height)
+    }
+
+    private func updateLineLimit(on textView: UITextView) {
+        let maximum = lineLimit ?? 0
+        guard textView.textContainer.maximumNumberOfLines != maximum else { return }
+        textView.textContainer.maximumNumberOfLines = maximum
+        textView.textContainer.lineBreakMode = maximum == 0 ? .byWordWrapping : .byTruncatingTail
+        textView.invalidateIntrinsicContentSize()
     }
 
     private func updateColors(on textView: UITextView) {

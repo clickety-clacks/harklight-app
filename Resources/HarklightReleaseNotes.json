@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "digest-five-line-toggle",
+          "symbol": "arrow.up.and.down.text.horizontal",
+          "title": "Skim the FYI Digest",
+          "detail": "Use Compress Messages at the bottom of the FYI Digest to show up to five lines per message. Tap it again to restore full messages."
+        },
+        {
           "id": "disconnected-inbox-relaunch",
           "symbol": "tray.full",
           "title": "Read saved messages after disconnecting",

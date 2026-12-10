@@ -275,7 +275,8 @@ final class NativeAppLaunch {
                 repliedFixture: arguments.contains("--harklight-test-fyi-tab-switch"),
                 includeBulkReplied: arguments.contains("--harklight-test-fyi-bulk-replied"),
                 includeInboxSortRows: arguments.contains("--harklight-test-inbox-sort"),
-                typingLoad: arguments.contains("--harklight-test-typing-load")) {
+                typingLoad: arguments.contains("--harklight-test-typing-load"),
+                digestCompression: arguments.contains("--harklight-test-digest-compression")) {
                 seeded.rejectFYIOpenInUITest = arguments.contains("--harklight-test-fyi-seen-refusal")
                 state = .live(seeded)
                 isIsolatedRelayTestSeed = true
@@ -2067,7 +2068,8 @@ extension NativeAppLaunch {
                                  includeBulk: Bool = false, repliedFixture: Bool = false,
                                  includeBulkReplied: Bool = false,
                                  includeInboxSortRows: Bool = false,
-                                 typingLoad: Bool = false) throws -> LivePresentationStore {
+                                 typingLoad: Bool = false,
+                                 digestCompression: Bool = false) throws -> LivePresentationStore {
         // Typing load: the bulk Inbox, one open Chat with a long history, and
         // the saved-actions file on disk, so typing exercises real saves.
         let includeBulk = includeBulk || typingLoad
@@ -2081,6 +2083,12 @@ extension NativeAppLaunch {
         let model = ServerModelV2Store(fileURL: nil)
         let gardenKind = messageKindFixture == nil ? "" : #""message_kind":"success","#
         let museumKind = messageKindFixture == nil ? "" : #""message_kind":"blocker","#
+        let gardenBody = "The community garden reopened after repairs." + (digestCompression
+            ? String(repeating: " Volunteers will help visitors find the new beds and share tips for the growing season.", count: 7)
+            : "")
+        let museumBody = digestCompression
+            ? #"Five reference lines Second Third Fourth Fifth"#
+            : "The museum is open late on Fridays. Visit the sculpture gallery before 8 p.m. and pick up a free map in the foyer. Details at https://example.org."
         // Separate pages with opaque server and legacy-shaped identifiers. The
         // sender label in the payload does not determine the stored request key.
         var pages = [
@@ -2089,7 +2097,7 @@ extension NativeAppLaunch {
                 {"item_id":"legacy/fyi-garden","rev":1,"sender":"app:fixture/community",
                  "request_revision":1,"created_at_ms":1700000000000,"seen":\#(gardenSeen),
                  "message":{"message_type":"fyi",\#(gardenKind)"title":"Community garden",
-                            "body":"The community garden reopened after repairs."},
+                            "body":"\#(gardenBody)"},
                  "files":[],"chat":{"started":false},"rank":{"key":"a","score":0.9,"section":"current"}}
             ]}
             """#,
@@ -2098,7 +2106,7 @@ extension NativeAppLaunch {
                 {"item_id":"i-204","rev":2,"sender":"fixture:community",
                  "request_revision":1,"created_at_ms":1700000001000,"seen":\#(museumSeen),
                  "message":{"message_type":"fyi",\#(museumKind)"title":"Museum hours",
-                            "body":"The museum is open late on Fridays. Visit the sculpture gallery before 8 p.m. and pick up a free map in the foyer. Details at https://example.org."},
+                            "body":"\#(museumBody)"},
                  "files":[],"chat":{"started":false},"rank":{"key":"b","score":0.5,"section":"current"}}
             ]}
             """#
