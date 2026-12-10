@@ -289,6 +289,24 @@ public struct ConversationTurnFacts: Equatable, Codable, Sendable {
     public var fileTransfers: [ExactText: ConversationFileTransfer] = [:]
     public var fileUses: [ExactText: ConversationFileUse] = [:]
 
+    /// The line shown under a sent file. Nothing while the agent has not
+    /// opened it and nothing has failed.
+    public func fileStatusLine(_ file: ExactText) -> String? {
+        func line(_ text: String, _ reason: ExactText?) -> String {
+            guard let reason = reason?.rawValue, !reason.isEmpty else { return text }
+            return text + ": " + reason
+        }
+        switch fileUses[file] ?? .unknown {
+        case .used: return "Your agent opened it"
+        case let .unusable(reason): return line("Your agent couldn’t open it", reason)
+        case .unknown: break
+        }
+        if case let .notTransferred(reason) = fileTransfers[file] {
+            return line("Your agent didn’t get it", reason)
+        }
+        return nil
+    }
+
     public init(acceptedAtMilliseconds: UInt64? = nil,
                 localLiveArrivalAtMilliseconds: UInt64? = nil) {
         self.acceptedAtMilliseconds = acceptedAtMilliseconds

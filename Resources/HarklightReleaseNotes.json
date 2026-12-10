@@ -860,6 +860,12 @@
           "detail": "While Harklight reconnects live updates by itself, the Inbox says Reconnecting live updates instead of showing a pause button you couldn’t use. A notification for another account no longer makes live updates look paused."
         },
         {
+          "id": "sent-file-status",
+          "symbol": "doc",
+          "title": "Plainer status under files you send",
+          "detail": "The unclear transfer and agent use lines are gone. When your agent reports that it opened a file, you’ll see “Your agent opened it”, and you’ll see a line if it couldn’t."
+        },
+        {
           "id": "reconnect-after-keychain-unlock",
           "symbol": "arrow.clockwise",
           "title": "Stay signed in when reopening Harklight",

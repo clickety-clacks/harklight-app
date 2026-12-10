@@ -57,6 +57,14 @@
         "test": "HarklightNativeRelayE2ETests.AL04ChatFilesTests/testChatBothWaysWithFiles"
       },
       {
+        "name": "AL-04 a sent file shows when the agent opened it",
+        "areas": [
+          "chat",
+          "files"
+        ],
+        "test": "HarklightNativeRelayE2ETests.AL04ChatFilesTests/testSentFileStatusUpdatesWhenTheAgentReportsUse"
+      },
+      {
         "name": "AL-05 push registration round trip",
         "areas": [
           "push"

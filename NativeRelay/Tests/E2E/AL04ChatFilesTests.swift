@@ -69,4 +69,57 @@ final class AL04ChatFilesTests: XCTestCase {
             return text.contains("Picture \(E2E.run)") && text.contains(digest) ? true : nil
         }
     }
+
+    /// A file the person sent shows nothing while waiting, then "Your agent
+    /// opened it" once the agent reports use, over the live feed.
+    func testSentFileStatusUpdatesWhenTheAgentReportsUse() async throws {
+        let stack = try E2EStack.load()
+        let agent = try stack.enrollAgent("al04-use-bot")
+        let device = try stack.enrollDevice("al04-use-phone")
+        let client = try E2EClient(device: device)
+        defer { client.stop() }
+
+        let sent = try agent.send("request", title: "AL-04 file use", extra: ["--choice", "Proceed"])
+        let itemID = try XCTUnwrap(sent.itemID)
+        try await client.connectAndCatchUp()
+        client.startForeground()
+        _ = try await E2E.eventually("the feed goes live") { client.isLive ? true : nil }
+        try await client.connection.loadEntriesIfNeeded(itemID: ExactText(itemID))
+
+        let created = try await client.connection.files.upload(Data("sent file \(E2E.run)\n".utf8),
+            name: ExactText("al04-use-\(E2E.run).txt"), contentType: "text/plain", idempotencyKey: UUID())
+        let text = "File to open \(E2E.run)"
+        let write = ClientAPIWrites.reply(itemID: ExactText(itemID), text: ExactText(text),
+                                          fileIDs: [created.handle])
+        try await client.connection.outbox.submit(target: write.target, operation: write.operation, write: write.write)
+
+        let key = try XCTUnwrap(client.presented(titled: sent.title)).key
+        func shown() throws -> (turn: ConversationTurn, line: String?)? {
+            let port = client.port
+            guard let thread = try port.conversations(context: port.context).threads[key],
+                  let turn = thread.turns.first(where: { $0.text.rawValue == text }),
+                  let file = turn.files.first else { return nil }
+            return (turn, thread.facts[turn.id]?.fileStatusLine(file.id))
+        }
+        let waiting = try await E2E.eventually("the app shows the sent file", timeout: .seconds(45)) { try shown() }
+        XCTAssertNil(waiting.line, "nothing extra while waiting")
+
+        let fileID = try XCTUnwrap(waiting.turn.files.first).id.rawValue
+        // As a real agent does: receive the message, report the handoff, then the file.
+        try agent.run(["read", "--all-sessions"])
+        try agent.run(["receipt", "--item-id", itemID, "--entry-id", waiting.turn.id.rawValue])
+        try agent.run(["file-use", "--item-id", itemID, "--entry-id", waiting.turn.id.rawValue,
+                       "--file-id", fileID, "--transferred", "--used"])
+
+        // Skip only if the Server itself does not send file reports to devices.
+        let transport = try device.transport()
+        defer { transport.close() }
+        let response = try await transport.send(.get("/v2/items/\(itemID)/entries"))
+        guard String(decoding: response.body, as: UTF8.self).contains("\"file_uses\"") else {
+            throw XCTSkip("does not apply: this Server does not send file reports to devices")
+        }
+        _ = try await E2E.eventually("the status updates live", timeout: .seconds(45)) {
+            try shown()?.line == "Your agent opened it" ? true : nil
+        }
+    }
 }
