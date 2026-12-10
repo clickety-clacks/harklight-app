@@ -394,6 +394,7 @@ struct FYIList: View {
     var acknowledges = false
     let open: (RequestKey) -> Void
     @State private var order = InboxOrder.priority
+    @State private var compressMessages = false
     @Environment(\.colorScheme) private var colorScheme
 
     private var allUnseenFYIsAreWaiting: Bool {
@@ -441,6 +442,20 @@ struct FYIList: View {
         .navigationTitle("FYIs")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if !isReplied {
+                ToolbarItem(placement: .bottomBar) {
+                    Button {
+                        compressMessages.toggle()
+                    } label: {
+                        Label("Compress Messages", systemImage: compressMessages
+                              ? "arrow.up.and.down.text.horizontal"
+                              : "text.alignleft")
+                    }
+                    .accessibilityValue(compressMessages ? Text("On") : Text("Off"))
+                    .accessibilityAddTraits(compressMessages ? .isSelected : [])
+                    .accessibilityIdentifier("fyi-compress-messages")
+                }
+            }
             ToolbarItemGroup(placement: .primaryAction) {
                 InboxSortMenu(order: $order, title: "Sort FYIs", identifier: "fyi-sort",
                               labelSpacing: HarklightDesignSystem.shape(.fyiListSortLabelGap))
@@ -488,7 +503,8 @@ struct FYIList: View {
             }
             if let body = item.bodyText {
                 SystemDetectedMessageBody(text: body, foregroundColor: foregroundColor,
-                                          onPlainTap: { open(item.key) })
+                                          onPlainTap: { open(item.key) },
+                                          lineLimit: compressMessages ? 5 : nil)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let mark = item.seenSubmissionMark {

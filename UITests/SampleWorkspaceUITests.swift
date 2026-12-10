@@ -679,6 +679,40 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(sort.waitForExistence(timeout: 10), "The FYI list should reopen for the same account.")
     }
 
+    func testFYIDigestCompressesWrappedMessageToFiveLinesAndRestoresIt() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-digest-compression"]
+        app.launch()
+        defer { app.terminate() }
+
+        let digest = app.buttons["inbox-fyi"]
+        XCTAssertTrue(digest.waitForExistence(timeout: 5), app.debugDescription)
+        digest.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.2)).tap()
+        let toggle = app.buttons["fyi-compress-messages"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(toggle.value as? String, "Off")
+
+        let body = fyiGardenBody(in: app)
+        XCTAssertTrue(body.exists)
+        let fullHeight = body.frame.height
+        capture("Full FYI body by default", app)
+
+        toggle.tap()
+        XCTAssertEqual(toggle.value as? String, "On")
+        let compressedHeight = body.frame.height
+        let reference = app.collectionViews["fyi-list"].textViews.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Five reference lines")).firstMatch
+        XCTAssertTrue(reference.exists)
+        XCTAssertEqual(compressedHeight, reference.frame.height, accuracy: 1)
+        XCTAssertGreaterThan(fullHeight, compressedHeight)
+        capture("FYI body compressed to five lines", app)
+
+        toggle.tap()
+        XCTAssertEqual(toggle.value as? String, "Off")
+        XCTAssertEqual(body.frame.height, fullHeight, accuracy: 1)
+        capture("Full FYI body restored", app)
+    }
+
     func testFYISeenCanBeRevealedFromEitherEdgeOnTheBodyWithoutFullSwipe() {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-fyi-list"]
