@@ -447,11 +447,11 @@ struct FYIList: View {
                     Button {
                         compressMessages.toggle()
                     } label: {
-                        Label("Compress Messages", systemImage: compressMessages
+                        Label(compressMessages ? "Compress Messages, On" : "Compress Messages, Off",
+                              systemImage: compressMessages
                               ? "arrow.up.and.down.text.horizontal"
                               : "text.alignleft")
                     }
-                    .accessibilityValue(compressMessages ? Text("On") : Text("Off"))
                     .accessibilityAddTraits(compressMessages ? .isSelected : [])
                     .accessibilityIdentifier("fyi-compress-messages")
                 }

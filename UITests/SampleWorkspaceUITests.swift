@@ -690,7 +690,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         digest.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.2)).tap()
         let toggle = app.buttons["fyi-compress-messages"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(toggle.value as? String, "Off")
+        XCTAssertEqual(toggle.label, "Compress Messages, Off")
 
         let body = fyiGardenBody(in: app)
         XCTAssertTrue(body.exists)
@@ -698,7 +698,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         capture("Full FYI body by default", app)
 
         toggle.tap()
-        XCTAssertEqual(toggle.value as? String, "On")
+        XCTAssertEqual(toggle.label, "Compress Messages, On")
         let compressedHeight = body.frame.height
         let reference = app.collectionViews["fyi-list"].textViews.matching(NSPredicate(
             format: "label BEGINSWITH %@", "Five reference lines")).firstMatch
@@ -708,7 +708,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         capture("FYI body compressed to five lines", app)
 
         toggle.tap()
-        XCTAssertEqual(toggle.value as? String, "Off")
+        XCTAssertEqual(toggle.label, "Compress Messages, Off")
         XCTAssertEqual(body.frame.height, fullHeight, accuracy: 1)
         capture("Full FYI body restored", app)
     }

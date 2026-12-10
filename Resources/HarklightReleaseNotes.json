@@ -1,19 +1,6 @@
 {
   "entries": [
     {
-      "id": "digest-message-compression",
-      "marketingVersion": "0.2.0",
-      "testFlightBuildNumber": null,
-      "highlights": [
-        {
-          "id": "digest-five-line-toggle",
-          "symbol": "arrow.up.and.down.text.horizontal",
-          "title": "Skim the FYI Digest",
-          "detail": "Use Compress Messages at the bottom of the FYI Digest to show up to five lines per message. Tap it again to restore full messages."
-        }
-      ]
-    },
-    {
       "id": "post-139-inbox-and-chat-updates",
       "marketingVersion": "0.1.0",
       "testFlightBuildNumber": 144,
@@ -848,6 +835,12 @@
       "marketingVersion": "0.2.0",
       "testFlightBuildNumber": null,
       "highlights": [
+        {
+          "id": "digest-five-line-toggle",
+          "symbol": "arrow.up.and.down.text.horizontal",
+          "title": "Skim the FYI Digest",
+          "detail": "Use Compress Messages at the bottom of the FYI Digest to show up to five lines per message. Tap it again to restore full messages."
+        },
         {
           "id": "disconnected-inbox-relaunch",
           "symbol": "tray.full",
