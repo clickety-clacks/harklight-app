@@ -298,6 +298,13 @@ final class InboxStockTabsUITests: XCTestCase {
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 2)
         attachScreenshot("Expanded search above keyboard", from: app)
+        if searchButtonID == "inbox-landscape-search" {
+            let sidebar = app.navigationBars["Harklight"]
+            let settings = sidebar.buttons["inbox-settings"]
+            XCTAssertTrue(settings.exists, app.debugDescription)
+            XCTAssertFalse(settings.frame.isEmpty, app.debugDescription)
+            XCTAssertTrue(sidebar.frame.contains(settings.frame), app.debugDescription)
+        }
 
         field.typeText("Archive")
         let approval = app.descendants(matching: .any)["sample-approval-0"]

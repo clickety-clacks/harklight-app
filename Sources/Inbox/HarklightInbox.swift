@@ -688,8 +688,9 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 })
                 list
                     .searchable(text: query, isPresented: $navigation.searchPresented,
-                                placement: .sidebar, prompt: Text("Search messages"))
-                    .searchToolbarBehavior(.automatic)
+                                placement: .navigationBarDrawer(displayMode: .always),
+                                prompt: Text("Search messages"))
+                    .searchPresentationToolbarBehavior(.avoidHidingContent)
                     .searchFocused($landscapeSearchFocused)
             } else {
                 list
