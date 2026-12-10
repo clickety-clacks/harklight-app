@@ -11,10 +11,31 @@ import XCTest
 /// text), and the agent reads one answer per question. The app then shows
 /// the Server's answer for each question.
 final class AL03GroupedChoicesTests: XCTestCase {
+    /// The Server's grouped-choices API version.
+    static let groupedVersion = "2026-12-11"
+
     func testEachQuestionsAnswerReachesTheAgent() async throws {
         let stack = try E2EStack.load()
-        let agent = try stack.enrollAgent("al03-groups-bot")
-        let client = try E2EClient(device: try stack.enrollDevice("al03-groups-phone"))
+        // Does not apply when the parts under test predate grouped questions:
+        // an Agent without the option, or a Server that doesn't offer them.
+        // e2e/run leaves the row out and says why in `note`.
+        let help = try E2EProcess.run(stack.agent.path, ["send", "--help"], check: true)
+        guard (help.stdout + help.stderr).contains("--choice-groups-json") else {
+            throw XCTSkip("does not apply: this Agent predates grouped questions (send has no --choice-groups-json)")
+        }
+        // Its own person: the Server holds grouped sends back while any app
+        // device the person used recently declares a version before grouped
+        // questions, and other journeys' devices belong to the first person.
+        // The device and the Agent both declare the grouped version.
+        let person = E2E.unique("al03-groups-person")
+        try stack.verb(["enroll", "person", person])
+        let ownStack = try stack.reloaded()
+        let enrolled = try ownStack.enrollAgent("al03-groups-bot", person: person)
+        let agent = E2EAgent(binary: enrolled.binary,
+                             env: enrolled.env.merging(["HARKLIGHT_API_VERSION": Self.groupedVersion]) { $1 },
+                             senderID: enrolled.senderID)
+        let client = try E2EClient(device: try ownStack.enrollDevice("al03-groups-phone", person: person),
+                                   apiVersion: Self.groupedVersion)
         defer { client.stop() }
 
         let groupsFile = FileManager.default.temporaryDirectory
@@ -24,13 +45,6 @@ final class AL03GroupedChoicesTests: XCTestCase {
          {"id":"place","question":"Where?","choices":[{"id":"office","label":"Office"},{"id":"park","label":"Park"}]}]
         """.utf8).write(to: groupsFile)
         defer { try? FileManager.default.removeItem(at: groupsFile) }
-        // Does not apply when the parts under test predate grouped questions:
-        // an Agent without the option, or a Server that doesn't offer them.
-        // e2e/run leaves the row out and says why in `note`.
-        let help = try agent.run(["send", "--help"])
-        guard (help.stdout + help.stderr).contains("--choice-groups-json") else {
-            throw XCTSkip("does not apply: this Agent predates grouped questions (send has no --choice-groups-json)")
-        }
         // The Agent prints a refusal's reason on stdout, so read it there.
         let title = "AL-03 grouped \(E2E.unique("t"))"
         let output = try agent.run(["send", "--session", "new", "--sender-id", agent.senderID, "--type", "request",
