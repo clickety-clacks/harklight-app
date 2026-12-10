@@ -11,6 +11,27 @@ public enum HarklightAPIVersion {
     /// names no version speaks this one.
     public static let baseline = "2026-12-09"
     public static let pin = "2026-12-11"
+
+    /// Seen is split: the checkmark becomes `acknowledged` (`POST
+    /// /v2/items/{id}/acknowledge`), and `seen` now means the person viewed
+    /// the item (`POST /v2/items/{id}/seen` with its request revision).
+    /// Placeholder until the Server's Seen/Acknowledged version merges: set
+    /// this to that version's date then. Nothing else names the date.
+    public static let seenAcknowledgedSplit = "2026-12-16"
+
+    /// The version this client and a Server speak together: the older of
+    /// the client's pin and what the Server applied on `GET /v2/me`. A Server
+    /// that reports no `api` predates versioning and speaks the baseline.
+    public static func spoken(with server: APIVersionRange?, pin: String = pin) -> String {
+        min(pin, server?.version ?? baseline)
+    }
+
+    /// The one decision on whether the Seen/Acknowledged split is in force.
+    /// Everything that differs between the two shapes asks this, through
+    /// `ServerModelV2Presentation.seenAcknowledgedSplit`.
+    public static func includesSeenAcknowledgedSplit(_ server: APIVersionRange?, pin: String = pin) -> Bool {
+        spoken(with: server, pin: pin) >= seenAcknowledgedSplit
+    }
 }
 
 /// `GET /v2/me` `api`: the version the Server applied to this request, and the

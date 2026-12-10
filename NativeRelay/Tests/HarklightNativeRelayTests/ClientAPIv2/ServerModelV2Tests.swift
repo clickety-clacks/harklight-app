@@ -600,7 +600,7 @@ final class ServerModelAdapterTests: XCTestCase {
         await outcomes.accepted(entry, response: APIResponse(status: 200, requestID: "r",
                                                              body: Data(#"{"rev":7,"item":\#(seen)}"#.utf8)),
                                 generation: outcomes.modelGeneration)
-        XCTAssertEqual(store.snapshot.items[ExactText("i")]?.seen, true)
+        XCTAssertEqual(store.snapshot.items[ExactText("i")]?.acknowledged, true)
     }
 }
 

@@ -325,7 +325,8 @@ public final class ServerModelV2Projector: @unchecked Sendable {
                                        score: item.rank.score.flatMap { Double($0.lexeme) },
                                        thread: item.thread,
                                        dueAtMilliseconds: item.rank.dueAtMs.map { Int($0) },
-                                       itemCreatedAtMilliseconds: item.createdAtMs, itemSeen: item.seen,
+                                       itemCreatedAtMilliseconds: item.createdAtMs, itemSeen: item.acknowledged,
+                                       itemViewed: item.shared == nil ? item.viewed : nil,
                                        progressDismissed: item.progressDismissed,
                                        progressNextUpdateDueAtMilliseconds: item.nextUpdateDueAtMs,
                                        progressUpdatedAtMilliseconds: item.progressUpdatedAtMs)

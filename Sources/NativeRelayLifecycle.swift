@@ -1000,6 +1000,29 @@ final class NativeRelayLifecycle {
         try await connection.dismissProgress(itemID: key.messageID, requestRevision: revision)
     }
 
+    /// True when the active account's Server and this build speak a version
+    /// with Seen (viewed) split from Acknowledged.
+    func supportsViewedSeen(expected: ProfileContext) -> Bool {
+        guard context == expected, let connection = v2Connection else { return false }
+        return connection.seenAcknowledgedSplit
+    }
+
+    /// Seen (viewed) for one message revision. Nil when nothing was sent.
+    func markViewed(_ key: RequestKey, revision: UInt64, expected: ProfileContext) async throws -> ViewedOutcome? {
+        guard context == expected, let connection = v2Connection,
+              key.accountScope == expected.identity.personID else { return nil }
+        return try await connection.markViewed(itemID: key.messageID, requestRevision: revision)
+    }
+
+    /// Seen (viewed) for a displayed snapshot, one result per row sent.
+    func markViewed(_ rows: [(key: RequestKey, revision: UInt64)],
+                    expected: ProfileContext) async throws -> [ViewedResult] {
+        guard context == expected, let connection = v2Connection else { return [] }
+        let items = rows.filter { $0.key.accountScope == expected.identity.personID }
+            .map { (itemID: $0.key.messageID, requestRevision: $0.revision) }
+        return try await connection.markViewed(items)
+    }
+
     /// The server's per-file upload limit from `GET /v2/me`, or nil while it is unknown.
     func v2UploadCap(expected: ProfileContext) -> APIUploadCap? {
         guard let connection = v2Connection, context == expected else { return nil }

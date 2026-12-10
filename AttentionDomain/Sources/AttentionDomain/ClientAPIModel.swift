@@ -186,7 +186,14 @@ public struct APIItem: Equatable, Codable, Sendable {
         message.uniqueValue(named: "sender_kind")?.stringValue == ExactText("process")
     }
     public let files: [APIFileRef]
-    public let seen: Bool
+    /// The checkmark: the person acknowledged the item, and its agent is
+    /// told. `acknowledged` once Seen is split
+    /// (`HarklightAPIVersion.seenAcknowledgedSplit`), `seen` before.
+    public let acknowledged: Bool
+    /// The person viewed the item's current request revision (Seen). Nil
+    /// from a Server before the split, which has no Seen state, and
+    /// in caches saved before it.
+    public let viewed: Bool?
     /// Optional for caches saved before Progress dismissal was introduced.
     public let progressDismissed: Bool?
     /// `message` or `knock` when this client is a recipient, not the origin.
@@ -210,6 +217,17 @@ public struct APIItem: Equatable, Codable, Sendable {
     /// accepted the latest one. Absent from Servers without progress_reminders.
     public var nextUpdateDueAtMs: UInt64? = nil
     public var progressUpdatedAtMs: UInt64? = nil
+
+    /// Saved models keep the checkmark under `seen`, the name it had before
+    /// Seen was split, so caches of either age decode, and so does a model
+    /// saved by this build read by an earlier one.
+    enum CodingKeys: String, CodingKey {
+        case itemID, rev, sender, requestRevision, message, files
+        case acknowledged = "seen"
+        case viewed
+        case progressDismissed, recipientAs, chat, availability, terminal, result, rank, createdAtMs, arrival,
+             thread, shared, via, nextUpdateDueAtMs, progressUpdatedAtMs
+    }
 }
 
 /// The proven connection a message or Chat entry came through. The sender
@@ -525,7 +543,17 @@ extension APIItem {
         }
         self.message = message
         files = try APIFileRef.list(reader.array("files"), "item.files")
-        seen = try reader.bool("seen")
+        // The one mapping from the wire to this shape. An item names its own
+        // dialect: once Seen is split the checkmark is `acknowledged`
+        // and `seen` means viewed; before it the checkmark is `seen` and
+        // there is no viewed state.
+        if let acknowledged = try reader.optionalBool("acknowledged") {
+            self.acknowledged = acknowledged
+            viewed = try reader.optionalBool("seen")
+        } else {
+            acknowledged = try reader.bool("seen")
+            viewed = nil
+        }
         progressDismissed = try reader.optionalBool("progress_dismissed")
         nextUpdateDueAtMs = try reader.optionalUnsigned("next_update_due_at_ms")
         progressUpdatedAtMs = try reader.optionalUnsigned("progress_updated_at_ms")

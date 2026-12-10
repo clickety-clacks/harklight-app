@@ -55,7 +55,8 @@ public enum ServerModelV2Projection {
     public static func answerOutcome(_ answer: APIAnswer?) -> AccountAnswerOutcome? {
         guard let answer else { return nil }
         switch answer.kind {
-        case "seen": return .seen
+        // The checkmark's outcome: `acknowledged` once Seen is split.
+        case "seen", "acknowledged": return .seen
         case "reply": return .reply(answer.text ?? ExactText(""))
         case "no_comment": return .noComment
         case "default": return .defaultAnswer(value: answer.value, text: answer.text)
@@ -222,9 +223,13 @@ public final class ServerModelV2Presentation: @unchecked Sendable {
     /// Each publish projects only the items that changed since the last one.
     private let projector = ServerModelV2Projector()
 
+    /// The version this build declares; tests may name a later one.
+    private let apiPin: String
+
     /// `savedMe` is the last `GET /v2/me` kept with the model, so a launch
     /// without a connection shows the saved model under the same rules.
-    public init(savedMe: APIMe? = nil) {
+    public init(savedMe: APIMe? = nil, apiPin: String = HarklightAPIVersion.pin) {
+        self.apiPin = apiPin
         if let savedMe { apply(savedMe) }
     }
 
@@ -235,6 +240,11 @@ public final class ServerModelV2Presentation: @unchecked Sendable {
 
     public var answerScreenRules: AnswerScreenRules? { lock.withLock { me.map(AnswerScreenRules.v2) } }
     public var progressDismissalEnabled: Bool { lock.withLock { me?.features["progress_dismissal"] == true } }
+    /// True when this client and the Server speak a version with Seen split
+    /// from Acknowledged. Before the first `GET /v2/me`, the baseline.
+    public var seenAcknowledgedSplit: Bool {
+        lock.withLock { HarklightAPIVersion.includesSeenAcknowledgedSplit(me?.api, pin: apiPin) }
+    }
     public var hasRules: Bool { lock.withLock { me != nil } }
     public var uploadCap: APIUploadCap? { lock.withLock { me?.uploadCap } }
 

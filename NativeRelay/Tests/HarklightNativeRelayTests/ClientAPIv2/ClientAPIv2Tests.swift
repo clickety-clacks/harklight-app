@@ -525,7 +525,7 @@ final class SavedV2ItemActionTests: XCTestCase {
         // v2 outbox before upgrading. It must be excluded there as well.
         let v2Directory = directory.appendingPathComponent("v2")
         let persistedOutbox = FileOutboxPersistence(url: v2Directory.appendingPathComponent("outbox-v2.json"))
-        let oldWrite = ClientAPIWrites.seen(itemID: key.messageID)
+        let oldWrite = ClientAPIWrites.acknowledge(itemID: key.messageID, seenAcknowledgedSplit: false)
         try persistedOutbox.save([OutboxEntry(idempotencyKey: seen.operationID, target: oldWrite.target,
             operation: oldWrite.operation, write: oldWrite.write, createdAt: Date(), outcomeUnknown: true, attempts: 1)])
 
@@ -912,7 +912,7 @@ final class ActionOutboxTests: XCTestCase {
         let box = try outbox(server, MemoryOutboxPersistence(), outcomes)
         let waiting = try await box.submit(target: reply.target, operation: reply.operation, write: reply.write)
         await eventually("the reply is in flight") { server.received.contains { $0.idempotencyKey == waiting.id } }
-        let seen = ClientAPIWrites.seen(itemID: item)
+        let seen = ClientAPIWrites.acknowledge(itemID: item, seenAcknowledgedSplit: false)
         let read = ClientAPIWrites.readPosition(itemID: item, entryID: ExactText("first"))
         let seenEntry = try await box.submit(target: seen.target, operation: seen.operation, write: seen.write)
         let readEntry = try await box.submit(target: read.target, operation: read.operation, write: read.write)

@@ -395,7 +395,11 @@ public struct InboxViewEntry: Equatable, Codable, Sendable {
     public let dueAtMilliseconds: Int?
     public let reason: ExactText?
     public let itemCreatedAtMilliseconds: UInt64?
+    /// The item's checkmark (Acknowledged); the name predates the split.
     public let itemSeen: Bool?
+    /// The person viewed the item's current revision (Seen). Nil when the
+    /// Server has no Seen state, and for shared items, which never have one.
+    public let itemViewed: Bool?
     public let progressDismissed: Bool?
     public var progressNextUpdateDueAtMilliseconds: UInt64? = nil
     public var progressUpdatedAtMilliseconds: UInt64? = nil
@@ -407,6 +411,7 @@ public struct InboxViewEntry: Equatable, Codable, Sendable {
                 dueAtMilliseconds: Int? = nil,
                 reason: ExactText? = nil,
                 itemCreatedAtMilliseconds: UInt64? = nil, itemSeen: Bool? = nil,
+                itemViewed: Bool? = nil,
                 progressDismissed: Bool? = nil,
                 progressNextUpdateDueAtMilliseconds: UInt64? = nil,
                 progressUpdatedAtMilliseconds: UInt64? = nil) {
@@ -418,6 +423,7 @@ public struct InboxViewEntry: Equatable, Codable, Sendable {
         self.reason = reason
         self.itemCreatedAtMilliseconds = itemCreatedAtMilliseconds
         self.itemSeen = itemSeen
+        self.itemViewed = itemViewed
         self.progressDismissed = progressDismissed
         self.progressNextUpdateDueAtMilliseconds = progressNextUpdateDueAtMilliseconds
         self.progressUpdatedAtMilliseconds = progressUpdatedAtMilliseconds

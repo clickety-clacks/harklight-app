@@ -20,10 +20,36 @@ public enum ClientAPIWrites {
         case missingRequestRevision
     }
 
-    /// `POST /v2/items/{item_id}/seen`.
-    public static func seen(itemID: ExactText, requestRevision: UInt64? = nil) -> ClientAPIWrite {
-        let fields = requestRevision.map { [JSONMember("request_revision", .number(JSONNumber(lexeme: String($0))))] } ?? []
-        return write(itemID, "mark_seen", .post, "seen", body: .object(fields))
+    /// The checkmark's flag form: `POST /v2/items/{item_id}/acknowledge`
+    /// once Seen is split from Acknowledged, `POST /v2/items/{item_id}/seen`
+    /// before. The operation keeps its saved name, `mark_seen`.
+    public static func acknowledge(itemID: ExactText, requestRevision: UInt64? = nil,
+                                   seenAcknowledgedSplit: Bool) -> ClientAPIWrite {
+        let fields = requestRevision.map { [JSONMember("request_revision", number($0))] } ?? []
+        return write(itemID, "mark_seen", .post, seenAcknowledgedSplit ? "acknowledge" : "seen", body: .object(fields))
+    }
+
+    /// Seen (viewed), once Seen is split: `POST /v2/items/{item_id}/seen`
+    /// with the request revision the person viewed. Sent directly, with no
+    /// Idempotency-Key: a repeat converges.
+    public static func viewed(itemID: ExactText, requestRevision: UInt64) -> APIRequest {
+        let body = JSONValue.object([JSONMember("request_revision", number(requestRevision))])
+        return APIRequest(method: .post, path: "/v2/items/\(component(itemID))/seen", body: Data(body.jsonString.utf8))
+    }
+
+    /// Seen (viewed) for a displayed snapshot, once Seen is split:
+    /// `POST /v2/items/seen`, one row per item, answered row by row in order.
+    public static func viewed(_ items: [(itemID: ExactText, requestRevision: UInt64)]) -> APIRequest {
+        let rows: [JSONValue] = items.map { item in
+            .object([JSONMember("item_id", .string(item.itemID)),
+                     JSONMember("request_revision", number(item.requestRevision))])
+        }
+        let body = JSONValue.object([JSONMember("items", .array(rows))])
+        return APIRequest(method: .post, path: "/v2/items/seen", body: Data(body.jsonString.utf8))
+    }
+
+    private static func number(_ value: UInt64) -> JSONValue {
+        .number(JSONNumber(lexeme: String(value)))
     }
 
     /// Dismiss the exact Progress revision displayed when the person acted.
@@ -199,5 +225,34 @@ public enum ClientAPIWrites {
         var allowed = CharacterSet.urlPathAllowed
         allowed.remove(charactersIn: "/")
         return id.rawValue.addingPercentEncoding(withAllowedCharacters: allowed) ?? id.rawValue
+    }
+}
+
+/// One row's answer to a Seen (viewed) write.
+public enum ViewedOutcome: String, Equatable, Sendable {
+    /// Committed.
+    case seen
+    /// That revision was already Seen.
+    case alreadySeen = "already_seen"
+    /// The item has another current revision; nothing was written.
+    case stale
+    /// Not an ordinary item this person can read, including shared items.
+    case ineligible
+    /// Not confirmed. Also any outcome this build does not know.
+    case retryable
+
+    /// The Server holds this revision as Seen.
+    public var isSeen: Bool { self == .seen || self == .alreadySeen }
+}
+
+public struct ViewedResult: Equatable, Sendable {
+    public let itemID: ExactText
+    public let requestRevision: UInt64
+    public let outcome: ViewedOutcome
+
+    public init(itemID: ExactText, requestRevision: UInt64, outcome: ViewedOutcome) {
+        self.itemID = itemID
+        self.requestRevision = requestRevision
+        self.outcome = outcome
     }
 }

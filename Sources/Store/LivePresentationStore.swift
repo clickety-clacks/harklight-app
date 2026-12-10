@@ -190,6 +190,9 @@ final class LivePresentationStore {
 
     /// An explicit Seen tap can precede publication of its durable pending flag.
     private var explicitSeenFlags: [RequestKey: ExplicitSeenFlag] = [:]
+    /// Seen (viewed) marks sent and not yet shown by the feed: the request
+    /// revision each was for.
+    private var localViewed: [RequestKey: UInt64] = [:]
     #if DEBUG
     var rejectFYIOpenInUITest = false
     #endif
@@ -1651,6 +1654,75 @@ final class LivePresentationStore {
         }
     }
 
+    /// True when the Server and this build have Seen (viewed) apart from
+    /// Acknowledged (the checkmark). Otherwise the viewed writes do nothing
+    /// and rows carry no viewed state.
+    var supportsViewedSeen: Bool {
+        NativeRelayLifecycle.shared.supportsViewedSeen(expected: profileContext)
+    }
+
+    /// Seen (viewed) for the revision the person is looking at. The row reads
+    /// as viewed at once; a refusal reverts it, and a moved revision is
+    /// dropped silently.
+    func markViewed(_ key: RequestKey, requestRevision: UInt64) {
+        guard let row = viewedCandidates([(key, requestRevision)]).first else { return }
+        let expected = profileContext
+        localViewed[row.key] = row.revision
+        Task {
+            let outcome = try? await NativeRelayLifecycle.shared.markViewed(row.key, revision: row.revision,
+                                                                            expected: expected)
+            guard profileContext == expected else { return }
+            if outcome?.isSeen != true { dropLocalViewed(row.key, revision: row.revision) }
+        }
+    }
+
+    /// Seen (viewed) for a displayed snapshot (Mark all seen), in one request.
+    func markViewed(_ rows: [(key: RequestKey, requestRevision: UInt64)]) {
+        let candidates = viewedCandidates(rows)
+        guard !candidates.isEmpty else { return }
+        let expected = profileContext
+        for row in candidates { localViewed[row.key] = row.revision }
+        Task {
+            let results = (try? await NativeRelayLifecycle.shared.markViewed(candidates, expected: expected)) ?? []
+            guard profileContext == expected else { return }
+            let answered = Dictionary(results.map { ($0.itemID, $0) }, uniquingKeysWith: { $1 })
+            for row in candidates {
+                let result = answered[row.key.messageID]
+                if result?.requestRevision != row.revision || result?.outcome.isSeen != true {
+                    dropLocalViewed(row.key, revision: row.revision)
+                }
+            }
+        }
+    }
+
+    /// The rows a viewed write is for: current revisions, not yet viewed,
+    /// never shared.
+    private func viewedCandidates(_ rows: [(key: RequestKey, requestRevision: UInt64)])
+        -> [(key: RequestKey, revision: UInt64)] {
+        guard canSendToCurrentServer, supportsViewedSeen else { return [] }
+        return rows.compactMap { row in
+            guard let request = requestsByKey[row.key], request.requestRevision == row.requestRevision,
+                  conversationThreads[row.key]?.shared == nil,
+                  request.fyiInboxEntry?.itemViewed != true,
+                  localViewed[row.key] != row.requestRevision else { return nil }
+            return (row.key, row.requestRevision)
+        }
+    }
+
+    private func dropLocalViewed(_ key: RequestKey, revision: UInt64) {
+        if localViewed[key] == revision { localViewed[key] = nil }
+    }
+
+    /// Local viewed marks end once the feed shows the revision viewed, or
+    /// the message moved on to another revision or is gone.
+    private func reconcileLocalViewed() {
+        guard !localViewed.isEmpty else { return }
+        localViewed = localViewed.filter { key, revision in
+            guard let request = requestsByKey[key], request.requestRevision == revision else { return false }
+            return request.fyiInboxEntry?.itemViewed != true
+        }
+    }
+
     /// Every Inbox and Replied row. The list and the app badge both read this
     /// on each update, so the rows are built once and shared until something
     /// they depend on changes: an observed input (tracked while building), the
@@ -2013,6 +2085,7 @@ final class LivePresentationStore {
             Date(timeIntervalSince1970: Double($0) / 1_000)
         }
         row.isSuperseded = request.lifecycleStatus == .superseded
+        row.viewed = localViewed[request.key] == request.requestRevision ? true : inboxEntry?.itemViewed
         guard row.isFYI || row.isProgress else { return row }
 
         row.usesSharedSeenFlag = thread?.shared.map { $0.answerPolicy == nil } == true
@@ -3379,6 +3452,7 @@ final class LivePresentationStore {
         releaseAdoptedDrafts(at: snapshot.revision)
         requestsByKey = Dictionary(uniqueKeysWithValues: snapshot.requests.map { ($0.key, $0) })
         reconcileExplicitSeenFlags()
+        reconcileLocalViewed()
         if !locallyReconciledRead { reconcileReplyItemArea() }
         refreshFailedResponseWarnings(for: snapshot.requests)
         recordNoReplyRoutingChanges(from: previousRoutingStates, in: snapshot.requests)
@@ -3516,6 +3590,7 @@ final class LivePresentationStore {
             releaseAdoptedDrafts(at: snapshot.revision)
             requestsByKey = prepared.requestsByKey
             reconcileExplicitSeenFlags()
+            reconcileLocalViewed()
             failedResponseWarnings = prepared.failedResponseWarnings
             failedResponseWarningGeneration &+= 1
             recordNoReplyRoutingChanges(prepared.noReplyRoutingChanges)
