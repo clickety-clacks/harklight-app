@@ -68,6 +68,7 @@ struct InboxRequestRow: Identifiable {
     /// Seen (viewed) at this revision. Nil when the Server has no Seen
     /// state, and for shared messages.
     var viewed: Bool? = nil
+    var usesAcknowledgement = false
     var usesSharedSeenFlag = false
     var seenHasEnded = false
     var seenFlagPending = false
@@ -157,7 +158,7 @@ struct InboxRequestRow: Identifiable {
     }
 
     var progressSeenAction: MessageSeenAction? {
-        guard viewed == nil else { return nil }
+        guard !usesAcknowledgement else { return nil }
         return explicitSeenAction(isUnseen: isUnseenProgress, canAnswer: canAnswerProgressSeen)
     }
 
@@ -178,7 +179,7 @@ struct InboxRequestRow: Identifiable {
     func progressRowActions(isLive: Bool, isReplied: Bool) -> [InboxRowAction] {
         guard isLive, isProgress, !isRetracted, !progressDismissed else { return [] }
         let dismiss: [InboxRowAction] = canDismissProgress ? [.dismissProgress] : []
-        return viewed == nil ? dismiss + seenRowActions(progressSeenAction, isReplied: isReplied) : dismiss
+        return !usesAcknowledgement ? dismiss + seenRowActions(progressSeenAction, isReplied: isReplied) : dismiss
     }
 
     private func seenRowActions(_ action: MessageSeenAction?, isReplied: Bool) -> [InboxRowAction] {

@@ -986,10 +986,10 @@ struct LiveCompatibilityActions: View {
             InformationalSeenControl(status: seenStatus,
                 locallyCompleted: localExample?.localSeenSelected == true,
                 hidden: hideAnswerControls ||
-                    (request.messageType == .progress && store.supportsViewedSeen) ||
+                    (request.messageType == .progress && store.usesAcknowledgement) ||
                     (seenStatus == .available && request.messageType == .progress &&
                         store.inboxRow(for: request.key)?.isUnseenProgress == false),
-                acknowledges: store.supportsViewedSeen,
+                acknowledges: store.usesAcknowledgement,
                 sendDisabled: sendDisabled,
                 textColor: detailColors.text,
                 secondaryTextColor: detailColors.secondary,

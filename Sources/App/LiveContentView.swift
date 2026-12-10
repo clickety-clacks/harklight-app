@@ -118,7 +118,7 @@ struct LiveContentView: View {
                 requestDetail: { key, context in
                     if let request = store.request(for: key) {
                         let row = store.inboxRow(for: key)
-                        let showsLegacyProgressSeen = !store.supportsViewedSeen
+                        let showsLegacyProgressSeen = !store.usesAcknowledgement
                         Group {
                             if store.progressInboxEnabled, request.usesProgressControls,
                                let progress = request.messageProgress,

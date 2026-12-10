@@ -1003,8 +1003,11 @@ final class NativeRelayLifecycle {
     /// True when the active account's Server and this build speak a version
     /// with Seen (viewed) split from Acknowledged.
     func supportsViewedSeen(expected: ProfileContext) -> Bool {
-        guard context == expected, let connection = v2Connection else { return false }
-        return connection.seenAcknowledgedSplit
+        context == expected && v2Connection?.supportsViewedSeen == true
+    }
+
+    func usesAcknowledgement(expected: ProfileContext) -> Bool {
+        context == expected && v2Connection?.seenAcknowledgedSplit == true
     }
 
     /// Seen (viewed) for one message revision. Nil when nothing was sent.

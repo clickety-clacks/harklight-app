@@ -417,7 +417,7 @@ struct InboxMessageRow: View {
             }
         case .seen?:
             Button { actions.markSeen(row.id) } label: {
-                if case let .request(request) = row, request.viewed != nil {
+                if case let .request(request) = row, request.usesAcknowledgement {
                     Label("Acknowledge", systemImage: "checkmark")
                 } else {
                     Label("Seen", systemImage: "eye")

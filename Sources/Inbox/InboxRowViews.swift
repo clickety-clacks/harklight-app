@@ -243,13 +243,13 @@ struct InboxRowContent: View {
                 .foregroundStyle(palette.teal)
                 .accessibilityLabel("Seen")
         }
-        if !(row.isProgress && row.viewed != nil) &&
+        if !(row.isProgress && row.usesAcknowledgement) &&
             (row.localSeenSelected || row.informationalSeenStatus == .confirmed || row.serverSeen == true) {
-            Image(systemName: row.viewed == nil ? "eye" : "checkmark")
+            Image(systemName: row.usesAcknowledgement ? "checkmark" : "eye")
                 .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowStatusSymbolSize), weight: .semibold, relativeTo: .caption)
                 .frame(width: statusSize, height: statusSize)
                 .foregroundStyle(palette.teal)
-                .accessibilityLabel(row.viewed == nil ? "Seen" : "Acknowledged")
+                .accessibilityLabel(row.usesAcknowledgement ? "Acknowledged" : "Seen")
         }
     }
 

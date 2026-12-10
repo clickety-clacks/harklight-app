@@ -341,7 +341,7 @@ struct LiveRequestDetail: View {
     }
 
     private var hidesProgressAcknowledgement: Bool {
-        request.messageType == .progress && store.supportsViewedSeen
+        request.messageType == .progress && store.usesAcknowledgement
     }
 
     private var progressSeenAlreadySet: Bool {
@@ -411,7 +411,7 @@ struct LiveRequestDetail: View {
             } else if seenActionIsPending || submissionDisplay.isSending(.seen) {
                 SubmissionStatusMark(state: .sending, tint: detailColors.text)
             } else {
-                Image(systemName: store.supportsViewedSeen ? "checkmark" : "eye")
+                Image(systemName: store.usesAcknowledgement ? "checkmark" : "eye")
                     .foregroundStyle(seenToolbarTint == nil
                                      ? HarklightDesignSystem.palette(for: colorScheme).text
                                      : HarklightDesignSystem.palette(for: colorScheme).onBeam)
@@ -421,7 +421,7 @@ struct LiveRequestDetail: View {
         .tint(seenToolbarTint ?? HarklightDesignSystem.palette(for: colorScheme).raised)
         .disabled(submissionDisplay.retryAction(.seen) == nil &&
                   (sendControlsDisabled || !canFinishSeenAction || seenActionIsComplete))
-        .accessibilityLabel(Text(store.supportsViewedSeen
+        .accessibilityLabel(Text(store.usesAcknowledgement
             ? (seenActionIsComplete ? "Acknowledged" : "Acknowledge")
             : (seenActionIsComplete ? "Seen" : seenActionIsPending ? "Seen pending confirmation" : "Mark as seen")))
         .accessibilityValue(Text(seenActionIsComplete ? "Sent"
@@ -997,7 +997,7 @@ struct LiveRequestDetail: View {
                     InformationalSeenControl(status: seenStatus,
                         locallyCompleted: localExample?.localSeenSelected == true,
                         hidden: isSupersedesReadOnly || progressSeenAlreadySet || hidesProgressAcknowledgement,
-                        acknowledges: store.supportsViewedSeen,
+                        acknowledges: store.usesAcknowledgement,
                         sendDisabled: sendControlsDisabled,
                         textColor: detailColors.text,
                         secondaryTextColor: detailColors.secondary,

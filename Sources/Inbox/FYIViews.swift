@@ -391,6 +391,7 @@ struct FYIList: View {
     let markSeen: (InboxRequestRow) -> Void
     let retrySeen: (InboxRequestRow) -> Void
     var markViewed: (([InboxRequestRow]) -> Void)? = nil
+    var acknowledges = false
     let open: (RequestKey) -> Void
     @State private var order = InboxOrder.priority
     @Environment(\.colorScheme) private var colorScheme
@@ -411,7 +412,7 @@ struct FYIList: View {
 
     var body: some View {
         let palette = HarklightDesignSystem.palette(for: colorScheme)
-        let disabledReason = markViewed == nil ? markAllDisabledReason : nil
+        let disabledReason = acknowledges ? nil : markAllDisabledReason
         AnimatedInboxRows(rows: projection.sorted(order), rollbackKeys: projection.rollbackKeys,
                           requestKeys: { [$0.id] }) { shown, shrinking in
             List(shown) { item in
@@ -445,13 +446,13 @@ struct FYIList: View {
                               labelSpacing: HarklightDesignSystem.shape(.fyiListSortLabelGap))
                 if let markViewed {
                     Button {
-                        markViewed(items.filter(\.canMarkViewed))
+                        markViewed(projection.visibleItems.filter(\.canMarkViewed))
                     } label: {
                         Label("Mark All Seen", systemImage: "eye")
                     }
-                    .disabled(!items.contains(where: \.canMarkViewed))
+                    .disabled(!projection.visibleItems.contains(where: \.canMarkViewed))
                     .accessibilityIdentifier("fyi-mark-all-seen")
-                } else if !isReplied {
+                } else if !isReplied && !acknowledges {
                     Button("Mark All Seen") {
                         clearActionError()
                         for item in items where item.canMarkFYISeen { markSeen(item) }
@@ -516,8 +517,8 @@ struct FYIList: View {
         .accessibilityAction { open(item.key) }
         .accessibilityIdentifier("fyi-row-\(item.key.messageID.rawValue)")
         .swipeActions(edge: .leading, allowsFullSwipe: markViewed != nil) {
-            if let markViewed {
-                if item.canMarkViewed {
+            if acknowledges {
+                if let markViewed, item.canMarkViewed {
                     Button { markViewed([item]) } label: { Label("Seen", systemImage: "eye") }
                 }
             } else {
@@ -536,7 +537,7 @@ struct FYIList: View {
         }, retrySeen: {
             clearActionError()
             retrySeen(item)
-        }, acknowledges: markViewed != nil)
+        }, acknowledges: acknowledges)
     }
 }
 

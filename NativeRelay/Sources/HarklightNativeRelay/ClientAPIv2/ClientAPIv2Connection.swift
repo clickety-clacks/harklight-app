@@ -1252,13 +1252,14 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     /// True when this client and the Server speak a version with Seen
     /// (viewed) split from Acknowledged (the checkmark).
     public var seenAcknowledgedSplit: Bool { presentation.seenAcknowledgedSplit }
+    public var supportsViewedSeen: Bool { presentation.viewedSeenEnabled }
 
     /// Seen (viewed) for the revision the person looked at. Sent directly;
     /// its item comes back as the write result. Nil when nothing was sent:
     /// the Server has no Seen, the account is unavailable, or the item is
     /// shared (never Seen). A moved revision answers `stale`.
     public func markViewed(itemID: ExactText, requestRevision: UInt64) async throws -> ViewedOutcome? {
-        guard seenAcknowledgedSplit, access.state == .available,
+        guard supportsViewedSeen, access.state == .available,
               model.snapshot.items[itemID]?.shared == nil else { return nil }
         let generation = model.syncPosition.generation
         let response: APIResponse
@@ -1281,7 +1282,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     /// result per row sent, in order. Shared items are left out. The items
     /// themselves arrive through the feed.
     public func markViewed(_ items: [(itemID: ExactText, requestRevision: UInt64)]) async throws -> [ViewedResult] {
-        guard seenAcknowledgedSplit, access.state == .available else { return [] }
+        guard supportsViewedSeen, access.state == .available else { return [] }
         let snapshot = model.snapshot
         let rows = items.filter { snapshot.items[$0.itemID]?.shared == nil }
         guard !rows.isEmpty else { return [] }
