@@ -636,6 +636,7 @@ final class NativeConversationAvailability {
 @Observable
 private final class NativeRelaySnapshotState {
     var confirmedContext: ProfileContext?
+    var appUpdateContext: ProfileContext?
     var failure: (context: ProfileContext, result: NativeRelayRefreshResult)?
 }
 
@@ -672,6 +673,10 @@ final class NativeRelayLifecycle {
     var onV2FeedOpened: ((ProfileContext, UUID) -> Void)?
     var onV2AccountAccessChanged: ((ClientAPIAccessState, ProfileContext) -> Void)?
     var v2AccountAccess: ClientAPIAccessState? { v2Connection?.access.state }
+
+    func requiresAppUpdate(for context: ProfileContext) -> Bool {
+        snapshotState.appUpdateContext == context
+    }
 
     var shouldPollV2PausedAccount: Bool {
         v2Connection?.access.state == .paused && v2Connection?.canPollMe == true
@@ -813,7 +818,14 @@ final class NativeRelayLifecycle {
                   legacyReceiptCutoff: Date? = nil, diagnostics: NativeClientDiagnosticJournal? = nil) throws {
         let retainedFiles = try ConversationFileStorage(identity: context.identity)
         let attempt = UUID()
-        let access = ClientAPIAccess(transport: transport) { [weak self] _ in
+        let access = ClientAPIAccess(transport: transport, onAppUpdateChanged: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.activeTransportAttemptID == attempt,
+                      let connection = self.v2Connection else { return }
+                self.snapshotState.appUpdateContext = connection.access.requiresAppUpdate ? context : nil
+                if !connection.access.requiresAppUpdate { self.startV2Foreground() }
+            }
+        }) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.activeTransportAttemptID == attempt, self.v2DepartureTask == nil,
                       let state = self.v2AccountAccess else {
@@ -902,6 +914,7 @@ final class NativeRelayLifecycle {
         self.context = context
         activeTransportAttemptID = attempt
         v2Connection = connection
+        snapshotState.appUpdateContext = connection.access.requiresAppUpdate ? context : nil
         featureFlags.connect(context: context, connectionID: attempt)
         startV2Foreground()
         _ = requestV2PushRegistration()
@@ -1568,6 +1581,7 @@ final class NativeRelayLifecycle {
         onV2AccountAccessChanged = nil
         onV2FeedOpened = nil
         v2Connection = nil
+        snapshotState.appUpdateContext = nil
         v2Task?.cancel()
         featureFlags.reset()
         refreshGeneration = UUID()
@@ -1618,10 +1632,11 @@ final class NativeRelayLifecycle {
             let attempt = activeTransportAttemptID
             let openingCount = connection.sync.feedStatus.openingCount
             do {
-                if connection.access.state == .paused {
+                if connection.access.state == .paused || connection.access.requiresAppUpdate {
                     try await connection.refreshMe(userInitiated: userInitiated)
                 }
-                guard v2Connection === connection, connection.access.state == .available else { return .unavailable }
+                guard v2Connection === connection, connection.access.state == .available,
+                      !connection.access.requiresAppUpdate else { return .unavailable }
                 try await connection.catchUp(userInitiated: userInitiated)
                 guard v2Connection === connection else { return .unavailable }
                 confirmedRelayContext = context

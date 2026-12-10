@@ -312,8 +312,14 @@ private struct AppRouteContent: View {
             }
         case .inbox:
             if let store = launch.inboxPresentation {
-                LiveContentView(store: store, samples: samples, launch: launch,
-                                archiveDeparture: launch.displayedArchiveDeparture)
+                if NativeRelayLifecycle.shared.requiresAppUpdate(for: store.notificationContext),
+                   let account = launch.activeEnrollmentRecord {
+                    AccountAppUpdateScreen(accountName: account.accountTitle(among: launch.signedInAccounts),
+                                           store: store, launch: launch)
+                } else {
+                    LiveContentView(store: store, samples: samples, launch: launch,
+                                    archiveDeparture: launch.displayedArchiveDeparture)
+                }
             } else if case let .fixture(store) = launch.state,
                       let presentation = store.presentationStore {
                 LiveContentView(store: presentation, samples: samples,

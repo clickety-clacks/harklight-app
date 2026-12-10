@@ -25,6 +25,72 @@ final class HarklightUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Welcome to Harklight"].exists)
     }
 
+    func testAccountShowsUpdateFromMinimumAndVersionRefusal() async throws {
+        let namespace = "Harklight.update-ui." + UUID().uuidString
+        let host = try SignInLoopbackHost(personID: namespace, displayName: "Studio")
+        defer { host.close() }
+        let port = try await host.start()
+        let app = signInWithCode(namespace: namespace, port: port)
+        let discovery = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in host.advertisedAppBuild != nil }, object: nil)
+        let discovered = await XCTWaiter.fulfillment(of: [discovery], timeout: 20)
+        XCTAssertEqual(discovered, .completed)
+        let installedBuild = try XCTUnwrap(host.advertisedAppBuild)
+        XCTAssertGreaterThan(installedBuild, 0)
+
+        app.terminate()
+        host.setMinimum(installedBuild + 1, refuseRequests: false)
+        app.launch()
+        let title = app.staticTexts["account-app-update-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertEqual(title.label, "Update Harklight to keep using Studio")
+        XCTAssertTrue(app.descendants(matching: .any)["update-harklight-link"].waitForExistence(timeout: 15))
+        let updateSettings = app.buttons["account-app-update-settings"]
+        XCTAssertTrue(updateSettings.exists)
+
+        let otherHost = try SignInLoopbackHost(personID: namespace + ".other", displayName: "Home")
+        defer { otherHost.close() }
+        let otherPort = try await otherHost.start()
+        updateSettings.tap()
+        let addAccount = app.buttons["Add account"]
+        XCTAssertTrue(addAccount.waitForExistence(timeout: 10), app.debugDescription)
+        addAccount.tap()
+        enterSignInCode(in: app, port: otherPort)
+        let otherDiscovery = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in otherHost.advertisedAppBuild == installedBuild }, object: nil)
+        let otherDiscovered = await XCTWaiter.fulfillment(of: [otherDiscovery], timeout: 20)
+        XCTAssertEqual(otherDiscovered, .completed)
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(title.exists)
+        let inboxSettings = app.buttons["inbox-settings"]
+        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 10), app.debugDescription)
+        inboxSettings.tap()
+        let studioAccount = app.buttons["Studio"]
+        XCTAssertTrue(studioAccount.waitForExistence(timeout: 10), app.debugDescription)
+        studioAccount.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 20), app.debugDescription)
+
+        // Model a limit raised after discovery: /me still has the old minimum
+        // and the next sync request returns the typed HTTP 426.
+        app.terminate()
+        host.setMinimum(installedBuild + 1, advertiseOnMe: false)
+        app.launch()
+        let refusal = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in host.versionRefusals > 0 }, object: nil)
+        let outcome = await XCTWaiter.fulfillment(of: [refusal], timeout: 20)
+        XCTAssertEqual(outcome, .completed)
+        XCTAssertTrue(title.waitForExistence(timeout: 20), app.debugDescription)
+
+        app.terminate()
+        host.setMinimum(nil)
+        app.launch()
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(title.exists)
+    }
+
     func testUnreadableStoreAtLaunchKeepsSignedInPhoneOutOfSignInAndReconnects() async throws {
         let namespace = "Harklight.sign-in-ui." + UUID().uuidString
         let host = try SignInLoopbackHost(personID: namespace)
@@ -61,6 +127,12 @@ final class HarklightUITests: XCTestCase {
         app.launchArguments = ["--harklight-test-real-sign-in"]
         app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = namespace
         app.launch()
+        enterSignInCode(in: app, port: port)
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
+        return app
+    }
+
+    private func enterSignInCode(in app: XCUIApplication, port: UInt16) {
         let server = app.textFields["Server"]
         XCTAssertTrue(server.waitForExistence(timeout: 10), app.debugDescription)
         server.tap()
@@ -78,8 +150,6 @@ final class HarklightUITests: XCTestCase {
         code.tap()
         code.typeText("123456")
         app.buttons["Sign in with code"].tap()
-        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
-        return app
     }
 
     func testSignedOutFormStartsNeutral() throws {
@@ -1180,17 +1250,36 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     private let queue = DispatchQueue(label: "sign-in-ui-host")
     private let listener: NWListener
     private let personID: String
+    private let displayName: String?
     private var connections: [NWConnection] = []
     private let lock = NSLock()
     private var verifiedCode = false
     private var redeemed = false
     private var feeds = 0
+    private var appBuild: Int?
+    private var refusalCount = 0
+    private var minimumBuild: Int?
+    private var advertiseOnMe = true
+    private var refuseRequests = true
+    var advertisedAppBuild: Int? { lock.withLock { appBuild } }
+    var versionRefusals: Int { lock.withLock { refusalCount } }
+
+    func setMinimum(_ build: Int?, advertiseOnMe: Bool = true, refuseRequests: Bool = true) {
+        lock.withLock {
+            minimumBuild = build
+            self.advertiseOnMe = advertiseOnMe
+            self.refuseRequests = refuseRequests
+            refusalCount = 0
+        }
+    }
+
     var completedSignIn: Bool { lock.withLock { verifiedCode && redeemed } }
     /// How many times a signed-in app has opened its live change feed.
     var openedFeeds: Int { lock.withLock { feeds } }
 
-    init(personID: String) throws {
+    init(personID: String, displayName: String? = nil) throws {
         self.personID = personID
+        self.displayName = displayName
         let bundle = Bundle(for: HarklightUITests.self)
         let url = try XCTUnwrap(bundle.url(forResource: "guided-local-tls", withExtension: "p12"))
         var items: CFArray?
@@ -1256,6 +1345,21 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     }
 
     private func reply(_ connection: NWConnection, path: String, header: String, body: Data) {
+        let build = header.components(separatedBy: "\r\n")
+            .first { $0.lowercased().hasPrefix("harklight-ios-app-build:") }
+            .flatMap { Int($0.dropFirst("harklight-ios-app-build:".count).trimmingCharacters(in: .whitespaces)) }
+        let minimum = lock.withLock {
+            if path == "/v2/me" { appBuild = build }
+            return minimumBuild
+        }
+        if let minimum, let build, build < minimum, path != "/v2/me", lock.withLock({ refuseRequests }) {
+            lock.withLock { refusalCount += 1 }
+            replyJSON(connection, status: "426 Upgrade Required", response: [
+                "error": "app_update_required", "retryable": false, "min_ios_app_build": minimum,
+                "request_id": "update-required-fixture"
+            ])
+            return
+        }
         if path == "/v2/changes", header.lowercased().contains("text/event-stream") {
             lock.withLock { feeds += 1 }
             connection.send(content: Data("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: keep-alive\r\n\r\n".utf8),
@@ -1263,7 +1367,7 @@ private final class SignInLoopbackHost: @unchecked Sendable {
             return
         }
         let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
-        let response: [String: Any]
+        var response: [String: Any]
         switch path {
         case "/v2/auth/methods": response = ["methods": ["owner_code"]]
         case "/v2/auth/transactions": response = ["transaction": "ui-sign-in"]
@@ -1274,10 +1378,16 @@ private final class SignInLoopbackHost: @unchecked Sendable {
             lock.withLock { redeemed = fields["transaction"] as? String == "ui-sign-in" && fields["public_key"] != nil }
             response = ["person_id": personID, "device_id": "ui-device", "duplicate": false,
                         "method": "owner_code", "old_device": "unknown"]
+            if let displayName { response["display_name"] = displayName }
         case "/v2/me":
             response = ["account": ["state": "active"], "features": [:], "limits": [:],
                         "server": ["id": String(repeating: "a", count: 32)],
                         "principal": ["person_id": personID, "device_id": "ui-device"]]
+            if lock.withLock({ advertiseOnMe }), let minimum {
+                response["min_ios_app_build"] = minimum
+            } else {
+                response["min_ios_app_build"] = NSNull()
+            }
         case "/v2/settings":
             response = ["rev": 1, "settings": ["rev": 1, "priority_levels": [],
                 "push": ["state": "ready", "revision": 1, "environment": "sandbox",
@@ -1285,8 +1395,12 @@ private final class SignInLoopbackHost: @unchecked Sendable {
         case "/v2/changes": response = ["rev": 0, "changes": [], "more": false]
         default: response = ["rev": 0, "items": [], "counts": ["unresolved": 0]]
         }
+        replyJSON(connection, status: "200 OK", response: response)
+    }
+
+    private func replyJSON(_ connection: NWConnection, status: String, response: [String: Any]) {
         let bytes = (try? JSONSerialization.data(withJSONObject: response)) ?? Data("{}".utf8)
-        let reply = Data("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(bytes.count)\r\nConnection: close\r\n\r\n".utf8) + bytes
+        let reply = Data("HTTP/1.1 \(status)\r\nContent-Type: application/json\r\nContent-Length: \(bytes.count)\r\nConnection: close\r\n\r\n".utf8) + bytes
         connection.send(content: reply, completion: .contentProcessed { _ in connection.cancel() })
     }
 

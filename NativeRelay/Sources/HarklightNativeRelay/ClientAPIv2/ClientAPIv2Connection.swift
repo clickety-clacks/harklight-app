@@ -154,7 +154,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         })
         self.outbox = try ActionOutbox(persistence: persistence, transport: transport, outcomes: outcomes,
             errors: errors, startsPaused: foregroundOnlyWrites, canSend: { entry in
-                access.state == .available &&
+                access.state == .available && !access.requiresAppUpdate &&
                     relay.connection?.canSendInCurrentScope == true &&
                     (entry.operation != "priority_levels" || relay.connection?.priorityLevelsEditingEnabled == true) &&
                     (entry.operation != "dismiss_progress" || relay.connection?.presentation.progressDismissalEnabled == true) &&
@@ -193,6 +193,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                                        return (try? await connection.renegotiateSharedScope()) == true
                                    })
         relay.connection = self
+        access.restoreAppMinimum(from: savedMe)
         access.restorePause(from: model, savedMePaused: savedMe?.accountState == "paused", errors: errors)
     }
 
@@ -452,7 +453,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         lock.withLock { negotiatingForegroundScope = true }
         let discovered = await readMeUntilRead(userInitiated: true)
         lock.withLock { negotiatingForegroundScope = false }
-        guard discovered, access.state == .available, !Task.isCancelled else { return }
+        guard discovered, access.state == .available, !access.requiresAppUpdate, !Task.isCancelled else { return }
         let (signals, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (settings, settingsContinuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (queued, queuedContinuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
