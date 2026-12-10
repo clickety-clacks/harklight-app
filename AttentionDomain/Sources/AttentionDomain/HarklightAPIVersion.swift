@@ -10,7 +10,7 @@ public enum HarklightAPIVersion {
     /// The wire as it was before versioning; a Server or saved state that
     /// names no version speaks this one.
     public static let baseline = "2026-12-09"
-    public static let pin = "2026-12-11"
+    public static let pin = seenAcknowledgedSplit
 
     /// Seen is split: the checkmark becomes `acknowledged` (`POST
     /// /v2/items/{id}/acknowledge`), and `seen` now means the person viewed
