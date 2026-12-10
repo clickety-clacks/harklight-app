@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "join-server-compatibility",
+          "symbol": "person.badge.plus",
+          "title": "Join your account across Server versions",
+          "detail": "Invitations work when the Server cannot report its enrollment features, including on older versions."
+        },
+        {
           "id": "account-app-update",
           "symbol": "arrow.down.app",
           "title": "See when an account needs a newer Harklight",
