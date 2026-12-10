@@ -52,7 +52,7 @@ public enum ServerModelV2Projection {
         }
     }
 
-    static func answerOutcome(_ answer: APIAnswer?) -> AccountAnswerOutcome? {
+    public static func answerOutcome(_ answer: APIAnswer?) -> AccountAnswerOutcome? {
         guard let answer else { return nil }
         switch answer.kind {
         case "seen": return .seen

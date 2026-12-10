@@ -139,6 +139,22 @@ final class ConversationPresentationTests: XCTestCase {
         XCTAssertEqual(rows.map(\.note), ["After lunch", nil])
     }
 
+    /// Grouped questions: another recipient's grouped answer shows each
+    /// question with its pick and note, or its Other text.
+    func testSharedRowsShowEachQuestionOfAGroupedAnswer() throws {
+        let message = #"{"title":"Offsite","answer_ui":{"schema":"attention-client.choice-groups/1","groups":[{"id":"day","question":"Which day?","actions":[{"id":"tue","label":"Tuesday","kind":"value","value":"tue"},{"id":"thu","label":"Thursday","kind":"value","value":"thu"}]},{"id":"place","question":"Where?","actions":[{"id":"office","label":"Office","kind":"value","value":"office"}]}]}}"#
+        let answers = #"[{"person_id":"other","terminal":{"state":"answered","at_ms":300,"answer":{"kind":"groups","groups":[{"id":"day","answer":{"kind":"choice","id":"tue","label":"Tuesday","note":"Morning"}},{"id":"place","answer":{"kind":"reply","text":"The library"}}]},"by_this_person":false,"answer_id":"a1","speaker":{"kind":"person","id":"other","display_name":"Dana"}}}]"#
+        let item = try sharedItem(policy: #"{"kind":"everyone"}"#, canAnswer: true,
+                                  settled: false, answers: answers, message: message)
+        let (store, _, key) = try sharedStore(item)
+        let request = try XCTUnwrap(store.request(for: key))
+        let shared = try XCTUnwrap(store.conversation(for: key)?.shared)
+        let rows = SharedAnswerPresentation.rows(in: shared, projection: request.projection)
+        XCTAssertEqual(rows.map(\.name), ["Dana"])
+        XCTAssertEqual(rows.map(\.answer), ["Which day?\nTuesday\nMorning\n\nWhere?\nThe library"])
+        XCTAssertEqual(rows.map(\.note), [nil])
+    }
+
     func testAnAnsweredCardTakesTheNoteOfAChoiceOutcomeOnly() {
         let noted = AccountAnswerOutcome.choice(id: ExactText("yes"), label: ExactText("Yes"), note: ExactText("Friday"))
         XCTAssertEqual(AnswerConfirmationText.note(accountAnswerOutcome: noted), "Friday")
