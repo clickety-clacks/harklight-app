@@ -15,7 +15,8 @@ final class SeenAcknowledgedSplitTests: XCTestCase {
 
     private func me(api: String?) -> String {
         let member = api.map { #","api":{"version":"\#($0)","oldest":"2026-12-09","newest":"\#($0)"}"# } ?? ""
-        return #"{"account":{"state":"active"},"features":{},"limits":{}\#(member)}"#
+        let features = api == split ? #"{"seen":true}"# : "{}"
+        return #"{"account":{"state":"active"},"features":\#(features),"limits":{}\#(member)}"#
     }
 
     /// An item as a Server on the split version renders it.

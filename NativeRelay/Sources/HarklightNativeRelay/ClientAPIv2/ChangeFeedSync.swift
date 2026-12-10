@@ -325,6 +325,8 @@ public actor ChangeFeedSync {
         } catch let error where (transport as? ClientAPIAccess)?.state == .revoked {
             report(Self.feedOperation, phase: "open", error: error, initiator: .deviceRevoked)
             return .revoked
+        } catch let error as APIError where error.requiresAppUpdate {
+            return .cancelled
         } catch is CancellationError {
             return .cancelled
         } catch let error as ApplyFailure where error.underlying is SyncNeedsRebaseline {
@@ -357,6 +359,7 @@ public actor ChangeFeedSync {
     }
 
     private func endAfterRequestFailure(_ error: any Error, phase: String) -> FeedEnd {
+        if (error as? APIError)?.requiresAppUpdate == true { return .cancelled }
         if (transport as? ClientAPIAccess)?.state == .revoked {
             report(Self.feedOperation, phase: phase, error: error, initiator: .deviceRevoked)
             return .revoked

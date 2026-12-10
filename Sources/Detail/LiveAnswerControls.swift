@@ -676,6 +676,7 @@ struct InformationalSeenControl: View {
     let status: InformationalSeenStatus
     let locallyCompleted: Bool
     let hidden: Bool
+    var acknowledges = false
     let sendDisabled: Bool
     let textColor: Color
     let secondaryTextColor: Color
@@ -693,7 +694,7 @@ struct InformationalSeenControl: View {
         Button {} label: {
             HStack(spacing: 8) {
                 SubmissionStatusMark(state: .sending, tint: textColor)
-                Text("Seen")
+                Text(acknowledges ? "Acknowledge" : "Seen")
             }
             .font(.body.weight(.semibold))
             .foregroundStyle(textColor)
@@ -704,7 +705,7 @@ struct InformationalSeenControl: View {
         .controlSize(.large)
         .fixedSize(horizontal: true, vertical: false)
         .disabled(true)
-        .accessibilityLabel("Seen, sending")
+        .accessibilityLabel(acknowledges ? "Acknowledgment, sending" : "Seen, sending")
         .accessibilityIdentifier("request-seen-action")
     }
 
@@ -712,9 +713,9 @@ struct InformationalSeenControl: View {
         if hidden {
             EmptyView()
         } else if locallyCompleted || seenActionPresentation.isCompleted {
-            AnswerConfirmationCard(title: "Seen", answer: nil,
+            AnswerConfirmationCard(title: acknowledges ? "Acknowledged" : "Seen", answer: nil,
                 identifier: "request-seen-confirmation",
-                accessibilityValue: "Completed", symbolName: "checkmark", showsSentMark: true)
+                accessibilityValue: "Completed", symbolName: acknowledges ? "checkmark" : "eye", showsSentMark: true)
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 switch status {
@@ -724,7 +725,7 @@ struct InformationalSeenControl: View {
                     // It did not go through: the button itself offers Retry.
                     Button(action: submission.retryAction(.seen) ?? onSeen) {
                         Label {
-                            Text("Seen")
+                            Text(acknowledges ? "Acknowledge" : "Seen")
                         } icon: {
                             SubmissionStatusMark(state: .failed, tint: textColor)
                         }
@@ -737,12 +738,13 @@ struct InformationalSeenControl: View {
                     .controlSize(.large)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(submission.retryAction(.seen) == nil && sendDisabled)
-                    .accessibilityLabel("Retry Seen")
+                    .accessibilityLabel(acknowledges ? "Retry Acknowledgment" : "Retry Seen")
                     .accessibilityValue("Did not send")
                     .accessibilityIdentifier("request-seen-action")
                 case .available:
                     Button(action: onSeen) {
-                        Label("Seen", systemImage: "eye")
+                        Label(acknowledges ? "Acknowledge" : "Seen",
+                              systemImage: acknowledges ? "checkmark" : "eye")
                             .font(.body.weight(.semibold))
                             .foregroundStyle(textColor)
                             .padding(.horizontal, 6)
@@ -752,15 +754,15 @@ struct InformationalSeenControl: View {
                     .controlSize(.large)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(sendDisabled)
-                    .accessibilityLabel(Text(seenActionPresentation.accessibilityLabel))
+                    .accessibilityLabel(Text(acknowledges ? "Acknowledge" : seenActionPresentation.accessibilityLabel))
                     .accessibilityValue(Text(seenActionPresentation.accessibilityValue))
                     .accessibilityIdentifier("request-seen-action")
                 case .pending:
                     sendingSeenButton
                 case .confirmed:
-                    AnswerConfirmationCard(title: "Seen", answer: nil,
+                    AnswerConfirmationCard(title: acknowledges ? "Acknowledged" : "Seen", answer: nil,
                         identifier: "request-seen-confirmation",
-                        accessibilityValue: "Completed", symbolName: "checkmark", showsSentMark: true)
+                        accessibilityValue: "Completed", symbolName: acknowledges ? "checkmark" : "eye", showsSentMark: true)
                 case .resolvedWithoutSeen:
                     Image(systemName: "checkmark.circle")
                         .accessibilityLabel("Resolved without Seen confirmation")
@@ -984,8 +986,10 @@ struct LiveCompatibilityActions: View {
             InformationalSeenControl(status: seenStatus,
                 locallyCompleted: localExample?.localSeenSelected == true,
                 hidden: hideAnswerControls ||
+                    (request.messageType == .progress && store.usesAcknowledgement) ||
                     (seenStatus == .available && request.messageType == .progress &&
                         store.inboxRow(for: request.key)?.isUnseenProgress == false),
+                acknowledges: store.usesAcknowledgement,
                 sendDisabled: sendDisabled,
                 textColor: detailColors.text,
                 secondaryTextColor: detailColors.secondary,

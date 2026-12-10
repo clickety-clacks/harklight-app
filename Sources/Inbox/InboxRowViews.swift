@@ -236,12 +236,20 @@ struct InboxRowContent: View {
                 .foregroundStyle(palette.amber)
                 .accessibilityLabel("Unread conversation")
         }
-        if row.localSeenSelected || row.informationalSeenStatus == .confirmed {
-            Image(systemName: "checkmark")
+        if row.viewed == true {
+            Image(systemName: "eye")
                 .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowStatusSymbolSize), weight: .semibold, relativeTo: .caption)
                 .frame(width: statusSize, height: statusSize)
                 .foregroundStyle(palette.teal)
                 .accessibilityLabel("Seen")
+        }
+        if !(row.isProgress && row.usesAcknowledgement) &&
+            (row.localSeenSelected || row.informationalSeenStatus == .confirmed || row.serverSeen == true) {
+            Image(systemName: row.usesAcknowledgement ? "checkmark" : "eye")
+                .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowStatusSymbolSize), weight: .semibold, relativeTo: .caption)
+                .frame(width: statusSize, height: statusSize)
+                .foregroundStyle(palette.teal)
+                .accessibilityLabel(row.usesAcknowledgement ? "Acknowledged" : "Seen")
         }
     }
 

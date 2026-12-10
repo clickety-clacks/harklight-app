@@ -154,7 +154,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         })
         self.outbox = try ActionOutbox(persistence: persistence, transport: transport, outcomes: outcomes,
             errors: errors, startsPaused: foregroundOnlyWrites, canSend: { entry in
-                access.state == .available &&
+                access.state == .available && !access.requiresAppUpdate &&
                     relay.connection?.canSendInCurrentScope == true &&
                     (entry.operation != "priority_levels" || relay.connection?.priorityLevelsEditingEnabled == true) &&
                     (entry.operation != "dismiss_progress" || relay.connection?.presentation.progressDismissalEnabled == true) &&
@@ -193,6 +193,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                                        return (try? await connection.renegotiateSharedScope()) == true
                                    })
         relay.connection = self
+        access.restoreAppMinimum(from: savedMe)
         access.restorePause(from: model, savedMePaused: savedMe?.accountState == "paused", errors: errors)
     }
 
@@ -452,7 +453,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         lock.withLock { negotiatingForegroundScope = true }
         let discovered = await readMeUntilRead(userInitiated: true)
         lock.withLock { negotiatingForegroundScope = false }
-        guard discovered, access.state == .available, !Task.isCancelled else { return }
+        guard discovered, access.state == .available, !access.requiresAppUpdate, !Task.isCancelled else { return }
         let (signals, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (settings, settingsContinuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (queued, queuedContinuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -514,10 +515,8 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             guard try await renegotiateSharedScope(userInitiated: userInitiated) else { throw error }
             try await sync.catchUp(userInitiated: userInitiated)
         }
-        // Pull-to-refresh and push catch-up need not read /me again. Their
-        // authenticated refresh still recovers an earlier profile-read outage
-        // for this account. Endpoint-specific refusals still need a successful
-        // /me read; keep their retry action and unrelated failures.
+        // An authenticated catch-up can recover an earlier connectivity
+        // failure. Endpoint-specific refusals still need a successful /me read.
         errors.resolve(concern: .snapshot, operation: "me", resolvedBy: nil) {
             $0.retryable && ErrorLogReason.isConnectivityFailure(domain: $0.domain, code: $0.code)
         }
@@ -1252,13 +1251,14 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     /// True when this client and the Server speak a version with Seen
     /// (viewed) split from Acknowledged (the checkmark).
     public var seenAcknowledgedSplit: Bool { presentation.seenAcknowledgedSplit }
+    public var supportsViewedSeen: Bool { presentation.viewedSeenEnabled }
 
     /// Seen (viewed) for the revision the person looked at. Sent directly;
     /// its item comes back as the write result. Nil when nothing was sent:
     /// the Server has no Seen, the account is unavailable, or the item is
     /// shared (never Seen). A moved revision answers `stale`.
     public func markViewed(itemID: ExactText, requestRevision: UInt64) async throws -> ViewedOutcome? {
-        guard seenAcknowledgedSplit, access.state == .available,
+        guard supportsViewedSeen, access.state == .available,
               model.snapshot.items[itemID]?.shared == nil else { return nil }
         let generation = model.syncPosition.generation
         let response: APIResponse
@@ -1281,7 +1281,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     /// result per row sent, in order. Shared items are left out. The items
     /// themselves arrive through the feed.
     public func markViewed(_ items: [(itemID: ExactText, requestRevision: UInt64)]) async throws -> [ViewedResult] {
-        guard seenAcknowledgedSplit, access.state == .available else { return [] }
+        guard supportsViewedSeen, access.state == .available else { return [] }
         let snapshot = model.snapshot
         let rows = items.filter { snapshot.items[$0.itemID]?.shared == nil }
         guard !rows.isEmpty else { return [] }

@@ -848,6 +848,8 @@ public struct APIMe: Equatable, Sendable {
         return pushPrincipal?.serverID
     }
 
+    public var minimumIOSAppBuild: Int? { body.uniqueValue(named: "min_ios_app_build")?.integerValue }
+
     public var handoffCaptionsEnabled: Bool { features["handoff_captions"] == true }
 
     public var pushPrincipal: APIPushPrincipal? {

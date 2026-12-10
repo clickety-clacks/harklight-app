@@ -371,6 +371,17 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
     }
 
+    private var displayedUnseenMessages: [InboxRequestRow] {
+        let displayed = Set(cardNavigationIDs)
+        return requests.filter {
+            $0.canMarkViewed && !$0.isFYI && !$0.isProgress && displayed.contains(.request($0.key))
+        }
+    }
+
+    private func markRowsSeen(_ rows: [InboxRequestRow]) {
+        conversationStore?.markViewed(rows.map { ($0.key, $0.requestRevision) })
+    }
+
     private func markFYISeen(_ row: InboxRequestRow) {
         guard let store = conversationStore else { return }
         if !store.markFYISeen(row.key, requestRevision: row.requestRevision) {
@@ -505,6 +516,34 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         })
     }
 
+    private func fyiDetail(for tab: InboxWorkspaceTab) -> some View {
+        let markViewed: (([InboxRequestRow]) -> Void)? =
+            conversationStore?.supportsViewedSeen == true ? { markRowsSeen($0) } : nil
+        return FYIList(projection: fyiProjection(for: tab),
+                       activeFYIsOnly: activeFYIsOnly,
+                       isReplied: tab == .replied,
+                       actionError: tab == .inbox ? fyiSeenActionError : nil,
+                       clearActionError: { fyiSeenActionError = nil },
+                       markSeen: markFYISeen, retrySeen: retryFYISeen,
+                       markViewed: markViewed,
+                       acknowledges: conversationStore?.usesAcknowledgement == true) { key in
+            guard fyis(for: tab).contains(where: { $0.key == key && !$0.isRetracted }) else { return }
+            relatedMessageNavigationPath.append(.fyi(key))
+        }
+        // Switching lists starts the other digest at its own scroll position.
+        .id(tab)
+    }
+
+    private var progressDetail: some View {
+        let markViewed: (([InboxRequestRow]) -> Void)? =
+            conversationStore?.supportsViewedSeen == true ? { markRowsSeen($0) } : nil
+        return ProgressPage(bars: progressPageBars, clear: { row in
+            conversationStore?.dismissProgressFromUser(row.key, revision: row.requestRevision)
+        }, open: { key in
+            relatedMessageNavigationPath.append(.progressBar(key))
+        }, markAllSeen: markViewed)
+    }
+
     @ViewBuilder
     private func detailContent(for item: InboxSelection?, tab: InboxWorkspaceTab, inlineChat: Bool,
                                inlineChatWidth: CGFloat) -> some View {
@@ -534,24 +573,9 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                             .id(id)
                     }
                 case .fyis?:
-                    FYIList(projection: fyiProjection(for: tab),
-                            activeFYIsOnly: activeFYIsOnly,
-                            isReplied: tab == .replied, actionError: tab == .inbox ? fyiSeenActionError : nil,
-                            clearActionError: { fyiSeenActionError = nil },
-                            markSeen: markFYISeen, retrySeen: retryFYISeen) { key in
-                        guard fyis(for: tab).contains(where: { $0.key == key && !$0.isRetracted }) else { return }
-                        relatedMessageNavigationPath.append(.fyi(key))
-                    }
-                    // Each list's FYIs are their own list, so switching Inbox |
-                    // Replied starts the other one fresh rather than reusing
-                    // this one's scroll position.
-                    .id(tab)
+                    fyiDetail(for: tab)
                 case .progress?:
-                    ProgressPage(bars: progressPageBars, clear: { row in
-                        conversationStore?.dismissProgressFromUser(row.key, revision: row.requestRevision)
-                    }, open: { key in
-                        relatedMessageNavigationPath.append(.progressBar(key))
-                    })
+                    progressDetail
                 case let .notificationPending(serial)?:
                     if let presentation = notificationPendingPresentation(for: serial) {
                         InboxNotificationPendingDetail(
@@ -764,6 +788,18 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     ToolbarItem(placement: .bottomBar) {
                         InboxSortMenu(order: $inboxOrder, title: "Sort Inbox", identifier: "inbox-sort",
                                       usesStackedLabel: true)
+                    }
+                }
+                if tab == .inbox, conversationStore?.supportsViewedSeen == true {
+                    ToolbarItem(placement: .bottomBar) {
+                        Button {
+                            markRowsSeen(displayedUnseenMessages)
+                        } label: {
+                            Label("Mark All Seen", systemImage: "eye")
+                                .labelStyle(.iconOnly)
+                        }
+                        .disabled(displayedUnseenMessages.isEmpty)
+                        .accessibilityIdentifier("inbox-mark-all-seen")
                     }
                 }
                 if isPortraitOverlay {

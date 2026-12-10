@@ -362,6 +362,7 @@ struct InboxMessageActions {
     let dismissProgress: (RequestKey, UInt64) -> Void
     let markSeen: (InboxSelection) -> Void
     let markNoComment: (InboxSelection) -> Void
+    var markViewed: (InboxRequestRow) -> Void = { _ in }
 }
 
 struct InboxMessageRow: View {
@@ -385,7 +386,16 @@ struct InboxMessageRow: View {
                 swipeActions
             }
             .swipeActions(edge: .leading, allowsFullSwipe: allowsFullSwipe) {
-                swipeActions
+                if case let .request(request) = row, request.viewed != nil {
+                    if request.canMarkViewed && !request.isProgress {
+                        Button { actions.markViewed(request) } label: {
+                            Label("Seen", systemImage: "eye")
+                        }
+                        .accessibilityIdentifier("inbox-mark-viewed")
+                    }
+                } else {
+                    swipeActions
+                }
             }
             .id(InboxListRowScrollTarget(tab: tab, selection: row.id))
             .accessibilityIdentifier(row.accessibilityID)
@@ -407,7 +417,11 @@ struct InboxMessageRow: View {
             }
         case .seen?:
             Button { actions.markSeen(row.id) } label: {
-                Label("Seen", systemImage: "checkmark")
+                if case let .request(request) = row, request.usesAcknowledgement {
+                    Label("Acknowledge", systemImage: "checkmark")
+                } else {
+                    Label("Seen", systemImage: "eye")
+                }
             }
             .tint(designPalette.teal)
             .accessibilityIdentifier("inbox-mark-seen")
@@ -658,7 +672,7 @@ struct InboxReplyItemRow: View {
 
     private var seenButton: some View {
         Button { actions.markSeen?() } label: {
-            Label("Seen", systemImage: "checkmark")
+            Label("Seen", systemImage: "eye")
         }
         .disabled(actions.markSeen == nil)
         .tint(HarklightDesignSystem.palette(for: colorScheme).teal)
@@ -1222,7 +1236,11 @@ struct InboxList: View {
                 dismissProgress: { [store = conversationStore] key, revision in
                     store?.dismissProgressFromUser(key, revision: revision)
                 }, markSeen: markSeen,
-                markNoComment: markNoComment))
+                markNoComment: markNoComment, markViewed: markViewed))
+    }
+
+    private func markViewed(_ row: InboxRequestRow) {
+        conversationStore?.markViewed(row.key, requestRevision: row.requestRevision)
     }
 
     private func threadExpansionBinding(for id: InboxListEntryID) -> Binding<Bool> {
@@ -1277,7 +1295,7 @@ struct InboxList: View {
                     actions: InboxMessageActions(
                         dismissProgress: { [store = conversationStore] key, revision in
                             store?.dismissProgressFromUser(key, revision: revision)
-                        }, markSeen: markSeen, markNoComment: markNoComment),
+                        }, markSeen: markSeen, markNoComment: markNoComment, markViewed: markViewed),
                     isExpanded: threadExpansionBinding(for: messageEntry.id)) { memberSelection, isVisible in
                     guard memberSelection == members[0].id else { return }
                     if isVisible { visibleThreadGroups.insert(group) }

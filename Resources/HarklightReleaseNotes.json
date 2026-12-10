@@ -842,6 +842,18 @@
           "detail": "Your saved Inbox stays available in read-only mode after you close and reopen Harklight."
         },
         {
+          "id": "join-server-compatibility",
+          "symbol": "person.badge.plus",
+          "title": "Join your account across Server versions",
+          "detail": "Invitations work when the Server cannot report its enrollment features, including on older versions."
+        },
+        {
+          "id": "account-app-update",
+          "symbol": "arrow.down.app",
+          "title": "See when an account needs a newer Harklight",
+          "detail": "If an account needs a newer version, Harklight tells you which account and takes you to the update. You can still switch to your other accounts."
+        },
+        {
           "id": "notifications-for-every-account",
           "symbol": "bell.badge",
           "title": "Notifications for every account",
