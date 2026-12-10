@@ -65,10 +65,11 @@ final class SeenAcknowledgedSplitTests: XCTestCase {
 
     // MARK: Baseline
 
-    func testThisBuildStillSpeaksTheBaselineToANewerServer() async throws {
-        XCTAssertEqual(HarklightAPIVersion.pin, HarklightAPIVersion.baseline, "The pin has not moved.")
+    func testThisBuildDoesNotSpeakTheSplitToANewerServer() async throws {
+        XCTAssertLessThan(HarklightAPIVersion.pin, HarklightAPIVersion.seenAcknowledgedSplit,
+                          "The pin has not reached the split.")
         let server = FakeClientAPIServer()
-        server.meBody = me(api: HarklightAPIVersion.baseline)
+        server.meBody = me(api: HarklightAPIVersion.pin)
         let connection = try ClientAPIv2Connection(transport: server, repository: ClientRepository(context: context,
             persistence: MemoryPendingActionPersistence()), context: context, directory: nil,
             errors: RecordingErrorLogV2())
