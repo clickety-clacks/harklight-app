@@ -75,7 +75,8 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 onAnswerFailureDiagnostic: @escaping @MainActor @Sendable (NativeClientDiagnosticEvent) -> Void = { _ in },
                 onMe: @escaping @Sendable (APIMe) -> Void = { _ in },
                 onPriorityLevelsChanged: @escaping @Sendable () -> Void = {},
-                onPublished: @escaping @Sendable () -> Void = {}) throws {
+                onPublished: @escaping @Sendable () -> Void = {},
+                apiPin: String = HarklightAPIVersion.pin) throws {
         try repository.validateContext(context: context)
         if let directory {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -91,7 +92,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         self.access = access
         let transport = access
         self.model = model
-        self.presentation = ServerModelV2Presentation(savedMe: savedMe)
+        self.presentation = ServerModelV2Presentation(savedMe: savedMe, apiPin: apiPin)
         self.transport = transport
         let files = ClientAPIFiles(transport: transport)
         self.files = files
@@ -602,7 +603,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             } else if entry.operation == "mark_seen", let itemID = entry.resourceID {
                 guard let item = model.snapshot.items[ExactText(itemID)] else { return false }
                 publishModel()
-                _ = try repository.retireMessageOpen(entry.id, rejected: !item.seen, context: context)
+                _ = try repository.retireMessageOpen(entry.id, rejected: !item.acknowledged, context: context)
             }
             return true
         } catch {
@@ -1248,6 +1249,56 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                                     coalescingUnresolvedWrite: true)
     }
 
+    /// True when this client and the Server speak a version with Seen
+    /// (viewed) split from Acknowledged (the checkmark).
+    public var seenAcknowledgedSplit: Bool { presentation.seenAcknowledgedSplit }
+
+    /// Seen (viewed) for the revision the person looked at. Sent directly;
+    /// its item comes back as the write result. Nil when nothing was sent:
+    /// the Server has no Seen, the account is unavailable, or the item is
+    /// shared (never Seen). A moved revision answers `stale`.
+    public func markViewed(itemID: ExactText, requestRevision: UInt64) async throws -> ViewedOutcome? {
+        guard seenAcknowledgedSplit, access.state == .available,
+              model.snapshot.items[itemID]?.shared == nil else { return nil }
+        let generation = model.syncPosition.generation
+        let response: APIResponse
+        do {
+            response = try await transport.send(ClientAPIWrites.viewed(itemID: itemID, requestRevision: requestRevision))
+        } catch let error as APIError where error.token == .staleRequest {
+            return .stale
+        } catch let error as APIError where error.token == .unsupported {
+            return .ineligible
+        }
+        let result = try APIWriteResult(json: JSONValue.parse(response.body))
+        if result.item?.itemID == itemID {
+            try model.apply(result, generation: generation)
+            publishModel()
+        }
+        return .seen
+    }
+
+    /// Seen (viewed) for a displayed snapshot in one request, with one
+    /// result per row sent, in order. Shared items are left out. The items
+    /// themselves arrive through the feed.
+    public func markViewed(_ items: [(itemID: ExactText, requestRevision: UInt64)]) async throws -> [ViewedResult] {
+        guard seenAcknowledgedSplit, access.state == .available else { return [] }
+        let snapshot = model.snapshot
+        let rows = items.filter { snapshot.items[$0.itemID]?.shared == nil }
+        guard !rows.isEmpty else { return [] }
+        let response = try await transport.send(ClientAPIWrites.viewed(rows))
+        guard let results = try JSONValue.parse(response.body).uniqueValue(named: "results")?.arrayValues else {
+            throw ClientAPIModelError.invalid("results")
+        }
+        return rows.enumerated().map { index, row in
+            let answer = index < results.count ? results[index] : nil
+            let outcome = answer?.uniqueValue(named: "item_id")?.stringValue == row.itemID
+                ? answer?.uniqueValue(named: "outcome")?.stringValue.flatMap { ViewedOutcome(rawValue: $0.rawValue) }
+                : nil
+            return ViewedResult(itemID: row.itemID, requestRevision: row.requestRevision,
+                                outcome: outcome ?? .retryable)
+        }
+    }
+
     public func loadEntriesIfNeeded(itemID: ExactText) async throws {
         guard let item = model.snapshot.items[itemID] else { return }
         if item.chat.available == nil { _ = try? await fetchCurrentItem(itemID) }
@@ -1357,8 +1408,9 @@ extension ClientAPIv2Connection {
             for pending in try repository.snapshot(context: context).pendingMessageOpens {
                 let itemID = pending.requestKey.messageID
                 let shared = model.snapshot.items[itemID]?.shared != nil
-                let write = ClientAPIWrites.seen(itemID: itemID,
-                    requestRevision: shared ? pending.requestRevision : nil)
+                let write = ClientAPIWrites.acknowledge(itemID: itemID,
+                    requestRevision: shared ? pending.requestRevision : nil,
+                    seenAcknowledgedSplit: seenAcknowledgedSplit)
                 await handOffItemAction(write.operation, operationID: pending.id) {
                     try await outbox.submit(target: write.target, operation: write.operation, write: write.write,
                                             idempotencyKey: pending.id, retryRefused: false) { [repository, context] in

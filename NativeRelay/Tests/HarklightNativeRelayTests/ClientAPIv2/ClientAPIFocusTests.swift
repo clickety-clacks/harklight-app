@@ -400,7 +400,7 @@ final class ClientAPIFocusTests: XCTestCase {
         XCTAssertEqual(transport.sent.first?.path, "/v2/items/not-yet-held")
         XCTAssertEqual(transport.sent.first?.method, .get)
         XCTAssertEqual(connection.model.heldCursor, 1)
-        XCTAssertEqual(connection.model.snapshot.items[ExactText("not-yet-held")]?.seen, false)
+        XCTAssertEqual(connection.model.snapshot.items[ExactText("not-yet-held")]?.acknowledged, false)
     }
 
     func testSupersedesExactSearchHydratesOnlyTheMatchingPredecessor() async throws {

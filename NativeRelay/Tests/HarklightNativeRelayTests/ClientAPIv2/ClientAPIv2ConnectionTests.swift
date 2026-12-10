@@ -145,7 +145,7 @@ final class ClientAPIv2ConnectionTests: XCTestCase {
                               messageID: ExactText("a"))
         let key = try repository.enqueueMessageOpen(item, requestRevision: 1, context: context).id
         _ = try await v2.outbox.submit(target: "item:a", operation: "mark_seen",
-            write: ClientAPIWrites.seen(itemID: item.messageID).write, idempotencyKey: key)
+            write: ClientAPIWrites.acknowledge(itemID: item.messageID, seenAcknowledgedSplit: false).write, idempotencyKey: key)
         let run = Task { await v2.runForeground() }
         defer { run.cancel() }
         await soon("startup retries discovery") { transport.meReads >= 2 }
@@ -319,7 +319,7 @@ final class ClientAPIv2ConnectionTests: XCTestCase {
         plist["messageOpens"] = opens
         try persistence.commit(PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0),
                                identity: identity)
-        let frozen = ClientAPIWrites.seen(itemID: key.messageID)
+        let frozen = ClientAPIWrites.acknowledge(itemID: key.messageID, seenAcknowledgedSplit: false)
         let outbox = FileOutboxPersistence(url: directory.appendingPathComponent("outbox-v2.json"))
         try outbox.save([navigation.id, alreadyFrozen].map {
             OutboxEntry(idempotencyKey: $0, target: frozen.target, operation: frozen.operation,
@@ -356,7 +356,7 @@ final class ClientAPIv2ConnectionTests: XCTestCase {
         let seen = try repository.enqueueMessageOpen(key, requestRevision: 1, context: context)
         let offline = try connection(Offline(), repository, directory: directory)
         let pending = try await offline.outbox.submit(target: "item:a", operation: "mark_seen",
-            write: ClientAPIWrites.seen(itemID: key.messageID).write, idempotencyKey: seen.id)
+            write: ClientAPIWrites.acknowledge(itemID: key.messageID, seenAcknowledgedSplit: false).write, idempotencyKey: seen.id)
         await soon("its first send ended") { await offline.outbox.pending.first?.attempts == 1 }
 
         let refusing = FakeClientAPIServer()

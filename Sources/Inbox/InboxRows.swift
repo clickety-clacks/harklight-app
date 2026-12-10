@@ -65,6 +65,9 @@ struct InboxRequestRow: Identifiable {
     var serverPostedAt: Date? = nil
     var postedAt: Date? { serverPostedAt ?? createdAt }
     var serverSeen: Bool? = nil
+    /// Seen (viewed) at this revision. Nil when the Server has no Seen
+    /// state, and for shared messages.
+    var viewed: Bool? = nil
     var usesSharedSeenFlag = false
     var seenHasEnded = false
     var seenFlagPending = false

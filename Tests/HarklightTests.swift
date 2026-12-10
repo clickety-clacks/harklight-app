@@ -723,7 +723,7 @@ final class HarklightTests: XCTestCase {
         }
         XCTAssertEqual(navigations, ["newest"])
         XCTAssertEqual(connection.model.heldCursor, 1)
-        XCTAssertEqual(connection.model.snapshot.items[ExactText("newest")]?.seen, false)
+        XCTAssertEqual(connection.model.snapshot.items[ExactText("newest")]?.acknowledged, false)
         await lifecycle.deactivate()
     }
 
@@ -758,7 +758,7 @@ final class HarklightTests: XCTestCase {
         XCTAssertNil(shows.last?.unavailable)
         let key = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"), messageID: ExactText("later"))
         XCTAssertTrue(coordinator.isPassive(key))
-        XCTAssertEqual(connection.model.snapshot.items[key.messageID]?.seen, false)
+        XCTAssertEqual(connection.model.snapshot.items[key.messageID]?.acknowledged, false)
         await lifecycle.deactivate()
     }
 
@@ -799,7 +799,7 @@ final class HarklightTests: XCTestCase {
         }
         XCTAssertEqual(shows.last?.unavailable, .retracted)
         XCTAssertNil(coordinator.passivePair)
-        XCTAssertEqual(connection.model.snapshot.items[ExactText("gone")]?.seen, false)
+        XCTAssertEqual(connection.model.snapshot.items[ExactText("gone")]?.acknowledged, false)
         await lifecycle.deactivate()
     }
 

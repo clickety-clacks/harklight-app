@@ -136,7 +136,7 @@ final class ClientAPIWritesTests: XCTestCase {
     func testTheTransportDoesNotEncodeTheIdAgain() throws {
         let transport = HTTPSClientAPITransport(baseURL: try XCTUnwrap(URL(string: "https://server.example:8443")),
                                                 configuration: .ephemeral, delegate: nil)
-        let write = ClientAPIWrites.seen(itemID: ExactText("a b/c"))
+        let write = ClientAPIWrites.acknowledge(itemID: ExactText("a b/c"), seenAcknowledgedSplit: false)
         let request = transport.urlRequest(for: APIRequest(method: write.write.method, path: write.write.path,
                                                            body: write.write.body))
         XCTAssertEqual(request.url?.absoluteString, "https://server.example:8443/v2/items/a%20b%2Fc/seen")
@@ -145,7 +145,7 @@ final class ClientAPIWritesTests: XCTestCase {
     }
 
     func testSeenReadPositionAndReplyRequests() throws {
-        let seen = ClientAPIWrites.seen(itemID: ExactText("a/b c"))
+        let seen = ClientAPIWrites.acknowledge(itemID: ExactText("a/b c"), seenAcknowledgedSplit: false)
         XCTAssertEqual(seen.write.path, "/v2/items/a%2Fb%20c/seen", "The opaque id is one path segment.")
         XCTAssertEqual(body(seen), "{}")
         XCTAssertEqual(seen.operation, "mark_seen")

@@ -69,7 +69,7 @@ final class ProgressDismissalTests: XCTestCase {
         for (index, body) in [initial, dismissed, updated].enumerated() {
             try store.apply(kind: "item", rev: UInt64(index + 1), data: V2Fixture.json(body))
             XCTAssertEqual(store.snapshot.items.count, 1)
-            XCTAssertEqual(store.snapshot.items[ExactText("progress")]?.seen, false)
+            XCTAssertEqual(store.snapshot.items[ExactText("progress")]?.acknowledged, false)
             XCTAssertEqual(store.snapshot.items[ExactText("progress")]?.progressDismissed == true, index == 1)
         }
         // A delayed dismissed response cannot hide the newer revision.
@@ -135,7 +135,7 @@ final class ProgressDismissalTests: XCTestCase {
         let item = try XCTUnwrap(connection.model.snapshot.items[ExactText("p")])
         XCTAssertEqual(item.rev, 3)
         XCTAssertEqual(item.progressDismissed, false)
-        XCTAssertEqual(item.seen, false)
+        XCTAssertEqual(item.acknowledged, false)
         XCTAssertEqual(connection.model.snapshot.items.count, 1)
     }
 
