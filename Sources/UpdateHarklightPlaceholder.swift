@@ -20,21 +20,58 @@ enum UpdateHarklight {
     }
 }
 
+private struct UpdateHarklightLink: View {
+    @State private var fromTestFlight: Bool?
+
+    var body: some View {
+        if let fromTestFlight {
+            Link(fromTestFlight ? "Open TestFlight" : "Open the App Store",
+                 destination: fromTestFlight ? UpdateHarklight.testFlightURL : UpdateHarklight.appStoreURL)
+                .accessibilityIdentifier("update-harklight-link")
+        } else {
+            ProgressView()
+                .task { fromTestFlight = await UpdateHarklight.installedFromTestFlight.value }
+        }
+    }
+}
+
 struct UpdateHarklightPlaceholder<Secondary: ShapeStyle>: View {
     let secondaryTextColor: Secondary
-    @State private var fromTestFlight = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(UpdateHarklight.message)
-                .font(.callout)
                 .foregroundStyle(secondaryTextColor)
                 .accessibilityIdentifier("update-harklight-placeholder")
-            Link(fromTestFlight ? "Open TestFlight" : "Open the App Store",
-                 destination: fromTestFlight ? UpdateHarklight.testFlightURL : UpdateHarklight.appStoreURL)
-                .font(.callout)
-                .accessibilityIdentifier("update-harklight-link")
+            UpdateHarklightLink()
         }
-        .task { fromTestFlight = await UpdateHarklight.installedFromTestFlight.value }
+        .font(.callout)
+    }
+}
+
+@MainActor
+struct AccountAppUpdateScreen: View {
+    let accountName: String
+    let store: LivePresentationStore
+    let launch: NativeAppLaunch
+    @State private var showingSettings = false
+
+    var body: some View {
+        NavigationStack {
+            ContentUnavailableView {
+                Label("Update Harklight to keep using \(accountName)", systemImage: "arrow.down.app")
+                    .accessibilityIdentifier("account-app-update-title")
+            } actions: {
+                UpdateHarklightLink()
+                    .buttonStyle(.borderedProminent)
+            }
+            .toolbar {
+                Button("Settings", systemImage: "gear") { showingSettings = true }
+                    .accessibilityIdentifier("account-app-update-settings")
+            }
+            .sheet(isPresented: $showingSettings) {
+                LiveInboxSettings(store: store, launch: launch, archiveDeparture: nil, connectionStatus: nil)
+            }
+        }
     }
 }

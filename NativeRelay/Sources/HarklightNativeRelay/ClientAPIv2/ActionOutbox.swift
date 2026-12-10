@@ -425,6 +425,9 @@ public actor ActionOutbox {
             report(entry, phase: "send", error: error, initiator: .serverClosed, retryable: false)
             outcomes.pausedForInternalError(entry)
             return (false, .failure(error))
+        } catch let error as APIError where error.requiresAppUpdate {
+            // Retain the operation and its key for the next compatible connection.
+            return (false, .failure(error))
         } catch let error as APIError where error.token == .accountPaused {
             // Kept until the pause ends; nothing is refused or dropped.
             unauthorized = true
