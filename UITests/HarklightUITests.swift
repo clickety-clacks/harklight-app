@@ -30,7 +30,7 @@ final class HarklightUITests: XCTestCase {
         let host = try SignInLoopbackHost(personID: namespace, displayName: "Studio")
         defer { host.close() }
         let port = try await host.start()
-        let app = signInWithCode(namespace: namespace, port: port)
+        let app = signInWithCode(namespace: namespace, port: port, additionalArguments: ["--harklight-test-no-apns"])
         let discovery = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in host.advertisedAppBuild != nil }, object: nil)
         let discovered = await XCTWaiter.fulfillment(of: [discovery], timeout: 20)
@@ -154,9 +154,10 @@ final class HarklightUITests: XCTestCase {
     }
 
     /// Signs in through the real form with a one-time code and waits for Inbox.
-    private func signInWithCode(namespace: String, port: UInt16) -> XCUIApplication {
+    private func signInWithCode(namespace: String, port: UInt16,
+                                additionalArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--harklight-test-real-sign-in"]
+        app.launchArguments = ["--harklight-test-real-sign-in"] + additionalArguments
         app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = namespace
         app.launch()
         enterSignInCode(in: app, port: port)
