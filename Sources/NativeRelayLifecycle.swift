@@ -1632,8 +1632,11 @@ final class NativeRelayLifecycle {
             let attempt = activeTransportAttemptID
             let openingCount = connection.sync.feedStatus.openingCount
             do {
-                if connection.access.state == .paused || connection.access.requiresAppUpdate {
+                do {
                     try await connection.refreshMe(userInitiated: userInitiated)
+                } catch where !Task.isCancelled && connection.access.state == .available &&
+                              !connection.access.requiresAppUpdate {
+                    // A profile read can fail while message sync still works.
                 }
                 guard v2Connection === connection, connection.access.state == .available,
                       !connection.access.requiresAppUpdate else { return .unavailable }

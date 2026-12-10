@@ -38,37 +38,44 @@ final class HarklightUITests: XCTestCase {
         let installedBuild = try XCTUnwrap(host.advertisedAppBuild)
         XCTAssertGreaterThan(installedBuild, 0)
 
-        app.terminate()
-        host.setMinimum(installedBuild + 1, refuseRequests: false)
-        app.launch()
-        let title = app.staticTexts["account-app-update-title"]
-        XCTAssertTrue(title.waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertEqual(title.label, "Update Harklight to keep using Studio")
-        XCTAssertTrue(app.descendants(matching: .any)["update-harklight-link"].waitForExistence(timeout: 15))
-        let updateSettings = app.buttons["account-app-update-settings"]
-        XCTAssertTrue(updateSettings.exists)
-
-        let otherHost = try SignInLoopbackHost(personID: namespace + ".other", displayName: "Home")
+        let otherHost = try SignInLoopbackHost(personID: namespace + ".other", displayName: "Home",
+                                               deviceID: "ui-other-device")
         defer { otherHost.close() }
         let otherPort = try await otherHost.start()
-        updateSettings.tap()
+        let inboxSettings = app.buttons["inbox-settings"]
+        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 10), app.debugDescription)
+        inboxSettings.tap()
         let addAccount = app.buttons["Add account"]
         XCTAssertTrue(addAccount.waitForExistence(timeout: 10), app.debugDescription)
         addAccount.tap()
         enterSignInCode(in: app, port: otherPort)
-        let otherDiscovery = XCTNSPredicateExpectation(
+        let otherSignIn = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in otherHost.advertisedAppBuild == installedBuild }, object: nil)
-        let otherDiscovered = await XCTWaiter.fulfillment(of: [otherDiscovery], timeout: 20)
-        XCTAssertEqual(otherDiscovered, .completed)
-
+        let signedIn = await XCTWaiter.fulfillment(of: [otherSignIn], timeout: 20)
+        XCTAssertEqual(signedIn, .completed, app.debugDescription)
         app.terminate()
         app.launch()
-        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertFalse(title.exists)
-        let inboxSettings = app.buttons["inbox-settings"]
-        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 20), app.debugDescription)
+
+        host.setMinimum(installedBuild + 1, refuseRequests: false)
         inboxSettings.tap()
         let studioAccount = app.buttons["Studio"]
+        XCTAssertTrue(studioAccount.waitForExistence(timeout: 10), app.debugDescription)
+        studioAccount.tap()
+        let title = app.staticTexts["account-app-update-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertEqual(title.label, "Update Harklight to keep using Studio")
+        XCTAssertTrue(app.descendants(matching: .any)["update-harklight-link"].waitForExistence(timeout: 15))
+
+        let updateSettings = app.buttons["account-app-update-settings"]
+        XCTAssertTrue(updateSettings.exists)
+        updateSettings.tap()
+        let homeAccount = app.buttons["Home"]
+        XCTAssertTrue(homeAccount.waitForExistence(timeout: 10), app.debugDescription)
+        homeAccount.tap()
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(title.exists)
+        inboxSettings.tap()
         XCTAssertTrue(studioAccount.waitForExistence(timeout: 10), app.debugDescription)
         studioAccount.tap()
         XCTAssertTrue(title.waitForExistence(timeout: 20), app.debugDescription)
@@ -89,6 +96,31 @@ final class HarklightUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertFalse(title.exists)
+    }
+
+    func testPullToRefreshDiscoversHigherMinimumWithoutVersionRefusal() async throws {
+        let namespace = "Harklight.update-sync-ui." + UUID().uuidString
+        let host = try SignInLoopbackHost(personID: namespace, displayName: "Studio")
+        defer { host.close() }
+        let port = try await host.start()
+        let app = signInWithCode(namespace: namespace, port: port)
+        let liveFeed = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in host.openedFeeds > 0 }, object: nil)
+        let connected = await XCTWaiter.fulfillment(of: [liveFeed], timeout: 20)
+        XCTAssertEqual(connected, .completed, app.debugDescription)
+        let installedBuild = try XCTUnwrap(host.advertisedAppBuild)
+        let title = app.staticTexts["account-app-update-title"]
+        XCTAssertFalse(title.exists)
+
+        host.setMinimum(installedBuild + 1, refuseRequests: false)
+        let list = app.collectionViews.firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5), app.debugDescription)
+        let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 310)),
+                    withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertTrue(title.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertEqual(title.label, "Update Harklight to keep using Studio")
+        XCTAssertEqual(host.versionRefusals, 0)
     }
 
     func testUnreadableStoreAtLaunchKeepsSignedInPhoneOutOfSignInAndReconnects() async throws {
@@ -1251,6 +1283,7 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     private let listener: NWListener
     private let personID: String
     private let displayName: String?
+    private let deviceID: String
     private var connections: [NWConnection] = []
     private let lock = NSLock()
     private var verifiedCode = false
@@ -1277,9 +1310,10 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     /// How many times a signed-in app has opened its live change feed.
     var openedFeeds: Int { lock.withLock { feeds } }
 
-    init(personID: String, displayName: String? = nil) throws {
+    init(personID: String, displayName: String? = nil, deviceID: String = "ui-device") throws {
         self.personID = personID
         self.displayName = displayName
+        self.deviceID = deviceID
         let bundle = Bundle(for: HarklightUITests.self)
         let url = try XCTUnwrap(bundle.url(forResource: "guided-local-tls", withExtension: "p12"))
         var items: CFArray?
@@ -1376,13 +1410,13 @@ private final class SignInLoopbackHost: @unchecked Sendable {
             response = [:]
         case "/v2/auth/sign-in":
             lock.withLock { redeemed = fields["transaction"] as? String == "ui-sign-in" && fields["public_key"] != nil }
-            response = ["person_id": personID, "device_id": "ui-device", "duplicate": false,
+            response = ["person_id": personID, "device_id": deviceID, "duplicate": false,
                         "method": "owner_code", "old_device": "unknown"]
             if let displayName { response["display_name"] = displayName }
         case "/v2/me":
             response = ["account": ["state": "active"], "features": [:], "limits": [:],
                         "server": ["id": String(repeating: "a", count: 32)],
-                        "principal": ["person_id": personID, "device_id": "ui-device"]]
+                        "principal": ["person_id": personID, "device_id": deviceID]]
             if lock.withLock({ advertiseOnMe }), let minimum {
                 response["min_ios_app_build"] = minimum
             } else {

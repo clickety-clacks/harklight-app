@@ -515,10 +515,8 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             guard try await renegotiateSharedScope(userInitiated: userInitiated) else { throw error }
             try await sync.catchUp(userInitiated: userInitiated)
         }
-        // Pull-to-refresh and push catch-up need not read /me again. Their
-        // authenticated refresh still recovers an earlier profile-read outage
-        // for this account. Endpoint-specific refusals still need a successful
-        // /me read; keep their retry action and unrelated failures.
+        // An authenticated catch-up can recover an earlier connectivity
+        // failure. Endpoint-specific refusals still need a successful /me read.
         errors.resolve(concern: .snapshot, operation: "me", resolvedBy: nil) {
             $0.retryable && ErrorLogReason.isConnectivityFailure(domain: $0.domain, code: $0.code)
         }
