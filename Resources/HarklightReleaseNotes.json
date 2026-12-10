@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "disconnected-inbox-relaunch",
+          "symbol": "tray.full",
+          "title": "Read saved messages after disconnecting",
+          "detail": "Your saved Inbox stays available in read-only mode after you close and reopen Harklight."
+        },
+        {
           "id": "notifications-for-every-account",
           "symbol": "bell.badge",
           "title": "Notifications for every account",

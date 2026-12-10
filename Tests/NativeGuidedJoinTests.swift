@@ -40,7 +40,7 @@ final class NativeGuidedJoinTests: XCTestCase {
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: otherDirectory, withIntermediateDirectories: true)
-        for leaf in ["server-model-v2.json", "error-log-v2.json"] {
+        for leaf in ["server-model-v2.json", "me-v2.json", "error-log-v2.json"] {
             try Data("{}".utf8).write(to: directory.appendingPathComponent(leaf))
         }
         let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
@@ -76,7 +76,8 @@ final class NativeGuidedJoinTests: XCTestCase {
                 "device_id": record.deviceID, "enrollment_revision": 2])
         }
         try await join.removeCurrentAccount(record)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: directory.path)),
+                       ["server-model-v2.json", "me-v2.json"])
         XCTAssertTrue(FileManager.default.fileExists(atPath: otherDirectory.path))
         let archive = try XCTUnwrap(join.archivedDepartures().first)
         XCTAssertTrue(archive.hasV2TextRecovery)
