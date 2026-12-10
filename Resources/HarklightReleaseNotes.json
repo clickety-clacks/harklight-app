@@ -948,6 +948,12 @@
           "symbol": "list.bullet.rectangle",
           "title": "Several questions in one message",
           "detail": "Agents can now ask a few questions in one message. Each has its own choices and Other, and a choice can take a note. Answer every question, then send. On a shared message, you see each person\u2019s answer to every question."
+        },
+        {
+          "id": "ipad-sidebar-settings",
+          "symbol": "gearshape",
+          "title": "Open Inbox Settings directly on iPad",
+          "detail": "In landscape, Settings stays in the Inbox toolbar, and Search opens from a button at the bottom of the sidebar."
         }
       ]
     }
