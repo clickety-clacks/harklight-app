@@ -338,13 +338,16 @@ public final class ClientRepository: @unchecked Sendable {
             throw AttentionStoreError.fixtureOnlyOperation
         }
         guard cached.identity == context.identity else { throw AttentionStoreError.wrongAccount }
-        let keys = Set(cached.requests.keys)
-            .union(cached.remoteStates.keys)
-            .union(cached.conversations.keys)
-            .union(cached.conversationEvents.values.map { $0.binding.request })
-            .union(cached.inboxReferences.keys)
-            .union(cached.pendingRelayOverlays.values.compactMap { Self.requestKey(in: $0) })
-        guard keys.allSatisfy({ $0.accountScope == context.identity.personID }) else {
+        // Checked collection by collection: a large inbox is restored on every
+        // published change, and gathering the keys into one set first costs
+        // more than the check.
+        let account = context.identity.personID
+        func isOwn(_ key: RequestKey) -> Bool { key.accountScope == account }
+        guard cached.requests.keys.allSatisfy(isOwn), cached.remoteStates.keys.allSatisfy(isOwn),
+              cached.conversations.keys.allSatisfy(isOwn),
+              cached.conversationEvents.values.allSatisfy({ isOwn($0.binding.request) }),
+              cached.inboxReferences.keys.allSatisfy(isOwn),
+              cached.pendingRelayOverlays.values.allSatisfy({ Self.requestKey(in: $0).map(isOwn) ?? true }) else {
             throw AttentionStoreError.wrongAccount
         }
         var next = state
@@ -391,7 +394,8 @@ public final class ClientRepository: @unchecked Sendable {
         if let confirmed = cached.chatReadPositions {
             // Thread read positions come from the confirmed map; queued reads
             // are shown from the pending-action queue.
-            for key in Array(conversation.threads.keys) {
+            for (key, thread) in conversation.threads
+            where thread.accountReadThroughConversationSequence != confirmed[key] ?? 0 {
                 conversation.threads[key]?.accountReadThroughConversationSequence = confirmed[key] ?? 0
             }
         }
@@ -3566,13 +3570,12 @@ public final class ClientRepository: @unchecked Sendable {
                           rules: state.answerScreenRules)
     }
 
+    /// The same file set presentation uses: v2 Item.files when present,
+    /// otherwise the legacy original-revision turn.
     private static func deliveredFileNames(for request: RequestKey,
                                            in conversation: ConversationState?) -> Set<ExactText> {
         guard let thread = conversation?.threads[request] else { return [] }
-        return Set(thread.turns
-            .filter { $0.author == .origin && $0.kind == .revision && $0.binding.revision == 1 }
-            .flatMap(\.files)
-            .map(\.name))
+        return Set(thread.answerScreenFiles.map(\.name))
     }
 
     private func effectiveRequest(for key: RequestKey) -> StoredRequest? {
@@ -3595,7 +3598,8 @@ public final class ClientRepository: @unchecked Sendable {
         } else {
             currentPayload = thread.currentQuestionPayload
         }
-        let current = StoredRequest(key: key, originalPayload: currentPayload)
+        // The item's connection holds for every revision.
+        let current = StoredRequest(key: key, originalPayload: currentPayload).assigningVia(original.via)
         return original.acceptanceOrder.map { current.assigningAcceptanceOrder($0) } ?? current
     }
 
@@ -3826,6 +3830,20 @@ public final class ClientRepository: @unchecked Sendable {
                   }),
                   draft.compatibility.selectedActionID.map({ form.action(withID: $0) != nil }) ?? true else { return false }
             return true
+        case let .groups(form):
+            guard draft.inputs.count == form.groups.count,
+                  Set(draft.inputs.keys) == Set(form.groups.map(\.id)),
+                  !draft.compatibility.hasEdits else { return false }
+            for group in form.groups {
+                guard let value = draft.inputs[group.id],
+                      value.text == nil, value.point == nil,
+                      value.horizontalText == nil, value.verticalText == nil,
+                      value.textByActionID.keys.allSatisfy({ id in
+                          group.form.action(withID: id)?.kind == .text
+                      }),
+                      value.selectedActionID.map({ group.form.action(withID: $0) != nil }) ?? true else { return false }
+            }
+            return true
         case .unsupported:
             return draft.inputs.isEmpty && !draft.compatibility.hasEdits
         }
@@ -3901,6 +3919,37 @@ public final class ClientRepository: @unchecked Sendable {
             // represents that action with a null answer, not the descriptor value.
             if request.hasExplicitInformationalSeenAction { return .null }
             return answer
+        case let (.groups(form), .groups(inputs)):
+            // The stored answer is keyed by group id: the picked choice's
+            // value, or the Other text, as the Server stores it.
+            guard inputs.count == form.groups.count,
+                  Set(inputs.map(\.inputID)) == Set(form.groups.map(\.id)) else {
+                throw AttentionStoreError.invalidSubmission
+            }
+            var members: [JSONMember] = []
+            for group in form.groups {
+                guard let input = inputs.first(where: { $0.inputID == group.id }),
+                      let actionID = input.actionID,
+                      let action = group.form.action(withID: actionID),
+                      draft.inputs[group.id]?.selectedActionID == actionID,
+                      input.point == nil else {
+                    throw AttentionStoreError.invalidSubmission
+                }
+                switch action.kind {
+                case .value:
+                    guard input.text == nil else { throw AttentionStoreError.invalidSubmission }
+                case .text:
+                    guard let text = input.text, !text.rawValue.isEmpty,
+                          draft.inputs[group.id]?.textByActionID[actionID] == text else {
+                        throw AttentionStoreError.invalidSubmission
+                    }
+                }
+                guard let value = AnswerComposer.compose(action: action, editedText: input.text ?? ExactText("")) else {
+                    throw AttentionStoreError.invalidSubmission
+                }
+                members.append(JSONMember(key: group.id, value: value))
+            }
+            return .object(members)
         default:
             throw AttentionStoreError.unsupportedInterface
         }
@@ -3951,6 +4000,16 @@ public final class ClientRepository: @unchecked Sendable {
                 JSONMember("action", .string(actionID)),
                 JSONMember("text", text.map(JSONValue.string) ?? .null)
             ])
+        case let (.groups(inputs), .groups(form)):
+            let order = Dictionary(uniqueKeysWithValues: form.groups.enumerated().map { ($1.id, $0) })
+            let sorted = inputs.sorted { (order[$0.inputID] ?? .max) < (order[$1.inputID] ?? .max) }
+            return .array(sorted.map { item in
+                .object([
+                    JSONMember("group", .string(item.inputID)),
+                    JSONMember("action", item.actionID.map(JSONValue.string) ?? .null),
+                    JSONMember("text", item.text.map(JSONValue.string) ?? .null)
+                ])
+            })
         default:
             return .null
         }
@@ -3997,6 +4056,19 @@ public final class ClientRepository: @unchecked Sendable {
                     JSONMember("id", .string(action.id)),
                     JSONMember("kind", .string(ExactText(action.kind == .value ? "value" : "text"))),
                     JSONMember("value", action.value ?? .null)
+                ])
+            })
+        case let .groups(form):
+            signature = .array(form.groups.map { group in
+                .object([
+                    JSONMember("group", .string(group.id)),
+                    JSONMember("actions", .array(group.form.actions.map { action in
+                        .object([
+                            JSONMember("id", .string(action.id)),
+                            JSONMember("kind", .string(ExactText(action.kind == .value ? "value" : "text"))),
+                            JSONMember("value", action.value ?? .null)
+                        ])
+                    }))
                 ])
             })
         case .unsupported:
@@ -4538,7 +4610,7 @@ private struct PreviousProtocolInput: Codable {
             return answer.typedInputs.compactMap {
                 switch $0 {
                 case let .responseText(_, _, text), let .text(_, text), let .compatibilityText(_, text),
-                     let .compatibilityChoiceNote(_, text): text
+                     let .compatibilityChoiceNote(_, text), let .responseNote(_, _, text): text
                 default: nil
                 }
             }

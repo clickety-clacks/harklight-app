@@ -70,6 +70,27 @@ final class ClientAPIPushTests: XCTestCase {
         })
     }
 
+    func testARegistrationMadeUnderAnotherAPIVersionIsSentAgain() throws {
+        let token = ExactText(String(repeating: "a", count: 64))
+        var state = ClientAPIPushRegistrationState()
+        let registered = try XCTUnwrap(state.prepareRegistration(token: token, environment: .sandbox))
+        XCTAssertEqual(registered.apiVersion, HarklightAPIVersion.pin)
+        state.confirmRegistration(registered)
+        XCTAssertNil(try state.prepareRegistration(token: token, environment: .sandbox))
+
+        // As an earlier build that spoke another version saved it.
+        var saved = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(state)) as? [String: Any])
+        var registration = try XCTUnwrap(saved["registration"] as? [String: Any])
+        registration["apiVersion"] = "2000-01-01"
+        saved["registration"] = registration
+        state = try JSONDecoder().decode(ClientAPIPushRegistrationState.self,
+                                         from: JSONSerialization.data(withJSONObject: saved))
+        let again = try XCTUnwrap(state.prepareRegistration(token: token, environment: .sandbox))
+        XCTAssertEqual(again.apiVersion, HarklightAPIVersion.pin)
+        XCTAssertGreaterThan(again.revision, registered.revision)
+        XCTAssertNotEqual(again.operationID, registered.operationID)
+    }
+
     func testSavedRegistrationReplaysAndOnlyARefusalReplacesItsKeyAndRevision() throws {
         let token = ExactText(String(repeating: "a", count: 64))
         var state = ClientAPIPushRegistrationState()

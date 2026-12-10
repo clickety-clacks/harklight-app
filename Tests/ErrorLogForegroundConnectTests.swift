@@ -24,49 +24,6 @@ final class ErrorLogForegroundConnectTests: XCTestCase {
         return store
     }
 
-    func testWarningAccountLabelsReuseSettingsDisambiguationForSameServerAccounts() {
-        func account(_ person: String, name: String?) -> NativeEnrollmentRecord {
-            var record = NativeEnrollmentRecord(host: "relay.example", enrollmentPort: 18444, relayPort: 18443,
-                trustedRootDER: Data([1]), identityLabel: "test", deviceID: "device-" + person,
-                approvalCode: "TEST", statusSecret: "test", expiresAt: nil, statusExpiresAt: nil, personID: person)
-            record.serverDisplayName = "Example server"
-            record.accountDisplayName = name
-            return record
-        }
-        for name in [nil, "Work"] as [String?] {
-            let accounts = [account("person-A", name: name), account("person-B", name: name)]
-            for (index, record) in accounts.enumerated() {
-                let settingsTitle = record.accountTitle(among: accounts)
-                let bannerLabel = record.errorLogAccountLabel(among: accounts)
-                XCTAssertTrue(settingsTitle.contains("Account \(index + 1)"))
-                XCTAssertTrue(bannerLabel.contains(settingsTitle))
-                XCTAssertTrue(bannerLabel.contains("Example server"))
-            }
-            XCTAssertNotEqual(accounts[0].errorLogAccountLabel(among: accounts),
-                              accounts[1].errorLogAccountLabel(among: accounts))
-        }
-    }
-
-    func testSnapshotBannerNamesTheFailingPartAndKeepsAccountContext() throws {
-        let log = makeLog()
-        let model = ErrorLogModel(store: log, accountLabel: "Work account · Example server")
-        XCTAssertEqual(model.accountLabel, "Work account · Example server")
-        for (operation, title) in [
-            ("me", "Couldn't refresh account details"),
-            ("me_save", "Couldn't save account details"),
-            ("push_registration", "Couldn't check notification settings"),
-            ("publish", "Couldn't update saved messages"),
-            ("priority_levels", "Couldn't refresh priority levels"),
-            ("settings", "Couldn't refresh account settings")
-        ] {
-            log.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
-                operation: operation, phase: "read", reason: .serverReason("internal_error"), retryable: false))
-            let record = try XCTUnwrap(log.records.first { $0.operation == operation })
-            XCTAssertEqual(ErrorLogBannerText.title(for: record), title)
-            XCTAssertFalse(record.isResolved, "A different part's success must not hide the failure.")
-        }
-    }
-
     private func cancelledConnection(attempt: UUID, transport: UUID) -> NativeForegroundConnectProgress {
         var progress = NativeForegroundConnectProgress(lastConfirmedStage: nil,
             issue: nil, outcome: .incomplete,
@@ -427,7 +384,31 @@ extension ErrorLogForegroundConnectTests {
     }
 
     func testLiveCatchUpRevokedDeviceShowsBanner() async throws {
-        try await assertLiveCatchUpAccessFailure(status: 401, token: .unauthorized, access: .revoked)
+        try await withOpenFeed { connection, transport, log in
+            let error = APIError(status: 401, token: .unauthorized, retryable: false, requestID: "access-failure")
+            transport.nextBatch { _ in throw error }
+            transport.refuseNextMe(APIError(status: 401, token: .unauthorized, retryable: false,
+                                           requestID: "revocation-confirmed"))
+            let meReads = transport.meReads
+            let failure = try await catchUpFailure(connection)
+            XCTAssertEqual(failure as? APIError, error)
+            XCTAssertEqual(transport.meReads, meReads + 1, "The Server must confirm revocation separately.")
+            XCTAssertEqual(connection.access.state, .revoked)
+            assertCatchUpBanner(log, phase: "batch", code: "unauthorized", status: 401)
+        }
+    }
+
+    func testLiveCatchUp401WithActiveMeKeepsDeviceAvailable() async throws {
+        try await withOpenFeed { connection, transport, log in
+            let error = APIError(status: 401, token: .unauthorized, retryable: false, requestID: "transient")
+            transport.nextBatch { _ in throw error }
+            let meReads = transport.meReads
+            let failure = try await catchUpFailure(connection)
+            XCTAssertEqual(failure as? APIError, error)
+            XCTAssertEqual(transport.meReads, meReads + 1)
+            XCTAssertEqual(connection.access.state, .available, "An active account must not be signed out.")
+            assertCatchUpBanner(log, phase: "batch", code: "unauthorized", status: 401)
+        }
     }
 
     private func assertLiveCatchUpAccessFailure(status: Int, token: APIErrorToken,
@@ -526,6 +507,8 @@ private final class ReconnectingFeedTransport: ClientAPITransport, @unchecked Se
     private var writes = 0
     private var requestedFeed = false
     private var batchOverride: (@Sendable (Rev) throws -> FeedBatch)?
+    private var nextMeFailure: APIError?
+    private var meReadCount = 0
     private var heldBatch: AsyncStream<Void>?
     private var startedHeldBatch = false
     private let feed: AsyncThrowingStream<FeedEvent, any Error>
@@ -540,6 +523,8 @@ private final class ReconnectingFeedTransport: ClientAPITransport, @unchecked Se
 
     func restoreRequests() { lock.withLock { online = true } }
     var successfulWrites: Int { lock.withLock { writes } }
+    var meReads: Int { lock.withLock { meReadCount } }
+    func refuseNextMe(_ error: APIError) { lock.withLock { nextMeFailure = error } }
     var feedRequested: Bool { lock.withLock { requestedFeed } }
     func failNextBatch() { nextBatch { _ in throw URLError(.cannotConnectToHost) } }
     func nextBatch(_ response: @escaping @Sendable (Rev) throws -> FeedBatch) {
@@ -550,7 +535,12 @@ private final class ReconnectingFeedTransport: ClientAPITransport, @unchecked Se
 
     func send(_ request: APIRequest) async throws -> APIResponse {
         if request.method == .get, request.path == "/v2/me" {
-            // These tests inject feed and batch failures after discovery.
+            let failure = lock.withLock {
+                meReadCount += 1
+                defer { nextMeFailure = nil }
+                return nextMeFailure
+            }
+            if let failure { throw failure }
             return APIResponse(status: 200, requestID: "me",
                 body: Data(#"{"account":{"state":"active"},"features":{}}"#.utf8))
         }

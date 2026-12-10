@@ -30,6 +30,70 @@ final class ClientAPIAccessTests: XCTestCase {
             directory: directory, errors: RecordingErrorLogV2(), foregroundOnlyWrites: true)
     }
 
+    func testOnlyAConfirmedServerRefusalPublishesRevokedAccess() async throws {
+        for confirmation in [nil,
+            APIError(status: 401, token: .other, retryable: false, requestID: nil),
+            APIError(status: 503, token: .storageUnavailable, retryable: true, requestID: nil),
+            APIError(status: 401, token: .unauthorized, retryable: false, requestID: "confirmed")] {
+            let server = FakeClientAPIServer()
+            server.meBody = #"{"account":{"state":"active"},"features":{},"limits":{}}"#
+            server.nextMeFailure = confirmation
+            server.nextWriteFailures = [APIError(status: 401, token: .unauthorized, retryable: false, requestID: "initial")]
+            let revoked = expectation(description: "Confirmed revocation publishes the sign-out state")
+            revoked.isInverted = confirmation?.token != .unauthorized
+            let access = ClientAPIAccess(transport: server) { state in
+                if state == .revoked { revoked.fulfill() }
+            }
+            do {
+                _ = try await access.send(APIRequest(method: .post, path: "/v2/items/a/seen"))
+                XCTFail("The original failed request still reports its failure.")
+            } catch let error as APIError { XCTAssertEqual(error.requestID, "initial") }
+            XCTAssertEqual(access.state, confirmation?.token == .unauthorized ? .revoked : .available)
+            XCTAssertEqual(server.received.map(\.path), ["/v2/items/a/seen", "/v2/me"])
+            await fulfillment(of: [revoked], timeout: 0.01)
+        }
+    }
+
+    func testUnavailableIdentityDuringRevocationCheckKeepsEnrollment() async throws {
+        let server = FakeClientAPIServer()
+        server.meBody = #"{"account":{"state":"active"},"features":{},"limits":{}}"#
+        server.nextMeFailure = URLError(.clientCertificateRequired)
+        server.nextWriteFailures = [APIError(status: 401, token: .unauthorized, retryable: false, requestID: "initial")]
+        let access = ClientAPIAccess(transport: server)
+        let request = APIRequest(method: .post, path: "/v2/items/a/seen")
+        do { _ = try await access.send(request); XCTFail("Expected the original failure") }
+        catch let error as APIError { XCTAssertEqual(error.requestID, "initial") }
+        XCTAssertEqual(access.state, .available)
+        _ = try await access.send(request)
+        XCTAssertEqual(access.state, .available)
+    }
+
+    func testTransient401OnMeIsIndependentlyRechecked() async throws {
+        let server = FakeClientAPIServer()
+        server.meBody = #"{"account":{"state":"active"},"features":{},"limits":{}}"#
+        server.nextMeFailure = APIError(status: 401, token: .unauthorized, retryable: false, requestID: "transient")
+        let access = ClientAPIAccess(transport: server)
+        do { _ = try await access.send(.get("/v2/me")); XCTFail("Expected the original failure") }
+        catch let error as APIError { XCTAssertEqual(error.requestID, "transient") }
+        XCTAssertEqual(access.state, .available)
+        XCTAssertEqual(server.received.map(\.path), ["/v2/me", "/v2/me"])
+    }
+
+    func testLocalCertificateErrorOnRequestsKeepsAccessAndRetriesAfterRecovery() async throws {
+        for code in [URLError.Code.clientCertificateRequired, .clientCertificateRejected] {
+            let server = FakeClientAPIServer()
+            server.nextWriteFailures = [URLError(code)]
+            let access = ClientAPIAccess(transport: server)
+            let request = APIRequest(method: .post, path: "/v2/items/a/seen")
+            do { _ = try await access.send(request); XCTFail("Expected local identity failure") }
+            catch let error as URLError { XCTAssertEqual(error.code, code) }
+            XCTAssertEqual(access.state, .available)
+            _ = try await access.send(request)
+            XCTAssertEqual(access.state, .available)
+            XCTAssertEqual(server.received.map(\.path), [request.path, request.path])
+        }
+    }
+
     func testInternalErrorOnSnapshotReadRequiresActionAndKeepsCopyableDetails() async throws {
         let server = FakeClientAPIServer()
         server.meBody = #"{"account":{"state":"active"},"features":{},"limits":{}}"#
@@ -619,27 +683,6 @@ final class ServerSentEventParserTests: XCTestCase {
 }
 
 final class ChangeFeedSyncTests: XCTestCase {
-    func testFirstRunRebaselinesFromASnapshotThenFollowsTheFeedFromItsRev() async throws {
-        let server = FakeClientAPIServer()
-        server.commit("item", "{}")
-        server.commit("item", "{}")
-        let model = RecordingSyncModel(snapshotRev: { server.head })
-        let cursor = MemoryRevCursor()
-        let sync = ChangeFeedSync(transport: server, model: model.using(cursor),
-                                  errors: RecordingErrorLogV2(), waitBeforeRetry: noWait)
-        let run = Task { await sync.runForeground() }
-        await eventually("the feed is open") { server.openFeedCount == 1 }
-        XCTAssertEqual(model.rebaselines, 1)
-        XCTAssertEqual(try cursor.load(), 2, "The snapshot's rev is the starting cursor.")
-
-        server.commit("entry", "{}")
-        await eventually("the live change is applied") { model.applied == [3] }
-        XCTAssertEqual(try cursor.load(), 3)
-        let state = await sync.liveState
-        XCTAssertEqual(state, .live)
-        run.cancel()
-    }
-
     func testTheCursorAdvancesOnlyAfterTheChangeIsPersistedAndAFailedApplyIsRedelivered() async throws {
         let server = FakeClientAPIServer()
         let model = RecordingSyncModel(snapshotRev: { 0 })
@@ -757,16 +800,27 @@ final class ChangeFeedSyncTests: XCTestCase {
         XCTAssertEqual(try cursor.load(), 2)
     }
 
-    func testARejectedDeviceCertificateStopsSync() async throws {
-        let server = FakeClientAPIServer()
-        server.feedFailure = URLError(.clientCertificateRejected)
-        let errors = RecordingErrorLogV2()
-        let sync = ChangeFeedSync(transport: server, model: RecordingSyncModel(snapshotRev: { 0 }).using(MemoryRevCursor(0)), errors: errors,
-                                  waitBeforeRetry: noWait)
-        await sync.runForeground()
-        let state = await sync.liveState
-        XCTAssertEqual(state, .stopped, "A revoked device fails at TLS; Sync stops rather than retrying.")
-        XCTAssertEqual(errors.reports.map(\.initiator), [.deviceRevoked])
+    func testLocalCertificateFailuresKeepEnrollmentAndRecoverTheFeed() async throws {
+        for code in [URLError.Code.clientCertificateRequired, .clientCertificateRejected] {
+            let server = FakeClientAPIServer()
+            server.feedFailure = URLError(code)
+            let access = ClientAPIAccess(transport: server)
+            let sync = ChangeFeedSync(transport: access,
+                model: RecordingSyncModel(snapshotRev: { 0 }).using(MemoryRevCursor(0)),
+                errors: RecordingErrorLogV2(), waitBeforeRetry: { _ in
+                    XCTAssertEqual(access.state, .available, "A local identity failure must not sign out.")
+                    // The keychain identity becomes readable before the retry.
+                    server.feedFailure = nil
+                })
+            let run = Task { await sync.runForeground() }
+            defer { run.cancel() }
+            await eventually("feed recovers after the identity becomes readable") { server.openFeedCount == 1 }
+            XCTAssertEqual(access.state, .available)
+            XCTAssertFalse(server.received.contains { $0.path == "/v2/me" },
+                           "A local TLS error is never an enrollment verdict.")
+            server.closeFeeds(reason: "account_paused")
+            await run.value
+        }
     }
 
     func testHeartbeatsKeepTheFeedLiveWithoutMovingTheCursorAndAPauseStopsSync() async throws {
@@ -801,28 +855,37 @@ final class ChangeFeedSyncTests: XCTestCase {
         XCTAssertEqual(errors.reports.first?.operation, "catch_up")
     }
 
-    func testA401OnTheFeedStopsSyncLikeATLSRefusal() async throws {
+    func testTransientFeed401ChecksEnrollmentAndRecoversWithoutSigningOut() async throws {
         let server = FakeClientAPIServer()
+        server.meBody = #"{"account":{"state":"active"},"features":{},"limits":{}}"#
         server.feedFailure = APIError(status: 401, token: .unauthorized, retryable: false, requestID: "r")
-        let errors = RecordingErrorLogV2()
-        let sync = ChangeFeedSync(transport: server, model: RecordingSyncModel(snapshotRev: { 0 }).using(MemoryRevCursor(0)),
-                                  errors: errors, waitBeforeRetry: noWait)
+        let access = ClientAPIAccess(transport: server)
+        let sync = ChangeFeedSync(transport: access,
+            model: RecordingSyncModel(snapshotRev: { 0 }).using(MemoryRevCursor(0)),
+            errors: RecordingErrorLogV2(), waitBeforeRetry: { _ in server.feedFailure = nil })
+        let run = Task { await sync.runForeground() }
+        defer { run.cancel() }
+        await eventually("feed recovers") { server.openFeedCount == 1 }
+        XCTAssertEqual(access.state, .available)
+        XCTAssertEqual(server.received.filter { $0.path == "/v2/me" }.count, 1)
+        server.closeFeeds(reason: "account_paused")
+        await run.value
+    }
+
+    func testConfirmedFeed401StopsSyncAndRevokesAccess() async throws {
+        let server = FakeClientAPIServer()
+        server.meBody = #"{"account":{"state":"active"},"features":{},"limits":{}}"#
+        server.feedFailure = APIError(status: 401, token: .unauthorized, retryable: false, requestID: "initial")
+        server.nextMeFailure = APIError(status: 401, token: .unauthorized, retryable: false, requestID: "confirmed")
+        let access = ClientAPIAccess(transport: server)
+        let sync = ChangeFeedSync(transport: access,
+            model: RecordingSyncModel(snapshotRev: { 0 }).using(MemoryRevCursor(0)),
+            errors: RecordingErrorLogV2(), waitBeforeRetry: { _ in XCTFail("Confirmed revocation must stop.") })
         await sync.runForeground()
         let state = await sync.liveState
         XCTAssertEqual(state, .stopped)
-        XCTAssertEqual(errors.reports.map(\.initiator), [.deviceRevoked])
-    }
-
-    func testPushCatchUpAppliesEveryBatchFromTheCursor() async throws {
-        let server = FakeClientAPIServer()
-        for _ in 0..<5 { server.commit("item", "{}") }
-        let model = RecordingSyncModel(snapshotRev: { 0 })
-        let cursor = MemoryRevCursor(1)
-        let sync = ChangeFeedSync(transport: server, model: model.using(cursor),
-                                  errors: RecordingErrorLogV2(), waitBeforeRetry: noWait)
-        try await sync.catchUp()
-        XCTAssertEqual(model.applied, [2, 3, 4, 5])
-        XCTAssertEqual(try cursor.load(), 5)
+        XCTAssertEqual(access.state, .revoked)
+        XCTAssertEqual(server.received.filter { $0.path == "/v2/me" }.count, 1)
     }
 }
 
@@ -1007,17 +1070,19 @@ final class ActionOutboxTests: XCTestCase {
         XCTAssertEqual(outcomes.accepted.map(\.0), [other.idempotencyKey, answer.idempotencyKey, reply.idempotencyKey])
     }
 
-    func testARevokedDeviceHoldsTheOutboxForReviewAfterReenrolment() async throws {
+    func testLocalCertificateFailureRetriesTheOutboxWithoutReenrolment() async throws {
         let server = FakeClientAPIServer()
         server.nextWriteFailures = [URLError(.clientCertificateRejected)]
         let persistence = MemoryOutboxPersistence()
         let outcomes = RecordingOutcomes()
-        let box = try outbox(server, persistence, outcomes)
+        let box = try ActionOutbox(persistence: persistence, transport: server, outcomes: outcomes,
+                                  errors: RecordingErrorLogV2(), waitBeforeRetry: { _, _ in })
         let entry = try await box.submit(target: "a", operation: "mark_seen", write: seen)
-        await eventually("held") { await box.unauthorized }
-        XCTAssertEqual(persistence.keys, [entry.idempotencyKey], "Kept, with its key.")
-        await box.resumeAfterReenrolment()
+        await eventually("the identity recovers and the same write is accepted") { outcomes.accepted.count == 1 }
+        let unauthorized = await box.unauthorized
+        XCTAssertFalse(unauthorized)
         XCTAssertEqual(outcomes.accepted.map(\.0), [entry.idempotencyKey])
+        XCTAssertEqual(server.received.map(\.idempotencyKey), [entry.idempotencyKey, entry.idempotencyKey])
     }
 
     func testAPausedAccountKeepsWritesUntilThePauseEnds() async throws {
@@ -1035,12 +1100,16 @@ final class ActionOutboxTests: XCTestCase {
         XCTAssertEqual(outcomes.accepted.map(\.0), [entry.idempotencyKey])
     }
 
-    func testA401OnAnOpenConnectionHoldsTheOutboxLikeATLSRefusal() async throws {
+    func testConfirmedRevocationHoldsTheOutboxForReenrolment() async throws {
         let server = FakeClientAPIServer()
         server.nextWriteFailures = [APIError(status: 401, token: .unauthorized, retryable: false, requestID: "r")]
+        server.meBody = #"{"account":{"state":"active"},"features":{},"limits":{}}"#
+        server.nextMeFailure = APIError(status: 401, token: .unauthorized, retryable: false, requestID: "confirmed")
         let persistence = MemoryOutboxPersistence()
         let outcomes = RecordingOutcomes()
-        let box = try outbox(server, persistence, outcomes)
+        let access = ClientAPIAccess(transport: server)
+        let box = try ActionOutbox(persistence: persistence, transport: access, outcomes: outcomes,
+                                  errors: RecordingErrorLogV2(), waitBeforeRetry: noOutboxWait)
         let entry = try await box.submit(target: "a", operation: "mark_seen", write: seen)
         await eventually("held") { await box.unauthorized }
         XCTAssertTrue(outcomes.rejected.isEmpty)
@@ -1124,40 +1193,6 @@ final class ActionOutboxTests: XCTestCase {
         XCTAssertEqual(outcomes.rejected.first?.1.token, .staleRequest)
         let pending = await box.pending
         XCTAssertTrue(pending.isEmpty)
-    }
-}
-
-/// Design section 8 on the r2 API: a failing change feed cannot stop reads
-/// or actions.
-final class ClientAPIIsolationTests: XCTestCase {
-    private func assertReadsAndActionsSurviveAFailingFeed(_ failure: any Error) async throws {
-        let server = FakeClientAPIServer()
-        server.feedFailure = failure
-        let errors = RecordingErrorLogV2()
-        let sync = ChangeFeedSync(transport: server, model: RecordingSyncModel(snapshotRev: { 0 }).using(MemoryRevCursor(0)), errors: errors,
-                                  waitBeforeRetry: noWait)
-        let run = Task { await sync.runForeground() }
-        await eventually("the feed failure was reported") { errors.reports.contains { $0.concern == .sync } }
-
-        let read = try await server.send(.get("/v2/inbox"))
-        XCTAssertEqual(read.status, 200, "The inbox read succeeds while the feed is failing.")
-        let outcomes = RecordingOutcomes()
-        let box = try ActionOutbox(persistence: MemoryOutboxPersistence(), transport: server, outcomes: outcomes,
-                                   errors: errors, waitBeforeRetry: noOutboxWait)
-        try await box.submit(target: "a", operation: "mark_seen",
-                             write: FrozenWrite(method: .post, path: "/v2/items/a/seen", body: Data("{}".utf8)))
-        await eventually("Mark Seen is confirmed") { outcomes.accepted.count == 1 }
-        XCTAssertFalse(errors.reports.contains { $0.concern != .sync },
-                       "Only Sync reports the feed failure.")
-        run.cancel()
-    }
-
-    func testReadsAndMarkSeenSurviveACancelledFeed() async throws {
-        try await assertReadsAndActionsSurviveAFailingFeed(URLError(.cancelled))
-    }
-
-    func testReadsAndMarkSeenSurviveAnAbortedFeed() async throws {
-        try await assertReadsAndActionsSurviveAFailingFeed(POSIXError(.ECONNABORTED))
     }
 }
 

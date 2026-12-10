@@ -392,7 +392,7 @@ final class SampleFixtureDomain {
             let json = try JSONValue.parse(JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]))
             let stored = StoredRequest(key: key(for: message), originalPayload: json)
             switch stored.interface {
-            case .sender, .compatibility:
+            case .sender, .compatibility, .groups:
                 return stored
             case .unsupported:
                 throw SampleFixtureError.invalidDescriptor(message.id)

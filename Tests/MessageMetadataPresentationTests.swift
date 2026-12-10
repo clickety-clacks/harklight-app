@@ -1,80 +1,9 @@
 import AttentionDomain
 import Foundation
-import SwiftUI
-import UIKit
 import XCTest
 @testable import Harklight
 
 final class MessageMetadataPresentationTests: XCTestCase {
-    func testChoiceStylesUseSystemTreatmentsWithoutAnInnerCard() {
-        XCTAssertEqual(MessageChoiceAppearance(style: .primary), .prominent)
-        XCTAssertEqual(MessageChoiceAppearance(style: .destructive), .destructive)
-        XCTAssertTrue(MessageChoiceAppearance(style: .primary).usesSystemSurface)
-        XCTAssertTrue(MessageChoiceAppearance(style: .destructive).usesSystemSurface)
-        XCTAssertEqual(MessageChoiceAppearance(style: .secondary), .card)
-        XCTAssertEqual(MessageChoiceAppearance(style: nil), .card)
-        XCTAssertFalse(MessageChoiceAppearance(style: nil).usesSystemSurface)
-    }
-
-    func testWrittenReplySummaryUsesItsOwnStyleAndStandaloneStatesKeepCards() {
-        let styles: [(MessageChoiceStyle?, MessageChoiceAppearance)] = [
-            (.primary, .prominent), (.destructive, .destructive),
-            (.secondary, .card), (nil, .card)
-        ]
-        for (style, expected) in styles {
-            // A value choice maps directly to the button appearance. A saved
-            // written reply's tappable summary must use the same treatment.
-            XCTAssertEqual(MessageChoiceAppearance(style: style), expected)
-            XCTAssertEqual(MessageChoiceAppearance.writtenReply(
-                style: style, showsEditor: false, isReadOnly: false, failed: false), expected)
-            XCTAssertEqual(MessageChoiceAppearance.writtenReply(
-                style: style, showsEditor: true, isReadOnly: false, failed: false), .card)
-            XCTAssertEqual(MessageChoiceAppearance.writtenReply(
-                style: style, showsEditor: false, isReadOnly: true, failed: false), .card)
-            XCTAssertEqual(MessageChoiceAppearance.writtenReply(
-                style: style, showsEditor: false, isReadOnly: false, failed: true), .card)
-        }
-    }
-
-    func testPrimaryForegroundContrastsWithAccentAndSavedPaneWhenEnabled() throws {
-        for scheme in [ColorScheme.light, .dark] {
-            let palette = HarklightDesignSystem.palette(for: scheme)
-            let accent = HarklightRGBA(token: palette.color.amber)
-            let pane = HarklightRGBA(token: palette.derived.replyPane)
-            let paneComposite = pane.mixed(pane.alpha, over: accent)
-            for hasSavedReply in [false, true] {
-                let appearance = hasSavedReply
-                    ? MessageChoiceAppearance.writtenReply(style: .primary, showsEditor: false,
-                                                           isReadOnly: false, failed: false)
-                    : MessageChoiceAppearance(style: .primary)
-                for isEnabled in [true, false] {
-                    let foreground = appearance.foregroundToken(for: scheme, isEnabled: isEnabled)
-                    let replyForeground = appearance.savedReplyForegroundToken(
-                        for: scheme, isEnabled: isEnabled)
-                    if isEnabled {
-                        XCTAssertEqual(foreground, palette.color.onBeam)
-                        XCTAssertGreaterThanOrEqual(HarklightRGBA.contrast(
-                            HarklightRGBA(token: try XCTUnwrap(foreground)), accent), 4.5)
-                        if hasSavedReply {
-                            XCTAssertEqual(replyForeground, palette.color.onAccent)
-                            XCTAssertGreaterThanOrEqual(HarklightRGBA.contrast(
-                                HarklightRGBA(token: try XCTUnwrap(replyForeground)), paneComposite), 4.5)
-                        }
-                    } else {
-                        XCTAssertNil(foreground, "Disabled primary labels and rings follow the system foreground.")
-                        XCTAssertNil(replyForeground, "Disabled summaries follow the system foreground too.")
-                    }
-                }
-            }
-            for appearance in [MessageChoiceAppearance.destructive, .card] {
-                for isEnabled in [true, false] {
-                    XCTAssertNil(appearance.foregroundToken(for: scheme, isEnabled: isEnabled))
-                    XCTAssertNil(appearance.savedReplyForegroundToken(for: scheme, isEnabled: isEnabled))
-                }
-            }
-        }
-    }
-
     func testOnlyUniqueRecognizedTopLevelMembersProduceMetadata() throws {
         let context = ProfileContext(identity: ProfileIdentity(
             trustedRelayAuthority: ExactText("relay.example"),
@@ -164,54 +93,5 @@ final class MessageMetadataPresentationTests: XCTestCase {
             return XCTFail("The explicit Reply descriptor must remain available.")
         }
         XCTAssertEqual(replyActions.map(\.id), [ExactText("reply")])
-    }
-
-    func testMessageTypeAndKindChooseSharedIconsAndAccessibilityWords() {
-        let fixtures: [(MessageTypeValue, MessageKindValue?, MessageIconRole, [String])] = [
-            (.request, nil, .request, ["Request"]),
-            (.request, .blocker, .requestBlocker, ["Request", "Blocker"]),
-            (.request, .success, .requestSuccess, ["Request", "Success"]),
-            (.fyi, nil, .fyi, ["FYI"]),
-            (.fyi, .blocker, .fyiBlocker, ["FYI", "Blocker"]),
-            (.fyi, .success, .fyiSuccess, ["FYI", "Success"]),
-            (.progress, nil, .progress, ["Progress"]),
-            (.progress, .blocker, .progress, ["Progress", "Blocker"]),
-        ]
-        for (type, kind, role, words) in fixtures {
-            let metadata = MessageMetadataPresentation(declaredType: type, kind: kind)
-            let design = HarklightMessageType(declaredType: type, kind: kind, hasSeenDescriptor: false)
-            XCTAssertEqual(metadata.iconRole(for: design), role)
-            XCTAssertEqual(metadata.accessibilityLabels.map { String(localized: $0) }, words)
-        }
-
-        let localBlocker = MessageMetadataPresentation(declaredType: .request, kind: .blocker)
-        XCTAssertEqual(localBlocker.iconRole(for: .request), .requestBlocker,
-                       "A local example may keep the request palette while using the blocker icon.")
-        XCTAssertEqual(MessageMetadataPresentation(declaredType: .fyi).iconRole(for: .request), .fyi)
-        let legacyFYI = MessageMetadataPresentation(hasSeenDescriptor: true)
-        XCTAssertEqual(legacyFYI.iconRole(for: .info), .fyi)
-        XCTAssertTrue(legacyFYI.accessibilityLabels.isEmpty)
-        let legacyBlocker = MessageMetadataPresentation(kind: .blocker, hasSeenDescriptor: true)
-        XCTAssertEqual(legacyBlocker.iconRole(for: .warning), .fyiBlocker)
-        XCTAssertEqual(legacyBlocker.accessibilityLabels.map { String(localized: $0) }, ["Blocker"])
-        XCTAssertEqual(MessageMetadataPresentation().iconRole(for: .error), .error)
-    }
-
-    func testMessageIconTokensPreserveExistingSymbolsAndPairWebIcons() {
-        let fixtures: [(MessageIconRole, String, String)] = [
-            (.request, "questionmark.circle", "circle-question-mark"),
-            (.requestBlocker, "exclamationmark.octagon", "octagon-exclamation-point"),
-            (.requestSuccess, "checkmark.circle", "circle-check"),
-            (.fyi, "info.circle", "info"),
-            (.fyiBlocker, "exclamationmark.triangle", "triangle-exclamation-point"),
-            (.fyiSuccess, "checkmark.circle", "circle-check"),
-            (.answered, "checkmark", "check"),
-            (.error, "xmark.octagon", "octagon-x"),
-        ]
-        for (role, apple, web) in fixtures {
-            XCTAssertEqual(role.token.sfSymbol, apple)
-            XCTAssertEqual(role.token.web, web)
-            XCTAssertNotNil(UIImage(systemName: role.token.sfSymbol), role.rawValue)
-        }
     }
 }

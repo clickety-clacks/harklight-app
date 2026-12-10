@@ -1059,10 +1059,6 @@ final class NativeRelayLifecycle {
         await connection.checkAcceptedReply(itemID: key.messageID)
     }
 
-    func v2LocatorForPush(_ payload: JSONValue) async -> NativeNotificationLocator? {
-        await v2DestinationForPush(payload)?.locator
-    }
-
     enum PushRecipient: Equatable {
         case unresolved
         case account(NativeEnrollmentRecord)
@@ -1080,16 +1076,17 @@ final class NativeRelayLifecycle {
             return Self.cachedNotificationSnapshot(identity)
         }
         if case .missing = recipient, let active, let liveSnapshot,
-           case .located = ClientAPIv2Connection.matchPush(payload, snapshot: liveSnapshot, identity: active) {
+           ClientAPIv2Connection.matchPush(payload, snapshot: liveSnapshot, identity: active) != nil {
             return .unresolved
         }
         return recipient
     }
 
-    func inactivePushRecipient(_ payload: JSONValue) async -> NativeEnrollmentRecord? {
-        guard case let .account(record) = await pushRecipient(payload),
-              record.accountIdentity != context?.identity else { return nil }
-        return record
+    /// An account opened from a push may have saved data without its Server
+    /// ID. Read it so the push can find its message.
+    func readMissingPushIdentity() async {
+        guard let connection = v2Connection, connection.model.snapshot.pushPrincipal == nil else { return }
+        _ = try? await connection.refreshMe()
     }
 
     static func cachedNotificationSnapshot(_ identity: ProfileIdentity) -> ServerModelV2? {
@@ -1104,33 +1101,64 @@ final class NativeRelayLifecycle {
         guard let attention = payload.uniqueValue(named: "attention"),
               attention.uniqueValue(named: "v")?.integerValue == 2,
               attention.uniqueValue(named: "type")?.stringValue?.rawValue == "sync",
-              let server = attention.uniqueValue(named: "server")?.stringValue, !server.rawValue.isEmpty,
-              let locator = attention.uniqueValue(named: "locator"),
+              let server = attention.uniqueValue(named: "server")?.stringValue, !server.rawValue.isEmpty else {
+            return .unresolved
+        }
+        guard attention.value(named: "locator") != nil else {
+            return serverRecipient(server, accounts: accounts, snapshot: snapshot)
+        }
+        guard let locator = attention.uniqueValue(named: "locator"),
               locator.uniqueValue(named: "v")?.integerValue == 2,
               let person = locator.uniqueValue(named: "person_id")?.stringValue, !person.rawValue.isEmpty,
               let device = locator.uniqueValue(named: "device_id")?.stringValue, !device.rawValue.isEmpty else {
             return .unresolved
         }
 
+        // The Server assigned this person and device, so they name the saved
+        // account. A cached Server ID only rules an account out when it differs.
+        // An account that isn't open may have no cached Server ID or binding:
+        // the app refreshes those only while the account is open.
         var knownAccount = false
         var recipients: [NativeEnrollmentRecord] = []
         for account in accounts {
             guard account.v2Revoked != true, let identity = account.accountIdentity,
                   identity.personID == person, identity.deviceID == device else { continue }
-            let saved = snapshot(identity)
-            if let principal = saved?.pushPrincipal,
+            if let principal = snapshot(identity)?.pushPrincipal,
                principal.personID == person, principal.deviceID == device,
                principal.serverID != server { continue }
             knownAccount = true
             guard account.v2PushRegistration?.removalID == nil,
-                  account.v2PushRegistration?.permissionRemovalID == nil,
-                  let saved, case .located = ClientAPIv2Connection.matchPush(payload, snapshot: saved, identity: identity)
-            else { continue }
+                  account.v2PushRegistration?.permissionRemovalID == nil else { continue }
             recipients.append(account)
         }
         if recipients.count > 1 { return .ambiguous }
         if let recipient = recipients.first { return .account(recipient) }
         return knownAccount ? .unresolved : .missing
+    }
+
+    /// A push relayed for a self-hosted Server carries only that Server's ID.
+    /// It belongs to the one saved account whose cached Server ID matches.
+    private static func serverRecipient(_ server: ExactText, accounts: [NativeEnrollmentRecord],
+                                        snapshot: (ProfileIdentity) -> ServerModelV2?) -> PushRecipient {
+        var knownAccount = false
+        var uncached = false
+        var recipients: [NativeEnrollmentRecord] = []
+        for account in accounts {
+            guard account.v2Revoked != true, let identity = account.accountIdentity else { continue }
+            guard let principal = snapshot(identity)?.pushPrincipal,
+                  principal.personID == identity.personID, principal.deviceID == identity.deviceID else {
+                uncached = true
+                continue
+            }
+            guard principal.serverID == server else { continue }
+            knownAccount = true
+            guard account.v2PushRegistration?.removalID == nil,
+                  account.v2PushRegistration?.permissionRemovalID == nil else { continue }
+            recipients.append(account)
+        }
+        if recipients.count > 1 { return .ambiguous }
+        if let recipient = recipients.first { return .account(recipient) }
+        return knownAccount || uncached ? .unresolved : .missing
     }
 
     func v2DestinationForPush(_ payload: JSONValue, synchronize: Bool = true) async -> NativePushDestination? {
@@ -1371,9 +1399,13 @@ final class NativeRelayLifecycle {
         let environment: APIPushEnvironment = PushRegistrationProfile.current == .sandbox ? .sandbox : .production
         if allowed, journal?.permissionRemovalID == nil {
             guard let address else { return }
+            // Without the cached Server ID, read /v2/me again so pushes can be
+            // told apart from another Server's.
+            let principal = model.snapshot.pushPrincipal
             if let registration = journal?.registration, registration.accepted,
                registration.token == address, registration.environment == environment,
-               model.snapshot.routablePushBindingID != nil { return }
+               model.snapshot.routablePushBindingID != nil,
+               principal?.personID == identity.personID, principal?.deviceID == identity.deviceID { return }
         }
         if !allowed {
             try model.setPushRoutingEnabled(false)
@@ -1384,8 +1416,9 @@ final class NativeRelayLifecycle {
         try Task.checkCancellation()
         let me = try APIMe(json: JSONValue.parse(response.body))
         guard let principal = me.pushPrincipal, principal.personID == identity.personID,
-              principal.deviceID == identity.deviceID, me.accountState != "paused" else { return }
+              principal.deviceID == identity.deviceID else { return }
         try model.savePushPrincipal(principal)
+        guard me.accountState != "paused" else { return }
         let push = ClientAPIPush(transport: transport, model: model, errors: errorLog)
         if !allowed || journal?.permissionRemovalID != nil {
             let status = try await push.status()

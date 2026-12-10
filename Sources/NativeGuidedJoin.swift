@@ -181,6 +181,7 @@ final class NativeGuidedJoinStore {
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         let status = SecItemCopyMatching(query as CFDictionary, &value)
+        try NativeEnrollmentError.checkCredentialRead(status)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = value as? Data else { throw NativeEnrollmentError.identityStorage }
         let attempt: NativeJoinAttempt
@@ -885,6 +886,8 @@ final class NativeGuidedJoinStore {
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
+        // Saved join data is unreadable, not missing, before the first unlock.
+        try NativeEnrollmentError.checkCredentialRead(status)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = result as? Data else { throw NativeEnrollmentError.identityStorage }
         return data

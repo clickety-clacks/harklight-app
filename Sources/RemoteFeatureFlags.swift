@@ -14,6 +14,7 @@ struct RemoteFeatureFlag: Sendable {
     static let progressInbox = Self(name: "progress_inbox", defaultValue: true)
     static let serverMatchedPushRouting = Self(name: "server_matched_push_routing", defaultValue: true)
     static let priorityLevelEditing = Self(name: "priority_level_editing", defaultValue: false)
+    static let progressPage = Self(name: "progress_page", defaultValue: false)
 }
 
 /// In-memory cache for the active server. No persisted value can override a

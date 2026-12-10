@@ -123,7 +123,6 @@ struct HarklightApp: App {
             #if DEBUG
             .preferredColorScheme(messageKindAcceptanceColorScheme)
             #endif
-            .foregroundChatNotificationLayer()
             .modifier(WorkspaceViewportTestChrome())
             .task {
                 if loadsSampleMessages { samples.populate() }
@@ -139,6 +138,9 @@ struct HarklightApp: App {
             .background {
                 InboxIconBadgeSync(launch: launch, samples: samples,
                                    loadsSampleMessages: loadsSampleMessages)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+                Task { await launch.retryStoredInstallationIfNeeded() }
             }
             .onChange(of: launch.notificationRouter.pendingV2Tap) { _, payload in
                 if payload != nil { Task { await launch.handleNotification() } }
@@ -157,6 +159,7 @@ struct HarklightApp: App {
                 guard scenePhase == .active else { return }
                 var isActivationRefresh = true
                 while !Task.isCancelled {
+                    await launch.retryStoredInstallationIfNeeded()
                     if isActivationRefresh {
                         await launch.refreshForForegroundActivation()
                         isActivationRefresh = false
@@ -171,7 +174,6 @@ struct HarklightApp: App {
                 if !releaseNotes.notesToShow.isEmpty {
                     ReleaseNotesSheet(notes: releaseNotes.notesToShow,
                                       hiddenCount: releaseNotes.hiddenHighlightCount)
-                        .foregroundChatNotificationLayer()
                         .harklightSheetSurface()
                 }
             }
@@ -293,7 +295,12 @@ private struct AppRouteContent: View {
     private var content: some View {
         switch launch.route {
         case .restoring:
-            ProgressView("Opening Harklight…")
+            VStack(spacing: 16) {
+                ProgressView(launch.waitingForStoredAccount ? "Reconnecting…" : "Opening Harklight…")
+                if launch.waitingForStoredAccount {
+                    Button("Retry") { launch.requestAccountOpeningRetry() }
+                }
+            }
         case .signIn:
             NativeSharedSignInView(launch: launch)
         case .enrolment:

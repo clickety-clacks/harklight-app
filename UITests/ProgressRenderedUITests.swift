@@ -42,6 +42,69 @@ final class ProgressRenderedUITests: XCTestCase {
         }
     }
 
+    /// With the Progress page on, the list shows one Progress entry instead of
+    /// its section; the entry opens the page in the detail pane, where bars sit
+    /// side by side when the pane is wide.
+    func testProgressEntryOpensTheProgressPage() {
+        for mode in ["light", "dark"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--progress-rendered", "--progress-page", "--harklight-test-inbox-list-\(mode)"]
+            app.launch()
+            let entry = app.buttons["inbox-progress"].firstMatch
+            XCTAssertTrue(entry.waitForExistence(timeout: 10), app.debugDescription)
+            XCTAssertFalse(app.staticTexts["progress-header"].exists, "The page replaces the Progress section.")
+            XCTAssertFalse(app.descendants(matching: .any)["progress-row-progress-0"].exists)
+            XCTAssertTrue(entry.label.hasPrefix("Progress"), entry.label)
+            capture("progress-entry-\(mode)", app)
+            entry.tap()
+            let page = app.descendants(matching: .any)["progress-page"].firstMatch
+            XCTAssertTrue(page.waitForExistence(timeout: 5), app.debugDescription)
+            let first = app.descendants(matching: .any)["progress-bar-progress-0"].firstMatch
+            XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
+            let latest = app.staticTexts["progress-latest-progress-0"]
+            XCTAssertEqual(latest.label, "Preparing the generated studio handoff.")
+            XCTAssertTrue(app.buttons["progress-clear-completed"].exists)
+            let second = app.descendants(matching: .any)["progress-bar-progress-2"].firstMatch
+            XCTAssertTrue(second.exists, app.debugDescription)
+            let urgent = app.descendants(matching: .any)["progress-bar-progress-3"].firstMatch
+            XCTAssertTrue(urgent.exists, app.debugDescription)
+            XCTAssertTrue(urgent.frame.minY < first.frame.minY ||
+                          (urgent.frame.minY == first.frame.minY && urgent.frame.minX < first.frame.minX),
+                          "The high-urgency bar comes first. \(app.debugDescription)")
+            if page.frame.width >= 2 * 300 + 46 {
+                let bars = (0..<7).map { app.descendants(matching: .any)["progress-bar-progress-\($0)"].firstMatch }
+                    .filter(\.exists)
+                XCTAssertTrue(bars.contains { $0.frame.minY == bars[0].frame.minY && $0.frame.minX != bars[0].frame.minX },
+                              "A wide page puts bars side by side. \(app.debugDescription)")
+            }
+            capture("progress-page-\(mode)", app)
+            app.terminate()
+        }
+    }
+
+    func testProgressPageBarOpensItsDetailAndChat() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--progress-rendered", "--progress-chat-projection", "--progress-page"]
+        app.launch()
+        let entry = app.buttons["inbox-progress"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 10), app.debugDescription)
+        entry.tap()
+        let bar = app.descendants(matching: .any)["progress-bar-progress-0"].firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), app.debugDescription)
+        // Server due times: bar 0 fresh, bar 1 fading, bar 2 overdue and grey.
+        capture("progress-page-due-times", app)
+        bar.tap()
+        XCTAssertTrue(app.scrollViews["progress.detail"].waitForExistence(timeout: 5), app.debugDescription)
+        let chat = app.buttons["Chat"]
+        XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
+        chat.tap()
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(history.staticTexts["Studio agent conversation"].waitForExistence(timeout: 5))
+        capture("progress-page-bar-chat", app)
+    }
+
     func testProgressMoreExpandsWithoutANewSection() {
         let app = XCUIApplication()
         app.launchArguments = ["--progress-rendered", "--harklight-test-inbox-list-light"]

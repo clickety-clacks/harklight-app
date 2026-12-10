@@ -22,6 +22,9 @@ final class InboxSplitPresentation {
         if isOverlay != overlay { isOverlay = overlay }
     }
 
+    /// True while the list and the open message share one column.
+    var isCollapsed: Bool { reader?.splitViewController?.isCollapsed ?? false }
+
     func dismissOverlay() {
         guard let split = reader?.splitViewController, !split.isCollapsed else { return }
         switch split.displayMode {
@@ -205,11 +208,13 @@ enum InboxSelection: Hashable {
     case request(RequestKey)
     case sample(String)
     case fyis
+    case progress
     case notificationPending(UInt64)
 }
 
 enum RelatedMessageTarget: Hashable {
     case fyi(RequestKey)
+    case progressBar(RequestKey)
     case supersedes(RequestKey)
     case supersedesLookup(RequestKey, ExactText)
     case replacement(RequestKey)

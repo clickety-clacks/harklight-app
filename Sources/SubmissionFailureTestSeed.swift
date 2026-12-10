@@ -6,19 +6,22 @@ import Foundation
 /// The relay lifecycle is never started.
 enum SubmissionFailureTestSeed {
     enum Kind: Equatable {
-        case choice, reply, noComment, seenPending, seenConfirmed, seenFailed
+        case choice, reply, noComment, seenPending, seenConfirmed, seenFailed, groups
     }
 
     static let choiceArgument = "--harklight-test-relay-failed-choice"
     static let replyArgument = "--harklight-test-relay-failed-reply"
     static let noCommentArgument = "--harklight-test-relay-failed-no-comment"
+    /// A grouped request (`attention-client.choice-groups/1`) whose answer
+    /// did not send: a choice with a note for one question, Other for the other.
+    static let groupsArgument = "--harklight-test-relay-failed-groups"
     static let replyText = "Book the Avenida, and ask for a quiet room"
 
     /// The requested seed, or nil for an ordinary launch. Both arguments
     /// together are ambiguous and select neither.
     static func requestedKind(in arguments: [String]) -> Kind? {
         let requested = [(choiceArgument, Kind.choice), (replyArgument, .reply),
-                         (noCommentArgument, .noComment),
+                         (noCommentArgument, .noComment), (groupsArgument, .groups),
                          ("--harklight-test-relay-seen-pending", .seenPending),
                          ("--harklight-test-relay-seen-confirmed", .seenConfirmed),
                          ("--harklight-test-relay-seen-failed", .seenFailed)].filter { arguments.contains($0.0) }
@@ -42,6 +45,14 @@ enum SubmissionFailureTestSeed {
         let payload = isSeen ? try JSONValue.parse(Data(#"""
         {"title":"Schedule reminder","answer_ui":{"schema":"attention-client.actions/1","actions":[
           {"id":"seen","label":"Seen","kind":"value","value":{"acknowledgment":"seen"}}]}}
+        """#.utf8)) : kind == .groups ? try JSONValue.parse(Data(#"""
+        {"title":"Plan the offsite","answer_ui":{"schema":"attention-client.choice-groups/1","groups":[
+          {"id":"day","question":"Which day?","actions":[
+            {"id":"tue","label":"Tuesday","kind":"value","value":"tue"},
+            {"id":"thu","label":"Thursday","kind":"value","value":"thu"}]},
+          {"id":"place","question":"Where?","actions":[
+            {"id":"office","label":"Office","kind":"value","value":"office"},
+            {"id":"park","label":"Park","kind":"value","value":"park"}]}]}}
         """#.utf8)) : fixture.originalPayload
         _ = try repository.apply(RelayEvent(sequence: 1,
             body: .delivery(StoredRequest(key: key, originalPayload: payload), .message)),
@@ -63,6 +74,12 @@ enum SubmissionFailureTestSeed {
         } else if kind == .noComment {
             let receipt = try port.submitNoComment(context: port.context, selector: selector, intentID: UUID())
             try repository.recordNoCommentUnsupported(receipt.intentID, operationID: receipt.opID, context: context)
+        } else if kind == .groups {
+            let receipt = try port.submit(SubmitIntent(context: port.context, selector: selector, intentID: UUID(),
+                inputs: [.responseNote(input: ExactText("day"), action: ExactText("tue"), note: ExactText("Morning")),
+                         .responseText(input: ExactText("place"), action: AnswerForm.clientOtherID,
+                                       text: ExactText("The library"))]))
+            try repository.recordAnswerNotDelivered(receipt.intentID, operationID: receipt.opID, context: context)
         } else {
             let input = ExactText("review")
             let inputs: [TypedInputRecord] = kind == .choice

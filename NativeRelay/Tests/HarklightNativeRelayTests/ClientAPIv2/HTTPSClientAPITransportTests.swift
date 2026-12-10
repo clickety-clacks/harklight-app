@@ -240,6 +240,9 @@ final class HTTPSClientAPITransportTests: XCTestCase {
         XCTAssertEqual(requests.map { $0.value(forHTTPHeaderField: "Harklight-Continuation") },
                        [nil, "feed_scope", "feed_scope", nil])
         XCTAssertEqual(requests[2].value(forHTTPHeaderField: "Last-Event-ID"), "40")
+        XCTAssertEqual(requests.map { $0.value(forHTTPHeaderField: "Harklight-Api-Version") },
+                       Array(repeating: HarklightAPIVersion.pin, count: 4),
+                       "Every request, the live feed included, declares this build's API version.")
         XCTAssertNil(model.heldCursor)
     }
 

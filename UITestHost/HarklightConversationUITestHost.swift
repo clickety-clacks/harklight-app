@@ -11,7 +11,6 @@ struct HarklightConversationUITestHost: App {
     @State private var prototypeFixture: PrototypeStore?
     @State private var testNotificationNavigation: NativeInboxNavigation? = nil
     @State private var didPrepareNotificationFixture = false
-    @State private var didInjectReplyWhileChatWasOpen = false
 
     init() {
         let arguments = ProcessInfo.processInfo.arguments
@@ -66,8 +65,6 @@ struct HarklightConversationUITestHost: App {
                     LiveContentView(store: conversationFixture.viewModel, samples: samples,
                                     testNotificationNavigation: testNotificationNavigation,
                                     testNotificationRouter: .shared,
-                                    testOpenForegroundChatIndicator: openTestChatIndicator,
-                                    testConversationSheetDidAppear: testChatSheetDidAppear,
                                     testNotificationChatRouteDidOpen: consumeTestChatRoute)
                 } else if let prototypeFixture {
                     if let presentation = prototypeFixture.presentationStore {
@@ -75,8 +72,6 @@ struct HarklightConversationUITestHost: App {
                                         fixtureStore: prototypeFixture,
                                         testNotificationNavigation: testNotificationNavigation,
                                         testNotificationRouter: .shared,
-                                        testOpenForegroundChatIndicator: openTestChatIndicator,
-                                        testConversationSheetDidAppear: testChatSheetDidAppear,
                                         testNotificationChatRouteDidOpen: consumeTestChatRoute)
                     } else {
                         ContentUnavailableView(
@@ -87,39 +82,14 @@ struct HarklightConversationUITestHost: App {
                     ContentUnavailableView("Local test model unavailable", systemImage: "questionmark.folder")
                 }
             }
-            .uiDiagnostics("foreground-notification-state", foregroundNotificationState)
             .preferredColorScheme(testColorScheme)
-            .foregroundChatNotificationLayer(includeAppLaunch: false,
-                                             testRouter: .shared,
-                                             testOpen: openTestChatIndicator)
-            .overlay(alignment: .bottom) {
-                if ProcessInfo.processInfo.arguments.contains("--harklight-test-replace-notification") {
-                    Button("Next notification") {
-                        receiveTestChatReply(for: "sample-information-0", titleOverride: "Another library update")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("replace-foreground-notification")
-                    .padding(.bottom, 80)
-                }
-            }
             .modifier(WorkspaceViewportTestChrome())
             .task {
                 if ProcessInfo.processInfo.arguments.contains("--harklight-samples") { samples.populate() }
-                prepareTestChatIndicatorIfRequested()
+                prepareNotificationFixtureIfRequested()
                 await conversationFixture?.followReplyItemReadPositions()
             }
         }
-    }
-
-    private var foregroundNotificationState: String {
-        guard let conversationFixture,
-              let message = SampleCatalog.messages.first(where: { $0.id == "sample-information-0" }) else {
-            return "fixture=unavailable"
-        }
-        let key = conversationFixture.key(for: message)
-        let seen = conversationFixture.viewModel.request(for: key)?.informationalSeenStatus
-            .map { String(describing: $0) } ?? "none"
-        return "seen=\(seen) navigation=\(UIDiagnostics.describe(testNotificationNavigation?.request))"
     }
 
     private var testColorScheme: ColorScheme? {
@@ -131,68 +101,15 @@ struct HarklightConversationUITestHost: App {
         return nil
     }
 
-    private func prepareTestChatIndicatorIfRequested() {
+    private func prepareNotificationFixtureIfRequested() {
         guard !didPrepareNotificationFixture else { return }
         didPrepareNotificationFixture = true
 
-        let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("--harklight-test-inline-chat-sender"), let conversationFixture {
-            let message = SampleCatalog.messages.first { $0.id == "sample-information-0" }!
-            testNotificationNavigation = NativeInboxNavigation(
-                serial: 1, request: conversationFixture.key(for: message), opensChat: false)
-            return
-        }
-        if arguments.contains("--harklight-test-foreground-chat-indicator-over-chat") {
-            guard let conversationFixture,
-                  let message = SampleCatalog.messages.first(where: { $0.id == "sample-information-2" }) else {
-                preconditionFailure("The local fixture has no other chat to keep open while a reply arrives.")
-            }
-            testNotificationNavigation = NativeInboxNavigation(
-                serial: 1, request: conversationFixture.key(for: message), opensChat: true)
-            return
-        }
-
-        guard arguments.contains("--harklight-test-foreground-chat-indicator") else { return }
-        receiveTestChatReply(for: "sample-information-0")
-    }
-
-    private func receiveTestChatReply(for messageID: String, titleOverride: String? = nil) {
-        guard let conversationFixture,
-              let message = SampleCatalog.messages.first(where: { $0.id == messageID }) else {
-            preconditionFailure("The local chat notification fixture could not be found.")
-        }
-        let key = conversationFixture.key(for: message)
-        guard conversationFixture.viewModel.conversation(for: key)?.latestAgentReply != nil else {
-            preconditionFailure("The local chat fixture has no agent reply for the notification route.")
-        }
-        let locator = NativeNotificationLocator(v2Request: key, bindingID: ExactText("local-fixture-binding"),
-            deviceID: ExactText("local-fixture-device"), serverID: "local-fixture-server", target: "chat")
-        let router = NativeNotificationRouter.shared
-        let longText = ProcessInfo.processInfo.arguments.contains("--harklight-test-long-notification")
-        let title = titleOverride ?? (longText ? "The library review is ready, with an updated agenda and notes for the next planning session" : "Agent reply")
-        let body = longText ? String(repeating: "The library review includes the revised timeline, a summary of the changes, and the questions we still need to discuss. You can read the details and reply when you have time; no immediate action is needed. ", count: 4) : "A new chat reply is ready."
-        guard router.receiveForegroundNotification(.null, locator: locator, title: title, body: body),
-              router.foregroundChatIndicator != nil else {
-            preconditionFailure("The local chat fixture notification was not recognized as a chat target.")
-        }
-    }
-
-    private func openTestChatIndicator() {
-        guard let indicator = NativeNotificationRouter.shared.foregroundChatIndicator,
-              let consumed = NativeNotificationRouter.shared.consumeForegroundChatIndicator(id: indicator.id) else {
-            return
-        }
-        let serial = (testNotificationNavigation?.serial ?? 0) &+ 1
+        guard ProcessInfo.processInfo.arguments.contains("--harklight-test-inline-chat-sender"),
+              let conversationFixture else { return }
+        let message = SampleCatalog.messages.first { $0.id == "sample-information-0" }!
         testNotificationNavigation = NativeInboxNavigation(
-            serial: serial, request: consumed.request, opensChat: true)
-    }
-
-    private func testChatSheetDidAppear() {
-        guard ProcessInfo.processInfo.arguments.contains(
-                "--harklight-test-foreground-chat-indicator-over-chat"),
-              !didInjectReplyWhileChatWasOpen else { return }
-        didInjectReplyWhileChatWasOpen = true
-        receiveTestChatReply(for: "sample-information-0")
+            serial: 1, request: conversationFixture.key(for: message), opensChat: false)
     }
 
     private func consumeTestChatRoute(_ serial: UInt64) {

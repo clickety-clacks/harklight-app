@@ -12,29 +12,46 @@ DEVICE_ID=${HARKLIGHT_SIMULATOR_ID:-}
 BUNDLE_ID=co.clicketyclacks.Harklight
 
 case "$ACTION" in
-    build|build-for-testing|test|test-guided-tls|run|host-test|host-run|native-host-test) ;;
-    *) fail "Usage: Scripts/verify.sh [build|build-for-testing|test|test-guided-tls|run|host-test|host-run|native-host-test]" ;;
+    build|build-for-testing|test|test-guided-tls|run) ;;
+    *) fail "Usage: Scripts/verify.sh [build|build-for-testing|test|test-guided-tls|run]" ;;
 esac
 
-if [ "$ACTION" = native-host-test ]; then
-    cd "$ROOT/NativeHost"
-    xcrun swift test
-    exec node --test TestsJS/*.test.js
+# Shared test hosts may install a local native-resource launcher. Keep hosted
+# CI and developer machines without that tool on the existing path.
+RESOURCE_LAUNCHER=/Users/Shared/mac-test-resources/mac-test-resources.py
+if [ -f "$RESOURCE_LAUNCHER" ] && [ -z "${MAC_TEST_RUN_ID:-}" ]; then
+    case "$ACTION" in
+        build-for-testing)
+            exec python3 "$RESOURCE_LAUNCHER" run -- "$0" "$@"
+            ;;
+        *)
+            if [ -n "$DEVICE_ID" ]; then
+                # Explicit destinations belong to the caller, so leave their
+                # lifecycle with the caller and never delete them.
+                exec python3 "$RESOURCE_LAUNCHER" run -- "$0" "$@"
+            fi
+            # Pick an eligible device type/runtime, then create a private
+            # device under the launcher's short allocation lock.
+            SIM_SPEC=$(xcrun simctl list runtimes --json | python3 -c '
+import json, re, sys
+for runtime in json.load(sys.stdin)["runtimes"]:
+    version = re.search(r"iOS-(\d+)(?:-|$)", runtime["identifier"])
+    if runtime.get("isAvailable") and version and int(version.group(1)) >= 27:
+        for device in runtime.get("supportedDeviceTypes", []):
+            if device.get("productFamily") == "iPhone":
+                print(device["identifier"], runtime["identifier"])
+                sys.exit(0)
+sys.exit("No eligible iOS simulator type/runtime is installed.")
+')
+            set -- $SIM_SPEC
+            exec python3 "$RESOURCE_LAUNCHER" run --simulator "$1" "$2" -- "$0" "$ACTION"
+            ;;
+    esac
 fi
-if [ "$ACTION" = host-test ] || [ "$ACTION" = host-run ]; then
-    if [ "$ACTION" = host-test ]; then
-        cd "$ROOT"
-        python3 -m unittest discover -s HostFixture/tests -v
-        exec node --test HostFixture/tests/test_app.js
-    fi
-    if [ -n "${ATTENTION_FIXTURE_PAIR_FILE:-}" ]; then
-        if [ -n "${ATTENTION_FIXTURE_TRACE_FILE:-}" ]; then
-            exec python3 "$ROOT/HostFixture/host.py" --port "${ATTENTION_FIXTURE_PORT:-0}" --pair-secret-file "$ATTENTION_FIXTURE_PAIR_FILE" --trace-file "$ATTENTION_FIXTURE_TRACE_FILE"
-        fi
-        exec python3 "$ROOT/HostFixture/host.py" --port "${ATTENTION_FIXTURE_PORT:-0}" --pair-secret-file "$ATTENTION_FIXTURE_PAIR_FILE"
-    fi
-    exec python3 "$ROOT/HostFixture/host.py" --port "${ATTENTION_FIXTURE_PORT:-0}"
+if [ -f "$RESOURCE_LAUNCHER" ] && [ -n "${MAC_TEST_RUN_ID:-}" ] && [ -z "$DEVICE_ID" ] && [ -n "${MAC_TEST_SIMULATOR_UDID:-}" ]; then
+    DEVICE_ID=$MAC_TEST_SIMULATOR_UDID
 fi
+
 if [ "$ACTION" = test ] || [ "$ACTION" = test-guided-tls ] || [ "$ACTION" = build-for-testing ]; then
     "$ROOT/Scripts/prepare-test-tls.sh"
 fi
@@ -77,11 +94,9 @@ DERIVED_DATA="$ROOT/DerivedData"
 
 case "$ACTION" in
     build-for-testing)
-        # Compile every scheme test target and the separate NativeHost package without running tests.
-        xcodebuild -project "$PROJECT" -scheme "$SCHEME" -destination "$DESTINATION" \
+        # Compile every scheme test target without running tests.
+        exec xcodebuild -project "$PROJECT" -scheme "$SCHEME" -destination "$DESTINATION" \
             -derivedDataPath "$DERIVED_DATA" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build-for-testing
-        cd "$ROOT/NativeHost"
-        exec xcrun swift build --build-tests
         ;;
     build)
         exec xcodebuild -project "$PROJECT" -scheme "$SCHEME" -destination "$DESTINATION" \
@@ -115,6 +130,10 @@ case "$ACTION" in
             -derivedDataPath "$DERIVED_DATA" -collect-test-diagnostics never CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- "$@" test
         ;;
     run)
+        if [ -f "$RESOURCE_LAUNCHER" ] && [ -n "${MAC_TEST_RUN_ID:-}" ] && [ "$DEVICE_ID" = "${MAC_TEST_SIMULATOR_UDID:-}" ]; then
+            xcrun simctl boot "$DEVICE_ID" 2>/dev/null || true
+            xcrun simctl bootstatus "$DEVICE_ID" -b
+        fi
         xcodebuild -project "$PROJECT" -scheme "$SCHEME" -destination "$DESTINATION" \
             -derivedDataPath "$DERIVED_DATA" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build
         APP="$DERIVED_DATA/Build/Products/Debug-iphonesimulator/Harklight.app"

@@ -48,11 +48,7 @@ final class ServerModelV2PresentationTests: XCTestCase {
 
         presentation.apply(try me(documentBytes: size - 1))
         let overCap = try projectedRequest(presentation, identity: identity)
-        guard case let .compatibility(actions) = overCap.projection else {
-            return XCTFail("Over the cap, the screen degrades to the plain reply.")
-        }
-        XCTAssertEqual(actions.map(\.id), [ExactText("reply")])
-        XCTAssertTrue(overCap.customAnswerScreenNotShown)
+        XCTAssertTrue(overCap.needsNewerApp, "Over the cap, the message is the update placeholder.")
     }
 
     func testAccountsKeepTheirOwnLimitsAcrossInterleavedProjectionAndOfflineReopen() throws {
@@ -63,12 +59,12 @@ final class ServerModelV2PresentationTests: XCTestCase {
         let strict = try me(documentBytes: size - 1)
         let first = ServerModelV2Presentation(savedMe: loose)
         let second = ServerModelV2Presentation(savedMe: strict)
-        XCTAssertFalse(try projectedRequest(first, identity: identity).customAnswerScreenNotShown)
-        XCTAssertTrue(try projectedRequest(second, identity: other).customAnswerScreenNotShown)
+        XCTAssertFalse(try projectedRequest(first, identity: identity).needsNewerApp)
+        XCTAssertTrue(try projectedRequest(second, identity: other).needsNewerApp)
         first.apply(loose)
-        XCTAssertTrue(try projectedRequest(second, identity: other).customAnswerScreenNotShown)
+        XCTAssertTrue(try projectedRequest(second, identity: other).needsNewerApp)
         XCTAssertFalse(try projectedRequest(ServerModelV2Presentation(savedMe: loose),
-                                            identity: identity).customAnswerScreenNotShown)
+                                            identity: identity).needsNewerApp)
     }
 
     func testASavedReadPutsTheRulesInForceAtLaunch() throws {
@@ -77,7 +73,6 @@ final class ServerModelV2PresentationTests: XCTestCase {
         XCTAssertTrue(presentation.hasRules)
         let cached = try presentation.cachedState(model(), identity: identity)
         XCTAssertEqual(cached.answerScreenRules.limits.documentBytes, 262_144)
-        XCTAssertTrue(cached.answerScreenRules.degradesUnshowableScreens)
     }
 
     func testAnIncompleteLimitSetStillUsesTheV2RulesWithTheBuiltInLimits() throws {
@@ -85,7 +80,7 @@ final class ServerModelV2PresentationTests: XCTestCase {
         XCTAssertNil(me.answerUILimits)
         let presentation = ServerModelV2Presentation(savedMe: me)
         XCTAssertEqual(try presentation.cachedState(model(), identity: identity).answerScreenRules,
-                       AnswerScreenRules(limits: .builtIn, degradesUnshowableScreens: true))
+                       AnswerScreenRules(limits: .builtIn))
     }
 
     func testUploadCapDistinguishesNumericUnlimitedAndMissing() throws {

@@ -13,7 +13,9 @@ struct HistoricalAnswerDraftView: View {
 
     private func replyTextBinding(for target: ReplyEditorTarget) -> Binding<String> {
         let text: String
-        if let inputID = target.inputID {
+        if let inputID = target.inputID, target.isNote {
+            text = request.draft.inputs[ExactText(inputID)]?.note?.rawValue ?? ""
+        } else if let inputID = target.inputID {
             text = request.draft.inputs[ExactText(inputID)]?
                 .textByActionID[ExactText(target.actionID)]?.rawValue ?? ""
         } else {
@@ -45,6 +47,11 @@ struct HistoricalAnswerDraftView: View {
                                          sendDisabled: true,
                                          focusedReplyActionID: $focusedReplyActionID,
                                          replyTextBinding: { replyTextBinding(for: $0) })
+            case let .groups(groups):
+                LiveChoiceGroupsView(request: request, groups: groups, store: store,
+                                     readOnly: true,
+                                     focusedReplyActionID: $focusedReplyActionID,
+                                     replyTextBinding: { replyTextBinding(for: $0) })
             case .unsupported:
                 Text("This saved answer format cannot be displayed.").font(.caption)
             }
@@ -140,7 +147,6 @@ private struct HistoricalMessageVersionSheet: View {
         .foregroundStyle(messageTextColor)
         .tint(messageTextColor)
         .presentationDetents([.large])
-        .foregroundChatNotificationLayer()
     }
 }
 
@@ -233,7 +239,9 @@ private struct HistoricalMessageReadOnlyResponse: View {
 
     private func replyTextBinding(for target: ReplyEditorTarget) -> Binding<String> {
         let text: String
-        if let inputID = target.inputID {
+        if let inputID = target.inputID, target.isNote {
+            text = request.draft.inputs[ExactText(inputID)]?.note?.rawValue ?? ""
+        } else if let inputID = target.inputID {
             text = request.draft.inputs[ExactText(inputID)]?
                 .textByActionID[ExactText(target.actionID)]?.rawValue ?? ""
         } else {
@@ -256,9 +264,13 @@ private struct HistoricalMessageReadOnlyResponse: View {
                 store: store, readOnly: true, sendDisabled: true,
                 focusedReplyActionID: $focusedReplyActionID,
                 replyTextBinding: replyTextBinding)
+        case let .groups(groups):
+            LiveChoiceGroupsView(request: request, groups: groups,
+                store: store, readOnly: true,
+                focusedReplyActionID: $focusedReplyActionID,
+                replyTextBinding: replyTextBinding)
         case .unsupported:
-            Text("This message version uses an unsupported answer format.")
-                .font(.callout).foregroundStyle(.hkSecondary)
+            UpdateHarklightPlaceholder(secondaryTextColor: .hkSecondary)
         }
     }
 }

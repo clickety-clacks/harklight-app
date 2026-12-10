@@ -118,9 +118,21 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
         }
     }
 
-    private func observe(_ error: any Error) {
-        if ChangeFeedSync.isRevocation(error) { revoke() }
-        else if (error as? APIError)?.token == .accountPaused { pause() }
+    /// A transport failure is not proof that the Server revoked this device.
+    /// Recheck enrollment on a separate authenticated request. TLS failures
+    /// (including an unreadable local identity) leave access unchanged.
+    private func observe(_ error: any Error) async {
+        if let api = error as? APIError, api.status == 401 {
+            do {
+                _ = try await transport.send(scoped(.get("/v2/me")))
+            } catch let confirmation as APIError where confirmation.status == 401 &&
+                confirmation.token == .unauthorized && !confirmation.retryable {
+                revoke()
+            } catch {
+                // An unavailable check cannot confirm revocation. The caller
+                // retains its normal retry/backoff and the enrollment stays.
+            }
+        } else if (error as? APIError)?.token == .accountPaused { pause() }
     }
 
     private var sharedScope: (enabled: Bool, continuation: String?) {
@@ -158,7 +170,7 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
             if request.method == .get { try check(allowPaused: allowPaused) }
             return response
         } catch {
-            observe(error)
+            await observe(error)
             throw error
         }
     }
@@ -170,7 +182,7 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
             try check()
             return response
         } catch {
-            observe(error)
+            await observe(error)
             throw error
         }
     }
@@ -182,8 +194,20 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
         guard !scope.enabled || scope.continuation != nil else {
             return AsyncThrowingStream { $0.finish(throwing: Self.missingContinuation) }
         }
-        return transport.changeFeed(after: after, continuation: scope.enabled ? scope.continuation : nil,
-                                    progressKind: progressKindEnabled)
+        let feed = transport.changeFeed(after: after, continuation: scope.enabled ? scope.continuation : nil,
+                                        progressKind: progressKindEnabled)
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    for try await event in feed { continuation.yield(event) }
+                    continuation.finish()
+                } catch {
+                    await observe(error)
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 
     public func changeBatch(after: Rev) async throws -> FeedBatch {
@@ -196,7 +220,7 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
             try check()
             return batch
         } catch {
-            observe(error)
+            await observe(error)
             throw error
         }
     }

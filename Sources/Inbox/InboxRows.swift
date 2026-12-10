@@ -10,6 +10,8 @@ struct InboxRequestRow: Identifiable {
     let sender: String
     let status: String
     var senderDisplayName: String? = nil
+    /// The proven connection the message came through; nil from older Servers.
+    var senderVia: APIVia? = nil
     var bodyText: String? = nil
     var symbol: String = "envelope"
     var isResolved = false
@@ -21,6 +23,10 @@ struct InboxRequestRow: Identifiable {
     var declaredMessageKind: MessageKindValue? = nil
     var progress: MessageProgress? = nil
     var progressDismissed = false
+    /// From Servers with progress_reminders; otherwise the due time defaults
+    /// to one day after the latest update.
+    var progressNextUpdateDueAt: Date? = nil
+    var progressUpdatedAt: Date? = nil
     var canDismissProgress = false
     var canMarkSeen = false
     var canNoComment = false
@@ -185,6 +191,16 @@ struct InboxRequestRow: Identifiable {
         InboxSenderDisplay.label(displayName: senderDisplayName, senderID: sender)
     }
 
+    /// The sender label followed by the connection the message came through.
+    var senderLine: String { SenderLine.text(label: senderLabel, via: senderVia) }
+
+    /// Chat-reply rows: the item's connection is the origin connection that
+    /// authors its replies, so they show the parent's sender line. Without a
+    /// parent row, the sender label alone.
+    static func replySenderLine(parent: InboxRequestRow?, senderID: String) -> String {
+        parent?.senderLine ?? senderID
+    }
+
     var resolvedMessageType: HarklightMessageType {
         if let messageType { return messageType }
         return HarklightMessageType(declaredType: declaredMessageType, kind: declaredMessageKind,
@@ -333,21 +349,9 @@ enum InboxFriendlyDate {
 }
 
 enum InboxSenderDisplay {
+    /// The sender label is a friendly name shown exactly as sent, older
+    /// `app:x/y` labels included; it is never parsed or reformatted.
     static func label(displayName: String?, senderID: String) -> String {
-        displayName ?? name(for: senderID)
-    }
-
-    /// Detail and conversation surfaces retain the complete sender identity
-    /// when no sender-authored display name was supplied.
-    static func detailLabel(displayName: String?, senderID: String) -> String {
         displayName ?? senderID
-    }
-
-    static func name(for senderID: String) -> String {
-        let withoutKind = senderID.split(separator: ":", omittingEmptySubsequences: false).last
-            .map(String.init) ?? senderID
-        let agentName = withoutKind.split(separator: "/", omittingEmptySubsequences: false).last
-            .map(String.init) ?? withoutKind
-        return agentName.isEmpty ? senderID : agentName
     }
 }

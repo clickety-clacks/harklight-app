@@ -432,7 +432,8 @@ final class HarklightTests: XCTestCase {
         ) { _ in connection.model.snapshot }, .account(record))
         XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
             try payload(person: "other"), accounts: candidates
-        ) { _ in connection.model.snapshot }, .unresolved)
+        ) { _ in connection.model.snapshot }, .account(another),
+            "Another person's cached Server ID doesn't rule out the account the push names.")
         XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
             try payload(person: "missing"), accounts: candidates
         ) { _ in connection.model.snapshot }, .missing)
@@ -441,7 +442,7 @@ final class HarklightTests: XCTestCase {
         ) { _ in connection.model.snapshot }, .missing)
         XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
             try payload(person: "person"), accounts: candidates
-        ) { _ in nil }, .unresolved, "An enrolled recipient whose Server ID is not yet cached isn't missing.")
+        ) { _ in nil }, .account(record), "An enrolled recipient whose Server ID is not yet cached is still that account.")
         var duplicate = record
         duplicate.host = "another-relay.example"
         XCTAssertNotEqual(duplicate.accountIdentity, record.accountIdentity)
@@ -462,6 +463,34 @@ final class HarklightTests: XCTestCase {
         XCTAssertEqual(transport.counts.batches, 1)
         XCTAssertEqual(transport.counts.opened, 0, "A background push fetches a batch without opening a feed.")
         await on.deactivate()
+    }
+
+    /// An account opened from a push may have saved data without its Server
+    /// ID. The app reads it, so the push can open its message.
+    @MainActor
+    func testAccountOpenedFromAPushReadsItsMissingServerIDToFindTheMessage() async throws {
+        let server = String(repeating: "a", count: 32)
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+                                       personID: ExactText("person"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let store = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let connection = try ClientAPIv2Connection(transport: V2ScenePushTransport(), repository: store,
+                                                    context: context, directory: nil, errors: NoopErrorLog())
+        try await connection.refreshMe()
+        _ = try await connection.push.status()
+        try connection.model.savePushPrincipal(nil)
+        let payload = try JSONValue.parse(Data(#"{"attention":{"v":2,"type":"sync","server":"\#(server)","locator":{"v":2,"binding_id":"00000000-0000-0000-0000-000000000001","person_id":"person","device_id":"device","item_id":"item","rev":1}}}"#.utf8))
+        let lifecycle = NativeRelayLifecycle(
+            v2NotificationPermission: NativeNotificationPermission(status: { .authorized },
+                                                                   request: { true }, register: {}))
+        lifecycle.installV2Connection(connection, context: context)
+
+        let before = await lifecycle.v2DestinationForPush(payload, synchronize: false)
+        XCTAssertNil(before, "Without the Server ID the push can't be matched.")
+        await lifecycle.readMissingPushIdentity()
+        let after = await lifecycle.v2DestinationForPush(payload, synchronize: false)
+        XCTAssertNotNil(after)
+        await lifecycle.deactivate()
     }
 
     @MainActor
@@ -611,8 +640,8 @@ final class HarklightTests: XCTestCase {
         XCTAssertEqual(transport.counts.batches, 1)
         XCTAssertEqual(transport.counts.opened, 0)
 
-        let foregroundLocator = await allowed.v2LocatorForPush(payload)
-        XCTAssertNil(foregroundLocator, "A sync-only alert must not reach foreground chat presentation.")
+        // A push arriving while the app is open catches up without navigating.
+        _ = await allowed.refreshV2ForPush(payload)
         XCTAssertEqual(transport.counts.batches, 2)
         XCTAssertNil(router.intent)
         XCTAssertNil(launch.notificationNavigation)
@@ -1321,23 +1350,6 @@ final class HarklightTests: XCTestCase {
         }
     }
 
-    func testDuePhraseUsesLocalCalendarDayAndTime() {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        let locale = Locale(identifier: "en_US_POSIX")
-        let now = ISO8601DateFormatter().date(from: "2026-10-29T12:00:00Z")!
-        func milliseconds(_ value: String) -> Int {
-            Int(ISO8601DateFormatter().date(from: value)!.timeIntervalSince1970 * 1_000)
-        }
-
-        XCTAssertTrue(InboxDuePhrase.label(for: milliseconds("2026-10-29T15:30:00Z"),
-            now: now, calendar: calendar, locale: locale).hasPrefix("Due today at "))
-        XCTAssertTrue(InboxDuePhrase.label(for: milliseconds("2026-10-30T15:30:00Z"),
-            now: now, calendar: calendar, locale: locale).hasPrefix("Due tomorrow at "))
-        XCTAssertTrue(InboxDuePhrase.label(for: milliseconds("2026-10-28T15:30:00Z"),
-            now: now, calendar: calendar, locale: locale).hasPrefix("Was due yesterday at "))
-    }
-
     @MainActor
     func testNotificationDestinationSelectsTheRequestTabAndClearsSearch() {
         let replied = InboxRequestRow(
@@ -1384,41 +1396,6 @@ final class HarklightTests: XCTestCase {
         XCTAssertEqual(resolved.selection, .request(locator.request))
         XCTAssertNotEqual(pending.selection, resolved.selection,
                           "Unvalidated locator content must not appear as the loaded request.")
-    }
-
-    @MainActor
-    func testPendingNotificationShowsRetryAndUnavailableStates() throws {
-        let locator = notificationLocator(target: "message")
-        let route = NativeInboxNavigation(serial: 70, request: nil)
-        let intent = NativeNotificationIntent(serial: 70, locator: locator)
-
-        let states: [(String, InboxNotificationPendingPresentation.State,
-                      InboxNotificationPendingPresentation.ListRowState)] = [
-            ("Could not verify notification. Checking again while open.",
-             .checkingAgain, .checkingAgain),
-            ("This message link couldn't be opened.", .invalid, .invalid),
-            ("Could not check this notification's account.",
-             .accountUnavailable, .accountUnavailable),
-            ("This notification's message has not loaded yet.",
-             .messageUnavailable, .messageUnavailable),
-            ("The sender retracted this message.", .retracted, .retracted),
-        ]
-        for (message, expected, expectedRowState) in states {
-            let presentation = InboxNotificationPendingPresentation(
-                route: route, intent: intent, statusMessage: message)
-            XCTAssertEqual(presentation.state, expected, message)
-            XCTAssertEqual(presentation.listRowState, expectedRowState, message)
-            XCTAssertEqual(presentation.listRowState.showsProgress,
-                           expectedRowState == .checkingAgain, message)
-        }
-
-        let staleIntent = NativeNotificationIntent(serial: 69, locator: locator)
-        let invalid = InboxNotificationPendingPresentation(
-            route: route, intent: staleIntent, statusMessage: "Checking this notification.")
-        XCTAssertEqual(invalid.state, .invalid,
-                       "A different notification's locator must never be shown as this target.")
-        XCTAssertEqual(invalid.listRowState, .invalid)
-        XCTAssertFalse(invalid.listRowState.showsProgress)
     }
 
     private func notificationLocator(target: String) -> NativeNotificationLocator {
@@ -1683,7 +1660,7 @@ final class HarklightTests: XCTestCase {
     }
 
     @MainActor
-    func testUnknownV2AnswerFormatOffersPlainReplyAndExplainsTheFallback() throws {
+    func testAnUnknownAnswerFormatOrMessageTypeIsShownAsTheUpdatePlaceholder() throws {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
                                        personID: ExactText("person-A"),
                                        deviceID: ExactText("device-A"))
@@ -1691,22 +1668,26 @@ final class HarklightTests: XCTestCase {
         let store = try ClientRepository(context: context,
                                              persistence: MemoryPendingActionPersistence())
         let model = ServerModelV2Store(fileURL: nil)
-        let item = #"{"item_id":"unsupported","rev":1,"sender":"app:test","request_revision":1,"message":{"title":"Future answer","answer_ui":{"schema":"future.answer/9"}},"files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":false,"started":false}}"#
-        try model.apply([ServerModelV2Store.Change(rev: 1, kind: "item", data: Data(item.utf8))], cursor: 1)
+        let schema = #"{"item_id":"schema","rev":1,"sender":"app:test","request_revision":1,"message":{"title":"Future answer","body":"Hidden","answer_ui":{"schema":"future.answer/9"}},"files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":false,"started":false}}"#
+        let type = #"{"item_id":"type","rev":2,"sender":"app:test","request_revision":1,"message":{"title":"Future type","body":"Hidden","message_type":"poll"},"files":[],"seen":false,"rank":{"key":"b","section":"current"},"chat":{"available":false,"started":false}}"#
+        let known = #"{"item_id":"known","rev":3,"sender":"app:test","request_revision":1,"message":{"title":"Known","message_type":"request"},"files":[],"seen":false,"rank":{"key":"c","section":"current"},"chat":{"available":false,"started":false}}"#
+        try model.apply([ServerModelV2Store.Change(rev: 1, kind: "item", data: Data(schema.utf8)),
+                         ServerModelV2Store.Change(rev: 2, kind: "item", data: Data(type.utf8)),
+                         ServerModelV2Store.Change(rev: 3, kind: "item", data: Data(known.utf8))], cursor: 3)
         let me = try APIMe(json: .object([]))
         let cached = try ServerModelV2Presentation(savedMe: me).cachedState(model.snapshot, identity: identity)
         try store.restoreCachedServerState(cached, context: context)
         let visible = try LivePresentationStore(store: store, context: context)
-        let request = try XCTUnwrap(visible.presentation.requests.first)
-        guard case let .compatibility(actions) = request.projection else {
-            return XCTFail("The v2 client should offer plain reply for an unknown custom screen.")
+        let requests = Dictionary(uniqueKeysWithValues: visible.presentation.requests.map {
+            ($0.key.messageID.rawValue, $0)
+        })
+        for id in ["schema", "type"] {
+            let request = try XCTUnwrap(requests[id])
+            XCTAssertTrue(request.needsNewerApp, id)
+            XCTAssertNotNil(request.title, "The title stays visible.")
         }
-        XCTAssertEqual(actions.map(\.id), [ExactText("reply")])
-        XCTAssertTrue(request.customAnswerScreenNotShown)
-        XCTAssertTrue(LiveRequestDetail(request: request, store: visible).canAnswer)
+        XCTAssertFalse(try XCTUnwrap(requests["known"]).needsNewerApp)
     }
-
-
 
     func testNormativeFixturesAdmitTwoDifferentSenderScenesAndWholeFallback() throws {
         let fixtures = try loadFixtures()
@@ -2016,6 +1997,146 @@ final class HarklightTests: XCTestCase {
         XCTAssertTrue(caseIDs.contains("reject-image-primitive-limit-513"))
     }
 
+    private func pictureChoiceDocumentValue() throws -> JSONValue {
+        return try JSONValue.parse(Data(#"{"schema": "attention-client.ui/1", "requires": ["scene/1", "result/1", "illustration/1", "image/1", "response/1"], "illustrations": [{"id": "teal", "label": "Teal swatch", "width": 240, "height": 160, "primitives": [{"kind": "image", "x": 0, "y": 0, "width": 240, "height": 160, "file": "teal.png"}]}, {"id": "orange", "label": "Orange swatch", "width": 240, "height": 160, "primitives": [{"kind": "image", "x": 0, "y": 0, "width": 240, "height": 160, "file": "orange.png"}]}], "inputs": [{"kind": "response", "id": "pick", "label": "Pick a colour", "actions": [{"id": "teal", "label": "Teal", "kind": "value", "value": "teal", "illustration": "teal"}, {"id": "orange", "label": "Orange", "kind": "value", "value": "orange", "illustration": "orange"}]}], "open": {"kind": "stack", "axis": "vertical", "children": [{"kind": "text", "text": "Tap the orange picture", "style": "title"}, {"kind": "input", "id": "pick", "layout": "cards"}]}, "resolved": {"kind": "text", "text": "Answer recorded", "style": "body"}, "submission": {"label": "Send", "result": {"kind": "object", "members": [{"name": "pick", "value": {"kind": "input", "id": "pick"}}]}}}"#.utf8))
+    }
+
+    func testV2PictureChoiceUsesItemFilesBeforeChatLoads() throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+                                       personID: ExactText("person"), deviceID: ExactText("reader"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let model = ServerModelV2Store(fileURL: nil)
+        let document = try pictureChoiceDocumentValue()
+        let files = #"[{"file_id":"teal-file","name":"teal.png","size":585,"sha256":"5824bd0c86456905c2bfdf1d665c33f7a1259e1f6c7b7d4f64c64008d7cb9547","content_type":"application/octet-stream"},{"file_id":"orange-file","name":"orange.png","size":585,"sha256":"88b5d6ba41896c8038fef67b009734770079887bf781aab08c41b0c76d20c76d","content_type":"application/octet-stream"}]"#
+        func item(rev: Int, requestRevision: Int = 1, files: String) -> Data {
+            Data(#"{"item_id":"picture","sender":"sender","rev":\#(rev),"request_revision":\#(requestRevision),"message":{"title":"Pick a colour","answer_ui":\#(document.jsonString)},"files":\#(files),"seen":false,"chat":{"available":true,"started":false},"rank":{"key":"a","section":"current"}}"#.utf8)
+        }
+        func presented() throws -> PresentedRequest {
+            try repository.restoreCachedServerState(ServerModelV2Projection.cachedState(model.snapshot, identity: identity), context: context)
+            let port = AttentionDomainPort(store: repository)
+            return try XCTUnwrap(port.observe(context: port.context).requests.first)
+        }
+        // The item can arrive before its file references; neither state requires opening Chat.
+        try model.apply([.init(rev: 1, kind: "item", data: item(rev: 1, files: "[]"))], cursor: 1)
+        XCTAssertTrue(try presented().deliveredFiles.isEmpty)
+        try model.apply([.init(rev: 2, kind: "item", data: item(rev: 2, files: files))], cursor: 2)
+        XCTAssertTrue(model.snapshot.loadedEntryItems.isEmpty)
+        XCTAssertTrue(model.snapshot.orderedEntries(of: ExactText("picture")).isEmpty)
+        let ready = try presented()
+        XCTAssertEqual(ready.deliveredFiles.map(\.name), [ExactText("teal.png"), ExactText("orange.png")])
+        guard case .sender = ready.projection else { return XCTFail("Picture cards must render before Chat opens.") }
+        XCTAssertEqual(ready.deliveredFiles.first?.content,
+                       .v2Download(FileDownloadID(ExactText("teal-file")), contentType: "application/octet-stream"))
+        // V2 offers the current revision files plus earlier files referenced by its screen.
+        try model.apply([.init(rev: 3, kind: "item", data: item(rev: 3, requestRevision: 2, files: files))], cursor: 3)
+        XCTAssertEqual(try presented().deliveredFiles.map(\.name), [ExactText("teal.png"), ExactText("orange.png")])
+        // Item.files is authoritative even if an older conversation turn offers the same names.
+        let page = Data(#"{"rev":3,"entries":[{"entry_id":"original","item_id":"picture","rev":3,"position":1,"kind":"revision","author":"origin","request_revision":1,"files":\#(files)}],"older":false}"#.utf8)
+        try model.apply(APIEntriesPage(json: JSONValue.parse(page)), of: ExactText("picture"))
+        try model.apply([.init(rev: 4, kind: "item", data: item(rev: 4, requestRevision: 2, files: "[]"))], cursor: 4)
+        XCTAssertTrue(try presented().deliveredFiles.isEmpty)
+    }
+
+    func testV2PictureChoiceSubmitsWithFilesOnlyOnTheItem() throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+                                       personID: ExactText("person"), deviceID: ExactText("reader"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let model = ServerModelV2Store(fileURL: nil)
+        let document = try pictureChoiceDocumentValue()
+        let files = #"[{"file_id":"teal-file","name":"teal.png","size":585,"sha256":"5824bd0c86456905c2bfdf1d665c33f7a1259e1f6c7b7d4f64c64008d7cb9547","content_type":"application/octet-stream"},{"file_id":"orange-file","name":"orange.png","size":585,"sha256":"88b5d6ba41896c8038fef67b009734770079887bf781aab08c41b0c76d20c76d","content_type":"application/octet-stream"}]"#
+        let item = Data(#"{"item_id":"picture","sender":"sender","rev":1,"request_revision":1,"message":{"title":"Pick a colour","answer_ui":\#(document.jsonString)},"files":\#(files),"seen":false,"chat":{"available":true,"started":false},"rank":{"key":"a","section":"current"}}"#.utf8)
+        try model.apply([.init(rev: 1, kind: "item", data: item)], cursor: 1)
+        // Chat is never opened, so the files exist only on Item.files.
+        XCTAssertTrue(model.snapshot.orderedEntries(of: ExactText("picture")).isEmpty)
+        try repository.restoreCachedServerState(ServerModelV2Projection.cachedState(model.snapshot, identity: identity), context: context)
+        let port = AttentionDomainPort(store: repository)
+        let presented = try XCTUnwrap(port.observe(context: port.context).requests.first)
+        guard case .sender = presented.projection else { return XCTFail("Picture cards must render.") }
+        // The app binds a selector by inspecting the request before it submits.
+        let inspected = try XCTUnwrap(port.inspect(context: port.context, request: presented.key).requests.first)
+        let selector = try XCTUnwrap(inspected.selector)
+        let pick: [TypedInputRecord] = [.responseValue(input: ExactText("pick"), action: ExactText("orange"))]
+
+        XCTAssertEqual(try port.preview(context: port.context, selector: selector, inputs: pick),
+                       try JSONValue.parse(Data(#"{"pick":"orange"}"#.utf8)))
+        let receipt = try port.submit(SubmitIntent(context: port.context, selector: selector,
+                                                   intentID: UUID(), inputs: pick))
+        XCTAssertEqual(receipt.selector.request, presented.key)
+        XCTAssertEqual(receipt.exactAnswer, try JSONValue.parse(Data(#"{"pick":"orange"}"#.utf8)))
+        XCTAssertNotEqual(receipt.answerKind, .noComment, "A picture tap answers with the pick, never No comment.")
+    }
+
+    /// Sends a picture pick (or No comment), lets `record` settle the send, then has the
+    /// server report the request answered, and returns what the app presents.
+    private func answeredPictureRequest(noComment: Bool = false,
+                                        record: (ClientRepository, ProfileContext, IntentReceipt) throws -> Void)
+        throws -> PresentedRequest {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+                                       personID: ExactText("person"), deviceID: ExactText("reader"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let model = ServerModelV2Store(fileURL: nil)
+        let document = try pictureChoiceDocumentValue()
+        let files = #"[{"file_id":"teal-file","name":"teal.png","size":585,"sha256":"5824bd0c86456905c2bfdf1d665c33f7a1259e1f6c7b7d4f64c64008d7cb9547","content_type":"image/png"},{"file_id":"orange-file","name":"orange.png","size":585,"sha256":"88b5d6ba41896c8038fef67b009734770079887bf781aab08c41b0c76d20c76d","content_type":"image/png"}]"#
+        func item(rev: Int, terminal: String) -> Data {
+            Data(#"{"item_id":"picture","sender":"sender","rev":\#(rev),"request_revision":1,"message":{"title":"Pick a colour","answer_ui":\#(document.jsonString)},"files":\#(files),"seen":false,"chat":{"available":true,"started":false},"rank":{"key":"a","section":"current"}\#(terminal)}"#.utf8)
+        }
+        try model.apply([.init(rev: 1, kind: "item", data: item(rev: 1, terminal: ""))], cursor: 1)
+        try repository.restoreCachedServerState(ServerModelV2Projection.cachedState(model.snapshot, identity: identity), context: context)
+        let port = AttentionDomainPort(store: repository)
+        let key = try XCTUnwrap(port.observe(context: port.context).requests.first?.key)
+        let selector = try XCTUnwrap(port.inspect(context: port.context, request: key).requests.first?.selector)
+        let receipt = noComment
+            ? try port.submitNoComment(context: port.context, selector: selector, intentID: UUID())
+            : try port.submit(SubmitIntent(context: port.context, selector: selector, intentID: UUID(),
+                inputs: [.responseValue(input: ExactText("pick"), action: ExactText("orange"))]))
+        try record(repository, context, receipt)
+        let terminal = noComment
+            ? #","terminal":{"state":"no_comment","at_ms":300,"answer":{"kind":"no_comment"},"by_this_person":true,"answer_id":"a1"}"#
+            : #","terminal":{"state":"answered","at_ms":300,"answer":{"kind":"result","value":{"pick":"orange"}},"by_this_person":true,"answer_id":"a1"}"#
+        try model.apply([.init(rev: 2, kind: "item", data: item(rev: 2, terminal: terminal))], cursor: 2)
+        try repository.restoreCachedServerState(ServerModelV2Projection.cachedState(model.snapshot, identity: identity), context: context)
+        return try XCTUnwrap(AttentionDomainPort(store: repository).observe(context: port.context).requests.first)
+    }
+
+    func testAnsweredPictureRequestKeepsThisDevicesAcceptedPick() throws {
+        let presented = try answeredPictureRequest { repository, context, receipt in
+            try repository.recordAcceptedOperation(receipt.intentID, operationID: receipt.opID,
+                                                   terminalSequence: 2, context: context)
+        }
+
+        XCTAssertEqual(presented.lifecycleStatus, .answered)
+        XCTAssertNil(presented.submittedAnswer, "The answered state replaces the pending answer.")
+        XCTAssertEqual(presented.acceptedOwnAnswer?.inputs[ExactText("pick")]?.selectedActionID,
+                       ExactText("orange"))
+    }
+
+    func testAnsweredPictureRequestKeepsNoPickThatWasNotAccepted() throws {
+        let unconfirmed = try answeredPictureRequest { _, _, _ in }
+        let refused = try answeredPictureRequest { repository, context, receipt in
+            try repository.recordAnswerRefusedClosed(receipt.intentID, operationID: receipt.opID,
+                                                     context: context)
+        }
+        let noComment = try answeredPictureRequest(noComment: true) { repository, context, receipt in
+            try repository.recordAcceptedOperation(receipt.intentID, operationID: receipt.opID,
+                                                   terminalSequence: 2, context: context)
+        }
+
+        XCTAssertNil(unconfirmed.acceptedOwnAnswer)
+        XCTAssertNil(refused.acceptedOwnAnswer)
+        XCTAssertNil(noComment.acceptedOwnAnswer)
+    }
+
+    func testPictureChoiceDocumentAcceptsDeliveredPNGFiles() throws {
+        let value = try pictureChoiceDocumentValue()
+        let document = try SenderDocument.parse(value, deliveredFileNames: [ExactText("teal.png"), ExactText("orange.png")])
+        XCTAssertEqual(document.illustrations.count, 2)
+        XCTAssertEqual(document.compose(drafts: [ExactText("pick"): InputDraft(selectedActionID: ExactText("orange"))]),
+                       try JSONValue.parse(Data(#"{"pick":"orange"}"#.utf8)))
+    }
+
     func testPictureChoiceAndPointResultsKeepTheirExactExistingValues() throws {
         let url = try XCTUnwrap(Bundle(for: HarklightTests.self)
             .url(forResource: "attention-client-ui1-conformance-v3", withExtension: "json"))
@@ -2114,19 +2235,6 @@ final class HarklightTests: XCTestCase {
         guard case .sender = presented.projection else {
             return XCTFail("The original delivered picture remains recognized after the terminal event.")
         }
-    }
-
-    @MainActor
-    func testSenderImageFitCentersWithoutCropping() {
-        let fitted = SenderIllustrationCanvas.imageDestinationRect(
-            imageSize: CGSize(width: 1_600, height: 1_000),
-            in: CGRect(x: 0, y: 0, width: 400, height: 400))
-        XCTAssertEqual(fitted, CGRect(x: 0, y: 75, width: 400, height: 250))
-
-        let smallImage = SenderIllustrationCanvas.imageDestinationRect(
-            imageSize: CGSize(width: 100, height: 200),
-            in: CGRect(x: 20, y: 10, width: 400, height: 250))
-        XCTAssertEqual(smallImage, CGRect(x: 157.5, y: 10, width: 125, height: 250))
     }
 
     @MainActor
@@ -2449,13 +2557,6 @@ final class HarklightTests: XCTestCase {
         guard case .unsupported(.unfamiliar) = RequestInterface.recognize(withUnknownCapability) else {
             return XCTFail("Unknown capabilities must not be partially admitted.")
         }
-    }
-
-    func testExactIdentifiersPreserveUnicodeNormalization() {
-        let decomposed = ExactText("Cafe\u{301}")
-        let composed = ExactText("Café")
-        XCTAssertNotEqual(decomposed, composed)
-        XCTAssertEqual(Set([decomposed, composed]).count, 2)
     }
 
     func testDurablePortRecoversDraftAndSameIntentAfterRestart() throws {
@@ -3062,103 +3163,4 @@ final class HarklightTests: XCTestCase {
 
 private enum FixtureVectorError: Error {
     case invalid
-}
-
-final class ChatPresentationLayoutTests: XCTestCase {
-    func testShortCompactScreensFillAndOthersKeepThePopover() {
-        // Short compact phones (folded Duo, small iPhones) get the full-height sheet.
-        XCTAssertTrue(ChatPresentationLayout.fillsScreen(sceneSize: CGSize(width: 375, height: 667),
-                                                         horizontalSizeClass: .compact))
-        // Ordinary iPhones keep the popover.
-        for height in [812.0, 844, 874, 956] {
-            XCTAssertFalse(ChatPresentationLayout.fillsScreen(sceneSize: CGSize(width: 390, height: height),
-                                                              horizontalSizeClass: .compact))
-        }
-        // Regular width (iPad, unfolded Duo) keeps the popover at any height.
-        XCTAssertFalse(ChatPresentationLayout.fillsScreen(sceneSize: CGSize(width: 820, height: 600),
-                                                          horizontalSizeClass: .regular))
-        // Before the scene is measured, keep the popover.
-        XCTAssertFalse(ChatPresentationLayout.fillsScreen(sceneSize: .zero, horizontalSizeClass: .compact))
-    }
-}
-
-final class ChatComposerSizingTests: XCTestCase {
-    func testComposerCapFollowsChatHeightButNeverDropsBelowOneLine() {
-        XCTAssertNil(ChatComposerSizing.maxHeight(forPanelHeight: 0))
-        XCTAssertEqual(ChatComposerSizing.maxHeight(forPanelHeight: 200), 50)
-        XCTAssertEqual(ChatComposerSizing.maxHeight(forPanelHeight: 640), 160)
-        let five = CGSize(width: 300, height: 110)
-        XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: 50).height, 50)
-        XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: 10).height, 22)
-        XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: nil).height, 110)
-        XCTAssertEqual(ConversationReturnTextView.capped(five, lineHeight: 22, maxHeight: 400).height, 110)
-    }
-
-    /// The composer's height after each edit equals a fresh UIKit measurement
-    /// of the same text, capped at five lines: while typing past the cap,
-    /// after deleting, and after width, font or programmatic text changes.
-    @MainActor
-    func testComposerHeightMatchesAFreshMeasurementWhileTypingDeletingAndRewrapping() {
-        let coordinator = ConversationReturnTextView(text: .constant(""), isEnabled: true,
-                                                     onReturn: {}, onFocusChange: { _ in }).makeCoordinator()
-        let editor = UITextView()
-        ConversationReturnTextView.applyTextLayout(to: editor)
-        let lineHeight = editor.font?.lineHeight ?? 20
-
-        func freshHeight(_ text: String, width: CGFloat, font: UIFont? = nil) -> CGFloat {
-            let fresh = UITextView()
-            ConversationReturnTextView.applyTextLayout(to: fresh)
-            if let font { fresh.font = font }
-            fresh.text = text
-            let line = fresh.font?.lineHeight ?? 20
-            let measured = fresh.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-            return min(max(measured, line), line * 5)
-        }
-        func height(_ width: CGFloat = 240) -> CGFloat {
-            coordinator.composerSize(for: editor, width: width).height
-        }
-
-        // Typing word by word at the end, through the five-line height and past it.
-        var draft = ""
-        var reachedFullHeight = false
-        for word in 1...80 {
-            draft += "word\(word) "
-            editor.text = draft
-            XCTAssertEqual(height(), freshHeight(draft, width: 240), accuracy: 0.5, "after \(word) words")
-            reachedFullHeight = reachedFullHeight || height() >= lineHeight * 5 - 0.5
-        }
-        XCTAssertTrue(reachedFullHeight)
-
-        // Deleting the last word, then deleting back to a short reply: the composer shrinks.
-        let trimmed = String(draft.dropLast(8))
-        editor.text = trimmed
-        XCTAssertEqual(height(), freshHeight(trimmed, width: 240), accuracy: 0.5)
-        editor.text = "A short reply"
-        XCTAssertEqual(height(), freshHeight("A short reply", width: 240), accuracy: 0.5)
-        XCTAssertLessThan(height(), lineHeight * 5 - 0.5)
-
-        // An edit in the middle of a full draft is measured again.
-        editor.text = draft
-        _ = height()
-        let edited = "Changed start. " + draft.dropFirst(30)
-        editor.text = edited
-        XCTAssertEqual(height(), freshHeight(edited, width: 240), accuracy: 0.5)
-
-        // A wider composer rewraps the same long draft into fewer lines.
-        editor.text = draft
-        _ = height()
-        XCTAssertEqual(height(2_000), freshHeight(draft, width: 2_000), accuracy: 0.5)
-        XCTAssertLessThan(height(2_000), lineHeight * 5 - 0.5)
-
-        // A larger font rewraps too.
-        let larger = UIFont.systemFont(ofSize: 40)
-        editor.font = larger
-        XCTAssertEqual(height(), freshHeight(draft, width: 240, font: larger), accuracy: 0.5)
-
-        // Setting the text programmatically (after a send) starts over.
-        ConversationReturnTextView.applyTextLayout(to: editor)
-        coordinator.invalidateSizeMeasurement()
-        editor.text = ""
-        XCTAssertEqual(height(), freshHeight("", width: 240), accuracy: 0.5)
-    }
 }

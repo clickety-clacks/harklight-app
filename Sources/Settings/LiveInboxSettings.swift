@@ -225,7 +225,7 @@ struct LiveInboxSettings: View {
                             }
                         }
                         if let launch, launch.hasDeviceSession {
-                            Button("Devices") { showingDevices = true }
+                            Button("Connections") { showingDevices = true }
                                 .sheet(isPresented: $showingDevices) {
                                     NativeSignedInDevicesView(launch: launch)
                                 }

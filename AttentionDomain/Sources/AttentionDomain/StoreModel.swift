@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 public enum AttentionTransportMode: String, Codable, Sendable {
     case fixture
@@ -75,6 +76,10 @@ public struct RequestDraft: Equatable, Codable, Sendable {
         switch interface {
         case let .sender(document):
             inputs = Dictionary(uniqueKeysWithValues: document.inputs.map { ($0.id, InputDraft.initial(for: $0)) })
+        case let .groups(form):
+            // One draft per question, keyed by group id: its pick, its Other
+            // text (by the Other action's id) and the pick's note.
+            inputs = Dictionary(uniqueKeysWithValues: form.groups.map { ($0.id, InputDraft()) })
         case .compatibility, .unsupported:
             inputs = [:]
         }
@@ -87,7 +92,8 @@ public struct RequestDraft: Equatable, Codable, Sendable {
             draft.selectedActionID != nil || draft.point != nil ||
                 draft.textByActionID.values.contains(where: { !$0.rawValue.isEmpty }) ||
                 (draft.text.map { !$0.rawValue.isEmpty } ?? false) ||
-                draft.horizontalText != nil || draft.verticalText != nil
+                draft.horizontalText != nil || draft.verticalText != nil ||
+                (draft.note.map { !$0.rawValue.isEmpty } ?? false)
         }
     }
 
@@ -121,6 +127,10 @@ public struct InputSubmission: Equatable, Codable, Sendable {
 public enum TypedSubmission: Equatable, Codable, Sendable {
     case senderInputs([InputSubmission])
     case compatibility(actionID: ExactText, text: ExactText?)
+    /// One answer per group of a grouped request: `inputID` is the group id,
+    /// `actionID` its pick and `text` the Other answer. Notes travel in the
+    /// submission's typed inputs.
+    case groups([InputSubmission])
 }
 
 /// Distinguishes a deliberate No comment answer from an ordinary answer whose
@@ -350,6 +360,12 @@ public enum MessageTypeValue: String, Equatable, Sendable {
         message.uniqueValue(named: "message_type")?.stringValue.flatMap { Self(rawValue: $0.rawValue) }
     }
 
+    /// A `message_type` this build does not know (one added after it).
+    static func isUnrecognized(in message: JSONValue) -> Bool {
+        guard let declared = message.uniqueValue(named: "message_type")?.stringValue else { return false }
+        return Self(rawValue: declared.rawValue) == nil
+    }
+
     static func resolve(_ declared: Self?, hasProgress: Bool) -> Self? {
         hasProgress && declared != .request ? .progress : declared
     }
@@ -381,6 +397,8 @@ public struct InboxViewEntry: Equatable, Codable, Sendable {
     public let itemCreatedAtMilliseconds: UInt64?
     public let itemSeen: Bool?
     public let progressDismissed: Bool?
+    public var progressNextUpdateDueAtMilliseconds: UInt64? = nil
+    public var progressUpdatedAtMilliseconds: UInt64? = nil
 
     public init(key: RequestKey,
                 priority: InboxMessagePriority? = nil,
@@ -389,7 +407,9 @@ public struct InboxViewEntry: Equatable, Codable, Sendable {
                 dueAtMilliseconds: Int? = nil,
                 reason: ExactText? = nil,
                 itemCreatedAtMilliseconds: UInt64? = nil, itemSeen: Bool? = nil,
-                progressDismissed: Bool? = nil) {
+                progressDismissed: Bool? = nil,
+                progressNextUpdateDueAtMilliseconds: UInt64? = nil,
+                progressUpdatedAtMilliseconds: UInt64? = nil) {
         self.key = key
         self.priority = priority
         self.score = score
@@ -399,6 +419,8 @@ public struct InboxViewEntry: Equatable, Codable, Sendable {
         self.itemCreatedAtMilliseconds = itemCreatedAtMilliseconds
         self.itemSeen = itemSeen
         self.progressDismissed = progressDismissed
+        self.progressNextUpdateDueAtMilliseconds = progressNextUpdateDueAtMilliseconds
+        self.progressUpdatedAtMilliseconds = progressUpdatedAtMilliseconds
     }
 }
 
@@ -466,6 +488,18 @@ public enum InboxFreeOrder {
     /// or incomplete metadata leaves the compatible mixed references available.
     public static func isSupported(version: Int?, items: [InboxViewListItem]?) -> Bool {
         guard version == 1, let items else { return false }
+        // Views ask several times per update about the same list, usually
+        // the same storage, which compares at once.
+        if let kept = lastCheck.withLock({ $0 }), kept.items == items { return kept.isSupported }
+        let supported = check(items)
+        lastCheck.withLock { $0 = (items, supported) }
+        return supported
+    }
+
+    private static let lastCheck = OSAllocatedUnfairLock<(items: [InboxViewListItem], isSupported: Bool)?>(
+        initialState: nil)
+
+    private static func check(_ items: [InboxViewListItem]) -> Bool {
         var previousPosition = -1
         for item in items {
             guard let section = item.freeSection,
@@ -562,7 +596,7 @@ public enum AttentionTierFeed: String, Equatable, Codable, Sendable {
 
 /// A terminal answer outcome shared by the account-level lifecycle projection.
 /// This is separate from the origin-only legacy answer payload.
-public enum AccountAnswerOutcome: Equatable, Codable, Sendable {
+public indirect enum AccountAnswerOutcome: Equatable, Codable, Sendable {
     case seen
     case reply(ExactText)
     case noComment
@@ -574,6 +608,19 @@ public enum AccountAnswerOutcome: Equatable, Codable, Sendable {
     /// A UI/1 screen's structured result, any JSON, `null` included
     /// (client API v2 round 16).
     case result(JSONValue)
+    /// A grouped request's answer: each question's own answer (a choice with
+    /// its optional note, or the Other reply), in the request's group order.
+    case groups([AccountGroupAnswerOutcome])
+}
+
+public struct AccountGroupAnswerOutcome: Equatable, Codable, Sendable {
+    public let id: ExactText
+    public let answer: AccountAnswerOutcome
+
+    public init(id: ExactText, answer: AccountAnswerOutcome) {
+        self.id = id
+        self.answer = answer
+    }
 }
 
 public struct RemoteRequestState: Equatable, Codable, Sendable {
@@ -593,6 +640,9 @@ public struct RemoteRequestState: Equatable, Codable, Sendable {
     /// Accepted messages that replaced this message. Optional so existing
     /// schema-2 account state remains readable.
     public var supersededByMessageKeys: [RequestKey]?
+    /// What the person chose on a UI/1 answer, as the terminal serves it
+    /// (`features.ui1_selections`). Nil when it served none.
+    public var selections: [UI1Selection]?
 
     public init(state: TerminalState? = nil,
                 authorizedOriginAnswer: JSONValue? = nil,
@@ -604,7 +654,9 @@ public struct RemoteRequestState: Equatable, Codable, Sendable {
                 attentionTierFeed: AttentionTierFeed? = nil,
                 attentionTierOrigin: ExactText? = nil,
                 supersedesOriginTarget: RequestKey? = nil,
-                supersededByMessageKeys: [RequestKey]? = nil) {
+                supersededByMessageKeys: [RequestKey]? = nil,
+                selections: [UI1Selection]? = nil) {
+        self.selections = selections
         self.state = state
         self.authorizedOriginAnswer = authorizedOriginAnswer
         self.accountAnswerOutcome = accountAnswerOutcome
@@ -626,6 +678,9 @@ public struct StoredRequest: Equatable, Codable, Sendable {
     public let originalPayload: JSONValue
     /// Native durable order assigned when C first accepts this item.
     public let acceptanceOrder: UInt64?
+    /// The proven connection the message came through (`Item.via`); absent
+    /// from older Servers and caches.
+    public var via: APIVia? = nil
 
     public init(key: RequestKey, originalPayload: JSONValue) {
         self.key = key
@@ -707,7 +762,15 @@ public struct StoredRequest: Equatable, Codable, Sendable {
     }
 
     func assigningAcceptanceOrder(_ acceptanceOrder: UInt64) -> StoredRequest {
-        StoredRequest(key: key, originalPayload: originalPayload, acceptanceOrder: acceptanceOrder)
+        var request = StoredRequest(key: key, originalPayload: originalPayload, acceptanceOrder: acceptanceOrder)
+        request.via = via
+        return request
+    }
+
+    func assigningVia(_ via: APIVia?) -> StoredRequest {
+        var request = self
+        request.via = via
+        return request
     }
 
     public var answerDescription: JSONValue? {
@@ -752,26 +815,17 @@ public struct StoredRequest: Equatable, Codable, Sendable {
         interface(deliveredFileNames: [])
     }
 
+    /// A message type or answer format this build does not know is
+    /// unsupported: the message is shown as the update placeholder.
     public func interface(deliveredFileNames: Set<ExactText>,
                           rules: AnswerScreenRules = .today) -> RequestInterface {
-        guard let members = originalPayload.objectMembers?.filter({ $0.key == ExactText("answer_ui") }),
+        guard !MessageTypeValue.isUnrecognized(in: originalPayload),
+              let members = originalPayload.objectMembers?.filter({ $0.key == ExactText("answer_ui") }),
               members.count <= 1 else {
-            return rules.degradesUnshowableScreens ? .plainReply : .unsupported(.unfamiliar)
+            return .unsupported(.unfamiliar)
         }
         return RequestInterface.recognize(members.first?.value,
                                           deliveredFileNames: deliveredFileNames, rules: rules)
-    }
-
-    /// True when this request's answer screen is not shown and the plain reply
-    /// is offered in its place (client API v2 rules, APP-09/10).
-    public func customAnswerScreenNotShown(deliveredFileNames: Set<ExactText>,
-                                           rules: AnswerScreenRules = .today) -> Bool {
-        guard rules.degradesUnshowableScreens,
-              let members = originalPayload.objectMembers?.filter({ $0.key == ExactText("answer_ui") }),
-              !members.isEmpty else { return false }
-        guard members.count == 1 else { return true }
-        return RequestInterface.customScreenNotShown(members[0].value, deliveredFileNames: deliveredFileNames,
-                                                     rules: rules)
     }
 }
 

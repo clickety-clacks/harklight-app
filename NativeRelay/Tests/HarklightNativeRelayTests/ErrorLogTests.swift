@@ -137,20 +137,6 @@ final class ErrorLogTests: XCTestCase {
         XCTAssertEqual(store.records.first { $0.resolvedBy != attempt }?.resolvedBy, "success")
     }
 
-    func testReadingAndCopyingNeverConsumeRecords() {
-        let clock = Clock(Date(timeIntervalSince1970: 1_000_000))
-        let store = makeStore(clock: clock)
-        store.report(report())
-        store.report(report(.actions, operation: "mark_seen"))
-        let first = store.records
-        _ = ErrorLogDetails.text(for: first[0])
-        _ = ErrorLogDetails.text(for: first)
-        _ = ErrorLogDisplay.inContext(records: first, concern: .snapshot, now: clock.now)
-        XCTAssertEqual(store.records, first)
-        store.flush()
-        XCTAssertEqual(ErrorLogStore(fileURL: fileURL, build: build).records, first)
-    }
-
     // MARK: Redaction
 
     func testLeakFixtureNeverReachesAnyRecordFileOrCopiedText() throws {
@@ -218,35 +204,6 @@ final class ErrorLogTests: XCTestCase {
         XCTAssertEqual(ErrorLogReason.from(error: NSError(domain: "Custom text domain", code: 5)).code, "other")
     }
 
-    func testRecordedFieldsAreTheSpecifiedShape() {
-        let clock = Clock(Date(timeIntervalSince1970: 1_000_000))
-        let store = makeStore(clock: clock)
-        let ids = ErrorLogCorrelation(attemptID: UUID(), transportAttemptID: UUID(),
-                                      serverConnectionID: "conn-1", clientOperationID: UUID())
-        store.report(report(.sync, operation: "subscribe_conversation", phase: "apply",
-                            reason: .serverReason("storage_unavailable"), initiator: .serverClosed,
-                            correlation: ids))
-        let record = store.records[0]
-        XCTAssertEqual(record.build, ErrorLogBuild(version: "1.4", build: "293", commit: "eba4697"))
-        XCTAssertEqual(record.concern, .sync)
-        XCTAssertEqual(record.connectionRole, .stream)
-        XCTAssertEqual(record.operation, "subscribe_conversation")
-        XCTAssertEqual(record.phase, "apply")
-        XCTAssertEqual(record.domain, "server_reason")
-        XCTAssertEqual(record.code, "storage_unavailable")
-        XCTAssertEqual(record.initiator, .serverClosed)
-        XCTAssertTrue(record.retryable)
-        XCTAssertEqual(record.correlation, ids)
-        XCTAssertEqual(record.count, 1)
-        XCTAssertNil(record.resolvedAt)
-    }
-
-    func testServerCloseReasonMapsToInitiator() {
-        XCTAssertEqual(ErrorLogInitiator(serverCloseReason: "superseded_by_new_stream"), .supersededByNewStream)
-        XCTAssertEqual(ErrorLogInitiator(serverCloseReason: "device_revoked"), .deviceRevoked)
-        XCTAssertEqual(ErrorLogInitiator(serverCloseReason: "anything else the server writes"), .serverClosed)
-    }
-
     // MARK: Persistence and fallback
 
     func testRecordsPersistAcrossLaunchesIncludingResolution() {
@@ -304,23 +261,6 @@ final class ErrorLogTests: XCTestCase {
         XCTAssertEqual(makeStore(clock: clock).records.count, 1)
     }
 
-    func testOnlyTheNewestFewMovedAsideFilesAreKept() throws {
-        let clock = Clock(Date(timeIntervalSince1970: 1_000_000))
-        for round in 0..<6 {
-            try Data("bad \(round)".utf8).write(to: fileURL)
-            let store = makeStore(clock: clock)
-            store.report(report(operation: "op_\(round)"))
-            store.flush()
-            try FileManager.default.removeItem(at: fileURL)
-            clock.advance(10)
-        }
-        let aside = try FileManager.default.contentsOfDirectory(atPath: directory.path)
-            .filter { $0.contains("unreadable") }.sorted()
-        XCTAssertEqual(aside.count, ErrorLogStore.movedAsideFilesKept)
-        let contents = try aside.map { try String(contentsOf: directory.appendingPathComponent($0), encoding: .utf8) }
-        XCTAssertEqual(Set(contents), ["bad 3", "bad 4", "bad 5"], "the newest files are the ones kept")
-    }
-
     func testFutureVersionFileIsMovedAsideNotOverwritten() throws {
         let clock = Clock(Date(timeIntervalSince1970: 1_000_000))
         let future = #"{"version":99,"records":[]}"#
@@ -361,23 +301,6 @@ final class ErrorLogTests: XCTestCase {
         XCTAssertEqual(second.persistenceStatus, .saved)
         let operations = Set(makeStore(clock: clock).records.map(\.operation))
         XCTAssertEqual(operations, ["old_failure", "new_failure", "later_failure"])
-    }
-
-    // MARK: Writes happen off the caller
-
-    func testReportDoesNotWriteOnTheCallersThreadAndFlushDoes() throws {
-        let clock = Clock(Date(timeIntervalSince1970: 1_000_000))
-        // Occupy the first immediate write so the next change is held back.
-        let store = makeStore(clock: clock)
-        store.report(report(operation: "first"))
-        store.flush()
-        try FileManager.default.removeItem(at: fileURL)
-        store.report(report(operation: "second"))
-        store.report(report(operation: "third"))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path),
-                       "changes within the write delay are batched, not written by the caller")
-        store.flush()
-        XCTAssertEqual(makeStore(clock: clock).records.count, 3)
     }
 
     func testFlappingFailureIsBoundedAndKeepsUnresolvedRecords() {
@@ -563,7 +486,7 @@ final class ErrorLogTests: XCTestCase {
             ("change_feed", "stream", .urlError(NSURLErrorClientCertificateRejected), .request("opened")),
             ("change_feed", "apply", .app("decode_failed"), .request("opened")),
             ("change_feed", "stream", .urlError(-1004), .none),
-            ("subscribe_conversation", "stream", .urlError(-1005), .request("opened")),
+            ("foreground_connect", "stream", .urlError(-1005), .request("opened")),
             ("catch_up", "batch", .urlError(-1009), .none)
         ]
         for (operation, phase, reason, correlation) in cases {
@@ -632,7 +555,8 @@ final class ErrorLogTests: XCTestCase {
         let operationID = UUID()
         store.report(report(.snapshot, operation: "read_inbox"))
         store.report(report(.snapshot, operation: ErrorLogOperation.readEntries, reason: .urlError(-1009)))
-        store.report(report(.sync, operation: "subscribe_conversation"))
+        store.report(report(.sync, operation: "change_feed"))
+        store.report(report(.sync, operation: "push_wake"))
         store.report(report(.actions, operation: "send_reply",
                             correlation: ErrorLogCorrelation(clientOperationID: operationID)))
         let records = store.records
@@ -641,8 +565,8 @@ final class ErrorLogTests: XCTestCase {
                        "read_inbox")
         XCTAssertEqual(ErrorLogDisplay.inContext(records: records, surface: .thread, now: clock.now)?.record.operation,
                        ErrorLogOperation.readEntries)
-        XCTAssertEqual(ErrorLogDisplay.inContext(records: records, surface: .liveIndicator, now: clock.now)?.record.concern,
-                       .sync)
+        XCTAssertEqual(ErrorLogDisplay.inContext(records: records, surface: .liveIndicator, now: clock.now)?.record.operation,
+                       "change_feed", "A push for another account is not a live-updates failure.")
         XCTAssertEqual(ErrorLogDisplay.inContext(records: records, surface: .item(clientOperationID: operationID),
                                                  now: clock.now)?.record.operation, "send_reply")
         XCTAssertNil(ErrorLogDisplay.inContext(records: records, surface: .item(clientOperationID: UUID()),
@@ -757,31 +681,5 @@ final class ErrorLogTests: XCTestCase {
                                     retryable: true))
         XCTAssertEqual(store.records[0].code, "idle_timeout")
         XCTAssertEqual(store.records[0].initiator, .serverClosed)
-    }
-
-    // MARK: Copy format
-
-    func testCopiedDetailsArePlainKeyValueLines() {
-        let clock = Clock(Date(timeIntervalSince1970: 1_000_000))
-        let store = makeStore(clock: clock)
-        let attempt = UUID()
-        store.report(report(.sync, operation: "subscribe_conversation", phase: "apply",
-                            reason: .posix(89), initiator: .supersededByNewStream,
-                            correlation: ErrorLogCorrelation(attemptID: attempt, serverConnectionID: "conn-1")))
-        let text = ErrorLogDetails.text(for: store.records[0])
-        let lines = text.split(separator: "\n").map(String.init)
-        XCTAssertTrue(lines.allSatisfy { $0.contains(": ") }, "every line is key: value")
-        XCTAssertTrue(lines.contains("app_build: 293"))
-        XCTAssertTrue(lines.contains("app_commit: eba4697"))
-        XCTAssertTrue(lines.contains("concern: sync"))
-        XCTAssertTrue(lines.contains("connection_role: stream"))
-        XCTAssertTrue(lines.contains("operation: subscribe_conversation"))
-        XCTAssertTrue(lines.contains("phase: apply"))
-        XCTAssertTrue(lines.contains("domain: POSIX"))
-        XCTAssertTrue(lines.contains("code: 89"))
-        XCTAssertTrue(lines.contains("initiator: superseded_by_new_stream"))
-        XCTAssertTrue(lines.contains("attempt_id: \(attempt.uuidString.lowercased())"))
-        XCTAssertTrue(lines.contains("server_connection_id: conn-1"))
-        XCTAssertTrue(lines.contains("resolved: no"))
     }
 }

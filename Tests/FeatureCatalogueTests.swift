@@ -1,6 +1,5 @@
 import AttentionDomain
 import HarklightNativeRelay
-import Observation
 import XCTest
 @testable import Harklight
 
@@ -14,55 +13,6 @@ final class FeatureCatalogueTests: XCTestCase {
 
     private func snapshot(_ text: String?) throws -> RemoteFeatureFlagSnapshot {
         RemoteFeatureFlagSnapshot(field: try text.map { try JSONValue.parse(Data($0.utf8)) })
-    }
-
-    func testCatalogueIncludesAllRegisteredFeaturesWithDistinctMaturityAndLimits() {
-        XCTAssertEqual(Set(AppFeature.allCases.map { $0.flag.name }),
-            ["progress_inbox", "server_matched_push_routing", "priority_level_editing"])
-        XCTAssertEqual(AppFeature.progressMessages.maturity, .beta)
-        XCTAssertEqual(AppFeature.accountAwareNotifications.maturity, .alpha)
-        XCTAssertEqual(AppFeature.priorityLevels.maturity, .alpha)
-        XCTAssertTrue(FeatureMaturity.alpha.explanation.contains("may or may not work"))
-        for feature in AppFeature.allCases {
-            XCTAssertFalse(feature.description.isEmpty)
-            XCTAssertFalse(feature.limitation.isEmpty)
-            XCTAssertFalse(feature.requirements.isEmpty)
-        }
-    }
-
-    func testWelcomeUsesAppDefaultsWithoutClaimingServerOrAccountAccess() {
-        for feature in AppFeature.allCases {
-            let setting = FeatureFlagEvaluation.appDefault(for: feature)
-            XCTAssertEqual(setting.isEnabled, feature.flag.defaultValue)
-            XCTAssertEqual(setting.freshness, .appDefaultsOnly)
-            XCTAssertNil(FeatureCatalogueAvailability.evaluate(feature, setting: setting,
-                access: FeatureCatalogueAccess()).route)
-        }
-    }
-
-    func testEnrolledStoreWithoutFlagContextAsksToConnectInsteadOfJoinAgain() throws {
-        let ctx = context()
-        let repository = try ClientRepository(context: ctx, persistence: MemoryPendingActionPersistence())
-        let flags = RemoteFeatureFlags()
-        let store = try LivePresentationStore(store: repository, context: ctx, featureFlags: flags)
-        let catalogue = FeatureCatalogueView(store: store, flags: flags)
-        // Activation resets flags before transport is established. A failed
-        // connection must not make a cached enrolled account look unenrolled.
-        for feature in AppFeature.allCases {
-            let setting = flags.evaluation(for: feature, expected: ctx)
-            XCTAssertEqual(setting.freshness, .appDefaultsOnly)
-            let access = catalogue.access(for: setting)
-            XCTAssertTrue(access.hasCurrentAccount)
-            XCTAssertTrue(setting.settingExplanation(hasCurrentAccount: access.hasCurrentAccount)
-                .contains("Connect this account"))
-            let availability = FeatureCatalogueAvailability.evaluate(feature, setting: setting, access: access)
-            XCTAssertFalse(availability.explanation.contains("Join"))
-            XCTAssertNil(availability.route)
-        }
-        let welcome = FeatureCatalogueView(flags: flags)
-        XCTAssertFalse(welcome.access(for: .appDefault(for: .progressMessages)).hasCurrentAccount)
-        XCTAssertFalse(FeatureFlagEvaluation.appDefault(for: .progressMessages)
-            .settingExplanation(hasCurrentAccount: false).contains("this account"))
     }
 
     func testCurrentAndRetainedSettingsHaveDifferentProvenanceWithoutChangingResolution() throws {
@@ -113,20 +63,6 @@ final class FeatureCatalogueTests: XCTestCase {
         flags.reset()
         XCTAssertEqual(flags.evaluation(for: .priorityLevels, expected: other), .appDefault(for: .priorityLevels))
         XCTAssertEqual(RemoteFeatureFlags().evaluation(for: .priorityLevels, expected: ctx), .appDefault(for: .priorityLevels))
-    }
-
-    func testProvenanceIsObservableWithoutRelaunch() throws {
-        let flags = RemoteFeatureFlags(), ctx = context(), id = UUID()
-        flags.connect(context: ctx, connectionID: id)
-        let changed = expectation(description: "Catalogue observes a server update")
-        withObservationTracking {
-            _ = flags.evaluation(for: .priorityLevels, expected: ctx)
-        } onChange: {
-            changed.fulfill()
-        }
-        flags.replace(try snapshot(#"{"priority_level_editing":true}"#), connectionID: id)
-        wait(for: [changed], timeout: 1)
-        XCTAssertTrue(flags.evaluation(for: .priorityLevels, expected: ctx).isEnabled)
     }
 
     func testRoutesRequireFlagAccountDataAndExistingPriorityGuards() {

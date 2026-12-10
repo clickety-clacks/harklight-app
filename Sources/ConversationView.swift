@@ -108,9 +108,6 @@ struct ConversationPanel: View {
     let title: String
     /// Scrolls this turn into view when the panel opens from a reply item.
     var initialScrollTarget: ConversationScrollTarget? = nil
-    var testNotificationRouter: NativeNotificationRouter? = nil
-    var testOpenForegroundChatIndicator: (() -> Void)? = nil
-    var testConversationSheetDidAppear: (() -> Void)? = nil
     var onDismissChat: (() -> Void)? = nil
     var discussionUnavailableReason: LocalizedStringResource? = nil
     var showsSavedHistoryOnly = false
@@ -130,7 +127,6 @@ struct ConversationPanel: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.messageTextSize) private var messageTextSize
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.isFYIDetail) private var isFYIDetail
 
@@ -333,30 +329,18 @@ struct ConversationPanel: View {
         } action: { visibleContentTop = $0 }
         .modifier(V2DiscussionOnOpen(store: store, key: key, loadedHistoryKey: $loadedHistoryKey))
         .onAppear {
-            if scenePhase == .active { NativeNotificationRouter.shared.conversationBecameVisible(key) }
             reportEmptyChatFocusIfNeeded()
-            testConversationSheetDidAppear?()
         }
         .onDisappear {
-            NativeNotificationRouter.shared.conversationBecameHidden(key)
             if canReportItemFocus {
                 NativeFocusReporter.shared.conversationDismissed(
                     senderID: key.senderID.rawValue, messageID: key.messageID.rawValue)
             }
         }
-        .onChange(of: key) { oldKey, newKey in
-            NativeNotificationRouter.shared.conversationBecameHidden(oldKey)
-            if scenePhase == .active { NativeNotificationRouter.shared.conversationBecameVisible(newKey) }
+        .onChange(of: key) { _, _ in
             reportEmptyChatFocusIfNeeded()
         }
         .onChange(of: thread == nil) { _, _ in reportEmptyChatFocusIfNeeded() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                NativeNotificationRouter.shared.conversationBecameVisible(key)
-            } else {
-                NativeNotificationRouter.shared.conversationBecameHidden(key)
-            }
-        }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
         .environment(\.chatComposerMaxHeight, ChatComposerSizing.maxHeight(forPanelHeight: panelHeight))
         .accessibilityAction(.escape) { dismissChat() }
@@ -405,8 +389,6 @@ struct ConversationPanel: View {
                 .onDisappear { fileOpenRequest = nil; openingFile = false }
                 .quickLookPreview($previewURL)
             }
-            .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
-                                             testOpen: testOpenForegroundChatIndicator)
         }
     }
 
@@ -1102,7 +1084,7 @@ private struct ConversationPendingSubmissionView: View {
             if case let .rejected(reason) = submission.disposition, !isClosed {
                 HStack {
                     Button("Retry", action: retry)
-                        .disabled(!retryEnabled || ["closed", "not_found", "unknown_message"].contains(reason.rawValue))
+                        .disabled(!retryEnabled || ["closed", "already_closed", "not_found", "unknown_message"].contains(reason.rawValue))
                         .accessibilityIdentifier("conversation-pending-retry")
                     Button("Edit", action: edit)
                         .disabled(!editEnabled)
@@ -1131,6 +1113,7 @@ enum ConversationDraftPresentationText {
     static func rejectionMessage(_ reason: ExactText) -> String {
         switch reason.rawValue {
         case "closed": "This request was already closed. Your message is saved."
+        case "already_closed": "Chat closed. Your message is saved."
         case "not_found": "This request is no longer available. Your message is saved."
         case "forbidden": "The server did not allow this message. Your message is saved."
         case "payload_too_large": "An attachment is too large for this server. Your message and files are saved."
@@ -1941,19 +1924,20 @@ private struct ConversationTurnView: View {
                 Text("Person-authored content is not included in this device projection.")
                     .font(.caption).foregroundStyle(.hkSecondary)
             } else {
+                if turn.kind == .unrecognized { UpdateHarklightPlaceholder(secondaryTextColor: .hkSecondary) }
                 if turn.kind == .revision { Text(turn.binding.revision == 1 ? "Original question" : "Updated").font(.caption.weight(.semibold)) }
                 if turn.kind == .terminal { Text(retracted ? "Retracted" : "Request closed").font(.caption.weight(.semibold)) }
                 if let status = turn.resultStatus {
                     Text("Original answer result: " + status.rawValue).font(.caption.weight(.semibold))
                 }
-                if !turn.text.rawValue.isEmpty {
+                if !turn.text.rawValue.isEmpty, turn.kind != .unrecognized {
                     Text(MessageMarkdown.attributed(turn.text.rawValue))
                         .harklightType(.chatTurn, scalesWithMessageText: true)
                         .foregroundStyle(.hkText)
                         .textSelection(.enabled)
                 }
             }
-            ForEach(turn.files) { file in
+            ForEach(turn.kind == .unrecognized ? [] : turn.files) { file in
                 Button { inspect(file, turn.binding.revision) } label: { Label(file.name.rawValue, systemImage: "doc") }.font(.caption)
                 if isOwnTurn {
                     ConversationFileFacts(transfer: facts.fileTransfers[file.id] ?? .unknown,
@@ -1977,7 +1961,10 @@ private struct ConversationTurnView: View {
         }
     }
 
-    private var authorLabel: String {
+    /// Non-person entries show the connection they came through (`entry.via`).
+    private var authorLabel: String { SenderLine.text(label: authorName, via: turn.via) }
+
+    private var authorName: String {
         switch turn.author {
         case .person:
             if isOwnTurn {

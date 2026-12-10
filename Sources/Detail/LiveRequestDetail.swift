@@ -21,9 +21,6 @@ struct LiveRequestDetail: View {
     var localExample: SampleResponse? = nil
     var fixtureStore: PrototypeStore? = nil
     var noCommentUnavailableOverride: Bool? = nil
-    var testNotificationRouter: NativeNotificationRouter? = nil
-    var testOpenForegroundChatIndicator: (() -> Void)? = nil
-    var testConversationSheetDidAppear: (() -> Void)? = nil
     private var showsNoCommentUnavailable: Bool {
         noCommentUnavailableOverride ?? request.noCommentUnavailable
     }
@@ -108,19 +105,13 @@ struct LiveRequestDetail: View {
          context: InboxCardContext = .standalone,
          localExample: SampleResponse? = nil,
          fixtureStore: PrototypeStore? = nil,
-         noCommentUnavailableOverride: Bool? = nil,
-         testNotificationRouter: NativeNotificationRouter? = nil,
-         testOpenForegroundChatIndicator: (() -> Void)? = nil,
-         testConversationSheetDidAppear: (() -> Void)? = nil) {
+         noCommentUnavailableOverride: Bool? = nil) {
         self.request = request
         self.store = store
         self.context = context
         self.localExample = localExample
         self.fixtureStore = fixtureStore
         self.noCommentUnavailableOverride = noCommentUnavailableOverride
-        self.testNotificationRouter = testNotificationRouter
-        self.testOpenForegroundChatIndicator = testOpenForegroundChatIndicator
-        self.testConversationSheetDidAppear = testConversationSheetDidAppear
         _detailState = State(initialValue: DetailPresentationState(
             storePresentationSnapshot: Self.storePresentationSnapshot(request: request, store: store)))
     }
@@ -193,7 +184,7 @@ struct LiveRequestDetail: View {
         if request.informationalSeenStatus == nil,
            store.observedConversation(for: request.key)?.shared?.canAnswer == false { return false }
         switch request.projection {
-        case .sender:
+        case .sender, .groups:
             return true
         case let .compatibility(actions):
             if request.informationalSeenStatus != nil {
@@ -268,6 +259,9 @@ struct LiveRequestDetail: View {
         if let session = localReplySession {
             return Binding(
                 get: {
+                    if let inputID = target.inputID, target.isNote {
+                        return session.draft.inputs[ExactText(inputID)]?.note?.rawValue ?? ""
+                    }
                     if let inputID = target.inputID {
                         return session.draft.inputs[ExactText(inputID)]?
                             .textByActionID[ExactText(target.actionID)]?.rawValue ?? ""
@@ -289,6 +283,9 @@ struct LiveRequestDetail: View {
                 guard draft.hasEdits else {
                     return ""
                 }
+                if let inputID = target.inputID, target.isNote {
+                    return draft.inputs[ExactText(inputID)]?.note?.rawValue ?? ""
+                }
                 if let inputID = target.inputID {
                     return draft.inputs[ExactText(inputID)]?
                         .textByActionID[ExactText(target.actionID)]?.rawValue ?? ""
@@ -298,7 +295,10 @@ struct LiveRequestDetail: View {
             set: { text in
                 guard !controlsReadOnly else { return }
                 NativePushedViewCoordinator.shared.noteReplyTextChanged()
-                if let inputID = target.inputID {
+                if let inputID = target.inputID, target.isNote {
+                    store.stageNote(text, input: ExactText(inputID),
+                                    for: request.key, requestRevision: request.requestRevision)
+                } else if let inputID = target.inputID {
                     store.stageText(text, input: ExactText(inputID), action: ExactText(target.actionID),
                                     for: request.key, requestRevision: request.requestRevision)
                 } else {
@@ -478,6 +478,11 @@ struct LiveRequestDetail: View {
         }
     }
 
+    /// The picked pictures' labels, for an answered card with no other answer text.
+    static func pictureAnswerText(_ pictures: [AnsweredPicture]) -> String? {
+        pictures.isEmpty ? nil : pictures.map(\.label).joined(separator: "\n")
+    }
+
     /// A confirmed answer shows only the check and the answer; a default
     /// answer still says so, because that is a reason the person can't see.
     static func answeredConfirmationTitle(isDefaultAnswered: Bool) -> LocalizedStringResource? {
@@ -524,10 +529,31 @@ struct LiveRequestDetail: View {
         return false
     }
 
+    /// What the answered card shows as picked: the terminal's selections,
+    /// so every device shows the same answer, then this device's accepted
+    /// answer.
+    private var answeredPicks: RequestDraft? {
+        request.answeredSelections
+            ?? (request.receiptFacts?.ownOutcome == .accepted ? request.submittedAnswer : nil)
+    }
+
+    /// A grouped request's answer, one row per question: the Server's
+    /// outcome, so every device shows the same answer, then this device's
+    /// accepted answer.
+    private var answeredGroups: [AnsweredGroup] {
+        guard case .groups = request.projection else { return [] }
+        if case let .groups(outcomes)? = request.accountAnswerOutcome {
+            let rows = AnsweredGroup.rows(outcomes: outcomes, projection: request.projection)
+            if !rows.isEmpty { return rows }
+        }
+        guard let answeredPicks else { return [] }
+        return AnsweredGroup.rows(answer: answeredPicks, projection: request.projection)
+    }
+
     private var confirmedAnswerText: String? {
         AnswerConfirmationText.formatted(
             accountAnswerOutcome: request.accountAnswerOutcome,
-            submittedAnswer: request.receiptFacts?.ownOutcome == .accepted ? request.submittedAnswer : nil,
+            submittedAnswer: answeredPicks,
             projection: request.projection,
             defaultAnswerAction: request.defaultAnswerAction)
     }
@@ -639,9 +665,19 @@ struct LiveRequestDetail: View {
         } else {
             locallyValid = canAnswer
         }
-        guard locallyValid else { return false }
+        guard locallyValid, groupedQuestionsAnswered else { return false }
         if localExample != nil || fixtureStore != nil { return true }
         return store.canSendToCurrentServer
+    }
+
+    /// A grouped request is sent only once every question has an answer: a
+    /// picked choice, or Other with text. No comment needs none.
+    private var groupedQuestionsAnswered: Bool {
+        guard case let .groups(groups) = request.projection, !noCommentSelected else { return true }
+        let draft = localReplySession?.draft
+            ?? store.draft(for: request.key, revision: request.requestRevision)
+            ?? request.draft
+        return groups.allSatisfy { $0.isAnswered(by: draft.inputs[$0.id]) }
     }
 
     private var canOfferNoComment: Bool {
@@ -726,10 +762,10 @@ struct LiveRequestDetail: View {
                                         senderID: request.key.senderID.rawValue)
     }
 
-    private var detailSenderLabel: String {
-        if let localExample { return localExample.message.sender }
-        return InboxSenderDisplay.detailLabel(displayName: request.senderDisplayName?.rawValue,
-                                              senderID: request.key.senderID.rawValue)
+    /// The header's sender label followed by the connection it came through.
+    private var senderLine: String {
+        if localExample != nil { return senderLabel }
+        return SenderLine.text(label: senderLabel, via: request.via)
     }
 
     private var senderInitials: String {
@@ -766,16 +802,25 @@ struct LiveRequestDetail: View {
                 request.receiptFacts?.ownOutcome == .accepted || request.accountAnswerOutcome != nil
             let symbol = confirmsAnswer || request.isDefaultAnswered
                 ? MessageIconRole.answered.token.sfSymbol : "questionmark.circle"
+            let pictures = request.isDefaultAnswered ? [] : AnsweredPictureChoice.pictures(
+                acceptedOwnAnswer: request.answeredSelections ?? request.acceptedOwnAnswer,
+                projection: request.projection)
             return AnswerConfirmationCard(
                 title: Self.answeredConfirmationTitle(isDefaultAnswered: request.isDefaultAnswered),
-                answer: confirmedAnswerText,
+                answer: confirmedAnswerText ?? Self.pictureAnswerText(pictures),
                 identifier: "request-answered",
                 accessibilityValue: "Completed",
                 symbolName: symbol,
                 answerIdentifier: request.isDefaultAnswered
                     ? "request-default-answer" : "request-account-answer",
-                note: AnswerConfirmationText.note(accountAnswerOutcome: request.accountAnswerOutcome),
-                showsSentMark: !request.isDefaultAnswered && confirmsAnswer)
+                note: AnswerConfirmationText.note(accountAnswerOutcome: request.accountAnswerOutcome)
+                    ?? AnswerConfirmationText.notes(request.answeredSelections ?? request.acceptedOwnAnswer,
+                                                    projection: request.projection),
+                showsSentMark: !request.isDefaultAnswered && confirmsAnswer,
+                pictures: pictures,
+                deliveredFiles: request.deliveredFiles,
+                pictureLoader: senderPictureLoader(for: request, store: store),
+                groups: answeredGroups)
         } else if showsNoCommentConfirmation {
             return AnswerConfirmationCard(title: "No comment", answer: nil,
                 identifier: "request-no-comment-status",
@@ -819,7 +864,7 @@ struct LiveRequestDetail: View {
                                focusedReplyActionID = nil
                            }) {
             VStack(alignment: .leading, spacing: 12) {
-                MessageHeading(sender: senderLabel, initials: senderInitials,
+                MessageHeading(sender: senderLine, initials: senderInitials,
                     title: request.title?.rawValue ?? "Message", createdAt: request.createdAt,
                     messageType: context.messageType,
                     metadata: MessageMetadataPresentation(declaredType: request.messageType, kind: request.messageKind,
@@ -836,7 +881,7 @@ struct LiveRequestDetail: View {
                    store.observedConversation(for: request.key)?.hasSavedDiscussion == true {
                     DisclosureGroup("Saved conversation", isExpanded: $detailState.savedHistoryExpanded) {
                         ConversationPanel(store: store, key: request.key,
-                            sender: detailSenderLabel, title: request.title?.rawValue ?? "",
+                            sender: senderLabel, title: request.title?.rawValue ?? "",
                             initialScrollTarget: pendingChatScrollTarget,
                             showsSavedHistoryOnly: true)
                         .frame(minHeight: savedConversationHeight)
@@ -867,7 +912,7 @@ struct LiveRequestDetail: View {
                     .accessibilityIdentifier("request-shared-members")
                 }
                 if let shared = storePresentationSnapshot.shared {
-                    let answers = SharedAnswerPresentation.rows(in: shared)
+                    let answers = SharedAnswerPresentation.rows(in: shared, projection: request.projection)
                     if !answers.isEmpty {
                         DisclosureGroup("Answers") {
                             VStack(alignment: .leading, spacing: 8) {
@@ -925,7 +970,7 @@ struct LiveRequestDetail: View {
                     Text("The sender retracted this request. Saved work and its original delivery status are retained; no further answer will be sent.")
                         .font(.caption).foregroundStyle(detailColors.secondary)
                 }
-                if let body = request.body {
+                if let body = request.body, !request.needsNewerApp {
                     SystemDetectedMessageBody(text: body.rawValue,
                                                foregroundColor: detailColors.text)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1127,8 +1172,6 @@ struct LiveRequestDetail: View {
             requestKey: request.key, store: store,
             failedResponseWarning: failedResponseWarning,
             skippedMessageWarning: skippedMessageWarning,
-            testNotificationRouter: testNotificationRouter,
-            testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
             requestDetailsSheet: { requestDetailsSheet },
             conversationPanel: { conversationPanel }))
         .onAppear { refreshUneditedReplySession() }
@@ -1232,8 +1275,6 @@ struct LiveRequestDetail: View {
         let store: LivePresentationStore
         let failedResponseWarning: LivePresentationStore.FailedResponseWarning?
         let skippedMessageWarning: LivePresentationStore.SkippedMessageWarning?
-        let testNotificationRouter: NativeNotificationRouter?
-        let testOpenForegroundChatIndicator: (() -> Void)?
         let requestDetailsSheet: () -> RequestDetailsSheet
         let conversationPanel: () -> ConversationPanel
 
@@ -1241,13 +1282,9 @@ struct LiveRequestDetail: View {
             content
             .sheet(item: $enlargedPicture) { picture in
                 SamplePictureViewer(initialPicture: picture)
-                    .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
-                                                     testOpen: testOpenForegroundChatIndicator)
             }
             .sheet(isPresented: $requestDetailsPresented) {
                 requestDetailsSheet()
-                    .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
-                                                     testOpen: testOpenForegroundChatIndicator)
             }
             .sheet(item: $warningDialog) { dialogKind in
                 Group {
@@ -1274,8 +1311,6 @@ struct LiveRequestDetail: View {
                         }
                     }
                 }
-                .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
-                                                 testOpen: testOpenForegroundChatIndicator)
             }
         }
     }
@@ -1434,6 +1469,8 @@ struct LiveRequestDetail: View {
 
     private var submitReplyButton: some View {
         Button {
+            // While the send is in flight the button only shows its spinner.
+            guard !submissionIsSendingAnswer else { return }
             let submitted: Bool
             if let fixtureStore {
                 let sent: Bool
@@ -1491,7 +1528,9 @@ struct LiveRequestDetail: View {
         }
         .buttonStyle(.glassProminent)
         .tint(HarklightDesignSystem.palette(for: colorScheme).inverse)
-        .disabled(submissionIsSendingAnswer || (isEditingLocalReply
+        // Not disabled while sending: a disabled button turns grey and its
+        // spinner disappears against it. A tap does nothing meanwhile.
+        .disabled(!submissionIsSendingAnswer && (isEditingLocalReply
                   ? !canSubmitCurrentAnswer
                   : (fixtureStore.map { !$0.canSend(for: request.key) } ?? !canSubmitCurrentAnswer)))
         .accessibilityLabel(submissionIsSendingAnswer ? Text("Sending") : Text(submitLabel))
@@ -1538,8 +1577,6 @@ struct LiveRequestDetail: View {
             }
         } panel: {
             conversationPanel
-                .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
-                                                 testOpen: testOpenForegroundChatIndicator)
                 // A route is acknowledged only once Chat's content appears.
                 .onAppear { context.notificationChatRouteDidOpen?() }
                 .onDisappear { pendingChatScrollTarget = nil }
@@ -1563,7 +1600,7 @@ struct LiveRequestDetail: View {
     }
 
     private var requestDetailsSheet: RequestDetailsSheet {
-        RequestDetailsSheet(sender: detailSenderLabel, messageID: request.key.messageID.rawValue,
+        RequestDetailsSheet(sender: senderLabel, messageID: request.key.messageID.rawValue,
             originalContentJSON: request.originalContentJSON,
             answerJSON: request.intentReceipt?.exactAnswerJSON,
             receiptEvidence: request.receiptFacts?.evidenceLabel,
@@ -1580,11 +1617,8 @@ struct LiveRequestDetail: View {
 
     private var conversationPanel: ConversationPanel {
         ConversationPanel(store: store, key: request.key,
-            sender: detailSenderLabel, title: request.title?.rawValue ?? "",
+            sender: senderLabel, title: request.title?.rawValue ?? "",
             initialScrollTarget: pendingChatScrollTarget,
-            testNotificationRouter: testNotificationRouter,
-            testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
-            testConversationSheetDidAppear: testConversationSheetDidAppear,
             discussionUnavailableReason: isSupersedesReadOnly
                 ? ConversationPanelText.supersededReadOnlyReason
                 : nil)

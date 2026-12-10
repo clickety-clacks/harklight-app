@@ -458,7 +458,7 @@ struct FYIList: View {
         let actions = item.fyiRowActions(isLive: activeFYIsOnly, isReplied: isReplied)
         return VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.fyiListRowSpacing)) {
             HStack(alignment: .top) {
-                MessageHeading(sender: item.senderLabel, initials: item.displayInitials,
+                MessageHeading(sender: item.senderLine, initials: item.displayInitials,
                                title: item.title, createdAt: item.postedAt,
                                messageType: item.resolvedMessageType,
                                metadata: item.messageMetadata, inFYIList: true)
