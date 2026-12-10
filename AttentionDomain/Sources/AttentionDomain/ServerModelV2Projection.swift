@@ -129,6 +129,19 @@ public enum ServerModelV2Projection {
                         acknowledgerSystem: nil, acknowledgerAgent: delivery.agent)
                 default: break
                 }
+                for report in delivery.fileUses ?? [] {
+                    switch report.transfer {
+                    case "transferred": facts.fileTransfers[report.fileID] = .transferred
+                    case "not_transferred":
+                        facts.fileTransfers[report.fileID] = .notTransferred(reason: report.transferReason ?? ExactText(""))
+                    default: break
+                    }
+                    switch report.use {
+                    case "used": facts.fileUses[report.fileID] = .used
+                    case "unusable": facts.fileUses[report.fileID] = .unusable(reason: report.useReason)
+                    default: break
+                    }
+                }
                 thread.facts[entry.entryID] = facts
             }
         }

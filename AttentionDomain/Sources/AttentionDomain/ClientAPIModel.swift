@@ -247,6 +247,18 @@ public struct APIEntryDelivery: Equatable, Codable, Sendable {
     public let agentActed: Bool?
     public let legacyCaption: Bool?
     public let receiptExpected: Bool?
+    /// What the agent reported about each attached file.
+    public var fileUses: [APIFileUseReport]? = nil
+}
+
+public struct APIFileUseReport: Equatable, Codable, Sendable {
+    public let fileID: ExactText
+    /// transferred or not_transferred.
+    public let transfer: String?
+    public let transferReason: ExactText?
+    /// used or unusable.
+    public let use: String?
+    public let useReason: ExactText?
 }
 
 public struct APIEntry: Equatable, Codable, Sendable {
@@ -588,7 +600,7 @@ extension APIEntry {
         terminal = try reader.optionalObject("terminal").map(APITerminal.init)
         availability = try reader.optionalObject("availability").map(APIAvailability.init)
         delivery = try reader.optionalObject("delivery").map { delivery in
-            APIEntryDelivery(delivered: try delivery.optionalBool("delivered"), acted: try delivery.optionalBool("acted"),
+            var decoded = APIEntryDelivery(delivered: try delivery.optionalBool("delivered"), acted: try delivery.optionalBool("acted"),
                              outcome: try delivery.optionalString("outcome")?.rawValue,
                              reason: try delivery.optionalString("reason"),
                              agent: try delivery.optionalString("agent"),
@@ -600,6 +612,15 @@ extension APIEntry {
                              legacyCaption: try delivery.optionalBool("legacy_caption"),
                              receiptExpected: delivery.value.uniqueValue(named: "receipt_expected") == .bool(false)
                                  ? false : nil)
+            decoded.fileUses = try delivery.array("file_uses").map { json in
+                let report = try Reader(json, "entry.delivery.file_uses")
+                return APIFileUseReport(fileID: try report.string("file_id"),
+                    transfer: try report.optionalString("transfer")?.rawValue,
+                    transferReason: try report.optionalString("transfer_reason"),
+                    use: try report.optionalString("use")?.rawValue,
+                    useReason: try report.optionalString("use_reason"))
+            }
+            return decoded
         }
         result = try reader.optionalObject("result").map { result in
             APIOriginResult(status: try result.string("status"), resultRef: try result.optionalString("result_ref"),

@@ -1939,9 +1939,8 @@ private struct ConversationTurnView: View {
             }
             ForEach(turn.kind == .unrecognized ? [] : turn.files) { file in
                 Button { inspect(file, turn.binding.revision) } label: { Label(file.name.rawValue, systemImage: "doc") }.font(.caption)
-                if isOwnTurn {
-                    ConversationFileFacts(transfer: facts.fileTransfers[file.id] ?? .unknown,
-                        use: facts.fileUses[file.id] ?? .unknown, local: local)
+                if isOwnTurn, let status = facts.fileStatusLine(file.id) {
+                    Text((local ? "Example · " : "") + status).font(.caption2).foregroundStyle(.hkSecondary)
                 }
             }
             if isOwnTurn {
@@ -2004,27 +2003,6 @@ private struct ConversationMessageHeading: View {
         .accessibilityLabel(Text(verbatim: [sender.isEmpty ? nil : sender, time, version]
             .compactMap { $0 }.joined(separator: ", ")))
         .accessibilityIdentifier("conversation-message-heading")
-    }
-}
-
-private struct ConversationFileFacts: View {
-    let transfer: ConversationFileTransfer
-    let use: ConversationFileUse
-    var local = false
-    private var prefix: String { local ? "Example · " : "" }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            switch transfer {
-            case .unknown: Text(prefix + "Transfer not confirmed")
-            case .transferred: Text(prefix + "Exact bytes transferred")
-            case let .notTransferred(reason): Text(prefix + "Not transferred: " + reason.rawValue)
-            }
-            switch use {
-            case .unknown: Text(prefix + "Agent use not reported")
-            case .used: Text(prefix + "Agent reported used")
-            case let .unusable(reason): Text(prefix + "Agent reported unusable" + (reason.map { ": " + $0.rawValue } ?? ""))
-            }
-        }.font(.caption2).foregroundStyle(.hkSecondary)
     }
 }
 
