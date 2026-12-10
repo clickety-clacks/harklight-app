@@ -118,24 +118,31 @@ struct LiveContentView: View {
                 requestDetail: { key, context in
                     if let request = store.request(for: key) {
                         let row = store.inboxRow(for: key)
-                        if store.progressInboxEnabled, request.usesProgressControls,
-                           let progress = request.messageProgress,
-                           !request.isResolved, row?.isRetracted != true {
-                            ProgressMessageDetail(request: request, progress: progress, store: store,
-                                context: context,
-                                itemID: store.isLocalExample ? nil : key.messageID,
-                                seenMark: row?.seenSubmissionMark,
-                                onSeen: row?.progressSeenAction != nil
-                                    ? { store.markProgressSeen(key, requestRevision: request.requestRevision) }
-                                    : nil,
-                                onRetrySeen: row?.canRetrySeen == true
-                                    ? { _ = store.retrySeen(key, requestRevision: request.requestRevision) }
-                                    : nil,
-                                onDismiss: row?.canDismissProgress == true
-                                    ? { store.dismissProgressFromUser(key, revision: request.requestRevision) } : nil)
-                        } else {
-                            LiveRequestDetail(request: request, store: store, context: context,
-                                fixtureStore: fixtureStore)
+                        let showsLegacyProgressSeen = !store.supportsViewedSeen
+                        Group {
+                            if store.progressInboxEnabled, request.usesProgressControls,
+                               let progress = request.messageProgress,
+                               !request.isResolved, row?.isRetracted != true {
+                                ProgressMessageDetail(request: request, progress: progress, store: store,
+                                    context: context,
+                                    itemID: store.isLocalExample ? nil : key.messageID,
+                                    seenMark: showsLegacyProgressSeen ? row?.seenSubmissionMark : nil,
+                                    onSeen: showsLegacyProgressSeen && row?.progressSeenAction != nil
+                                        ? { store.markProgressSeen(key, requestRevision: request.requestRevision) }
+                                        : nil,
+                                    onRetrySeen: showsLegacyProgressSeen && row?.canRetrySeen == true
+                                        ? { _ = store.retrySeen(key, requestRevision: request.requestRevision) }
+                                        : nil,
+                                    onDismiss: row?.canDismissProgress == true
+                                        ? { store.dismissProgressFromUser(key, revision: request.requestRevision) } : nil)
+                            } else {
+                                LiveRequestDetail(request: request, store: store, context: context,
+                                    fixtureStore: fixtureStore)
+                            }
+                        }
+                        .task(id: key) {
+                            guard !context.isSupersedesTarget, row?.canMarkViewed == true else { return }
+                            store.markViewed(key, requestRevision: request.requestRevision)
                         }
                     } else {
                         ContentUnavailableView("Request unavailable", systemImage: "questionmark.folder")

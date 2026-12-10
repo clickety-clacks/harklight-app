@@ -340,6 +340,10 @@ struct LiveRequestDetail: View {
         }
     }
 
+    private var hidesProgressAcknowledgement: Bool {
+        request.messageType == .progress && store.supportsViewedSeen
+    }
+
     private var progressSeenAlreadySet: Bool {
         store.progressSeenAlreadySet(for: request)
     }
@@ -407,7 +411,7 @@ struct LiveRequestDetail: View {
             } else if seenActionIsPending || submissionDisplay.isSending(.seen) {
                 SubmissionStatusMark(state: .sending, tint: detailColors.text)
             } else {
-                Image(systemName: "checkmark")
+                Image(systemName: store.supportsViewedSeen ? "checkmark" : "eye")
                     .foregroundStyle(seenToolbarTint == nil
                                      ? HarklightDesignSystem.palette(for: colorScheme).text
                                      : HarklightDesignSystem.palette(for: colorScheme).onBeam)
@@ -417,8 +421,9 @@ struct LiveRequestDetail: View {
         .tint(seenToolbarTint ?? HarklightDesignSystem.palette(for: colorScheme).raised)
         .disabled(submissionDisplay.retryAction(.seen) == nil &&
                   (sendControlsDisabled || !canFinishSeenAction || seenActionIsComplete))
-        .accessibilityLabel(seenActionIsComplete ? "Seen"
-                            : seenActionIsPending ? "Seen pending confirmation" : "Mark as seen")
+        .accessibilityLabel(Text(store.supportsViewedSeen
+            ? (seenActionIsComplete ? "Acknowledged" : "Acknowledge")
+            : (seenActionIsComplete ? "Seen" : seenActionIsPending ? "Seen pending confirmation" : "Mark as seen")))
         .accessibilityValue(Text(seenActionIsComplete ? "Sent"
                                  : submissionDisplay.isFailed(.seen) ? "Did not send"
                                  : seenActionIsPending || submissionDisplay.isSending(.seen) ? "Sending"
@@ -991,7 +996,8 @@ struct LiveRequestDetail: View {
                     }
                     InformationalSeenControl(status: seenStatus,
                         locallyCompleted: localExample?.localSeenSelected == true,
-                        hidden: isSupersedesReadOnly || progressSeenAlreadySet,
+                        hidden: isSupersedesReadOnly || progressSeenAlreadySet || hidesProgressAcknowledgement,
+                        acknowledges: store.supportsViewedSeen,
                         sendDisabled: sendControlsDisabled,
                         textColor: detailColors.text,
                         secondaryTextColor: detailColors.secondary,
@@ -1131,7 +1137,9 @@ struct LiveRequestDetail: View {
             // The action check stays in place once it cannot apply (completed,
             // answered or superseded), shown greyed out rather than removed.
             ToolbarItem(placement: .confirmationAction) {
-                if isSupersedesReadOnly {
+                if hidesProgressAcknowledgement {
+                    EmptyView()
+                } else if isSupersedesReadOnly {
                     if request.informationalSeenStatus != nil {
                         if !progressSeenAlreadySet { finishSeenButton.disabled(true) }
                     } else {

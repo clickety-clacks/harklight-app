@@ -371,6 +371,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
     }
 
+    private func markRowsSeen(_ rows: [InboxRequestRow]) {
+        conversationStore?.markViewed(rows.map { ($0.key, $0.requestRevision) })
+    }
+
     private func markFYISeen(_ row: InboxRequestRow) {
         guard let store = conversationStore else { return }
         if !store.markFYISeen(row.key, requestRevision: row.requestRevision) {
@@ -538,7 +542,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                             activeFYIsOnly: activeFYIsOnly,
                             isReplied: tab == .replied, actionError: tab == .inbox ? fyiSeenActionError : nil,
                             clearActionError: { fyiSeenActionError = nil },
-                            markSeen: markFYISeen, retrySeen: retryFYISeen) { key in
+                            markSeen: markFYISeen, retrySeen: retryFYISeen,
+                            markViewed: conversationStore?.supportsViewedSeen == true ? markRowsSeen : nil) { key in
                         guard fyis(for: tab).contains(where: { $0.key == key && !$0.isRetracted }) else { return }
                         relatedMessageNavigationPath.append(.fyi(key))
                     }
@@ -551,7 +556,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                         conversationStore?.dismissProgressFromUser(row.key, revision: row.requestRevision)
                     }, open: { key in
                         relatedMessageNavigationPath.append(.progressBar(key))
-                    })
+                    }, markAllSeen: conversationStore?.supportsViewedSeen == true ? markRowsSeen : nil)
                 case let .notificationPending(serial)?:
                     if let presentation = notificationPendingPresentation(for: serial) {
                         InboxNotificationPendingDetail(
@@ -764,6 +769,18 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     ToolbarItem(placement: .bottomBar) {
                         InboxSortMenu(order: $inboxOrder, title: "Sort Inbox", identifier: "inbox-sort",
                                       usesStackedLabel: true)
+                    }
+                }
+                if tab == .inbox, conversationStore?.supportsViewedSeen == true {
+                    ToolbarItem(placement: .bottomBar) {
+                        Button {
+                            markRowsSeen(requests.filter { $0.canMarkViewed && !$0.isFYI && !$0.isProgress })
+                        } label: {
+                            Label("Mark All Seen", systemImage: "eye")
+                                .labelStyle(.iconOnly)
+                        }
+                        .disabled(!requests.contains { $0.canMarkViewed && !$0.isFYI && !$0.isProgress })
+                        .accessibilityIdentifier("inbox-mark-all-seen")
                     }
                 }
                 if isPortraitOverlay {

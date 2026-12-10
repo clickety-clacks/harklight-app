@@ -207,6 +207,7 @@ struct ProgressPage: View {
     let bars: [InboxRequestRow]
     let clear: (InboxRequestRow) -> Void
     let open: (RequestKey) -> Void
+    var markAllSeen: (([InboxRequestRow]) -> Void)? = nil
 
     @ScaledMetric(relativeTo: .body) private var minimumBarWidth: CGFloat = 300
 
@@ -230,7 +231,16 @@ struct ProgressPage: View {
         .navigationTitle("Progress")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
+                if let markAllSeen {
+                    Button {
+                        markAllSeen(bars.filter { $0.viewed == false })
+                    } label: {
+                        Label("Mark All Seen", systemImage: "eye")
+                    }
+                    .disabled(!bars.contains { $0.viewed == false })
+                    .accessibilityIdentifier("progress-mark-all-seen")
+                }
                 Button("Clear Completed") {
                     for row in bars where row.canDismissProgress && row.progress?.snapshot?.percent == 100 {
                         clear(row)

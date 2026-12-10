@@ -97,8 +97,11 @@ struct InboxRequestRow: Identifiable {
         return isResolved || seenHasEnded || finishedAndSeen || isSharedAnswerSettled ? .replied : .inbox
     }
 
-    var isUnseenFYI: Bool { isFYI && isUnseen }
-    var isUnseenProgress: Bool { isProgress && serverSeen != true && isUnseen }
+    var canMarkViewed: Bool { viewed == false && !isRetracted }
+    var isUnseenFYI: Bool { isFYI && (viewed == nil ? isUnseen : canMarkViewed) }
+    var isUnseenProgress: Bool {
+        isProgress && !isRetracted && (viewed.map { !$0 } ?? (serverSeen != true && isUnseen))
+    }
 
     private var isUnseen: Bool {
         guard !isRetracted, !localSeenSelected else { return false }
@@ -109,7 +112,7 @@ struct InboxRequestRow: Identifiable {
     }
 
     var isActiveFYI: Bool {
-        isFYI && !seenHasEnded && !isRepliedFYI && (isSeenPending || isUnseenFYI)
+        isFYI && !seenHasEnded && !isRepliedFYI && (isSeenPending || isUnseen)
     }
 
     var isRepliedFYI: Bool {
@@ -154,7 +157,8 @@ struct InboxRequestRow: Identifiable {
     }
 
     var progressSeenAction: MessageSeenAction? {
-        explicitSeenAction(isUnseen: isUnseenProgress, canAnswer: canAnswerProgressSeen)
+        guard viewed == nil else { return nil }
+        return explicitSeenAction(isUnseen: isUnseenProgress, canAnswer: canAnswerProgressSeen)
     }
 
     private func explicitSeenAction(isUnseen: Bool, canAnswer: Bool) -> MessageSeenAction? {
@@ -174,7 +178,7 @@ struct InboxRequestRow: Identifiable {
     func progressRowActions(isLive: Bool, isReplied: Bool) -> [InboxRowAction] {
         guard isLive, isProgress, !isRetracted, !progressDismissed else { return [] }
         let dismiss: [InboxRowAction] = canDismissProgress ? [.dismissProgress] : []
-        return dismiss + seenRowActions(progressSeenAction, isReplied: isReplied)
+        return viewed == nil ? dismiss + seenRowActions(progressSeenAction, isReplied: isReplied) : dismiss
     }
 
     private func seenRowActions(_ action: MessageSeenAction?, isReplied: Bool) -> [InboxRowAction] {
