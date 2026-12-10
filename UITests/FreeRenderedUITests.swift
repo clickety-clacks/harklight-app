@@ -72,7 +72,10 @@ final class FreeRenderedUITests: XCTestCase {
             let chatHistory = app.scrollViews["conversation-history-scroll"]
             let replyText = chatHistory.staticTexts["Generated reply for the captured older chat"]
             XCTAssertTrue(replyText.waitForExistence(timeout: 5), app.debugDescription)
-            XCTAssertTrue(replyText.isHittable, app.debugDescription)
+            // The native Chat popover and its target scroll settle after the turn exists.
+            let targetVisible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"),
+                                                           object: replyText)
+            XCTAssertEqual(XCTWaiter.wait(for: [targetVisible], timeout: 5), .completed, app.debugDescription)
             XCTAssertTrue(heading.label.contains("Generated older parent"), app.debugDescription)
             let read = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS 'read=2'"),
                                                   object: provenance)
