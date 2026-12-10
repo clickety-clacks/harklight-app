@@ -948,6 +948,12 @@
           "symbol": "list.bullet.rectangle",
           "title": "Several questions in one message",
           "detail": "Agents can now ask a few questions in one message. Each has its own choices and Other, and a choice can take a note. Answer every question, then send. On a shared message, you see each person\u2019s answer to every question."
+        },
+        {
+          "id": "synced-seen-and-acknowledged",
+          "symbol": "eye",
+          "title": "Seen and Acknowledged are separate",
+          "detail": "On supported servers, opening a message marks it Seen on your devices. Swipe right to mark a message Seen or left to Acknowledge it. Only Acknowledged sends a response to the agent."
         }
       ]
     }
