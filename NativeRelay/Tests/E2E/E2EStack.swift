@@ -259,9 +259,9 @@ struct E2EDevice {
                         personID: ExactText(personID), deviceID: ExactText(deviceID))
     }
 
-    func transport(apiVersion: String = HarklightAPIVersion.pin) throws -> HTTPSClientAPITransport {
+    func transport() throws -> HTTPSClientAPITransport {
         try HTTPSClientAPITransport(baseURL: stack.deviceURL, clientIdentity: TrustedKeychainIdentity(identity),
-                                    trustedRootDER: rootDER, apiVersion: apiVersion)
+                                    trustedRootDER: rootDER)
     }
 }
 
@@ -277,16 +277,14 @@ final class E2EClient: @unchecked Sendable {
     private var states: [ChangeFeedSync.LiveState] = []
     private var foreground: Task<Void, Never>?
 
-    /// `apiVersion` is what the device declares; the app's own pin unless a
-    /// journey needs a later version.
-    init(device: E2EDevice, directory: URL? = nil, apiVersion: String = HarklightAPIVersion.pin) throws {
+    init(device: E2EDevice, directory: URL? = nil) throws {
         self.device = device
         self.directory = directory ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("e2e-client-\(UUID().uuidString)")
         context = ProfileContext(identity: device.profileIdentity, transportMode: .relay)
         repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
         let box = StateBox()
-        connection = try ClientAPIv2Connection(transport: device.transport(apiVersion: apiVersion), repository: repository,
+        connection = try ClientAPIv2Connection(transport: device.transport(), repository: repository,
             context: context, directory: self.directory, errors: NoopErrorLog(), foregroundOnlyWrites: true,
             onLiveState: { box.client?.record($0) },
             onShow: { data in box.client?.recordShow(data) })

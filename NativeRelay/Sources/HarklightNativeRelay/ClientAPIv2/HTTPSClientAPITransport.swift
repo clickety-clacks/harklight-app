@@ -7,8 +7,6 @@ public final class HTTPSClientAPITransport: ClientAPITransport, @unchecked Senda
     private let baseURL: URL
     private let session: URLSession
     private let bearer: String?
-    /// The `Harklight-Api-Version` every request declares.
-    private let apiVersion: String
     public var usesDeviceSession: Bool { bearer != nil }
     private let feedIdleInterval: Duration
     private let sessionLock = NSLock()
@@ -16,8 +14,7 @@ public final class HTTPSClientAPITransport: ClientAPITransport, @unchecked Senda
     private var activeOperations = 0
 
     /// `baseURL` is the device listener, for example `https://host:port`.
-    public convenience init(baseURL: URL, clientIdentity: TrustedKeychainIdentity, trustedRootDER: Data,
-                            apiVersion: String = HarklightAPIVersion.pin) throws {
+    public convenience init(baseURL: URL, clientIdentity: TrustedKeychainIdentity, trustedRootDER: Data) throws {
         guard baseURL.scheme == "https", let host = baseURL.host?.lowercased(), !host.isEmpty else {
             throw ClientConnectionError.invalidEndpoint
         }
@@ -25,8 +22,7 @@ public final class HTTPSClientAPITransport: ClientAPITransport, @unchecked Senda
             throw ClientConnectionError.invalidTrustAnchor
         }
         self.init(baseURL: baseURL, configuration: Self.deviceConfiguration(),
-                  delegate: DeviceCertificateDelegate(host: host, identity: clientIdentity.value, root: root),
-                  apiVersion: apiVersion)
+                  delegate: DeviceCertificateDelegate(host: host, identity: clientIdentity.value, root: root))
     }
 
     /// The web HTTPS origin uses system trust and no browser credentials.
@@ -56,11 +52,9 @@ public final class HTTPSClientAPITransport: ClientAPITransport, @unchecked Senda
 
     /// Tests supply a configuration with a stub protocol and no delegate.
     init(baseURL: URL, configuration: URLSessionConfiguration, delegate: (any URLSessionDelegate)?,
-         feedIdleInterval: Duration = .seconds(60), bearer: String? = nil,
-         apiVersion: String = HarklightAPIVersion.pin) {
+         feedIdleInterval: Duration = .seconds(60), bearer: String? = nil) {
         self.baseURL = baseURL
         self.bearer = bearer
-        self.apiVersion = apiVersion
         self.feedIdleInterval = feedIdleInterval
         session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
@@ -149,7 +143,7 @@ public final class HTTPSClientAPITransport: ClientAPITransport, @unchecked Senda
         urlRequest.httpShouldHandleCookies = false
         if let bearer { urlRequest.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
         urlRequest.setValue(request.accept ?? accept, forHTTPHeaderField: "Accept")
-        urlRequest.setValue(apiVersion, forHTTPHeaderField: HarklightAPIVersion.headerName)
+        urlRequest.setValue(HarklightAPIVersion.pin, forHTTPHeaderField: HarklightAPIVersion.headerName)
         if let contentType = request.contentType { urlRequest.setValue(contentType, forHTTPHeaderField: "Content-Type") }
         if let disposition = request.contentDisposition {
             urlRequest.setValue(disposition, forHTTPHeaderField: "Content-Disposition")

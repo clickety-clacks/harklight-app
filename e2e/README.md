@@ -36,10 +36,11 @@ feature the builds under test predate: it writes no row, its reason goes in
 journey does this when the Agent under test has no `send --choice-groups-json`,
 or when the Agent itself refuses the send with `grouped_choices_unsupported`
 because the Server doesn't offer grouped questions. That journey enrolls its
-own person, and its device and Agent declare the grouped API version
-(2026-12-11): the Server holds grouped sends back while any app device of the
-person declares an earlier one, and other journeys' devices belong to the first
-person. A refusal from the Server still fails the journey.
+own person, whose only device connects before the send and declares the app's
+own API version, and its Agent declares the grouped version (2026-12-11). The
+Server holds grouped sends back while any app device of the person declares an
+earlier one, and other journeys' devices belong to the first person. A refusal
+from the Server fails the journey, so an app whose version is too old fails it.
 By hand, `--suite <name>` stands in for `HARKLIGHT_E2E_SUITE`.
 
 `result.json` is written before anything runs, with every selected journey

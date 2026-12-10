@@ -132,6 +132,7 @@ enum SharedAnswerPresentation {
                 answer.text?.rawValue ?? answer.value?.jsonString ?? String(localized: "Answered by default")
             case "result": picks.flatMap { AnswerConfirmationText.formatted($0.answer, projection: $0.projection) }
                 ?? String(localized: "Answered")
+            case "groups": groupsText(answer, projection: projection) ?? String(localized: "Answered")
             default: String(localized: "Answered")
             }
             let note = answer.kind == "choice" ? answer.note?.rawValue
@@ -139,6 +140,14 @@ enum SharedAnswerPresentation {
                 : nil
             return Row(id: entry.personID, name: name.rawValue, answer: summary, note: note)
         }
+    }
+
+    /// A grouped answer shows each question with its pick, note or Other
+    /// text, as the person's own answered card does.
+    private static func groupsText(_ answer: APIAnswer, projection: AdmittedRequestProjection?) -> String? {
+        guard case let .groups(outcomes)? = ServerModelV2Projection.answerOutcome(answer) else { return nil }
+        let rows = AnsweredGroup.rows(outcomes: outcomes, projection: projection)
+        return rows.isEmpty ? nil : AnsweredGroup.text(rows)
     }
 }
 
@@ -340,9 +349,9 @@ struct AnsweredGroup: Equatable, Identifiable {
     /// answer. Questions come from the request; an outcome for a question the
     /// request doesn't have still shows its answer.
     static func rows(outcomes: [AccountGroupAnswerOutcome],
-                     projection: AdmittedRequestProjection) -> [AnsweredGroup] {
+                     projection: AdmittedRequestProjection?) -> [AnsweredGroup] {
         let groups: [ProjectedChoiceGroup]
-        if case let .groups(projected) = projection { groups = projected } else { groups = [] }
+        if case let .groups(projected)? = projection { groups = projected } else { groups = [] }
         return outcomes.compactMap { outcome in
             let question = groups.first(where: { $0.id == outcome.id })?.question.rawValue ?? ""
             switch outcome.answer {
