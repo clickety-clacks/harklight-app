@@ -64,6 +64,8 @@ final class ProgressRenderedUITests: XCTestCase {
             let latest = app.staticTexts["progress-latest-progress-0"]
             XCTAssertEqual(latest.label, "Preparing the generated studio handoff.")
             XCTAssertTrue(app.buttons["progress-clear-completed"].exists)
+            XCTAssertFalse(app.buttons["progress-mark-all-seen"].exists,
+                           "A Server without synced Seen keeps the legacy Progress actions.")
             let second = app.descendants(matching: .any)["progress-bar-progress-2"].firstMatch
             XCTAssertTrue(second.exists, app.debugDescription)
             let urgent = app.descendants(matching: .any)["progress-bar-progress-3"].firstMatch

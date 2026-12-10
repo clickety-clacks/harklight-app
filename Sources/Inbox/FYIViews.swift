@@ -390,6 +390,8 @@ struct FYIList: View {
     let clearActionError: () -> Void
     let markSeen: (InboxRequestRow) -> Void
     let retrySeen: (InboxRequestRow) -> Void
+    var markViewed: (([InboxRequestRow]) -> Void)? = nil
+    var acknowledges = false
     let open: (RequestKey) -> Void
     @State private var order = InboxOrder.priority
     @Environment(\.colorScheme) private var colorScheme
@@ -410,7 +412,7 @@ struct FYIList: View {
 
     var body: some View {
         let palette = HarklightDesignSystem.palette(for: colorScheme)
-        let disabledReason = markAllDisabledReason
+        let disabledReason = acknowledges ? nil : markAllDisabledReason
         AnimatedInboxRows(rows: projection.sorted(order), rollbackKeys: projection.rollbackKeys,
                           requestKeys: { [$0.id] }) { shown, shrinking in
             List(shown) { item in
@@ -442,7 +444,15 @@ struct FYIList: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 InboxSortMenu(order: $order, title: "Sort FYIs", identifier: "fyi-sort",
                               labelSpacing: HarklightDesignSystem.shape(.fyiListSortLabelGap))
-                if !isReplied {
+                if let markViewed {
+                    Button {
+                        markViewed(projection.visibleItems.filter(\.canMarkViewed))
+                    } label: {
+                        Label("Mark All Seen", systemImage: "eye")
+                    }
+                    .disabled(!projection.visibleItems.contains(where: \.canMarkViewed))
+                    .accessibilityIdentifier("fyi-mark-all-seen")
+                } else if !isReplied && !acknowledges {
                     Button("Mark All Seen") {
                         clearActionError()
                         for item in items where item.canMarkFYISeen { markSeen(item) }
@@ -506,8 +516,18 @@ struct FYIList: View {
         .foregroundStyle(.hkText)
         .accessibilityAction { open(item.key) }
         .accessibilityIdentifier("fyi-row-\(item.key.messageID.rawValue)")
-        .swipeActions(edge: .leading, allowsFullSwipe: false) { fyiActions(actions, for: item) }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) { fyiActions(actions, for: item) }
+        .swipeActions(edge: .leading, allowsFullSwipe: markViewed != nil) {
+            if acknowledges {
+                if let markViewed, item.canMarkViewed {
+                    Button { markViewed([item]) } label: { Label("Seen", systemImage: "eye") }
+                }
+            } else {
+                fyiActions(actions, for: item)
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: markViewed != nil) {
+            fyiActions(actions, for: item)
+        }
     }
 
     private func fyiActions(_ actions: [InboxRowAction], for item: InboxRequestRow) -> some View {
@@ -517,7 +537,7 @@ struct FYIList: View {
         }, retrySeen: {
             clearActionError()
             retrySeen(item)
-        })
+        }, acknowledges: acknowledges)
     }
 }
 
@@ -526,15 +546,19 @@ struct InboxRowActionButtons: View {
     let markSeen: () -> Void
     let retrySeen: () -> Void
     var dismiss: (() -> Void)? = nil
+    var acknowledges = false
 
     var body: some View {
         ForEach(actions, id: \.self) { action in
             switch action {
             case .seen:
-                Button(action: markSeen) { Label("Seen", systemImage: "checkmark") }
-                    .tint(.accentColor)
+                Button(action: markSeen) {
+                    Label(acknowledges ? "Acknowledge" : "Seen",
+                          systemImage: acknowledges ? "checkmark" : "eye")
+                }
+                .tint(.accentColor)
             case .retrySeen:
-                Button(action: retrySeen) { Label("Retry Seen", systemImage: "arrow.clockwise") }
+                Button(action: retrySeen) { Label(acknowledges ? "Retry Acknowledgment" : "Retry Seen", systemImage: "arrow.clockwise") }
                     .accessibilityIdentifier("fyi-swipe-retry-seen")
             case .dismissProgress:
                 if let dismiss {

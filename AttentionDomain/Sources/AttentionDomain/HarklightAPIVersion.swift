@@ -15,9 +15,7 @@ public enum HarklightAPIVersion {
     /// Seen is split: the checkmark becomes `acknowledged` (`POST
     /// /v2/items/{id}/acknowledge`), and `seen` now means the person viewed
     /// the item (`POST /v2/items/{id}/seen` with its request revision).
-    /// Placeholder until the Server's Seen/Acknowledged version merges: set
-    /// this to that version's date then. Nothing else names the date.
-    public static let seenAcknowledgedSplit = "2026-12-16"
+    public static let seenAcknowledgedSplit = "2026-12-12"
 
     /// The version this client and a Server speak together: the older of
     /// the client's pin and what the Server applied on `GET /v2/me`. A Server

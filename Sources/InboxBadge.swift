@@ -15,6 +15,9 @@ enum InboxBadge {
         return items.count { item in
             guard !item.isRetracted, !item.isProgress else { return false }
             if case let .request(row) = item {
+                if let viewed = row.viewed {
+                    return !viewed && !row.isResolved
+                }
                 if (row.sharedUnreadChatCount ?? 0) > 0 { return true }
                 if row.sharedRequestCanAnswer == false { return false }
             }

@@ -1661,6 +1661,10 @@ final class LivePresentationStore {
         NativeRelayLifecycle.shared.supportsViewedSeen(expected: profileContext)
     }
 
+    var usesAcknowledgement: Bool {
+        NativeRelayLifecycle.shared.usesAcknowledgement(expected: profileContext)
+    }
+
     /// Seen (viewed) for the revision the person is looking at. The row reads
     /// as viewed at once; a refusal reverts it, and a moved revision is
     /// dropped silently.
@@ -2085,6 +2089,7 @@ final class LivePresentationStore {
             Date(timeIntervalSince1970: Double($0) / 1_000)
         }
         row.isSuperseded = request.lifecycleStatus == .superseded
+        row.usesAcknowledgement = usesAcknowledgement
         row.viewed = localViewed[request.key] == request.requestRevision ? true : inboxEntry?.itemViewed
         guard row.isFYI || row.isProgress else { return row }
 

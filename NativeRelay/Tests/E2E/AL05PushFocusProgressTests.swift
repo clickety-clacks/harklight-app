@@ -88,6 +88,65 @@ final class AL05PushFocusProgressTests: XCTestCase {
 
     /// Dismissing a Progress message reaches the Server, and an update
     /// brings it back.
+    func testSeenSyncsAcrossDevicesWithoutAcknowledgingAndResetsOnRevision() async throws {
+        let stack = try E2EStack.load()
+        let phone = try E2EClient(device: try stack.enrollDevice("al05-seen-phone"))
+        defer { phone.stop() }
+        let tablet = try E2EClient(device: try stack.enrollDevice("al05-seen-tablet"))
+        defer { tablet.stop() }
+
+        try await phone.connectAndCatchUp()
+        guard phone.connection.supportsViewedSeen else {
+            throw XCTSkip("does not apply: the app and the Server do not negotiate synced Seen")
+        }
+        try await tablet.connectAndCatchUp()
+        phone.startForeground()
+        tablet.startForeground()
+
+        let agent = try stack.enrollAgent("al05-seen-bot")
+        let fyi = try agent.send("fyi", title: "AL-05 synced Seen")
+        let progress = try agent.send("progress", title: "AL-05 synced Progress",
+                                      extra: ["--progress", "10", "--progress-stage", "Build"])
+        let fyiItem = try await E2E.eventually("the first device receives the FYI") {
+            phone.item(titled: fyi.title)
+        }
+        let bar = try await E2E.eventually("the first device receives the Progress bar") {
+            phone.item(titled: progress.title)
+        }
+        XCTAssertEqual(fyiItem.viewed, false)
+        XCTAssertEqual(bar.viewed, false)
+
+        let seen = try await phone.connection.markViewed(itemID: fyiItem.itemID,
+                                                        requestRevision: fyiItem.requestRevision)
+        XCTAssertEqual(seen, .seen)
+        let results = try await phone.connection.markViewed([
+            (itemID: bar.itemID, requestRevision: bar.requestRevision)
+        ])
+        XCTAssertEqual(results.map(\.outcome), [.seen])
+
+        let synced = try await E2E.eventually("both Viewed writes reach the other device") {
+            guard let fyiItem = tablet.item(titled: fyi.title), fyiItem.viewed == true,
+                  let bar = tablet.item(titled: progress.title), bar.viewed == true else { return nil as [APIItem]? }
+            return [fyiItem, bar]
+        }
+        for item in synced {
+            XCTAssertNotEqual(item.acknowledged, true, "Seen never acknowledges an item")
+        }
+
+        let session = try XCTUnwrap(E2EAgent.find(progress.raw, "session") ?? E2EAgent.find(progress.raw, "session_id"))
+        let request = try XCTUnwrap(progress.messageID ?? progress.itemID)
+        try agent.run(["progress", "--session", session, "--request", request, "--percent", "60", "--stage", "Review"])
+
+        let revised = try await E2E.eventually("the new revision makes the bar unseen again") {
+            guard let updated = tablet.item(titled: progress.title), updated.requestRevision != bar.requestRevision
+            else { return nil as APIItem? }
+            return updated
+        }
+        XCTAssertEqual(revised.viewed, false)
+        let stale = try await phone.connection.markViewed([(itemID: bar.itemID, requestRevision: bar.requestRevision)])
+        XCTAssertEqual(stale.map(\.outcome), [.stale])
+    }
+
     func testProgressDismissalAndReappearance() async throws {
         let stack = try E2EStack.load()
         let agent = try stack.enrollAgent("al05-progress-bot")

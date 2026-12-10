@@ -97,6 +97,15 @@
         "test": "HarklightNativeRelayE2ETests.AL05PushFocusProgressTests/testProgressDismissalAndReappearance"
       },
       {
+        "name": "AL-05 Seen syncs without acknowledging and resets on revision",
+        "areas": [
+          "inbox",
+          "feed",
+          "fyi-progress"
+        ],
+        "test": "HarklightNativeRelayE2ETests.AL05PushFocusProgressTests/testSeenSyncsAcrossDevicesWithoutAcknowledgingAndResetsOnRevision"
+      },
+      {
         "name": "AL-06 content from a newer Server is shown as the update placeholder",
         "areas": [
           "inbox"
