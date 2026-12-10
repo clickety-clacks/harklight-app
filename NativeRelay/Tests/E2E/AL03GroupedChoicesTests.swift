@@ -26,7 +26,8 @@ final class AL03GroupedChoicesTests: XCTestCase {
         // Its own person: the Server holds grouped sends back while any app
         // device the person used recently declares a version before grouped
         // questions, and other journeys' devices belong to the first person.
-        // The device and the Agent both declare the grouped version.
+        // The device declares the app's own pin, so this checks the pin that
+        // ships; the Agent declares the grouped version.
         let person = E2E.unique("al03-groups-person")
         try stack.verb(["enroll", "person", person])
         let ownStack = try stack.reloaded()
@@ -34,9 +35,12 @@ final class AL03GroupedChoicesTests: XCTestCase {
         let agent = E2EAgent(binary: enrolled.binary,
                              env: enrolled.env.merging(["HARKLIGHT_API_VERSION": Self.groupedVersion]) { $1 },
                              senderID: enrolled.senderID)
-        let client = try E2EClient(device: try ownStack.enrollDevice("al03-groups-phone", person: person),
-                                   apiVersion: Self.groupedVersion)
+        let client = try E2EClient(device: try ownStack.enrollDevice("al03-groups-phone", person: person))
         defer { client.stop() }
+        // Connected before the send, so the Server's device check counts it.
+        try await client.connectAndCatchUp()
+        client.startForeground()
+        _ = try await E2E.eventually("the feed goes live") { client.isLive ? true : nil }
 
         let groupsFile = FileManager.default.temporaryDirectory
             .appendingPathComponent("al03-groups-\(UUID().uuidString).json")
@@ -66,10 +70,6 @@ final class AL03GroupedChoicesTests: XCTestCase {
         }
         let sent = E2EAgent.Sent(title: title, itemID: result.flatMap { E2EAgent.find($0, "item_id") },
                                  messageID: result.flatMap { E2EAgent.find($0, "message_id") }, raw: result ?? [:])
-
-        try await client.connectAndCatchUp()
-        client.startForeground()
-        _ = try await E2E.eventually("the feed goes live") { client.isLive ? true : nil }
 
         // Shown as two questions, each with its choices and Other last.
         let request = try await E2E.eventually("the grouped request arrives") {
