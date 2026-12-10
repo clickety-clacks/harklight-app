@@ -791,14 +791,23 @@ final class NativeRelayLifecycle {
         try original.transferPending(to: next, legacyReceiptCutoff: legacyReceiptCutoff)
     }
 
-    static func clearV2Storage(for record: NativeEnrollmentRecord) throws {
+    static func clearV2Storage(for record: NativeEnrollmentRecord, keepingSavedMessages: Bool) throws {
         guard let person = record.personID else { throw NativeEnrollmentError.invalidIdentity }
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText(record.profileAuthority),
                                        personID: ExactText(person), deviceID: ExactText(record.deviceID))
         let directory = try v2Directory(for: identity)
+        let files = FileManager.default
         do {
-            try FileManager.default.removeItem(at: directory)
-        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+            if keepingSavedMessages {
+                // The archived Inbox projects messages from the model using the last /v2/me.
+                for file in try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                    where file.lastPathComponent != "server-model-v2.json" && file.lastPathComponent != "me-v2.json" {
+                    try files.removeItem(at: file)
+                }
+            } else {
+                try files.removeItem(at: directory)
+            }
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
             // A confirmed departure is also finished on relaunch.
         }
     }

@@ -116,7 +116,23 @@
         ]
       }
     ],
-    "ios-iphone": [],
-    "ios-ipad": []
+    "ios-iphone": [
+      {
+        "name": "IOS-07 disconnecting an invited phone keeps its messages read-only and stays disconnected",
+        "areas": [
+          "enroll"
+        ],
+        "test": "HarklightE2EUITests/IOS07SignOutRevokeTests/testDisconnectKeepsMessagesReadOnlyAndStaysDisconnected"
+      }
+    ],
+    "ios-ipad": [
+      {
+        "name": "IOS-07 disconnecting an invited phone keeps its messages read-only and stays disconnected",
+        "areas": [
+          "enroll"
+        ],
+        "test": "HarklightE2EUITests/IOS07SignOutRevokeTests/testDisconnectKeepsMessagesReadOnlyAndStaysDisconnected"
+      }
+    ]
   }
 }

@@ -8,9 +8,11 @@
 
 /* Begin PBXBuildFile section */
 		0053F575C119A8E676072E2E /* SharedMessageRendering.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B412A14FC3FDBB5787422E3 /* SharedMessageRendering.swift */; };
+		00A1C6265D1A938AF5FDFDCC /* E2EDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = E72B794F76F1F88D0D0BE651 /* E2EDriver.swift */; };
 		0251A75A44FD78CF2CC704EB /* DeferredLedgerPersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63FF36830F85D91E29E16F8B /* DeferredLedgerPersistence.swift */; };
 		054BD0B29831FD5E88D0C6E8 /* NativeFocusVisibleTurnTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE51C53B68223C60A037650A /* NativeFocusVisibleTurnTracker.swift */; };
 		0608B149AEEF38132FBC94AC /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DA73983703AF494F97B44D03 /* Assets.xcassets */; };
+		0672CBFE0E888DC767429212 /* IOS07SignOutRevokeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3DA6506FFEB8526E3FE5410 /* IOS07SignOutRevokeTests.swift */; };
 		08D5D96DDE1EFA629B61D3E3 /* ErrorLogForegroundConnectBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 595C22AC09158567CD4DC259 /* ErrorLogForegroundConnectBridge.swift */; };
 		091DC5C27DE82829A6FFF8EF /* WorkspaceViewportFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C423E8F14B07C0993684405 /* WorkspaceViewportFixture.swift */; };
 		09DF56C0F9A249D2933FADD1 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DA73983703AF494F97B44D03 /* Assets.xcassets */; };
@@ -208,6 +210,7 @@
 		C2DC9D1162637EFA5E517A11 /* ServerCacheReplacementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C2B061B472226C8BC5B2842 /* ServerCacheReplacementTests.swift */; };
 		C3EBB0CDB547869439897F66 /* HarklightInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 065A524284913436BF54E7C4 /* HarklightInbox.swift */; };
 		C3F2ACDF6B6FDBEBF2C5E6FC /* BoundedNativeJoinExchange.swift in Sources */ = {isa = PBXBuildFile; fileRef = D63D204D9B7352866266270D /* BoundedNativeJoinExchange.swift */; };
+		C4F1665F81A33071761D0440 /* WorkspaceTabQuery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EC7E7FF78F30F051661B0A6 /* WorkspaceTabQuery.swift */; };
 		C58F9DAB29034D462893213A /* SampleMessages.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3B9732F966E6F1372B2C35C /* SampleMessages.swift */; };
 		C5D5E6FA2560D197D92D46BA /* ProgressInboxProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = D268E6BDD6D1441952CE4322 /* ProgressInboxProjection.swift */; };
 		C66E37B80F1222B7DFFA80DE /* ReleaseNotesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 958491A214D841A2773BCAC4 /* ReleaseNotesTests.swift */; };
@@ -279,6 +282,7 @@
 		FAAEC6DD7ADD88708C8B5C30 /* InboxMessageSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B98DB32B39F5FB6D0FADF4F /* InboxMessageSurface.swift */; };
 		FC1C60DA08989C469053AE8F /* AttentionDomain in Frameworks */ = {isa = PBXBuildFile; productRef = 8045345F214DAA29775F7EB0 /* AttentionDomain */; };
 		FC59D2E238B12E619897AF1C /* NativeGuidedJoin.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFAD8343BC6B04735955C91E /* NativeGuidedJoin.swift */; };
+		FD2B40C1BDFA96567C979D1A /* E2EApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32161EC8C717F998DA416E14 /* E2EApp.swift */; };
 		FD60725972D79FDF0DB82F5E /* DevelopmentPushRegistration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 407E539F1063EFB0E135C9A1 /* DevelopmentPushRegistration.swift */; };
 		FE2A065783A5D65A8DF3E496 /* WorkspaceViewportFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C423E8F14B07C0993684405 /* WorkspaceViewportFixture.swift */; };
 		FE9A2435E3DEEA8115BA04B5 /* NativeClientDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = F54DF1642676FFC2DDD59474 /* NativeClientDiagnostics.swift */; };
@@ -287,6 +291,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		11CD493106242E4D2333E51D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 65E0F54CAE33A9EC4FF405E2 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 2ADDD431D61AFF533D88C48C;
+			remoteInfo = Harklight;
+		};
 		A5D2CF80EBDF76757358E802 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 65E0F54CAE33A9EC4FF405E2 /* Project object */;
@@ -339,6 +350,7 @@
 		2405090FB08C6113DDE9E7DE /* InboxProjections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxProjections.swift; sourceTree = "<group>"; };
 		2417A02256B7259375E3410A /* WorkspaceViewportQuery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceViewportQuery.swift; sourceTree = "<group>"; };
 		25F29EBA65F53DDD48291079 /* ConversationSampleUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationSampleUITests.swift; sourceTree = "<group>"; };
+		262653AF484DF13A6975B05F /* HarklightE2EUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = HarklightE2EUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		26659F87A4A24076B17759F6 /* SubmissionControlPhase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubmissionControlPhase.swift; sourceTree = "<group>"; };
 		26CA0B4B0029030348B0D542 /* LiveAnswerControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveAnswerControls.swift; sourceTree = "<group>"; };
 		286C911AAFD9D2FE111DDE56 /* InboxList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxList.swift; sourceTree = "<group>"; };
@@ -355,6 +367,7 @@
 		2F61C6602BDC255EEA48B801 /* NativeRelay */ = {isa = PBXFileReference; lastKnownFileType = folder; name = NativeRelay; path = NativeRelay; sourceTree = SOURCE_ROOT; };
 		2F82D094B455F0816004E6DE /* OnDeviceMessageSummarizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnDeviceMessageSummarizer.swift; sourceTree = "<group>"; };
 		3164F49B43CFC112CA59EEC1 /* guided-local-tls.pem */ = {isa = PBXFileReference; path = "guided-local-tls.pem"; sourceTree = "<group>"; };
+		32161EC8C717F998DA416E14 /* E2EApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = E2EApp.swift; sourceTree = "<group>"; };
 		321798AEF657AEBF709D6F76 /* SampleMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleMedia.swift; sourceTree = "<group>"; };
 		33243085490C2711E409837A /* NativeJoinInvitationValidationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeJoinInvitationValidationTests.swift; sourceTree = "<group>"; };
 		339E15F97694A217F778CAC0 /* ConversationReturnTextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationReturnTextView.swift; sourceTree = "<group>"; };
@@ -473,7 +486,9 @@
 		DE51C53B68223C60A037650A /* NativeFocusVisibleTurnTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeFocusVisibleTurnTracker.swift; sourceTree = "<group>"; };
 		DEEE7C53134517618EB95752 /* attention-client-ui1-conformance-v3.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "attention-client-ui1-conformance-v3.json"; sourceTree = "<group>"; };
 		DFAD8343BC6B04735955C91E /* NativeGuidedJoin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeGuidedJoin.swift; sourceTree = "<group>"; };
+		E3DA6506FFEB8526E3FE5410 /* IOS07SignOutRevokeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOS07SignOutRevokeTests.swift; sourceTree = "<group>"; };
 		E5D08AC0D6D784E9C72FE43E /* AttentionTierClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionTierClientTests.swift; sourceTree = "<group>"; };
+		E72B794F76F1F88D0D0BE651 /* E2EDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = E2EDriver.swift; sourceTree = "<group>"; };
 		EA91EAC614904772DD5AAAFB /* DetailSupportViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailSupportViews.swift; sourceTree = "<group>"; };
 		EB0C4CFC41BE39C92D6CA5DA /* FYIViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FYIViews.swift; sourceTree = "<group>"; };
 		EC36F75B94884413B14CB57E /* free-history.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "free-history.json"; sourceTree = "<group>"; };
@@ -715,6 +730,7 @@
 				D8D93E814ACCCDA16B02D075 /* Harklight.app */,
 				09DB4C20F00F7F2F62E90594 /* HarklightConversationUITestHost.app */,
 				744822124B96AC0842A6CD4D /* HarklightConversationUITests.xctest */,
+				262653AF484DF13A6975B05F /* HarklightE2EUITests.xctest */,
 				962E8942C7FC38C447AABC29 /* HarklightTests.xctest */,
 				B3F0434BA70BF47D003E427C /* HarklightUITests.xctest */,
 			);
@@ -832,6 +848,7 @@
 			isa = PBXGroup;
 			children = (
 				16F7E81C5540A0902E982908 /* Design */,
+				FFE87A0012941282A990D921 /* E2E */,
 				4354075FA994AADEF393D3D1 /* Packages */,
 				4F07B0696947245A002E287D /* Resources */,
 				A519C56B747BEF4CA5C1F171 /* Sources */,
@@ -856,6 +873,17 @@
 				3164F49B43CFC112CA59EEC1 /* guided-local-tls.pem */,
 			);
 			path = TestResources;
+			sourceTree = "<group>";
+		};
+		FFE87A0012941282A990D921 /* E2E */ = {
+			isa = PBXGroup;
+			children = (
+				32161EC8C717F998DA416E14 /* E2EApp.swift */,
+				E72B794F76F1F88D0D0BE651 /* E2EDriver.swift */,
+				E3DA6506FFEB8526E3FE5410 /* IOS07SignOutRevokeTests.swift */,
+			);
+			name = E2E;
+			path = UITests/E2E;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -923,6 +951,24 @@
 			productReference = 744822124B96AC0842A6CD4D /* HarklightConversationUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		BDA72B5F105D2612CEA4AE5C /* HarklightE2EUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 46306E79DF2B831109364D65 /* Build configuration list for PBXNativeTarget "HarklightE2EUITests" */;
+			buildPhases = (
+				77999E26CD6F9F33F7CA6AB0 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A8C2A00B4B3CD3133C9CC0E2 /* PBXTargetDependency */,
+			);
+			name = HarklightE2EUITests;
+			packageProductDependencies = (
+			);
+			productName = HarklightE2EUITests;
+			productReference = 262653AF484DF13A6975B05F /* HarklightE2EUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		D15DB2522363B6D2EB4CBF83 /* HarklightUITests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 1E8EFB338516EAFF0D73314A /* Build configuration list for PBXNativeTarget "HarklightUITests" */;
@@ -973,7 +1019,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					2ADDD431D61AFF533D88C48C = {
 						DevelopmentTeam = Z7R59J7QV8;
@@ -981,6 +1027,9 @@
 					};
 					81AC58E6E599B744FFFC142B = {
 						TestTargetID = 759D83DCB9456A16ABDFA1B3;
+					};
+					BDA72B5F105D2612CEA4AE5C = {
+						TestTargetID = 2ADDD431D61AFF533D88C48C;
 					};
 					D15DB2522363B6D2EB4CBF83 = {
 						TestTargetID = 2ADDD431D61AFF533D88C48C;
@@ -1007,9 +1056,10 @@
 			targets = (
 				2ADDD431D61AFF533D88C48C /* Harklight */,
 				759D83DCB9456A16ABDFA1B3 /* HarklightConversationUITestHost */,
-				81AC58E6E599B744FFFC142B /* HarklightConversationUITests */,
 				D190648242CFB697DA9999EC /* HarklightTests */,
 				D15DB2522363B6D2EB4CBF83 /* HarklightUITests */,
+				81AC58E6E599B744FFFC142B /* HarklightConversationUITests */,
+				BDA72B5F105D2612CEA4AE5C /* HarklightE2EUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -1239,6 +1289,17 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		77999E26CD6F9F33F7CA6AB0 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FD2B40C1BDFA96567C979D1A /* E2EApp.swift in Sources */,
+				00A1C6265D1A938AF5FDFDCC /* E2EDriver.swift in Sources */,
+				0672CBFE0E888DC767429212 /* IOS07SignOutRevokeTests.swift in Sources */,
+				C4F1665F81A33071761D0440 /* WorkspaceTabQuery.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		9E2B8E73804442DFBB5531E1 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -1362,6 +1423,11 @@
 			isa = PBXTargetDependency;
 			target = 2ADDD431D61AFF533D88C48C /* Harklight */;
 			targetProxy = A5D2CF80EBDF76757358E802 /* PBXContainerItemProxy */;
+		};
+		A8C2A00B4B3CD3133C9CC0E2 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 2ADDD431D61AFF533D88C48C /* Harklight */;
+			targetProxy = 11CD493106242E4D2333E51D /* PBXContainerItemProxy */;
 		};
 		BFC32EBB987CECFF224F9C61 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -1552,6 +1618,26 @@
 			};
 			name = Release;
 		};
+		739746E49F09DCF36973619B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGNING_ALLOWED = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.example.attentionclient.duo-prototype.e2e.uitests";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Harklight;
+			};
+			name = Debug;
+		};
 		8AD9931EFAE9E7C17CC18AB4 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1681,6 +1767,26 @@
 			};
 			name = Debug;
 		};
+		EED80558C031F76C92EC0B4D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGNING_ALLOWED = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.example.attentionclient.duo-prototype.e2e.uitests";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Harklight;
+			};
+			name = Release;
+		};
 		F8E5B42F98A2192E3AA38027 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1725,6 +1831,15 @@
 			buildConfigurations = (
 				0B90821959E4381E19C40E12 /* Debug */,
 				CA5B3759D72C7127B58AD251 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		46306E79DF2B831109364D65 /* Build configuration list for PBXNativeTarget "HarklightE2EUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				739746E49F09DCF36973619B /* Debug */,
+				EED80558C031F76C92EC0B4D /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

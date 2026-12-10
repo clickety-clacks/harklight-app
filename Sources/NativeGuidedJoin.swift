@@ -694,7 +694,8 @@ final class NativeGuidedJoinStore {
         let record = saved.record
         if saved.cleanupPending == true {
             if saved.v2SignOut == true {
-                try NativeRelayLifecycle.clearV2Storage(for: record)
+                try NativeRelayLifecycle.clearV2Storage(for: record,
+                    keepingSavedMessages: saved.replacement == nil)
                 if try enrollment.accounts().allSatisfy({ sameInstallation($0, record) }) {
                     try enrollment.clearV2APNsToken()
                 }

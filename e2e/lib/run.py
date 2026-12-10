@@ -202,9 +202,116 @@ def run_app_lib(a, journeys, report, env):
 
 
 # ---------------------------------------------------------------- simulator
+APP_BUNDLE = "co.clicketyclacks.Harklight"
+SCHEME = "HarklightE2E"
+
+
+def pick_simulator(family):
+    """The newest available iOS 27+ device type of the family, on its newest runtime."""
+    devices = json.loads(subprocess.run(["xcrun", "simctl", "list", "devices", "available", "-j"],
+                                        capture_output=True, text=True, check=True).stdout)["devices"]
+    choices = []
+    for runtime, entries in devices.items():
+        m = re.search(r"iOS-(\d+)-(\d+)", runtime)
+        if not m or int(m.group(1)) < 27:
+            continue
+        for d in entries:
+            kind = d.get("deviceTypeIdentifier", "")
+            if d.get("isAvailable") and kind.startswith("com.apple.CoreSimulator.SimDeviceType." + family):
+                choices.append(((int(m.group(1)), int(m.group(2))), runtime, kind))
+    if not choices:
+        raise RuntimeError(f"no available iOS 27 or newer {family} simulator")
+    choices.sort()
+    _, runtime, kind = choices[-1]
+    return runtime, kind
+
+
 def run_simulator(a, journeys, report, env):
-    for i, _ in enumerate(journeys):
-        report.row(i, status="not_run", detail="simulator journeys are not built yet")
+    out = pathlib.Path(a.out)
+    logs = out / "evidence" / "build"
+    logs.mkdir(parents=True, exist_ok=True)
+    family = "iPad" if a.suite == "ios-ipad" else "iPhone"
+    stack = json.loads(pathlib.Path(a.stack).read_text())
+    ca_file = stack["servers"]["main"]["ca_file"]
+    device = driver = None
+
+    def all_rows(status, detail, evidence="evidence/build/"):
+        # Only rows not reached yet; a finished journey keeps its result.
+        for i, _ in enumerate(journeys):
+            if report.data["operations"][i]["detail"] == "not reached":
+                report.row(i, status=status, detail=detail, evidence=evidence)
+
+    try:
+        runtime, kind = pick_simulator(family)
+        device = subprocess.run(["xcrun", "simctl", "create", f"E2E-{a.suite}-{os.getpid()}", kind, runtime],
+                                capture_output=True, text=True, check=True).stdout.strip()
+        subprocess.run(["xcrun", "simctl", "boot", device], check=True)
+        subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b"], check=True, capture_output=True)
+        # The Server's own CA, from stack.json, trusted by this simulator only.
+        subprocess.run(["xcrun", "simctl", "keychain", device, "add-root-cert", ca_file], check=True)
+        # The project lists the app's public test TLS fixtures; they are made
+        # locally (never committed), as Scripts/verify.sh does.
+        run_logged([str(REPO / "Scripts" / "prepare-test-tls.sh")], logs / "prepare-test-tls.log", cwd=str(REPO))
+        if subprocess.run(["which", "xcodegen"], capture_output=True).returncode == 0:
+            run_logged(["xcodegen", "generate"], logs / "xcodegen.log", cwd=str(REPO))
+        derived = REPO / "DerivedData-e2e"
+        common = ["xcodebuild", "-project", str(REPO / "Harklight.xcodeproj"), "-scheme", SCHEME,
+                  "-destination", f"id={device}", "-derivedDataPath", str(derived),
+                  "CODE_SIGNING_ALLOWED=YES", "CODE_SIGN_IDENTITY=-"]
+        if run_logged(common + ["build-for-testing"], logs / "xcodebuild.log", env=env, cwd=str(REPO)) != 0:
+            return all_rows("not_run", "build failed: " + first_failure(log_tail(logs / "xcodebuild.log", 400)))
+
+        ready = out / "evidence" / "driver.url"
+        ready.unlink(missing_ok=True)
+        driver_out = out / "evidence" / "driver.out"
+        with open(driver_out, "w") as f:
+            driver = subprocess.Popen([sys.executable, str(REPO / "e2e" / "lib" / "driver.py"), a.stack,
+                                       env["HARKLIGHT_E2E_STACK_TOOL"], env["HARKLIGHT_E2E_AGENT"],
+                                       str(out / "evidence" / "driver.log"), str(ready)], env=env,
+                                      stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        deadline = time.monotonic() + 30
+        while not ready.exists() and driver.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.2)
+        if not ready.exists():
+            why = f"exit {driver.poll()}" if driver.poll() is not None else "no address after 30 s"
+            return all_rows("not_run", f"the local driver did not start ({why}): "
+                            + (log_tail(driver_out, 3).replace("\n", " | ")[-500:] or "no output"))
+        url = ready.read_text().strip()
+
+        for i, j in enumerate(journeys):
+            slug = j["name"].split(" ", 1)[0] + "-" + j["test"].rsplit("/", 1)[-1]
+            evidence = out / "evidence" / slug
+            evidence.mkdir(parents=True, exist_ok=True)
+            # Each journey starts from a fresh install, as a new phone would.
+            subprocess.run(["xcrun", "simctl", "uninstall", device, APP_BUNDLE], capture_output=True)
+            test_env = dict(env, TEST_RUNNER_HARKLIGHT_E2E_DRIVER=url,
+                            TEST_RUNNER_HARKLIGHT_E2E_RUN=f"{os.getpid()}-{slug}")
+            start = time.monotonic()
+            code = run_logged(common + ["-only-testing:" + j["test"], "-collect-test-diagnostics", "never",
+                                        "-resultBundlePath", str(evidence / "result.xcresult"),
+                                        "test-without-building"],
+                              evidence / "xcodebuild.log", env=test_env, cwd=str(REPO),
+                              timeout=j.get("timeout_s", 1800))
+            ms = int((time.monotonic() - start) * 1000)
+            text = log_tail(evidence / "xcodebuild.log", 600)
+            passed = re.search(r"Test [Cc]ase .* passed", text)
+            skipped = re.search(r"Test [Cc]ase .* skipped", text)
+            if code == 0 and skipped:
+                reason = re.search(r"Test skipped - (.*)", text)
+                report.row(i, status="not_run", detail="skipped: " + (reason.group(1)[:300] if reason else "see the log"),
+                           duration_ms=ms, evidence=f"evidence/{slug}/")
+            elif code == 0 and passed:
+                report.row(i, status="pass", detail="", duration_ms=ms, evidence=f"evidence/{slug}/")
+            else:
+                report.row(i, status="fail", detail=first_failure(text), duration_ms=ms, evidence=f"evidence/{slug}/")
+    except (RuntimeError, subprocess.CalledProcessError, OSError) as e:
+        all_rows("not_run", f"simulator setup failed: {e}")
+    finally:
+        if driver:
+            driver.terminate()
+        if device:
+            subprocess.run(["xcrun", "simctl", "shutdown", device], capture_output=True)
+            subprocess.run(["xcrun", "simctl", "delete", device], capture_output=True)
 
 
 def main(argv):
