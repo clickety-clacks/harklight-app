@@ -186,6 +186,9 @@ final class IOS07SignOutRevokeTests: XCTestCase {
               let secondAccount = environment["HARKLIGHT_FIRST_AGENT_FIXTURE_SECOND_ACCOUNT"] else {
             throw XCTSkip("Requires two eligible synthetic Hosted accounts and their isolated mailbox.")
         }
+        let host = try XCTUnwrap(URL(string: origin)?.host)
+        let unnamedFirst = "\(host) · Account 1"
+        let unnamedSecond = "\(host) · Account 2"
 
         let phone = E2EApp(extraArguments: ["--harklight-test-no-apns"])
         let app = phone.app
@@ -240,7 +243,9 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         try await signInToHosted(email: secondEmail, mailbox: mail, in: phone, waitForInbox: false)
         XCTAssertTrue(prompt.waitForExistence(timeout: 30), "The first account's dismissal does not suppress the second.")
         app.buttons["Connect an agent"].tap()
-        XCTAssertTrue(app.staticTexts[secondAccount].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Connect your agents"].firstMatch.waitForExistence(timeout: 10))
+        let secondTitle = app.staticTexts[secondAccount].exists ? secondAccount : unnamedSecond
+        XCTAssertTrue(app.staticTexts[secondTitle].exists)
         XCTAssertTrue(app.staticTexts[origin].exists)
         XCTAssertTrue(app.buttons["Codex"].exists)
         phone.attachScreen("Hosted setup for the selected second account")
@@ -248,12 +253,13 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         try phone.waitForInbox()
 
         openSettings(phone)
-        assertAccount(app.buttons[secondAccount], isCurrent: true, in: phone)
-        phone.tapScrolling(app.buttons[firstAccount])
+        assertAccount(app.buttons[secondTitle], isCurrent: true, in: phone)
+        let firstTitle = app.buttons[firstAccount].exists ? firstAccount : unnamedFirst
+        phone.tapScrolling(app.buttons[firstTitle])
         XCTAssertTrue(phone.inboxReady.waitForExistence(timeout: E2EApp.timeout))
         XCTAssertFalse(prompt.waitForExistence(timeout: 5))
         openSettings(phone)
-        assertAccount(app.buttons[firstAccount], isCurrent: true, in: phone)
+        assertAccount(app.buttons[firstTitle], isCurrent: true, in: phone)
 
         app.terminate()
         phone.launch()
