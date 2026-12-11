@@ -51,6 +51,14 @@ final class PersonSeenSwipeTests: XCTestCase {
         } else {
             assertNoUnseenAction(on: fyiRow, in: app)
             drag(fyiRow, from: 0.12, to: 0.96)
+            // With no leading action, the native back gesture can close the Digest.
+            if !fyiRow.exists {
+                let reopenedDigest = try XCTUnwrap(device.row(titled: fyi.title))
+                XCTAssertTrue(reopenedDigest.label.contains("0 unseen") || app.staticTexts["0 unseen"].exists,
+                              app.debugDescription)
+                reopenedDigest.tap()
+                XCTAssertTrue(fyiRow.waitForExistence(timeout: E2EApp.timeout), app.debugDescription)
+            }
             waitForEnabled(markAll, false, in: app)
         }
 
