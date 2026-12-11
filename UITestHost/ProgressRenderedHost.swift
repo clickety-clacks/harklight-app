@@ -87,6 +87,12 @@ struct ProgressRenderedHost: View {
 
     var body: some View {
         LiveContentView(store: store, samples: samples)
+            .onAppear {
+                if applyPlanEdit != nil { store.startObserving() }
+            }
+            .onDisappear {
+                if applyPlanEdit != nil { store.stopObserving() }
+            }
             .safeAreaInset(edge: .bottom) {
                 if let applyPlanEdit, !planEditApplied {
                     Button("Apply plan revision") {
