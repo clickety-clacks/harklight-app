@@ -839,7 +839,7 @@
           "id": "connect-an-agent-from-settings",
           "symbol": "link",
           "title": "Set up an agent from Settings",
-          "detail": "Choose Connect an agent to copy Claude Code or Codex setup instructions for your Server. If you joined by invitation, enter your Server’s HTTPS dashboard address."
+          "detail": "Choose Connect an agent in Settings for Claude Code or Codex instructions and standalone Tightbeam setup. If you joined by invitation, enter your Server’s HTTPS dashboard address."
         },
         {
           "id": "swipe-mark-seen-or-unseen",

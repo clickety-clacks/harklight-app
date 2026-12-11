@@ -124,7 +124,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         phone.tapScrolling(setup)
         XCTAssertTrue(app.buttons["Claude Code"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["Codex"].exists)
-        XCTAssertTrue(app.buttons["Tightbeam"].exists)
+        XCTAssertTrue(phone.reveal(app.buttons["Tightbeam"]))
         XCTAssertFalse(app.buttons["MCP for web-based agents"].exists)
         phone.attachScreen("Agent setup choices for the selected standalone Server")
 

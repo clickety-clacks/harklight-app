@@ -157,6 +157,8 @@ struct NativeAgentSetupView: View {
                                 .foregroundStyle(.hkSecondary)
                         }
                     }
+                    .accessibilityLabel("Tightbeam")
+                    .accessibilityHint("One connection for all agents in this installation.")
                 }
                 Button("I’m done connecting my agents", action: done)
             }
