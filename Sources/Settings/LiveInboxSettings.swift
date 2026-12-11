@@ -326,7 +326,7 @@ struct LiveInboxSettings: View {
                 Text("This account could not be opened.")
                     .foregroundStyle(.hkSecondary)
             }
-            NavigationLink("Add account") {
+            NavigationLink("Sign in to another account") {
                 NativeSharedSignInView(launch: launch, addingAccount: true)
             }
             .disabled(switchingAccount || isDeletingAccount)

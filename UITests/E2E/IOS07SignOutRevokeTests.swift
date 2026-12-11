@@ -135,7 +135,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         openSettings(phone)
         let hosted = app.buttons[hostedAccount]
         assertAccount(hosted, isCurrent: true, in: phone)
-        phone.tapScrolling(app.buttons["Add account"])
+        phone.tapScrolling(app.buttons["Sign in to another account"])
         try await signInToStandalone(standaloneOrigin, fixture: fixture, in: phone)
 
         app.terminate()
@@ -158,6 +158,15 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         openSettings(phone)
         assertAccount(standalone, isCurrent: true, in: phone)
         assertAccount(hosted, isCurrent: false, in: phone)
+
+        phone.tapScrolling(app.buttons["Sign in to another account"])
+        try await signInToStandalone(standaloneOrigin, fixture: fixture, in: phone)
+        openSettings(phone)
+        assertAccount(standalone, isCurrent: true, in: phone)
+        assertAccount(hosted, isCurrent: false, in: phone)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", standaloneAccount)).count, 1)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", hostedAccount)).count, 1)
+        phone.attachScreen("Reauthenticated standalone account still has one Accounts row")
     }
 
     func testPreS1StandaloneSignInFallsBackToFullInvitation() async throws {
@@ -216,6 +225,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
     private func enterStandaloneAddress(_ origin: String, in phone: E2EApp) {
         let app = phone.app
         XCTAssertTrue(app.textFields["sign-in-email"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Sign in"].exists)
         XCTAssertTrue(app.buttons["Email me a code"].exists)
         XCTAssertFalse(app.textFields["sign-in-server"].exists)
         XCTAssertEqual(app.buttons.matching(identifier: "Sign in with an invite").count, 1)
@@ -644,7 +654,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
 
     private func showSecondInvitation(_ invitation: String, in phone: E2EApp) {
         openSettings(phone)
-        let add = phone.app.buttons["Add account"]
+        let add = phone.app.buttons["Sign in to another account"]
         XCTAssertTrue(phone.reveal(add))
         add.tap()
         phone.submitInvitation(invitation)

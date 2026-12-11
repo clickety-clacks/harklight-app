@@ -403,7 +403,7 @@ struct NativeSharedSignInView: View {
         Group {
             switch step {
             case .email:
-                NativeSignInPage(title: addingAccount ? "Add account" : "Sign in") {
+                NativeSignInPage(title: "Sign in") {
                     emailForm
                     if canResumeSignIn {
                         Button("Continue previous sign-in") { run(resumeSignIn) }
