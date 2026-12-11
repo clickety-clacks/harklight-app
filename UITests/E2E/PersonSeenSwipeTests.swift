@@ -37,7 +37,8 @@ final class PersonSeenSwipeTests: XCTestCase {
         let digest = try XCTUnwrap(device.row(titled: fyi.title))
         XCTAssertTrue(digest.label.contains("1 unseen") || app.staticTexts["1 unseen"].exists, app.debugDescription)
         digest.tap()
-        let fyiRow = app.collectionViews["fyi-list"].descendants(matching: .any)
+        let fyiList = app.collectionViews["fyi-list"]
+        let fyiRow = fyiList.descendants(matching: .any)
             .matching(identifier: "fyi-row-\(fyi.itemID)").firstMatch
         XCTAssertTrue(fyiRow.waitForExistence(timeout: E2EApp.timeout), app.debugDescription)
 
@@ -52,11 +53,13 @@ final class PersonSeenSwipeTests: XCTestCase {
             assertNoUnseenAction(on: fyiRow, in: app)
             drag(fyiRow, from: 0.12, to: 0.96)
             // With no leading action, the native back gesture can close the Digest.
-            if !fyiRow.exists {
-                let reopenedDigest = try XCTUnwrap(device.row(titled: fyi.title))
-                XCTAssertTrue(reopenedDigest.label.contains("0 unseen") || app.staticTexts["0 unseen"].exists,
+            if fyiList.exists {
+                XCTAssertTrue(fyiRow.exists, "The same FYI must remain in the open Digest.\n\(app.debugDescription)")
+            } else {
+                XCTAssertTrue(digest.waitForExistence(timeout: 5), app.debugDescription)
+                XCTAssertTrue(digest.label.contains("0 unseen") || app.staticTexts["0 unseen"].exists,
                               app.debugDescription)
-                reopenedDigest.tap()
+                digest.tap()
                 XCTAssertTrue(fyiRow.waitForExistence(timeout: E2EApp.timeout), app.debugDescription)
             }
             waitForEnabled(markAll, false, in: app)
