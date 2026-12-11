@@ -722,6 +722,7 @@ private struct NativeStandaloneSignInView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Enter the HTTPS address you use to open your server’s dashboard.")
                 .foregroundStyle(.hkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
             Text("HTTPS dashboard address").font(.subheadline.weight(.semibold))
             TextField("https://harklight.example.com", text: $server)
                 .accessibilityLabel("HTTPS dashboard address")
@@ -740,9 +741,11 @@ private struct NativeStandaloneSignInView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(origin.absoluteString)
                 .foregroundStyle(.hkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("sign-in-server-destination")
             Text("Enter the one-time sign-in code issued by the owner of this server.")
                 .foregroundStyle(.hkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
             Text("One-time sign-in code").font(.subheadline.weight(.semibold))
             SecureField("One-time sign-in code", text: $code)
                 .accessibilityIdentifier("sign-in-code")
