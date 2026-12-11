@@ -208,17 +208,17 @@ SCHEME = "HarklightE2E"
 
 def pick_simulator(family):
     """The newest available iOS 27+ device type of the family, on its newest runtime."""
-    devices = json.loads(subprocess.run(["xcrun", "simctl", "list", "devices", "available", "-j"],
-                                        capture_output=True, text=True, check=True).stdout)["devices"]
+    runtimes = json.loads(subprocess.run(["xcrun", "simctl", "list", "runtimes", "-j"],
+                                         capture_output=True, text=True, check=True).stdout)["runtimes"]
     choices = []
-    for runtime, entries in devices.items():
-        m = re.search(r"iOS-(\d+)-(\d+)", runtime)
-        if not m or int(m.group(1)) < 27:
+    for runtime in runtimes:
+        identifier = runtime["identifier"]
+        version = re.search(r"iOS-(\d+)-(\d+)", identifier)
+        if not runtime.get("isAvailable") or not version or int(version.group(1)) < 27:
             continue
-        for d in entries:
-            kind = d.get("deviceTypeIdentifier", "")
-            if d.get("isAvailable") and kind.startswith("com.apple.CoreSimulator.SimDeviceType." + family):
-                choices.append(((int(m.group(1)), int(m.group(2))), runtime, kind))
+        for device in runtime.get("supportedDeviceTypes", []):
+            if device.get("productFamily") == family:
+                choices.append(((int(version.group(1)), int(version.group(2))), identifier, device["identifier"]))
     if not choices:
         raise RuntimeError(f"no available iOS 27 or newer {family} simulator")
     choices.sort()
