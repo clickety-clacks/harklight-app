@@ -164,13 +164,16 @@ struct LiveInboxSettings: View {
                                     .font(.footnote)
                             }
                         }
-                        if let record, let origin = record.signedInOrigin {
+                        if let record, record.isApproved {
+                            let title = record.savedAccountName ?? record.serverDisplayName ?? record.host
                             NavigationLink("Connect an agent") {
-                                NativeAgentSetupView(
-                                    account: NativeAgentSetupAccount(
-                                        title: record.savedAccountName ?? record.serverDisplayName ?? record.host,
-                                        origin: origin),
-                                    done: { dismiss() })
+                                if let origin = record.signedInOrigin {
+                                    NativeAgentSetupView(
+                                        account: NativeAgentSetupAccount(title: title, origin: origin),
+                                        done: { dismiss() })
+                                } else {
+                                    NativeAgentSetupDashboardView(accountTitle: title, done: { dismiss() })
+                                }
                             }
                         }
                         if let launch, launch.hasDeviceSession {

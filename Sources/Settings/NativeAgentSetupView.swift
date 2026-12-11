@@ -1,3 +1,4 @@
+import HarklightNativeRelay
 import SwiftUI
 import UIKit
 
@@ -50,6 +51,73 @@ enum NativeAgentHarness: String, Identifiable {
     case tightbeam = "Tightbeam"
 
     var id: Self { self }
+}
+
+@MainActor
+struct NativeAgentSetupDashboardView: View {
+    let accountTitle: String
+    let done: () -> Void
+
+    @State private var address = ""
+    @State private var checkingAddress: String?
+    @State private var selectedOrigin: URL?
+    @State private var unavailable = false
+
+    var body: some View {
+        List {
+            HarklightFormSection {
+                Text(accountTitle).font(.headline)
+                Text("Enter the HTTPS address you use to open this account’s Server dashboard.")
+                    .foregroundStyle(.hkSecondary)
+                TextField("HTTPS dashboard address", text: $address)
+                    .accessibilityIdentifier("agent-setup-dashboard-address")
+                    .keyboardType(.URL)
+                    .textContentType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("Continue") {
+                    unavailable = false
+                    checkingAddress = address.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if unavailable {
+                    Text("Couldn’t open the setup guide at that HTTPS address. Check the dashboard address with your Server owner.")
+                        .foregroundStyle(.hkSecondary)
+                }
+            }
+        }
+        .disabled(checkingAddress != nil)
+        .harklightListSurface(.sheet)
+        .harklightSheetTitle("Choose a Server")
+        .navigationDestination(item: $selectedOrigin) { origin in
+            NativeAgentSetupView(account: NativeAgentSetupAccount(title: accountTitle, origin: origin), done: done)
+        }
+        .task(id: checkingAddress) {
+            guard let checkingAddress else { return }
+            await check(checkingAddress)
+        }
+    }
+
+    private func check(_ address: String) async {
+        defer { if !Task.isCancelled { checkingAddress = nil } }
+        do {
+            guard var components = URLComponents(string: address) else { throw URLError(.badURL) }
+            components.host = components.host?.lowercased()
+            if components.port == 443 { components.port = nil }
+            if components.path == "/" { components.path = "" }
+            guard let origin = components.url else { throw URLError(.badURL) }
+            let transport = try HTTPSClientAPITransport(origin: origin)
+            defer { transport.close() }
+            let account = NativeAgentSetupAccount(title: accountTitle, origin: origin)
+            _ = try await transport.send(.get(account.guide.path))
+            try Task.checkCancellation()
+            selectedOrigin = origin
+        } catch where Task.isCancelled {
+            return
+        } catch {
+            unavailable = true
+        }
+    }
 }
 
 @MainActor

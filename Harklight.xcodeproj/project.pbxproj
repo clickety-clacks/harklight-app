@@ -1044,7 +1044,6 @@
 				};
 			};
 			buildConfigurationList = D5AAEC1254AAF5147EC83489 /* Build configuration list for PBXProject "Harklight" */;
-			compatibilityVersion = "Xcode 14.0";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -1058,6 +1057,7 @@
 				725D27150C4829CA67513F9A /* XCLocalSwiftPackageReference "NativeRelay" */,
 			);
 			preferredProjectObjectVersion = 77;
+			productRefGroup = 6E8E45F8386F230FA1D5124D /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (

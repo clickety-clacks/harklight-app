@@ -277,6 +277,13 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         try phone.waitForInbox(within: 180)
         openSettings(phone)
         assertAccount(app.buttons[invite.accountName], isCurrent: true, in: phone)
+        let setup = app.buttons["Connect an agent"]
+        XCTAssertTrue(phone.reveal(setup))
+        phone.tapScrolling(setup)
+        let dashboard = app.textFields["agent-setup-dashboard-address"]
+        XCTAssertTrue(dashboard.waitForExistence(timeout: 10))
+        XCTAssertEqual(dashboard.value as? String, dashboard.placeholderValue)
+        XCTAssertFalse(app.buttons["Continue"].isEnabled, "An invitation supplies no dashboard address")
     }
 
     private struct StandaloneCode: Decodable { let code: String }
