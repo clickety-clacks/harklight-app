@@ -123,6 +123,14 @@
           "enroll"
         ],
         "test": "HarklightE2EUITests/IOS07SignOutRevokeTests/testDisconnectKeepsMessagesReadOnlyAndStaysDisconnected"
+      },
+      {
+        "name": "IOS-08 right swipe changes synced person Seen in the Inbox and FYI Digest",
+        "areas": [
+          "inbox",
+          "fyi-progress"
+        ],
+        "test": "HarklightE2EUITests/PersonSeenSwipeTests/testRightSwipeChangesPersonSeenOnMessagesAndFYIs"
       }
     ],
     "ios-ipad": [
@@ -132,6 +140,14 @@
           "enroll"
         ],
         "test": "HarklightE2EUITests/IOS07SignOutRevokeTests/testDisconnectKeepsMessagesReadOnlyAndStaysDisconnected"
+      },
+      {
+        "name": "IOS-08 right swipe changes synced person Seen in the Inbox and FYI Digest",
+        "areas": [
+          "inbox",
+          "fyi-progress"
+        ],
+        "test": "HarklightE2EUITests/PersonSeenSwipeTests/testRightSwipeChangesPersonSeenOnMessagesAndFYIs"
       }
     ]
   }

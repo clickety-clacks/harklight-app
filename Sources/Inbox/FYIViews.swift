@@ -391,6 +391,8 @@ struct FYIList: View {
     let markSeen: (InboxRequestRow) -> Void
     let retrySeen: (InboxRequestRow) -> Void
     var markViewed: (([InboxRequestRow]) -> Void)? = nil
+    var markItemViewed: ((InboxRequestRow) -> Void)? = nil
+    var markItemUnviewed: ((InboxRequestRow) -> Void)? = nil
     var acknowledges = false
     let open: (RequestKey) -> Void
     @State private var order = InboxOrder.priority
@@ -534,8 +536,12 @@ struct FYIList: View {
         .accessibilityIdentifier("fyi-row-\(item.key.messageID.rawValue)")
         .swipeActions(edge: .leading, allowsFullSwipe: markViewed != nil) {
             if acknowledges {
-                if let markViewed, item.canMarkViewed {
-                    Button { markViewed([item]) } label: { Label("Seen", systemImage: "eye") }
+                if !item.isRetracted {
+                    if item.viewed == true, let markItemUnviewed {
+                        PersonSeenSwipeAction(seen: true) { markItemUnviewed(item) }
+                    } else if item.canMarkViewed, let markItemViewed {
+                        PersonSeenSwipeAction(seen: false) { markItemViewed(item) }
+                    }
                 }
             } else {
                 fyiActions(actions, for: item)

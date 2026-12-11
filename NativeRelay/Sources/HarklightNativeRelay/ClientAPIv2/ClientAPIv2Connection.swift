@@ -1252,18 +1252,19 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     /// (viewed) split from Acknowledged (the checkmark).
     public var seenAcknowledgedSplit: Bool { presentation.seenAcknowledgedSplit }
     public var supportsViewedSeen: Bool { presentation.viewedSeenEnabled }
+    public var supportsMarkUnseen: Bool { supportsViewedSeen && presentation.markUnseenEnabled }
 
-    /// Seen (viewed) for the revision the person looked at. Sent directly;
-    /// its item comes back as the write result. Nil when nothing was sent:
-    /// the Server has no Seen, the account is unavailable, or the item is
-    /// shared (never Seen). A moved revision answers `stale`.
-    public func markViewed(itemID: ExactText, requestRevision: UInt64) async throws -> ViewedOutcome? {
-        guard supportsViewedSeen, access.state == .available,
+    /// Writes person Seen for an exact revision and applies the returned item.
+    /// An unsupported action, unavailable account or shared item sends no write.
+    /// A moved revision answers `stale`.
+    public func markViewed(itemID: ExactText, requestRevision: UInt64, seen: Bool = true) async throws -> ViewedOutcome? {
+        guard supportsViewedSeen, seen || supportsMarkUnseen, access.state == .available,
               model.snapshot.items[itemID]?.shared == nil else { return nil }
         let generation = model.syncPosition.generation
         let response: APIResponse
         do {
-            response = try await transport.send(ClientAPIWrites.viewed(itemID: itemID, requestRevision: requestRevision))
+            response = try await transport.send(ClientAPIWrites.viewed(itemID: itemID, requestRevision: requestRevision,
+                                                                         seen: seen))
         } catch let error as APIError where error.token == .staleRequest {
             return .stale
         } catch let error as APIError where error.token == .unsupported {
@@ -1274,7 +1275,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             try model.apply(result, generation: generation)
             publishModel()
         }
-        return .seen
+        return seen ? .seen : .unseen
     }
 
     /// Seen (viewed) for a displayed snapshot in one request, with one

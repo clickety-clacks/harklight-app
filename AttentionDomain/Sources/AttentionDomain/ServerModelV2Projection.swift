@@ -263,6 +263,11 @@ public final class ServerModelV2Presentation: @unchecked Sendable {
             me?.features["seen"] == true && HarklightAPIVersion.includesSeenAcknowledgedSplit(me?.api, pin: apiPin)
         }
     }
+    public var markUnseenEnabled: Bool {
+        lock.withLock {
+            me?.features["unseen"] == true && HarklightAPIVersion.includesSeenAcknowledgedSplit(me?.api, pin: apiPin)
+        }
+    }
     public var hasRules: Bool { lock.withLock { me != nil } }
     public var uploadCap: APIUploadCap? { lock.withLock { me?.uploadCap } }
 

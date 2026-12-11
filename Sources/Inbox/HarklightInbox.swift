@@ -526,6 +526,12 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                        clearActionError: { fyiSeenActionError = nil },
                        markSeen: markFYISeen, retrySeen: retryFYISeen,
                        markViewed: markViewed,
+                       markItemViewed: markViewed == nil ? nil : { row in
+                           conversationStore?.setRowSeen(row, seen: true)
+                       },
+                       markItemUnviewed: conversationStore?.supportsMarkUnseen == true ? { row in
+                           conversationStore?.setRowSeen(row, seen: false)
+                       } : nil,
                        acknowledges: conversationStore?.usesAcknowledgement == true) { key in
             guard fyis(for: tab).contains(where: { $0.key == key && !$0.isRetracted }) else { return }
             relatedMessageNavigationPath.append(.fyi(key))

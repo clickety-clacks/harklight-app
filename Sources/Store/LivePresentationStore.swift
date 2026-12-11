@@ -1665,6 +1665,22 @@ final class LivePresentationStore {
         NativeRelayLifecycle.shared.usesAcknowledgement(expected: profileContext)
     }
 
+    var supportsMarkUnseen: Bool {
+        NativeRelayLifecycle.shared.supportsMarkUnseen(expected: profileContext)
+    }
+
+    /// Swipe writes wait for the Server's item or feed before changing row state and badges.
+    func setRowSeen(_ row: InboxRequestRow, seen: Bool) {
+        guard canSendToCurrentServer, supportsViewedSeen, seen || supportsMarkUnseen,
+              let request = requestsByKey[row.key], request.requestRevision == row.requestRevision,
+              conversationThreads[row.key]?.shared == nil else { return }
+        let expected = profileContext
+        Task {
+            _ = try? await NativeRelayLifecycle.shared.markViewed(row.key, revision: row.requestRevision,
+                                                                  seen: seen, expected: expected)
+        }
+    }
+
     /// Seen (viewed) for the revision the person is looking at. The row reads
     /// as viewed at once; a refusal reverts it, and a moved revision is
     /// dropped silently.

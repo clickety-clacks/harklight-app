@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		0053F575C119A8E676072E2E /* SharedMessageRendering.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B412A14FC3FDBB5787422E3 /* SharedMessageRendering.swift */; };
 		00A1C6265D1A938AF5FDFDCC /* E2EDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = E72B794F76F1F88D0D0BE651 /* E2EDriver.swift */; };
+		023EE0B379E9571CFB284DA6 /* PersonSeenSwipeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A17EC4676753714BDA5C03E /* PersonSeenSwipeTests.swift */; };
 		0251A75A44FD78CF2CC704EB /* DeferredLedgerPersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63FF36830F85D91E29E16F8B /* DeferredLedgerPersistence.swift */; };
 		054BD0B29831FD5E88D0C6E8 /* NativeFocusVisibleTurnTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE51C53B68223C60A037650A /* NativeFocusVisibleTurnTracker.swift */; };
 		0608B149AEEF38132FBC94AC /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DA73983703AF494F97B44D03 /* Assets.xcassets */; };
@@ -354,6 +355,7 @@
 		26659F87A4A24076B17759F6 /* SubmissionControlPhase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubmissionControlPhase.swift; sourceTree = "<group>"; };
 		26CA0B4B0029030348B0D542 /* LiveAnswerControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveAnswerControls.swift; sourceTree = "<group>"; };
 		286C911AAFD9D2FE111DDE56 /* InboxList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxList.swift; sourceTree = "<group>"; };
+		2A17EC4676753714BDA5C03E /* PersonSeenSwipeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonSeenSwipeTests.swift; sourceTree = "<group>"; };
 		2AFE1BE45C727580DEB40CD1 /* InboxSubmissionProgress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxSubmissionProgress.swift; sourceTree = "<group>"; };
 		2B2B25DD9CA13B8F3993D9BB /* NativeGuidedIdentityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeGuidedIdentityTests.swift; sourceTree = "<group>"; };
 		2B412A14FC3FDBB5787422E3 /* SharedMessageRendering.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedMessageRendering.swift; sourceTree = "<group>"; };
@@ -881,6 +883,7 @@
 				32161EC8C717F998DA416E14 /* E2EApp.swift */,
 				E72B794F76F1F88D0D0BE651 /* E2EDriver.swift */,
 				E3DA6506FFEB8526E3FE5410 /* IOS07SignOutRevokeTests.swift */,
+				2A17EC4676753714BDA5C03E /* PersonSeenSwipeTests.swift */,
 			);
 			name = E2E;
 			path = UITests/E2E;
@@ -1296,6 +1299,7 @@
 				FD2B40C1BDFA96567C979D1A /* E2EApp.swift in Sources */,
 				00A1C6265D1A938AF5FDFDCC /* E2EDriver.swift in Sources */,
 				0672CBFE0E888DC767429212 /* IOS07SignOutRevokeTests.swift in Sources */,
+				023EE0B379E9571CFB284DA6 /* PersonSeenSwipeTests.swift in Sources */,
 				C4F1665F81A33071761D0440 /* WorkspaceTabQuery.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
