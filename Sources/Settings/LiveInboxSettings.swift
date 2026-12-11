@@ -26,6 +26,22 @@ struct LiveInboxSettings: View {
     @State private var switchingAccount = false
     @State private var accountSwitchFailed = false
 
+    private struct AccountDeletion {
+        let title: String
+        let server: String?
+        let connected: NativeEnrollmentRecord?
+        let archives: [NativeAccountDeparture]
+
+        var name: String {
+            if let server, server != title { return "\(title) on \(server)" }
+            return title
+        }
+    }
+
+    @State private var pendingAccountDeletion: AccountDeletion?
+    @State private var isDeletingAccount = false
+    @State private var accountDeletionFailed = false
+
     private var record: NativeEnrollmentRecord? {
         if store.isReadOnly { return archiveDeparture?.record ?? launch?.disconnectedAccount?.record }
         return launch?.activeEnrollmentRecord
@@ -72,86 +88,10 @@ struct LiveInboxSettings: View {
                         Text(connectionStatus).foregroundStyle(.hkSecondary)
                     }
                 }
-                if let record {
-                    HarklightFormSection("Account") {
-                        LabeledContent("Account", value: record.savedAccountName ?? "Current account")
-                        LabeledContent("Server", value: record.serverDisplayName ?? record.host)
-                    }
-                }
-                if !store.isReadOnly, (try? store.recoveredPreviousProtocolText().isEmpty) == false {
-                    HarklightFormSection("Saved text") {
-                        NavigationLink("Unsent from the previous version") {
-                            PreviousDeviceUnsentTextView(title: "Unsent from the previous version",
-                                explanation: "You can copy this saved text and use it in a new message. Some earlier sends may already have reached the server.") {
-                                    try store.recoveredPreviousProtocolText()
-                                }
-                        }
-                    }
-                }
                 if let launch {
-                    if launch.activeEnrollmentRecord != nil {
-                        let accounts = launch.signedInAccounts
-                        HarklightFormSection("Accounts") {
-                            ForEach(accounts, id: \.accountIdentity) { account in
-                                let isCurrent = account.accountIdentity == launch.activeEnrollmentRecord?.accountIdentity
-                                Button {
-                                    switchingAccount = true
-                                    accountSwitchFailed = false
-                                    Task {
-                                        defer { switchingAccount = false }
-                                        do {
-                                            try await launch.switchAccount(to: account)
-                                            dismiss()
-                                        } catch {
-                                            accountSwitchFailed = true
-                                        }
-                                    }
-                                } label: {
-                                    Label(account.accountTitle(among: accounts),
-                                          systemImage: isCurrent ? "checkmark" : "person")
-                                }
-                                .disabled(switchingAccount || isCurrent)
-                            }
-                            NavigationLink("Add account") {
-                                NativeSharedSignInView(launch: launch, addingAccount: true)
-                            }
-                            .disabled(switchingAccount)
-                            if accountSwitchFailed {
-                                Text("This account could not be opened.")
-                                    .foregroundStyle(.hkSecondary)
-                            }
-                        }
-                    }
-                    let otherArchives = launch.availableDisconnectedAccounts
-                        .filter { $0.archiveID != archiveDeparture?.archiveID }
-                    if !otherArchives.isEmpty {
-                        HarklightFormSection("Saved accounts") {
-                            ForEach(otherArchives, id: \.archiveID) { departure in
-                                Button {
-                                    launch.showArchivedAccount(departure)
-                                    dismiss()
-                                } label: {
-                                    Label(departure.record.savedAccountName ?? "Disconnected account",
-                                          systemImage: "lock")
-                                }
-                                .accessibilityHint("Open this account’s saved messages and discussion read-only")
-                                if departure.hasV2TextRecovery {
-                                    NavigationLink("Unsent from your previous device") {
-                                        PreviousDeviceUnsentTextView { try launch.recoveredUnsentText(for: departure) }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    accountsSection(launch)
                 }
                 if store.isReadOnly {
-                    if let launch, let archiveDeparture, archiveDeparture.hasV2TextRecovery {
-                        HarklightFormSection("Saved text") {
-                            NavigationLink("View unsent text") {
-                                PreviousDeviceUnsentTextView { try launch.recoveredUnsentText(for: archiveDeparture) }
-                            }
-                        }
-                    }
                     HarklightFormSection("Connection") {
                         if let archiveDeparture {
                             Label("Disconnected · Read-only", systemImage: "lock")
@@ -288,6 +228,15 @@ struct LiveInboxSettings: View {
             }
         }
         .harklightSheetSurface()
+        .confirmationDialog("Delete account from this iPhone?", isPresented: Binding(
+            get: { pendingAccountDeletion != nil },
+            set: { if !$0 { pendingAccountDeletion = nil } }),
+            titleVisibility: .visible, presenting: pendingAccountDeletion) { target in
+                Button("Delete", role: .destructive) { deleteAccount(target) }
+                Button("Cancel", role: .cancel) {}
+            } message: { target in
+                Text("This removes \(target.name) and its unsent text from this iPhone. The account on the Server and your other accounts stay available.")
+            }
         .task(id: alertsSaveRequest) {
             guard let request = alertsSaveRequest else { return }
             let context = request.context
@@ -343,6 +292,171 @@ struct LiveInboxSettings: View {
         startingAlertsSave = true
         alertsSaveFailed = false
         alertsSaveRequest = AlertsSaveRequest(choice: choice, context: store.notificationContext)
+    }
+
+    @ViewBuilder
+    private func accountsSection(_ launch: NativeAppLaunch) -> some View {
+        let accounts = launch.signedInAccounts
+        let archives = launch.availableDisconnectedAccounts
+        let linked = Dictionary(grouping: archives) { archive in
+            matchingAccount(for: archive.record, among: accounts)?.accountIdentity
+        }
+        HarklightFormSection("Accounts") {
+            ForEach(accounts, id: \.accountIdentity) { account in
+                accountRow(account, among: accounts, saved: linked[account.accountIdentity] ?? [], launch: launch)
+            }
+            ForEach(Array((linked[nil] ?? []).enumerated()), id: \.element.archiveID) { index, archive in
+                let title = archive.record.savedAccountName ?? "Disconnected account \(index + 1)"
+                let target = AccountDeletion(title: title,
+                    server: savedServer(archive), connected: nil, archives: [archive])
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        savedAccountButton(archive, launch: launch, title: title, linked: false)
+                        Spacer(minLength: 8)
+                        accountMenu(target)
+                    }
+                }
+                .swipeActions(allowsFullSwipe: false) { accountDeleteButton(target) }
+            }
+            if accountDeletionFailed {
+                Text("The account could not be removed from this iPhone. Try again.")
+                    .foregroundStyle(.hkSecondary)
+            }
+            if accountSwitchFailed {
+                Text("This account could not be opened.")
+                    .foregroundStyle(.hkSecondary)
+            }
+            NavigationLink("Sign in to another account") {
+                NativeSharedSignInView(launch: launch, addingAccount: true)
+            }
+            .disabled(switchingAccount || isDeletingAccount)
+        }
+    }
+
+    private func accountRow(_ account: NativeEnrollmentRecord, among accounts: [NativeEnrollmentRecord],
+                            saved: [NativeAccountDeparture], launch: NativeAppLaunch) -> some View {
+        let title = account.accountTitle(among: accounts)
+        let server = account.serverDisplayName ?? account.host
+        let isCurrent = account.accountIdentity == launch.activeEnrollmentRecord?.accountIdentity
+        let status = isCurrent ? "Current" : "Connected"
+        let target = AccountDeletion(title: title, server: server, connected: account, archives: saved)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Button {
+                    switchingAccount = true
+                    accountSwitchFailed = false
+                    Task {
+                        defer { switchingAccount = false }
+                        do {
+                            try await launch.switchAccount(to: account)
+                            dismiss()
+                        } catch {
+                            accountSwitchFailed = true
+                        }
+                    }
+                } label: {
+                    accountLabel(title: title, server: server, status: status,
+                                 symbol: isCurrent ? "checkmark" : "person")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(title)
+                .accessibilityValue(title == server ? status : "\(server), \(status)")
+                .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                .disabled(switchingAccount || isDeletingAccount || isCurrent)
+                Spacer(minLength: 8)
+                accountMenu(target)
+            }
+
+            ForEach(saved, id: \.archiveID) { archive in
+                savedAccountButton(archive, launch: launch, linked: true)
+            }
+        }
+        .swipeActions(allowsFullSwipe: false) { accountDeleteButton(target) }
+    }
+
+    private func accountMenu(_ target: AccountDeletion) -> some View {
+        Menu {
+            accountDeleteButton(target)
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Actions for \(target.name)")
+        .disabled(isDeletingAccount || switchingAccount)
+    }
+
+    private func accountDeleteButton(_ target: AccountDeletion) -> some View {
+        Button(role: .destructive) {
+            pendingAccountDeletion = target
+        } label: {
+            Label("Delete", systemImage: "trash")
+        }
+        .disabled(isDeletingAccount || switchingAccount)
+    }
+
+    private func deleteAccount(_ target: AccountDeletion) {
+        guard let launch, !isDeletingAccount else { return }
+        accountDeletionFailed = false
+        isDeletingAccount = true
+        Task {
+            defer { isDeletingAccount = false }
+            do {
+                try await launch.deleteLocalAccount(target.connected, archives: target.archives)
+            } catch {
+                accountDeletionFailed = true
+            }
+        }
+    }
+
+    private func savedServer(_ archive: NativeAccountDeparture) -> String? {
+        archive.record.serverDisplayName ?? archive.record.signedInOrigin?.host
+    }
+
+    private func savedAccountButton(_ archive: NativeAccountDeparture, launch: NativeAppLaunch,
+                                    title: String = "Saved messages", linked: Bool) -> some View {
+        let server = savedServer(archive)
+        return Button {
+            launch.showArchivedAccount(archive)
+            dismiss()
+        } label: {
+            if linked {
+                Label("Saved messages", systemImage: "lock")
+            } else {
+                accountLabel(title: title, server: server, status: "Disconnected · Read-only", symbol: "lock")
+            }
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(linked ? "Saved messages" : title)
+        .accessibilityValue(server.map { "\($0), Disconnected · Read-only" } ?? "Disconnected · Read-only")
+        .accessibilityHint("Open this account’s saved messages and discussion read-only")
+    }
+
+    private func accountLabel(title: String, server: String?, status: String, symbol: String) -> some View {
+        Label {
+            VStack(alignment: .leading) {
+                Text(title)
+                if let server, server != title {
+                    Text(server).font(.caption).foregroundStyle(.hkSecondary)
+                }
+                Text(status).font(.caption).foregroundStyle(.hkSecondary)
+            }
+        } icon: {
+            Image(systemName: symbol)
+        }
+    }
+
+    private func matchingAccount(for saved: NativeEnrollmentRecord,
+                                 among accounts: [NativeEnrollmentRecord]) -> NativeEnrollmentRecord? {
+        guard let person = saved.personID, !person.isEmpty else { return nil }
+        let matches = accounts.filter { account in
+            guard NativeAuthorityBinding.samePerson(account.personID, person) else { return false }
+            if let origin = saved.signedInOrigin {
+                return account.signedInOrigin == origin
+            }
+            return account.signedInOrigin == nil && !saved.trustedRootDER.isEmpty &&
+                saved.trustedRootDER == account.trustedRootDER && saved.deviceURL == account.deviceURL
+        }
+        return matches.count == 1 ? matches.first : nil
     }
 }
 

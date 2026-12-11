@@ -314,6 +314,12 @@ public struct ConversationTurnFacts: Equatable, Codable, Sendable {
     }
 }
 
+public struct UnsentConversationPrompt: Hashable, Sendable {
+    public let binding: ConversationBinding
+    public let text: ExactText
+    public let timestamp: Date?
+}
+
 public struct ConversationDraft: Equatable, Codable, Sendable {
     public let binding: ConversationBinding
     public var text: ExactText
@@ -325,6 +331,8 @@ public struct ConversationDraft: Equatable, Codable, Sendable {
     public var wireFrame: Data?
     /// Set once when saved for sending; Retry preserves it and Edit clears it.
     public var submittedAt: Date?
+    /// Missing on drafts saved before the app recorded their edit time.
+    public var lastEditedAt: Date?
 
     /// The original request cannot accept another attempt after these
     /// authoritative refusals. Keep its text available without resending it.

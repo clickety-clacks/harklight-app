@@ -104,6 +104,7 @@ final class NativeAppLaunch {
     private(set) var foregroundConnectDiagnostic: NativeForegroundConnectDiagnostic?
     @ObservationIgnored private var migratingSession = false
     @ObservationIgnored private var signingOutSession = false
+    @ObservationIgnored private var deletingLocalAccount = false
     private(set) var activeEnrollmentRecord: NativeEnrollmentRecord? { didSet { updateRoute() } }
     private(set) var disconnectedAccount: NativeAccountDeparture? { didSet { updateRoute() } }
     private(set) var disconnectedArchive: LivePresentationStore? { didSet { updateRoute() } }
@@ -549,7 +550,7 @@ final class NativeAppLaunch {
     }
 
     func disconnectCurrentAccount() async {
-        guard case .live = state,
+        guard !deletingLocalAccount, case .live = state,
               let record = try? enrollment.load(), record.isApproved,
               !isDisconnectBusy(for: NativeAccountDeparture(
                 record: record, replacement: nil, removed: false)) else { return }
@@ -705,6 +706,7 @@ final class NativeAppLaunch {
     }
 
     func receiveInvitation(_ url: URL) async {
+        guard !deletingLocalAccount else { return }
         if NativeMessageDeepLink.recognizes(url) {
             notificationRouter.consumed()
             guard let deepLink = NativeMessageDeepLink(url: url) else {
@@ -1460,7 +1462,7 @@ final class NativeAppLaunch {
     }
 
     func switchAccount(to record: NativeEnrollmentRecord, lifecycle: NativeRelayLifecycle = .shared) async throws {
-        guard !signingOutSession, disconnectRemovalBusyIDs.isEmpty else { throw NativeJoinError.superseded }
+        guard !deletingLocalAccount, !signingOutSession, disconnectRemovalBusyIDs.isEmpty else { throw NativeJoinError.superseded }
         guard let identity = record.accountIdentity else { throw NativeEnrollmentError.invalidIdentity }
         if activeEnrollmentRecord?.accountIdentity == identity, case .live = state { return }
         guard let selected = signedInAccounts.first(where: { $0.accountIdentity == identity }) else {
@@ -1468,6 +1470,112 @@ final class NativeAppLaunch {
         }
         try persistDraftsBeforeChangingAccounts()
         try await switchToSelectedAccount(selected, lifecycle: lifecycle)
+    }
+
+    /// Removes an explicitly selected local row and the archives shown on that row.
+    /// No Server sign-out, device revocation, or remote account action is involved.
+    func deleteLocalAccount(_ account: NativeEnrollmentRecord?, archives: [NativeAccountDeparture]) async throws {
+        guard !deletingLocalAccount, !signingOutSession, !isOpeningAccount, !guidedJoin.busy,
+              disconnectRemovalBusyIDs.isEmpty else { throw NativeJoinError.superseded }
+
+        let connected: NativeEnrollmentRecord?
+        if let account {
+            let saved = try enrollment.accounts().first {
+                $0.accountIdentity == account.accountIdentity && $0.host == account.host &&
+                    $0.trustedRootDER == account.trustedRootDER && $0.v2Revoked != true
+            }
+            guard let saved else { throw NativeJoinError.superseded }
+            connected = saved
+        } else {
+            connected = nil
+        }
+        var storedArchives = try guidedJoinStore.archivedDepartures()
+        if let current = try guidedJoinStore.departure(), current.removed,
+           !storedArchives.contains(where: { $0.archiveID == current.archiveID }) {
+            storedArchives.append(current)
+        }
+        let savedArchives = try archives.map { archive in
+            guard let current = storedArchives.first(where: {
+                $0.archiveID == archive.archiveID && $0.record.accountIdentity == archive.record.accountIdentity &&
+                    $0.record.host == archive.record.host && $0.record.trustedRootDER == archive.record.trustedRootDER
+            }) else { throw NativeJoinError.superseded }
+            return current
+        }
+        let records = [connected].compactMap { $0 } + savedArchives.map(\.record)
+        guard !records.isEmpty else { throw NativeJoinError.superseded }
+
+        let deletingActive = connected.map { $0.accountIdentity == activeEnrollmentRecord?.accountIdentity } == true
+        let archiveIDs = Set(savedArchives.map(\.archiveID))
+        let deletingDisplayedArchive = displayedArchiveDeparture.map { archiveIDs.contains($0.archiveID) } == true
+        let storedAccounts = try enrollment.accounts()
+        let revokedTargets = storedAccounts.filter { stored in
+            stored.v2Revoked == true && savedArchives.contains { archive in
+                stored.accountIdentity == archive.record.accountIdentity && stored.host == archive.record.host &&
+                    stored.trustedRootDER == archive.record.trustedRootDER
+            }
+        }
+        let enrollmentTargets = [connected].compactMap { $0 } + revokedTargets
+        let remainingRecords = storedAccounts.filter { stored in
+            !enrollmentTargets.contains { $0.accountIdentity == stored.accountIdentity }
+        } + storedArchives.filter { !archiveIDs.contains($0.archiveID) }.map(\.record)
+
+        deletingLocalAccount = true
+        defer { deletingLocalAccount = false }
+        if deletingActive {
+            activationGeneration = UUID()
+            cancelPendingNotification()
+            pendingMessageDeepLink = nil
+            inboxPresentation?.prepareForLocalAccountDeletion()
+            await departureLifecycle.deactivate()
+        }
+
+        do {
+            for record in records {
+                if let identity = record.accountIdentity,
+                   !remainingRecords.contains(where: { $0.accountIdentity == identity }) {
+                    try archivedPersistence().remove(identity: identity)
+                    try NativeRelayLifecycle.clearV2Storage(for: record, keepingSavedMessages: false)
+                    let directory = try ConversationFileStorage(identity: identity).directory
+                    do { try FileManager.default.removeItem(at: directory) }
+                    catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {}
+                }
+                if !record.identityLabel.isEmpty,
+                   !remainingRecords.contains(where: { $0.identityLabel == record.identityLabel }) {
+                    try enrollment.retireDeviceIdentity(record)
+                }
+                try guidedJoinStore.removeLocalAccountHistory(record)
+            }
+            for target in enrollmentTargets { try enrollment.removeLocalRecord(target) }
+        } catch {
+            refreshArchivedAccounts()
+            if deletingActive, let connected {
+                try? await switchToSelectedAccount(connected)
+            }
+            throw error
+        }
+
+        if deletingDisplayedArchive {
+            selectedArchivedAccount = nil
+            selectedArchivedPresentation = nil
+            isShowingDisconnectedArchive = false
+            disconnectedArchive = nil
+        }
+        if let departure = disconnectedAccount, archiveIDs.contains(departure.archiveID) {
+            disconnectedAccount = nil
+        }
+        refreshArchivedAccounts()
+        guard deletingActive || (deletingDisplayedArchive && activeEnrollmentRecord == nil) else { return }
+
+        activeEnrollmentRecord = nil
+        state = .enrollmentRequired
+        guidedJoin.signedInSessionDidConnect()
+        if let next = try enrollment.load(), next.v2Revoked != true {
+            do { try await switchToSelectedAccount(next) }
+            catch {
+                activeEnrollmentRecord = next
+                accountOpenFailed = true
+            }
+        }
     }
 
     private func persistDraftsBeforeChangingAccounts() throws {
@@ -1498,7 +1606,7 @@ final class NativeAppLaunch {
     }
 
     func acceptHostedSignIn(origin: URL, session: NativeSignInAPI.HostedSession) async throws {
-        guard !signingOutSession, disconnectRemovalBusyIDs.isEmpty else { throw NativeJoinError.superseded }
+        guard !deletingLocalAccount, !signingOutSession, disconnectRemovalBusyIDs.isEmpty else { throw NativeJoinError.superseded }
         try persistDraftsBeforeChangingAccounts()
         try await replaceEarlierEntries(origin: origin, result: session.result, proof: session.proof,
                                         provedDeviceID: nil)
@@ -1514,11 +1622,20 @@ final class NativeAppLaunch {
         try await connectSignedInSession(record)
     }
 
+    func hostedPasskeyAvailable(origin: URL) async throws -> Bool {
+        let transport = try signInTransport(origin, nil)
+        defer { transport.close() }
+        return try await NativeSignInAPI(transport: transport).methods().contains(.passkey)
+    }
+
     func beginSharedSignIn(origin: URL, rememberMethod: Bool, allowsLegacyRecovery: Bool,
                            addingAccount: Bool = false) async throws -> NativePendingSignIn {
+        try Task.checkCancellation()
+        guard !deletingLocalAccount else { throw NativeJoinError.superseded }
         let transport = try signInTransport(origin, nil)
         defer { transport.close() }
         let transaction = try await NativeSignInAPI(transport: transport).begin()
+        try Task.checkCancellation()
         let pending = NativePendingSignIn(origin: origin, transaction: transaction,
                                           rememberMethod: rememberMethod, allowsLegacyRecovery: allowsLegacyRecovery,
                                           redemption: nil, addingAccount: addingAccount)
@@ -1527,7 +1644,8 @@ final class NativeAppLaunch {
     }
 
     func finishSharedSignIn(_ expected: NativePendingSignIn, code: String? = nil) async throws {
-        guard var pending = try enrollment.pendingSignIn(), pending.origin == expected.origin,
+        try Task.checkCancellation()
+        guard !deletingLocalAccount, var pending = try enrollment.pendingSignIn(), pending.origin == expected.origin,
               pending.transaction.reference == expected.transaction.reference,
               pending.transaction.verifier == expected.transaction.verifier else {
             throw NativeJoinError.superseded
@@ -1537,6 +1655,7 @@ final class NativeAppLaunch {
         let api = NativeSignInAPI(transport: transport)
         if let code {
             try await api.verifyOwnerCode(code, transaction: pending.transaction.reference)
+            try Task.checkCancellation()
         }
         let label = UIDevice.current.name
         let legacy = pending.allowsLegacyRecovery ? try recoveryRecord(origin: pending.origin) : nil
@@ -1552,6 +1671,7 @@ final class NativeAppLaunch {
         }
         guard let redemption = pending.redemption else { throw NativeEnrollmentError.invalidIdentity }
         let result = try await api.redeem(redemption)
+        try Task.checkCancellation()
         if pending.addingAccount == true { try persistDraftsBeforeChangingAccounts() }
         try await replaceEarlierEntries(origin: pending.origin, result: result, proof: redemption.proof,
                                         provedDeviceID: legacy?.deviceID)

@@ -485,6 +485,10 @@ struct NativeEnrollmentStore {
     }
 
     func clearAfterConfirmedRemoval(of expected: NativeEnrollmentRecord, selectRemaining: Bool = true) throws {
+        try removeLocalRecord(expected, selectRemaining: selectRemaining)
+    }
+
+    func removeLocalRecord(_ expected: NativeEnrollmentRecord, selectRemaining: Bool = true) throws {
         var accounts = try loadAccounts()
         guard !accounts.records.isEmpty else { return }
         guard let index = accounts.records.firstIndex(where: {

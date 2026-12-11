@@ -39,6 +39,12 @@ struct E2EApp {
     @discardableResult
     func join(driver: E2EDriver, invitation: String, deviceName: String, person: String? = nil,
               server: String? = nil, allowNotifications: Bool = false) throws -> String? {
+        submitInvitation(invitation)
+        return try approveJoin(driver: driver, deviceName: deviceName, person: person,
+                               server: server, allowNotifications: allowNotifications)
+    }
+
+    func submitInvitation(_ invitation: String) {
         let invitationEntry = app.buttons["Sign in with an invite"]
         XCTAssertTrue(invitationEntry.waitForExistence(timeout: 30), "Sign in offers the invitation route")
         tapScrolling(invitationEntry)
@@ -46,27 +52,46 @@ struct E2EApp {
         XCTAssertTrue(field.waitForExistence(timeout: 10), "The invitation route shows the full-link field")
         field.tap()
         field.typeText(invitation)
-        tapScrolling(app.buttons["sign-in-invitation-continue"])
+        let check = app.buttons["sign-in-invitation-continue"]
+        XCTAssertEqual(check.label, "Check invitation")
+        tapScrolling(check)
+    }
+
+    @discardableResult
+    func approveJoin(driver: E2EDriver, deviceName: String, person: String? = nil,
+                     server: String? = nil, allowNotifications: Bool = false) throws -> String? {
+        let code = submitJoin(deviceName: deviceName)
+        let device = try driver.approve(code: code, person: person, server: server)
+        try waitForInbox(within: 180, allowNotifications: allowNotifications)
+        return device
+    }
+
+    func submitJoin(deviceName: String) -> String {
+        submitJoinRequest(deviceName: deviceName).code
+    }
+
+    func submitJoinRequest(deviceName: String) -> (code: String, deviceLabel: String) {
         let join = app.buttons["Join"]
         XCTAssertTrue(join.waitForExistence(timeout: Self.timeout), "the invitation reaches Join")
         let name = app.textFields["This device's name"]
+        var submittedLabel = deviceName
         if name.waitForExistence(timeout: 5) {
             tapScrolling(name)
+            name.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap()
             let previous = name.value as? String ?? ""
             if !previous.isEmpty, previous != name.placeholderValue {
                 name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count))
             }
             name.typeText(deviceName)
+            submittedLabel = (name.value as? String ?? deviceName).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         tapScrolling(join)
         XCTAssertTrue(app.staticTexts["Waiting for approval"].waitForExistence(timeout: Self.timeout),
                       "the app waits for the owner")
         let code = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Approval code ")).firstMatch
         XCTAssertTrue(code.waitForExistence(timeout: Self.timeout), "the app shows its approval code")
-        let value = code.label.replacingOccurrences(of: "Approval code ", with: "")
-        let device = try driver.approve(code: value, person: person, server: server)
-        try waitForInbox(within: 180, allowNotifications: allowNotifications)
-        return device
+        let approvalCode = String(code.label.dropFirst("Approval code ".count)).filter { !$0.isWhitespace }
+        return (approvalCode, submittedLabel)
     }
 
     /// Steps through first-run screens (Continue, Not now, Check again) until
@@ -81,7 +106,14 @@ struct E2EApp {
         while !inboxReady.exists && Date() < deadline {
             let allow = springboard.buttons["Allow"]
             if allowNotifications, allow.exists { allow.tap() }
-            tapFirstShown(labels)
+            if app.staticTexts["Waiting for approval"].exists {
+                // The top-bar Not now belongs to the already connected account.
+                // Finish the approved join before considering notification controls.
+                let check = app.buttons["Check again"]
+                if reveal(check, timeout: 5) { tapScrolling(check) }
+            } else {
+                tapFirstShown(labels)
+            }
             if inboxReady.waitForExistence(timeout: 3) { break }
         }
         guard inboxReady.exists else {

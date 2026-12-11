@@ -159,7 +159,7 @@ final class HarklightUITests: XCTestCase {
         let inboxSettings = app.buttons["inbox-settings"]
         XCTAssertTrue(inboxSettings.waitForExistence(timeout: 10), app.debugDescription)
         inboxSettings.tap()
-        let addAccount = app.buttons["Add account"]
+        let addAccount = app.buttons["Sign in to another account"]
         XCTAssertTrue(addAccount.waitForExistence(timeout: 10), app.debugDescription)
         addAccount.tap()
         enterSignInCode(in: app)

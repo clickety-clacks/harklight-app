@@ -397,6 +397,7 @@ struct FYIList: View {
     let open: (RequestKey) -> Void
     @State private var order = InboxOrder.priority
     @State private var compressMessages = false
+    @State private var confirmsMarkAllSeen = false
     @Environment(\.colorScheme) private var colorScheme
 
     private var allUnseenFYIsAreWaiting: Bool {
@@ -461,9 +462,9 @@ struct FYIList: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 InboxSortMenu(order: $order, title: "Sort FYIs", identifier: "fyi-sort",
                               labelSpacing: HarklightDesignSystem.shape(.fyiListSortLabelGap))
-                if let markViewed {
+                if markViewed != nil {
                     Button {
-                        markViewed(projection.visibleItems.filter(\.canMarkViewed))
+                        confirmsMarkAllSeen = true
                     } label: {
                         Label("Mark All Seen", systemImage: "eye")
                     }
@@ -471,11 +472,21 @@ struct FYIList: View {
                     .accessibilityIdentifier("fyi-mark-all-seen")
                 } else if !isReplied && !acknowledges {
                     Button("Mark All Seen") {
-                        clearActionError()
-                        for item in items where item.canMarkFYISeen { markSeen(item) }
+                        confirmsMarkAllSeen = true
                     }
                     .disabled(!activeFYIsOnly || disabledReason != nil)
                     .accessibilityHint(Text(disabledReason ?? ""))
+                }
+            }
+        }
+        .alert("Mark all FYIs as seen?", isPresented: $confirmsMarkAllSeen) {
+            Button("Cancel", role: .cancel) {}
+            Button("Mark All Seen") {
+                if let markViewed {
+                    markViewed(projection.visibleItems.filter(\.canMarkViewed))
+                } else {
+                    clearActionError()
+                    for item in items where item.canMarkFYISeen { markSeen(item) }
                 }
             }
         }

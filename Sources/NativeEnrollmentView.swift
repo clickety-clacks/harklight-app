@@ -1,3 +1,4 @@
+import AuthenticationServices
 import HarklightNativeRelay
 import UIKit
 import SwiftUI
@@ -43,11 +44,6 @@ struct NativeEnrollmentView: View {
                         .accessibilityIdentifier("enrollment-client-diagnostics-share")
                     }
                     content
-                    let archives = launch.enrollmentRecoveryArchives
-                    if !archives.isEmpty {
-                        NavigationLink("View unsent text") { unsentTextDestination(archives) }
-                            .accessibilityIdentifier("enrollment-unsent-text")
-                    }
                     if launch.canReturnToDisconnectedAccount {
                         Button("Back to saved messages") { launch.cancelReconnect() }
                             .buttonStyle(.bordered)
@@ -72,27 +68,6 @@ struct NativeEnrollmentView: View {
             }
         }
         .tint(HarklightDesignSystem.palette(for: colorScheme).amber)
-    }
-
-    @ViewBuilder private func unsentTextDestination(_ archives: [NativeAccountDeparture]) -> some View {
-        if archives.count == 1, let archive = archives.first {
-            PreviousDeviceUnsentTextView { try launch.recoveredUnsentText(for: archive) }
-        } else {
-            List {
-                ForEach(archives, id: \.archiveID) { archive in
-                    NavigationLink {
-                        PreviousDeviceUnsentTextView { try launch.recoveredUnsentText(for: archive) }
-                    } label: {
-                        VStack(alignment: .leading) {
-                            Text(archive.record.savedAccountName ?? "Saved account")
-                            Text(archive.record.deviceLabel ?? archive.record.serverDisplayName ?? "Previous device")
-                                .foregroundStyle(.hkSecondary)
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Previous devices")
-        }
     }
 
     @ViewBuilder private var content: some View {
@@ -142,7 +117,7 @@ struct NativeEnrollmentView: View {
                     .accessibilityLabel("This device's name")
             }
             primary("Join") { Task { await flow.join() } }
-            Text("The owner still has to approve this device. Joining lets it receive requests; it gets no owner or sender rights.")
+            Text("Join sends a request to this Server. Its owner reviews it in Connections using the approval code shown next.")
                 .font(.footnote).foregroundStyle(.hkSecondary)
         case .joining:
             heading("Joining…", symbol: "person.badge.plus")
@@ -154,6 +129,7 @@ struct NativeEnrollmentView: View {
                 Text("Your cancellation is saved. Harklight will not renew this join while it confirms the outcome.")
             } else {
                 Text("Waiting for \(flow.invitation?.approvingOwnerLabel ?? "the server owner").")
+                Text("On the invited Server, the owner opens Connections and chooses Review and approve under Waiting for your approval. They match this approval code with Code on the device, check the connection name, then choose Approve this connection.")
             }
             requestDetails
             if let code = flow.currentApprovalCode {
@@ -262,13 +238,23 @@ struct NativeEnrollmentView: View {
             heading("Joining could not be confirmed", symbol: "exclamationmark.shield")
             Text("Ask the owner for help or a new invitation. Your current account has been kept.")
         case .existingAccount:
-            heading("This device is already joined", symbol: "person.crop.circle.badge.checkmark")
+            if invitesDifferentServer {
+                heading("Add an account?", symbol: "person.crop.circle.badge.plus")
+            } else {
+                heading("This device is already joined", symbol: "person.crop.circle.badge.checkmark")
+            }
             card {
                 Text("Current account").font(.headline)
-                labeled("Server", flow.currentAccount?.serverDisplayName ?? flow.currentAccount?.host ?? "Harklight")
+                labeled(invitesDifferentServer ? "Current server" : "Server",
+                        flow.currentAccount?.serverDisplayName ?? flow.currentAccount?.host ?? "Harklight")
                 labeled("Joined as", flow.currentAccount?.savedAccountName ?? "Your account")
             }
             destination(serverLabel: "Invited server")
+            if invitesDifferentServer {
+                Text("Add account keeps your current account and adds the account from this invitation.")
+                Text("Next, name this phone and send a request for the invited Server’s owner to approve.")
+                    .foregroundStyle(.hkSecondary)
+            }
             primary("Add account") { flow.considerAddingAccount() }
             Button("Keep current account") { Task { await flow.keepCurrentAccount() } }.buttonStyle(.bordered)
         case .replacementConfirmation:
@@ -277,6 +263,13 @@ struct NativeEnrollmentView: View {
             primary("Remove and replace") { Task { await flow.confirmReplacement() } }
             Button("Keep current account") { Task { await flow.keepCurrentAccount() } }.buttonStyle(.bordered)
         }
+    }
+
+    private var invitesDifferentServer: Bool {
+        guard let current = flow.currentAccount, current.isApproved,
+              let invited = flow.invitation?.deviceURL else { return false }
+        return invited.host?.lowercased() != current.host.lowercased() ||
+            (invited.port ?? 443) != current.relayPort
     }
 
     private var title: String {
@@ -293,10 +286,16 @@ struct NativeEnrollmentView: View {
     private func destination(serverLabel: String) -> some View {
         card {
             labeled(serverLabel, flow.invitation?.serverName ?? "Invited server")
-            labeled("Verified address", flow.invitation?.enrollmentURL.host ?? "")
+            labeled("Verified address", verifiedInvitationAddress)
             Text("This address is the server the invitation expects. The account name is a claim until the server confirms it.")
                 .font(.caption).foregroundStyle(.hkSecondary)
         }
+    }
+
+    private var verifiedInvitationAddress: String {
+        guard let url = flow.invitation?.enrollmentURL, let host = url.host else { return "" }
+        if let port = url.port, port != 443 { return "\(host):\(port)" }
+        return host
     }
 
     private var requestDetails: some View {
@@ -368,6 +367,7 @@ struct NativeSharedSignInView: View {
         case code
         case account([NativeHostedEmailCode.Account])
         case finishing
+        case standalone
         case invitation
     }
 
@@ -379,9 +379,9 @@ struct NativeSharedSignInView: View {
     @State private var code = ""
     @State private var attempt: NativeHostedEmailCode?
     @State private var pending: NativePendingSignIn?
-    @State private var showingUnsentQueue = false
     @State private var showingAccounts = false
-    @State private var recoveryAccounts: [NativeAccountDeparture] = []
+    @State private var passkeyAvailable = false
+    @State private var passkeyTask: Task<Void, Never>?
     @State private var canResumeSignIn = false
     @State private var busy = false
     @State private var message: String?
@@ -403,10 +403,10 @@ struct NativeSharedSignInView: View {
     }
 
     var body: some View {
-        Group {
+        ZStack {
             switch step {
             case .email:
-                NativeSignInPage(title: addingAccount ? "Add account" : "Sign in") {
+                NativeSignInPage(title: "Sign in") {
                     emailForm
                     if canResumeSignIn {
                         Button("Continue previous sign-in") { run(resumeSignIn) }
@@ -414,6 +414,14 @@ struct NativeSharedSignInView: View {
                     if !addingAccount { recoveryOptions }
                     Spacer(minLength: 20)
                     Divider()
+                    Button {
+                        focus = nil
+                        step = .standalone
+                    } label: {
+                        Label("Sign in to a Server", systemImage: "server.rack")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.borderless)
                     Button {
                         focus = nil
                         step = .invitation
@@ -452,24 +460,15 @@ struct NativeSharedSignInView: View {
                         status
                     }
                 }
+            case .standalone:
+                NativeStandaloneSignInView(launch: launch, addingAccount: addingAccount,
+                                           close: reset,
+                                           onSignIn: {
+                                               reset()
+                                               onSignIn?()
+                                           })
             case .invitation:
-                NativeSignInInvitationEntry(launch: launch, close: reset)
-            }
-        }
-        .sheet(isPresented: $showingUnsentQueue) {
-            NavigationStack {
-                List {
-                    ForEach(recoveryAccounts.indices, id: \.self) { index in
-                        NavigationLink("Saved account \(index + 1)") {
-                            PreviousDeviceUnsentTextView(title: "Unsent messages",
-                                explanation: "These messages are saved on this device.") {
-                                try launch.signedOutQueueText(for: recoveryAccounts[index])
-                            }
-                        }
-                    }
-                }
-                .navigationTitle("Unsent messages")
-                .toolbar { Button("Done") { showingUnsentQueue = false } }
+                NativeSignInInvitationEntry(launch: launch, addingAccount: addingAccount, close: reset)
             }
         }
         .sheet(isPresented: $showingAccounts) {
@@ -485,13 +484,12 @@ struct NativeSharedSignInView: View {
             }
         }
         .disabled(busy)
+        .onDisappear { passkeyTask?.cancel() }
+        .task(id: origin) {
+            passkeyAvailable = (try? await launch.hostedPasskeyAvailable(origin: origin)) ?? false
+        }
         .task {
             updateInterruptedSignIn()
-            guard !addingAccount else { return }
-            let candidates = (try? launch.signedOutRecoveryProfiles()) ?? []
-            recoveryAccounts = candidates.filter {
-                (try? launch.signedOutQueueText(for: $0).isEmpty) == false
-            }
         }
     }
 
@@ -509,6 +507,17 @@ struct NativeSharedSignInView: View {
                 .focused($focus, equals: .email)
             primary("Email me a code") { run(requestCode) }
                 .disabled(email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if passkeyAvailable {
+                Button {
+                    passkeyTask = run {
+                        defer { passkeyTask = nil }
+                        try await signInWithPasskey()
+                    }
+                } label: {
+                    Text("Use a passkey").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
             status
         }
     }
@@ -543,9 +552,6 @@ struct NativeSharedSignInView: View {
     }
 
     @ViewBuilder private var recoveryOptions: some View {
-        if !recoveryAccounts.isEmpty {
-            Button("View unsent messages") { showingUnsentQueue = true }
-        }
         if !launch.signedInAccounts.isEmpty {
             Button("Switch account") { showingAccounts = true }
         }
@@ -585,6 +591,25 @@ struct NativeSharedSignInView: View {
         self.pending = pending
         self.attempt = attempt
         step = .code
+    }
+
+    private func signInWithPasskey() async throws {
+        focus = nil
+        let pending = try await launch.beginSharedSignIn(origin: origin, rememberMethod: false,
+                                                         allowsLegacyRecovery: false,
+                                                         addingAccount: addingAccount)
+        try Task.checkCancellation()
+        guard let url = pending.transaction.sheetURL(origin: origin, method: .passkey) else {
+            throw URLError(.badURL)
+        }
+        let callback = try await NativeSignInSheet().authenticate(url)
+        try Task.checkCancellation()
+        guard pending.transaction.matchesCallback(callback) else {
+            throw URLError(.badServerResponse)
+        }
+        self.pending = pending
+        step = .finishing
+        try await finish()
     }
 
     private func resumeSignIn() async throws {
@@ -631,17 +656,19 @@ struct NativeSharedSignInView: View {
         step = .email
     }
 
-    private func run(_ operation: @escaping @MainActor () async throws -> Void) {
-        guard !busy else { return }
+    @discardableResult
+    private func run(_ operation: @escaping @MainActor () async throws -> Void) -> Task<Void, Never>? {
+        guard !busy else { return nil }
         busy = true
         message = nil
-        Task { @MainActor in
+        return Task { @MainActor in
             defer {
                 busy = false
                 updateInterruptedSignIn()
             }
             do { try await operation() }
             catch is CancellationError {}
+            catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {}
             catch NativeHostedEmailCode.Failure.expired {
                 reset()
                 message = "This sign-in expired. Request a new code."
@@ -654,6 +681,158 @@ struct NativeSharedSignInView: View {
                 launch.diagnostics.record(area: .connection, phase: .approvedConnection,
                                           transition: .failed, error: error)
                 message = "Sign-in couldn’t be completed. Try again."
+            }
+        }
+    }
+}
+
+@MainActor
+private struct NativeStandaloneSignInView: View {
+    let launch: NativeAppLaunch
+    let addingAccount: Bool
+    let close: () -> Void
+    let onSignIn: () -> Void
+
+    @State private var server = ""
+    @State private var origin: URL?
+    @State private var code = ""
+    @State private var operation: Task<Void, Never>?
+    @State private var canResumeSignIn = false
+    @State private var message: String?
+
+    var body: some View {
+        NativeSignInPage(title: origin == nil ? "Sign in to a Server" : "Enter your sign-in code") {
+            Button(action: goBack) { Label(origin == nil ? "Sign-in options" : "Change server",
+                                          systemImage: "chevron.left") }
+                .buttonStyle(.borderless)
+            if let origin {
+                codeForm(for: origin)
+            } else {
+                serverForm
+            }
+            if let message {
+                Text(message).font(.footnote)
+            }
+        }
+        .disabled(operation != nil)
+        .onDisappear { operation?.cancel() }
+    }
+
+    private var serverForm: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Enter the HTTPS address you use to open your server’s dashboard.")
+                .foregroundStyle(.hkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("HTTPS dashboard address").font(.subheadline.weight(.semibold))
+            TextField("https://harklight.example.com", text: $server)
+                .accessibilityLabel("HTTPS dashboard address")
+                .accessibilityIdentifier("sign-in-server")
+                .keyboardType(.URL)
+                .textContentType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .textFieldStyle(.roundedBorder)
+            primary("Continue") { run(discover) }
+                .disabled(server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    private func codeForm(for origin: URL) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(origin.absoluteString)
+                .foregroundStyle(.hkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("sign-in-server-destination")
+            Text("Enter the one-time sign-in code issued by the owner of this server.")
+                .foregroundStyle(.hkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("One-time sign-in code").font(.subheadline.weight(.semibold))
+            SecureField("One-time sign-in code", text: $code)
+                .accessibilityIdentifier("sign-in-code")
+                .textContentType(.oneTimeCode)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .textFieldStyle(.roundedBorder)
+            primary("Sign in") { run { try await signIn(to: origin) } }
+                .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if canResumeSignIn {
+                Button("Continue previous sign-in") { run { try await resumeSignIn(at: origin) } }
+            }
+        }
+    }
+
+    private func primary(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(title).frame(maxWidth: .infinity) }
+            .buttonStyle(.borderedProminent)
+    }
+
+    private func goBack() {
+        guard origin != nil else { close(); return }
+        origin = nil
+        canResumeSignIn = false
+        code = ""
+        message = nil
+    }
+
+    private func discover() async throws {
+        let address = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var components = URLComponents(string: address) else { throw URLError(.badURL) }
+        components.host = components.host?.lowercased()
+        if components.port == 443 { components.port = nil }
+        if components.path == "/" { components.path = "" }
+        guard let destination = components.url else { throw URLError(.badURL) }
+        let transport = try HTTPSClientAPITransport(origin: destination)
+        defer { transport.close() }
+        let methods = try await NativeSignInAPI(transport: transport).methods()
+        try Task.checkCancellation()
+        guard methods.contains(.ownerCode) else {
+            message = "This server doesn’t offer sign-in with a code. Return to sign-in options to use a full invitation."
+            return
+        }
+        origin = destination
+    }
+
+    private func resumeSignIn(at origin: URL) async throws {
+        let resumed = try await launch.retrySharedSignIn(origin: origin, addingAccount: addingAccount)
+        try Task.checkCancellation()
+        if resumed {
+            onSignIn()
+        } else {
+            message = "This sign-in expired. Ask the server owner for a new code."
+        }
+    }
+
+    private func signIn(to origin: URL) async throws {
+        let attempt = try await launch.beginSharedSignIn(origin: origin, rememberMethod: false,
+                                                         allowsLegacyRecovery: !addingAccount,
+                                                         addingAccount: addingAccount)
+        try Task.checkCancellation()
+        try await launch.finishSharedSignIn(attempt, code: code.trimmingCharacters(in: .whitespacesAndNewlines))
+        try Task.checkCancellation()
+        onSignIn()
+    }
+
+    private func run(_ action: @escaping @MainActor () async throws -> Void) {
+        guard operation == nil else { return }
+        message = nil
+        operation = Task { @MainActor in
+            defer {
+                operation = nil
+                if !Task.isCancelled, let origin {
+                    canResumeSignIn = launch.hasInterruptedSignIn(origin: origin, addingAccount: addingAccount)
+                }
+            }
+            do { try await action() }
+            catch where Task.isCancelled {}
+            catch is CancellationError {}
+            catch {
+                launch.diagnostics.record(area: .connection, phase: .approvedConnection,
+                                          transition: .failed, error: error)
+                if origin == nil {
+                    message = "Couldn’t open that HTTPS dashboard. Check its address, or return to sign-in options to use a full invitation."
+                } else {
+                    message = "Sign-in couldn’t be completed. Check your code or ask the server owner for a fresh one."
+                }
             }
         }
     }
@@ -693,6 +872,7 @@ private struct NativeSignInPage<Content: View>: View {
 /// Resolves the link type before handing it to its existing sign-in or enrollment flow.
 struct NativeSignInInvitationEntry: View {
     let launch: NativeAppLaunch
+    var addingAccount = false
     let close: () -> Void
 
     @Environment(\.openURL) private var openURL
@@ -704,6 +884,10 @@ struct NativeSignInInvitationEntry: View {
         NativeSignInPage(title: "Sign in with an invite") {
             Button(action: close) { Label("Sign-in options", systemImage: "chevron.left") }
                 .buttonStyle(.borderless)
+            if addingAccount {
+                Text("Paste the full phone invitation from the owner of the account you want to add.")
+                    .foregroundStyle(.hkSecondary)
+            }
             VStack(alignment: .leading, spacing: 8) {
                 Text("Invitation link").font(.subheadline.weight(.semibold))
                 SecureField("Paste the full link", text: $invitation)
@@ -715,7 +899,7 @@ struct NativeSignInInvitationEntry: View {
                     .accessibilityLabel("Invitation link")
             }
             Button(action: continueWithInvitation) {
-                Label("Continue", systemImage: "arrow.right")
+                Label("Check invitation", systemImage: "arrow.right")
                     .labelStyle(.titleAndIcon)
                     .frame(maxWidth: .infinity)
             }
@@ -788,5 +972,57 @@ struct NativeSignInInvitationEntry: View {
 
     private func showInvalidLink() {
         message = "Use a complete account or iPhone invitation link."
+    }
+}
+
+@MainActor
+private final class NativeSignInSheet: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private var session: ASWebAuthenticationSession?
+    private var anchor: ASPresentationAnchor?
+    private var pending: CheckedContinuation<URL, Error>?
+
+    func authenticate(_ url: URL) async throws -> URL {
+        guard let anchor = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive })?.keyWindow else {
+            throw URLError(.cannotConnectToHost)
+        }
+        self.anchor = anchor
+        defer { self.anchor = nil; session = nil }
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                pending = continuation
+                let session = ASWebAuthenticationSession(url: url, callback: .customScheme("harklight")) { url, error in
+                    if let url {
+                        self.complete(.success(url))
+                    } else {
+                        self.complete(.failure(error ?? URLError(.badServerResponse)))
+                    }
+                }
+                session.presentationContextProvider = self
+                session.prefersEphemeralWebBrowserSession = true
+                self.session = session
+                if !session.start() {
+                    complete(.failure(URLError(.cannotConnectToHost)))
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in self.cancel() }
+        }
+    }
+
+    private func cancel() {
+        complete(.failure(CancellationError()))
+        session?.cancel()
+    }
+
+    private func complete(_ result: Result<URL, Error>) {
+        let continuation = pending
+        pending = nil
+        continuation?.resume(with: result)
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        anchor ?? ASPresentationAnchor()
     }
 }

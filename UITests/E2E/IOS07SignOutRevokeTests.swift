@@ -49,15 +49,641 @@ final class IOS07SignOutRevokeTests: XCTestCase {
                       "after a relaunch the phone is still disconnected")
     }
 
+    func testDifferentServerInvitationCanKeepOrAddAccount() throws {
+        let driver = try E2EDriver.connect()
+        let stack = try driver.stack()
+        let servers = try XCTUnwrap(stack["servers"] as? [String: [String: Any]])
+        guard let currentServer = servers["main"]?["name"] as? String,
+              let invitedServer = servers["invited"]?["name"] as? String,
+              currentServer != invitedServer else {
+            throw XCTSkip("Requires isolated main and invited Servers with distinct names.")
+        }
+        let currentAgent = try driver.enrollAgent("current")
+        let invitedAgent = try driver.enrollAgent("invited", server: "invited")
+        let currentMessage = try currentAgent.send("fyi", title: "Current account message")
+        let invitedMessage = try invitedAgent.send("fyi", title: "Invited account message")
+
+        let phone = E2EApp()
+        let app = phone.app
+        phone.launch()
+        try phone.join(driver: driver, invitation: try driver.invitation(), deviceName: "Original phone")
+        XCTAssertNotNil(phone.row(titled: currentMessage.title))
+
+        let invitation = try driver.invitation(server: "invited")
+        showSecondInvitation(invitation, in: phone)
+        XCTAssertTrue(app.staticTexts["Add an account?"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Current account"].exists)
+        XCTAssertTrue(app.staticTexts["Invited server"].exists)
+        XCTAssertTrue(app.staticTexts[currentServer].exists)
+        XCTAssertTrue(app.staticTexts[invitedServer].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts[
+            "Add account keeps your current account and adds the account from this invitation."
+        ].exists)
+        phone.tapScrolling(app.buttons["Keep current account"])
+        try phone.waitForInbox()
+        XCTAssertNotNil(phone.row(titled: currentMessage.title))
+        XCTAssertNil(phone.row(titled: invitedMessage.title, timeout: 4, pull: false))
+
+        showSecondInvitation(invitation, in: phone)
+        let add = app.buttons["Add account"]
+        XCTAssertTrue(add.waitForExistence(timeout: 15))
+        phone.tapScrolling(add)
+        try phone.approveJoin(driver: driver, deviceName: "Second account phone", server: "invited")
+        try selectStandaloneAccount(server: invitedServer, in: phone)
+        XCTAssertNotNil(phone.row(titled: invitedMessage.title))
+
+        app.terminate()
+        phone.launch()
+        XCTAssertNotNil(phone.row(titled: invitedMessage.title))
+        openSettings(phone)
+        let original = app.buttons.matching(NSPredicate(
+            format: "label == %@ OR label == %@", currentServer, driver.person)).firstMatch
+        XCTAssertTrue(phone.reveal(original))
+        original.tap()
+        XCTAssertNotNil(phone.row(titled: currentMessage.title))
+    }
+
+    func testStandaloneOwnerCodeFirstSignInAndAddingToHosted() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let standaloneOrigin = environment["HARKLIGHT_STANDALONE_FIXTURE_ORIGIN"],
+              let standaloneAccount = environment["HARKLIGHT_STANDALONE_FIXTURE_ACCOUNT_NAME"],
+              let hostedOrigin = environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"],
+              let hostedAccount = environment["HARKLIGHT_HOSTED_FIXTURE_ACCOUNT_NAME"],
+              let email = environment["HARKLIGHT_HOSTED_FIXTURE_EMAIL"],
+              let mail = environment["HARKLIGHT_HOSTED_FIXTURE_MAIL"].flatMap(URL.init(string:)),
+              let fixture = environment["HARKLIGHT_STANDALONE_FIXTURE_URL"].flatMap(URL.init(string:)) else {
+            throw XCTSkip("Requires isolated S1 owner-code and Hosted email sign-in fixtures.")
+        }
+
+        let first = E2EApp(extraArguments: ["--harklight-test-no-apns"])
+        first.launch()
+        defer { first.app.terminate() }
+        try await signInToStandalone(standaloneOrigin, fixture: fixture, in: first)
+        first.app.terminate()
+        first.launch()
+        try first.waitForInbox()
+        openSettings(first)
+        assertAccount(first.app.buttons[standaloneAccount], isCurrent: true, in: first)
+        first.app.terminate()
+
+        let phone = E2EApp(extraArguments: ["--harklight-test-no-apns"])
+        let app = phone.app
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = hostedOrigin
+        phone.launch()
+        defer { app.terminate() }
+        try await signInToHosted(email: email, mailbox: mail, in: phone)
+        openSettings(phone)
+        let hostedServer = try XCTUnwrap(URL(string: hostedOrigin)?.host)
+        let currentHosted = app.buttons.matching(NSPredicate(
+            format: "label == %@ OR (label == %@ AND value == %@)",
+            hostedAccount, hostedServer, "Current")).firstMatch
+        assertAccount(currentHosted, isCurrent: true, in: phone)
+        let hostedTitle = currentHosted.label
+        let hosted = app.buttons[hostedTitle]
+        phone.tapScrolling(app.buttons["Sign in to another account"])
+        try await signInToStandalone(standaloneOrigin, fixture: fixture, in: phone)
+
+        app.terminate()
+        phone.launch()
+        try phone.waitForInbox()
+        openSettings(phone)
+        let standalone = app.buttons[standaloneAccount]
+        assertAccount(standalone, isCurrent: true, in: phone)
+        assertAccount(hosted, isCurrent: false, in: phone)
+        assertOneAccountsSection(in: app)
+        phone.attachScreen("Standalone active with Hosted retained")
+        phone.tapScrolling(hosted)
+        try phone.waitForInbox()
+        openSettings(phone)
+        assertAccount(hosted, isCurrent: true, in: phone)
+        assertAccount(standalone, isCurrent: false, in: phone)
+        phone.attachScreen("Hosted active with standalone retained")
+        phone.tapScrolling(standalone)
+        try phone.waitForInbox()
+        openSettings(phone)
+        assertAccount(standalone, isCurrent: true, in: phone)
+        assertAccount(hosted, isCurrent: false, in: phone)
+
+        phone.tapScrolling(app.buttons["Sign in to another account"])
+        try await signInToStandalone(standaloneOrigin, fixture: fixture, in: phone)
+        openSettings(phone)
+        assertAccount(standalone, isCurrent: true, in: phone)
+        assertAccount(hosted, isCurrent: false, in: phone)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", standaloneAccount)).count, 1)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", hostedTitle)).count, 1)
+        phone.attachScreen("Reauthenticated standalone account still has one Accounts row")
+    }
+
+    func testPreS1StandaloneSignInFallsBackToFullInvitation() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let origin = environment["HARKLIGHT_PRE_S1_FIXTURE_ORIGIN"],
+              let fixture = environment["HARKLIGHT_STANDALONE_FIXTURE_URL"].flatMap(URL.init(string:)) else {
+            throw XCTSkip("Requires an isolated pre-S1 Server and invitation fixture.")
+        }
+        let phone = E2EApp(extraArguments: ["--harklight-test-no-apns"])
+        let app = phone.app
+        phone.launch()
+        defer { app.terminate() }
+        enterStandaloneAddress(origin, in: phone)
+        XCTAssertTrue(app.staticTexts[
+            "This server doesn’t offer sign-in with a code. Return to sign-in options to use a full invitation."
+        ].waitForExistence(timeout: 25))
+        XCTAssertFalse(app.secureTextFields["sign-in-code"].exists)
+        phone.attachScreen("Pre-S1 full invitation fallback")
+        phone.tapScrolling(app.buttons["Sign-in options"])
+
+        let invite: ConnectionsInvitation = try await connectionsCall("invite", at: fixture, body: [:])
+        phone.submitInvitation(invite.invitation)
+        XCTAssertFalse(app.textFields["sign-in-server"].exists)
+        XCTAssertTrue(app.staticTexts["Verified address"].waitForExistence(timeout: 15))
+        assertNoSignInRecovery(in: app)
+        phone.attachScreen("Verified invitation review")
+        let request = phone.submitJoinRequest(deviceName: "Pre-S1 fallback phone")
+        let approval: ConnectionsApproval = try await connectionsCall(
+            "approve", at: fixture, body: ["code": request.code, "deviceName": request.deviceLabel])
+        XCTAssertTrue(approval.approved)
+        try phone.waitForInbox(within: 180)
+        openSettings(phone)
+        assertAccount(app.buttons[invite.accountName], isCurrent: true, in: phone)
+    }
+
+    private struct StandaloneCode: Decodable { let code: String }
+
+    private func signInToStandalone(_ origin: String, fixture: URL, in phone: E2EApp) async throws {
+        enterStandaloneAddress(origin, in: phone)
+        let app = phone.app
+        let destination = app.staticTexts["sign-in-server-destination"]
+        XCTAssertTrue(destination.waitForExistence(timeout: 25))
+        XCTAssertEqual(destination.label, origin)
+        XCTAssertFalse(app.buttons["Sign in with an invite"].exists)
+        assertNoSignInRecovery(in: app)
+        phone.attachScreen("Selected standalone dashboard and owner-code entry")
+        let issued: StandaloneCode = try await connectionsCall("owner-code", at: fixture, body: [:])
+        let field = app.secureTextFields["sign-in-code"]
+        XCTAssertTrue(field.exists)
+        field.tap()
+        field.typeText(issued.code)
+        phone.tapScrolling(app.buttons["Sign in"])
+        try phone.waitForInbox(within: 120)
+    }
+
+    private func enterStandaloneAddress(_ origin: String, in phone: E2EApp) {
+        let app = phone.app
+        XCTAssertTrue(app.textFields["sign-in-email"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Sign in"].exists)
+        XCTAssertTrue(app.buttons["Email me a code"].exists)
+        XCTAssertFalse(app.textFields["sign-in-server"].exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "Sign in with an invite").count, 1)
+        assertNoSignInRecovery(in: app)
+        phone.attachScreen("Sign-in entry offers Hosted, Server and one invitation action")
+        let standalone = app.buttons["Sign in to a Server"]
+        XCTAssertTrue(phone.reveal(standalone))
+        phone.tapScrolling(standalone)
+        let field = app.textFields["sign-in-server"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Sign in with an invite"].exists)
+        assertNoSignInRecovery(in: app)
+        phone.attachScreen("HTTPS dashboard chooser")
+        field.tap()
+        field.typeText(origin)
+        phone.tapScrolling(app.buttons["Continue"])
+    }
+
+    private func assertNoSignInRecovery(in app: XCUIApplication) {
+        for title in ["View unsent messages", "View unsent items", "View unsent text", "Unsent prompts"] {
+            XCTAssertFalse(app.buttons[title].exists, "\(title) belongs in the signed-in composer")
+        }
+    }
+
+    func testHostedAndStandaloneAccountSwitching() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let origin = environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"],
+              let email = environment["HARKLIGHT_HOSTED_FIXTURE_EMAIL"],
+              let mail = environment["HARKLIGHT_HOSTED_FIXTURE_MAIL"].flatMap(URL.init(string:)),
+              let hostedAccount = environment["HARKLIGHT_HOSTED_FIXTURE_ACCOUNT_NAME"],
+              let connections = environment["HARKLIGHT_CONNECTIONS_FIXTURE_URL"].flatMap(URL.init(string:)) else {
+            throw XCTSkip("Requires a synthetic Hosted mailbox and the standalone Connections browser fixture.")
+        }
+        let driver = try E2EDriver.connect()
+        let phone = E2EApp(extraArguments: ["--harklight-test-no-apns"])
+        let app = phone.app
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = origin
+        phone.launch()
+        defer { app.terminate() }
+
+        try await signInToHosted(email: email, mailbox: mail, in: phone)
+        openSettings(phone)
+        let hostedServer = try XCTUnwrap(URL(string: origin)?.host)
+        let hosted = app.buttons.matching(NSPredicate(
+            format: "label == %@ OR (label == %@ AND value == %@)",
+            hostedAccount, hostedServer, "Current")).firstMatch
+        assertAccount(hosted, isCurrent: true, in: phone)
+        let hostedTitle = hosted.label
+        let hostedRow = app.buttons[hostedTitle]
+        assertOneAccountsSection(in: app)
+        phone.attachScreen("Hosted connected before the standalone invitation")
+        closeSettings(phone)
+
+        let invite: ConnectionsInvitation = try await connectionsCall("invite", at: connections, body: [:])
+        showSecondInvitation(invite.invitation, in: phone)
+        XCTAssertTrue(app.staticTexts["Add an account?"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Current server"].exists)
+        XCTAssertTrue(app.staticTexts["Invited server"].exists)
+        XCTAssertTrue(app.staticTexts[hostedTitle].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts[invite.serverName].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["Verified address"].exists)
+        phone.attachScreen("Verified standalone invitation and current Hosted account")
+        phone.tapScrolling(app.buttons["Keep current account"])
+        try phone.waitForInbox()
+        openSettings(phone)
+        assertAccount(hostedRow, isCurrent: true, in: phone)
+        closeSettings(phone)
+
+        showSecondInvitation(invite.invitation, in: phone)
+        phone.tapScrolling(app.buttons["Add account"])
+        XCTAssertTrue(app.buttons["Join"].waitForExistence(timeout: 15))
+        phone.attachScreen("Standalone Server confirmation before approval")
+        let request = phone.submitJoinRequest(deviceName: "Second account phone")
+        XCTAssertTrue(app.staticTexts[request.deviceLabel].firstMatch.exists,
+                      "the pending request shows the same device label entered on the phone")
+        let guidance = app.staticTexts.matching(NSPredicate(
+            format: "label CONTAINS %@", "Code on the device")).firstMatch
+        XCTAssertTrue(phone.reveal(guidance))
+        XCTAssertTrue(guidance.label.contains("Review and approve"))
+        XCTAssertTrue(guidance.label.contains("Approve this connection"))
+        XCTContext.runActivity(named: "Owner approval guidance") {
+            let attachment = XCTAttachment(screenshot: guidance.screenshot())
+            attachment.lifetime = .keepAlways
+            $0.add(attachment)
+        }
+        let approval: ConnectionsApproval = try await connectionsCall(
+            "approve", at: connections, body: ["code": request.code, "deviceName": request.deviceLabel])
+        XCTAssertTrue(approval.approved)
+        try phone.waitForInbox(within: 180)
+        try selectStandaloneAccount(server: invite.serverName, in: phone)
+
+        app.terminate()
+        phone.launch()
+        try phone.waitForInbox()
+        openSettings(phone)
+        let standalone = app.buttons[invite.accountName]
+        assertAccount(standalone, isCurrent: true, in: phone)
+        assertAccount(hostedRow, isCurrent: false, in: phone)
+        assertOneAccountsSection(in: app)
+        phone.attachScreen("Both connected accounts with standalone active")
+        hostedRow.tap()
+        try phone.waitForInbox()
+        openSettings(phone)
+        assertAccount(hostedRow, isCurrent: true, in: phone)
+        assertAccount(standalone, isCurrent: false, in: phone)
+        assertOneAccountsSection(in: app)
+        phone.attachScreen("After switching back to Hosted")
+        standalone.tap()
+        try phone.waitForInbox()
+        openSettings(phone)
+        assertAccount(standalone, isCurrent: true, in: phone)
+        assertAccount(hostedRow, isCurrent: false, in: phone)
+        assertOneAccountsSection(in: app)
+        phone.attachScreen("After switching back to standalone")
+        closeSettings(phone)
+        let savedServer = try prepareDisconnectedAccount(driver: driver, in: phone)
+        try selectStandaloneAccount(server: invite.serverName, in: phone)
+        openSettings(phone)
+        assertAccount(standalone, isCurrent: true, in: phone)
+        assertAccount(hostedRow, isCurrent: false, in: phone)
+        assertSavedAccount(on: savedServer, in: phone)
+        phone.attachScreen("Two connected accounts and the disconnected fixture in one Accounts list")
+        try verifyLocalAccountDeletion(standalone: standalone, standaloneName: invite.accountName,
+                                       standaloneServer: invite.serverName, hosted: hostedRow,
+                                       savedServer: savedServer, in: phone)
+    }
+
+    func testDeletesOnlySelectedLocalAccount() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let origin = environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"],
+              let email = environment["HARKLIGHT_HOSTED_FIXTURE_EMAIL"],
+              let mail = environment["HARKLIGHT_HOSTED_FIXTURE_MAIL"].flatMap(URL.init(string:)),
+              let hostedServer = URL(string: origin)?.host,
+              let hostedAccount = environment["HARKLIGHT_HOSTED_FIXTURE_ACCOUNT_NAME"] else {
+            throw XCTSkip("Requires a synthetic Hosted mailbox and the isolated native Server fixture.")
+        }
+        let driver = try E2EDriver.connect()
+        let stack = try driver.stack()
+        let servers = try XCTUnwrap(stack["servers"] as? [String: [String: Any]])
+        let standaloneServer = try XCTUnwrap(servers["main"]?["name"] as? String)
+        let phone = E2EApp(extraArguments: ["--harklight-test-no-apns"])
+        let app = phone.app
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = origin
+        phone.launch()
+        defer { app.terminate() }
+
+        try await signInToHosted(email: email, mailbox: mail, in: phone)
+        openSettings(phone)
+        let hosted = app.buttons.matching(NSPredicate(
+            format: "label == %@ OR (label == %@ AND value == %@)",
+            hostedAccount, hostedServer, "Current")).firstMatch
+        assertAccount(hosted, isCurrent: true, in: phone)
+        let hostedRow = app.buttons[hosted.label]
+        closeSettings(phone)
+
+        showSecondInvitation(try driver.invitation(), in: phone)
+        phone.tapScrolling(app.buttons["Add account"])
+        try phone.approveJoin(driver: driver, deviceName: "Local delete fixture phone")
+        let savedServer = try prepareDisconnectedAccount(driver: driver, in: phone)
+        try selectStandaloneAccount(server: standaloneServer, in: phone)
+        openSettings(phone)
+        let standalone = app.buttons.matching(NSPredicate(
+            format: "label == %@ OR value BEGINSWITH[c] %@", standaloneServer, standaloneServer + ",")).firstMatch
+        assertAccount(standalone, isCurrent: true, in: phone)
+        assertAccount(hostedRow, isCurrent: false, in: phone)
+        assertSavedAccount(on: savedServer, in: phone)
+        try verifyLocalAccountDeletion(standalone: standalone, standaloneName: standalone.label,
+                                       standaloneServer: standaloneServer, hosted: hostedRow,
+                                       savedServer: savedServer, in: phone)
+    }
+
+    private func verifyLocalAccountDeletion(standalone: XCUIElement, standaloneName: String,
+                                            standaloneServer: String, hosted: XCUIElement,
+                                            savedServer: String, in phone: E2EApp) throws {
+        let app = phone.app
+        let namedAccount = standaloneName == standaloneServer ? standaloneName : "\(standaloneName) on \(standaloneServer)"
+        let actions = app.buttons["Actions for \(namedAccount)"]
+        let confirm = app.staticTexts["Delete account from this iPhone?"]
+        XCTAssertTrue(phone.reveal(actions))
+        actions.tap()
+        app.buttons["Delete"].firstMatch.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(
+            format: "label CONTAINS %@ AND label CONTAINS %@", namedAccount, "unsent text")).firstMatch.exists)
+        let cancel = app.buttons["Cancel"]
+        if cancel.waitForExistence(timeout: 1) {
+            cancel.tap()
+        } else if app.popovers.firstMatch.exists {
+            tapOutside(app.popovers.firstMatch, in: app)
+        } else {
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        }
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
+        assertAccount(standalone, isCurrent: true, in: phone)
+        assertAccount(hosted, isCurrent: false, in: phone)
+        assertSavedAccount(on: savedServer, in: phone)
+
+        let disconnected = savedAccountRows(on: savedServer, in: app).firstMatch
+        XCTAssertTrue(phone.reveal(disconnected))
+        let savedTitle = disconnected.label
+        let savedName = savedTitle == savedServer ? savedTitle : "\(savedTitle) on \(savedServer)"
+        disconnected.swipeLeft()
+        let swipeDelete = app.buttons["Delete"].firstMatch
+        XCTAssertTrue(swipeDelete.waitForExistence(timeout: 5))
+        swipeDelete.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(
+            format: "label CONTAINS %@ AND label CONTAINS %@", savedName, "unsent text")).firstMatch.exists)
+        app.buttons["Delete"].firstMatch.tap()
+        XCTAssertTrue(disconnected.waitForNonExistence(timeout: 10))
+        assertAccount(standalone, isCurrent: true, in: phone)
+        assertAccount(hosted, isCurrent: false, in: phone)
+
+        XCTAssertTrue(phone.reveal(actions))
+        actions.tap()
+        app.buttons["Delete"].firstMatch.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        app.buttons["Delete"].firstMatch.tap()
+        XCTAssertTrue(standalone.waitForNonExistence(timeout: 15))
+        closeSettings(phone)
+        try phone.waitForInbox()
+        openSettings(phone)
+        assertAccount(hosted, isCurrent: true, in: phone)
+        let hostedActions = app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Actions for " + hosted.label)).firstMatch
+        XCTAssertTrue(phone.reveal(hostedActions))
+        hostedActions.tap()
+        app.buttons["Delete"].firstMatch.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        app.buttons["Delete"].firstMatch.tap()
+        XCTAssertTrue(app.textFields["sign-in-email"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["Unsent prompts"].exists)
+        XCTAssertFalse(app.buttons["View unsent messages"].exists)
+    }
+
+    private struct ConnectionsInvitation: Decodable {
+        let invitation: String
+        let serverName: String
+        let accountName: String
+    }
+
+    private struct ConnectionsApproval: Decodable { let approved: Bool }
+
+    private func connectionsCall<Response: Decodable>(_ action: String, at base: URL,
+                                                       body: [String: String]) async throws -> Response {
+        var request = URLRequest(url: base.appending(path: action), timeoutInterval: 240)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(body)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode
+        guard status == 200 else {
+            let detail = status.map(String.init) ?? "no HTTP status"
+            throw E2EUIError("The private Connections browser fixture could not complete \(action) (\(detail)).")
+        }
+        return try JSONDecoder().decode(Response.self, from: data)
+    }
+
+    /// Sets up one archived account without disconnecting either account under test.
+    /// This setup uses the separate released Server fixture, never the browser candidate.
+    private func prepareDisconnectedAccount(driver: E2EDriver, in phone: E2EApp) throws -> String {
+        showSecondInvitation(try driver.invitation(server: "invited"), in: phone)
+        phone.tapScrolling(phone.app.buttons["Add account"])
+        try phone.approveJoin(driver: driver, deviceName: "Archive fixture phone", server: "invited")
+        let stack = try driver.stack()
+        let servers = try XCTUnwrap(stack["servers"] as? [String: [String: Any]])
+        let server = try XCTUnwrap(servers["invited"]?["name"] as? String)
+        try selectStandaloneAccount(server: server, in: phone)
+        try verifyUnsentPromptInsertion(driver: driver, in: phone)
+        openSettings(phone)
+        let disconnect = phone.app.buttons["Disconnect this phone…"]
+        XCTAssertTrue(phone.reveal(disconnect))
+        disconnect.tap()
+        let confirm = phone.app.buttons["Disconnect this phone"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        confirm.tap()
+        XCTAssertTrue(disconnect.waitForNonExistence(timeout: E2EApp.timeout),
+                      "the standalone account leaves its connected Settings state")
+        phone.app.terminate()
+        phone.launch()
+        try phone.waitForInbox()
+        return server
+    }
+
+    private func verifyUnsentPromptInsertion(driver: E2EDriver, in phone: E2EApp) throws {
+        let agent = try driver.enrollAgent("composer", server: "invited")
+        let first = try agent.send("request", title: "Prompt source " + driver.run, extra: ["--choice", "Proceed"])
+        let second = try agent.send("request", title: "Prompt destination " + driver.run, extra: ["--choice", "Proceed"])
+        let app = phone.app
+        let add = app.buttons["sample-chat-add-attachment"]
+        let composer = app.textViews["sample-chat-composer"]
+
+        func openChat(_ title: String) throws {
+            let row = try XCTUnwrap(phone.row(titled: title))
+            phone.tapScrolling(row)
+            let chat = app.buttons["Chat"].firstMatch
+            XCTAssertTrue(phone.reveal(chat))
+            phone.tapScrolling(chat)
+            XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        }
+
+        func dismissChat() {
+            let close = app.buttons["conversation-close"]
+            let popover = app.popovers.firstMatch
+            if close.isHittable {
+                close.tap()
+            } else if popover.exists {
+                tapOutside(popover, in: app)
+            } else {
+                let window = app.windows.firstMatch
+                let top = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12))
+                let lower = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82))
+                top.press(forDuration: 0.05, thenDragTo: lower, withVelocity: .fast, thenHoldForDuration: 0)
+            }
+            XCTAssertTrue(composer.waitForNonExistence(timeout: 5))
+            phone.goBack()
+        }
+
+        try openChat(first.title)
+        add.tap()
+        XCTAssertTrue(app.buttons["Photos"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Unsent prompts"].exists)
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        let savedText = "Synthetic prompt for the matching account"
+        composer.tap()
+        composer.typeText(savedText)
+        dismissChat()
+
+        try openChat(second.title)
+        add.tap()
+        let entry = app.buttons.matching(identifier: "chat-unsent-prompts")
+        XCTAssertTrue(entry.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(entry.count, 1)
+        entry.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Unsent prompts"].waitForExistence(timeout: 10))
+        let prompt = app.buttons["unsent-prompt-row"]
+        XCTAssertTrue(prompt.exists)
+        XCTAssertFalse(app.buttons["Copy"].exists)
+        prompt.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        XCTAssertEqual(composer.value as? String, savedText)
+        XCTAssertFalse(app.navigationBars["Unsent prompts"].exists)
+        XCTAssertFalse(app.staticTexts[savedText].exists)
+        dismissChat()
+    }
+
+    private func selectStandaloneAccount(server: String, in phone: E2EApp) throws {
+        openSettings(phone)
+        let row = phone.app.buttons.matching(NSPredicate(
+            format: "label == %@ OR value BEGINSWITH[c] %@", server, server + ",")).firstMatch
+        XCTAssertTrue(phone.reveal(row))
+        if row.isSelected {
+            closeSettings(phone)
+        } else {
+            row.tap()
+            try phone.waitForInbox()
+            openSettings(phone)
+            assertAccount(row, isCurrent: true, in: phone)
+            closeSettings(phone)
+        }
+    }
+
+    private func assertAccount(_ row: XCUIElement, isCurrent: Bool, in phone: E2EApp) {
+        XCTAssertTrue(phone.reveal(row))
+        XCTAssertEqual(row.isSelected, isCurrent)
+        XCTAssertEqual(row.isEnabled, !isCurrent)
+    }
+
+    private func savedAccountRows(on server: String, in app: XCUIApplication) -> XCUIElementQuery {
+        app.buttons.matching(NSPredicate(format: "value == %@", "\(server), Disconnected · Read-only"))
+    }
+
+    private func assertSavedAccount(on server: String, in phone: E2EApp) {
+        let savedRows = savedAccountRows(on: server, in: phone.app)
+        let disconnected = savedRows.firstMatch
+        XCTAssertTrue(phone.reveal(disconnected))
+        XCTAssertEqual(savedRows.count, 1)
+        XCTAssertFalse(disconnected.isSelected)
+        XCTAssertFalse(phone.app.buttons["View unsent items"].exists)
+        XCTAssertFalse(phone.app.buttons["Unsent prompts"].exists)
+        XCTAssertFalse(phone.app.staticTexts.matching(NSPredicate(
+            format: "label ==[c] %@", "Saved accounts")).firstMatch.exists)
+    }
+
+    private func assertOneAccountsSection(in app: XCUIApplication) {
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Accounts")).count, 1)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Account")).firstMatch.exists)
+    }
+
+    private func signInToHosted(email: String, mailbox: URL, in phone: E2EApp) async throws {
+        struct Mail: Decodable {
+            let id: String
+            let to: [String]
+            let subject: String
+            let text: String
+        }
+        func messages() async throws -> [Mail] {
+            let (data, response) = try await URLSession.shared.data(from: mailbox.appending(path: "messages"))
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            return try JSONDecoder().decode([Mail].self, from: data)
+        }
+
+        let prior = Set(try await messages().map(\.id))
+        let app = phone.app
+        let field = app.textFields["sign-in-email"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText(email)
+        app.buttons["Email me a code"].tap()
+        let codeField = app.secureTextFields["sign-in-code"]
+        XCTAssertTrue(codeField.waitForExistence(timeout: 15))
+        let deadline = ContinuousClock.now + .seconds(30)
+        var code: String?
+        repeat {
+            let mail = try await messages().last {
+                !prior.contains($0.id) && $0.to.contains(email) && $0.subject == "Your Harklight sign-in code"
+            }
+            code = mail?.text.split(whereSeparator: \.isNewline).first.map(String.init)
+            if code == nil { try await Task.sleep(for: .milliseconds(400)) }
+        } while code == nil && ContinuousClock.now < deadline
+        codeField.tap()
+        codeField.typeText(try XCTUnwrap(code, "The isolated mailbox received no code."))
+        app.buttons["Sign in"].tap()
+        try phone.waitForInbox()
+    }
+
+    private func showSecondInvitation(_ invitation: String, in phone: E2EApp) {
+        openSettings(phone)
+        let add = phone.app.buttons["Sign in to another account"]
+        XCTAssertTrue(phone.reveal(add))
+        add.tap()
+        phone.submitInvitation(invitation)
+    }
+
     /// iPhone shows Settings in the Inbox toolbar; the iPad keeps it in the toolbar's More menu.
     private func openSettings(_ phone: E2EApp) {
         let app = phone.app
         let settings = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
                                                         "inbox-settings", "Settings")).firstMatch
-        if !settings.waitForExistence(timeout: 10) {
-            let more = app.buttons["TopOverflowBarButtonItem"]
-            XCTAssertTrue(more.waitForExistence(timeout: 10), "the toolbar offers More")
-            more.tap()
+        if !settings.waitForExistence(timeout: 4) {
+            let sidebar = app.buttons["Show Sidebar"].firstMatch
+            if sidebar.exists && sidebar.isHittable { sidebar.tap() }
+        }
+        if !settings.waitForExistence(timeout: 5) {
+            let more = app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier CONTAINS[c] %@ OR label IN %@", "Overflow", ["More", "More Options"])).firstMatch
+            if more.exists && more.isHittable {
+                more.tap()
+            } else if UIDevice.current.userInterfaceIdiom == .pad {
+                // The portrait iPad's compact sidebar toolbar can render the ellipsis
+                // without an accessibility identifier in this runtime.
+                app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.213, dy: 0.046)).tap()
+            }
         }
         XCTAssertTrue(settings.waitForExistence(timeout: 10), "Settings is offered")
         phone.tapScrolling(settings)

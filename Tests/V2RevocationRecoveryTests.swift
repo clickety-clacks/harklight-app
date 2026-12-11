@@ -874,6 +874,88 @@ final class V2RevocationRecoveryTests: XCTestCase {
     }
 
     @MainActor
+    func testLocalAccountDeletionRemovesOnlySelectedPersistenceAndArchive() async throws {
+        let namespace = "local-account-delete-" + UUID().uuidString
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        let join = NativeGuidedJoinStore(namespace: namespace)
+        let persistence = MemoryPendingActionPersistence()
+        defer {
+            SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                           kSecAttrService as String: namespace] as CFDictionary)
+        }
+
+        func account(_ name: String) -> NativeEnrollmentRecord {
+            NativeEnrollmentRecord(host: name + ".example", enrollmentPort: 443, relayPort: 443,
+                trustedRootDER: Data(), identityLabel: "", deviceID: namespace + name,
+                approvalCode: "", statusSecret: "", expiresAt: nil, statusExpiresAt: nil, personID: name)
+        }
+
+        let kept = account("kept")
+        let deleted = account("deleted")
+        var deletedArchive = account("deleted-archive")
+        deletedArchive.v2Revoked = true
+        let keptID = try XCTUnwrap(kept.accountIdentity)
+        let deletedID = try XCTUnwrap(deleted.accountIdentity)
+        let archiveID = try XCTUnwrap(deletedArchive.accountIdentity)
+        let saved = Data("test storage".utf8)
+        for identity in [keptID, deletedID, archiveID] {
+            try persistence.commit(saved, identity: identity)
+        }
+        try enrollment.retainAccount(kept)
+        try enrollment.retainAccount(deletedArchive)
+        let archive = try join.archiveRevokedInstallation(deletedArchive, stagedText: [ExactText("Archive draft")],
+                                                          clearActive: true, v2SignOut: true)
+        try enrollment.retainAccount(deleted)
+        let launch = NativeAppLaunch(arguments: [], enrollmentStore: enrollment, joinStore: join,
+                                     archivedPersistence: { persistence }, signInTransport: { _, _ in
+            XCTFail("Removing local records must not open a Server connection.")
+            throw URLError(.unsupportedURL)
+        })
+        try await launch.deleteLocalAccount(deleted, archives: [archive])
+
+        XCTAssertEqual(try enrollment.accounts().map(\.accountIdentity), [keptID])
+        XCTAssertEqual(try enrollment.load()?.accountIdentity, keptID)
+        XCTAssertEqual(try persistence.load(identity: keptID), saved)
+        XCTAssertNil(try persistence.load(identity: deletedID))
+        XCTAssertNil(try persistence.load(identity: archiveID))
+        XCTAssertTrue(try join.archivedDepartures().isEmpty)
+    }
+
+    @MainActor
+    func testUnsentPromptsUsePersistedRecencyAndStayInTheirAccount() throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("first.example"),
+                                       personID: ExactText("person"), deviceID: ExactText("phone"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let persistence = MemoryPendingActionPersistence()
+        let store = try ClientRepository(context: context, persistence: persistence)
+        let model = ServerModelV2Store(fileURL: nil)
+        let item = #"{"item_id":"item","rev":1,"sender":"sender","request_revision":1,"message":{"title":"Question","answer_ui":{"schema":"attention-client.actions/1","actions":[{"id":"reply","label":"Reply","kind":"text"}]}},"files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":true,"started":true}}"#
+        try model.apply([ServerModelV2Store.Change(rev: 1, kind: "item", data: Data(item.utf8))], cursor: 1)
+        try store.restoreCachedServerState(ServerModelV2Projection.cachedState(model.snapshot, identity: identity),
+                                           context: context)
+        let key = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"), messageID: ExactText("item"))
+        let binding = ConversationBinding(request: key, revision: 1)
+        XCTAssertTrue(try store.unsentConversationPrompts(context: context).isEmpty)
+        for index in 1...7 {
+            try store.saveConversationDraft(ConversationDraft(binding: binding, text: ExactText("Prompt \(index)")),
+                                            context: context)
+            _ = try store.queueChatMessage(binding, context: context)
+        }
+
+        let reopened = try ClientRepository(context: context, persistence: persistence)
+        let prompts = try reopened.unsentConversationPrompts(context: context)
+        XCTAssertEqual(prompts.map(\.text.rawValue), (1...7).reversed().map { "Prompt \($0)" })
+        XCTAssertEqual(prompts.prefix(5).map(\.text.rawValue), (3...7).reversed().map { "Prompt \($0)" })
+        XCTAssertTrue(prompts.allSatisfy { $0.binding == binding && $0.timestamp != nil })
+
+        let other = ProfileContext(identity: ProfileIdentity(trustedRelayAuthority: ExactText("other.example"),
+            personID: identity.personID, deviceID: identity.deviceID), transportMode: .relay)
+        XCTAssertThrowsError(try reopened.unsentConversationPrompts(context: other))
+        let otherStore = try ClientRepository(context: other, persistence: persistence)
+        XCTAssertTrue(try otherStore.unsentConversationPrompts(context: other).isEmpty)
+    }
+
+    @MainActor
     func testRevocationKeepsQueuedTextAndFlushedDraftBeforeAndAfterReenrolment() async throws {
         let namespace = "v2-revocation-test-" + UUID().uuidString
         let enrollment = NativeEnrollmentStore(service: namespace)
@@ -933,6 +1015,7 @@ final class V2RevocationRecoveryTests: XCTestCase {
         let recovered = try XCTUnwrap(relaunched.enrollmentRecoveryArchives.first)
         XCTAssertEqual(recovered.archiveID, archive.archiveID)
         XCTAssertEqual(try relaunched.recoveredUnsentText(for: recovered), text)
+
         var other = record
         other.personID = "other-person"
         other.v2Revoked = true
