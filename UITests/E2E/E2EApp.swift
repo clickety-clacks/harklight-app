@@ -98,7 +98,14 @@ struct E2EApp {
         while !inboxReady.exists && Date() < deadline {
             let allow = springboard.buttons["Allow"]
             if allowNotifications, allow.exists { allow.tap() }
-            tapFirstShown(labels)
+            if app.staticTexts["Waiting for approval"].exists {
+                // The top-bar Not now belongs to the already connected account.
+                // Finish the approved join before considering notification controls.
+                let check = app.buttons["Check again"]
+                if reveal(check, timeout: 5) { tapScrolling(check) }
+            } else {
+                tapFirstShown(labels)
+            }
             if inboxReady.waitForExistence(timeout: 3) { break }
         }
         guard inboxReady.exists else {
