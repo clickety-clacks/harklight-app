@@ -732,12 +732,6 @@ final class SampleWorkspaceUITests: XCTestCase {
             XCTAssertTrue(link.waitForExistence(timeout: 5))
             link.tap()
             XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 10))
-            app.activate()
-            if app.buttons["request-heading"].exists {
-                let back = app.navigationBars.buttons["FYIs"].firstMatch
-                if back.exists { back.tap() }
-            }
-            openFYIListIfNeeded(app)
         }
 
         func captureIcon(_ name: String) -> Data {
@@ -773,6 +767,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertGreaterThan(detailBody.frame.height, compressedHeight, "The regular detail displays the full body.")
         app.navigationBars.buttons["FYIs"].firstMatch.tap()
         openGardenLink()
+        relaunchIntoDigest()
         assertCompression(true, height: compressedHeight)
 
         toggle.tap()
