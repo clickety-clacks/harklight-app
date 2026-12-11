@@ -199,10 +199,35 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         try await signInToHosted(email: firstEmail, mailbox: mail, in: phone, waitForInbox: false)
         XCTAssertTrue(prompt.waitForExistence(timeout: 30))
         phone.attachScreen("Hosted first agent offer over Inbox")
+        let outageControl = phone.isPad ? nil :
+            environment["HARKLIGHT_FIRST_AGENT_FIXTURE_OUTAGE_ORIGIN"].flatMap(URL.init(string:))
+        if let outageControl {
+            let paused = try await firstAgentOutageCheckpoint("pause", at: outageControl)
+            XCTAssertFalse(paused.opened)
+            XCTAssertFalse(paused.dismissed)
+        }
         app.buttons["Not now"].tap()
         try phone.waitForInbox()
 
+        if let outageControl {
+            let deadline = ContinuousClock.now + .seconds(20)
+            var observed: FirstAgentOutageCheckpoint
+            repeat {
+                observed = try await firstAgentOutageCheckpoint("observe", at: outageControl, method: "GET")
+                if (observed.post503 ?? 0) >= 1 { break }
+                try await Task.sleep(for: .milliseconds(300))
+            } while ContinuousClock.now < deadline
+            XCTAssertGreaterThanOrEqual(observed.post503 ?? 0, 1)
+            XCTAssertFalse(observed.opened)
+            XCTAssertFalse(observed.dismissed)
+        }
         app.terminate()
+        if let outageControl {
+            let recovered = try await firstAgentOutageCheckpoint("recover", at: outageControl)
+            XCTAssertGreaterThanOrEqual(recovered.post503 ?? 0, 1)
+            XCTAssertFalse(recovered.opened)
+            XCTAssertFalse(recovered.dismissed)
+        }
         phone.launch()
         XCTAssertTrue(phone.inboxReady.waitForExistence(timeout: E2EApp.timeout))
         XCTAssertFalse(prompt.waitForExistence(timeout: 5))
@@ -236,6 +261,29 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         XCTAssertFalse(prompt.waitForExistence(timeout: 5))
         openSettings(phone)
         XCTAssertTrue(phone.reveal(setup), "Manual setup remains available after relaunch.")
+    }
+
+    private struct FirstAgentOutageCheckpoint: Decodable {
+        let opened: Bool
+        let dismissed: Bool
+        let post503: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case opened, dismissed
+            case post503 = "post_503"
+        }
+    }
+
+    private func firstAgentOutageCheckpoint(_ checkpoint: String, at origin: URL,
+                                            method: String = "POST") async throws -> FirstAgentOutageCheckpoint {
+        var request = URLRequest(url: origin.appending(path: "fixture-control/iphone-a/\(checkpoint)"),
+                                 timeoutInterval: 20)
+        request.httpMethod = method
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw E2EUIError("The isolated first-agent fixture refused the \(checkpoint) checkpoint.")
+        }
+        return try JSONDecoder().decode(FirstAgentOutageCheckpoint.self, from: data)
     }
 
     func testHostedFirstAgentPromptRespectsWebDismissal() async throws {
