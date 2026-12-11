@@ -459,7 +459,7 @@ struct NativeSharedSignInView: View {
                 }
             case .standalone:
                 NativeStandaloneSignInView(launch: launch, addingAccount: addingAccount,
-                                           close: reset, openInvitation: { step = .invitation },
+                                           close: reset,
                                            onSignIn: {
                                                reset()
                                                onSignIn?()
@@ -652,13 +652,13 @@ private struct NativeStandaloneSignInView: View {
     let launch: NativeAppLaunch
     let addingAccount: Bool
     let close: () -> Void
-    let openInvitation: () -> Void
     let onSignIn: () -> Void
 
     @State private var server = ""
     @State private var origin: URL?
     @State private var code = ""
     @State private var operation: Task<Void, Never>?
+    @State private var canResumeSignIn = false
     @State private var message: String?
 
     var body: some View {
@@ -674,13 +674,6 @@ private struct NativeStandaloneSignInView: View {
             if let message {
                 Text(message).font(.footnote)
             }
-            Spacer(minLength: 20)
-            Divider()
-            Button(action: openInvitation) {
-                Label("Sign in with an invite", systemImage: "ticket")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .buttonStyle(.borderless)
         }
         .disabled(operation != nil)
         .onDisappear { operation?.cancel() }
@@ -720,7 +713,7 @@ private struct NativeStandaloneSignInView: View {
                 .textFieldStyle(.roundedBorder)
             primary("Sign in") { run { try await signIn(to: origin) } }
                 .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            if launch.hasInterruptedSignIn(origin: origin, addingAccount: addingAccount) {
+            if canResumeSignIn {
                 Button("Continue previous sign-in") { run { try await resumeSignIn(at: origin) } }
             }
         }
@@ -734,6 +727,7 @@ private struct NativeStandaloneSignInView: View {
     private func goBack() {
         guard origin != nil else { close(); return }
         origin = nil
+        canResumeSignIn = false
         code = ""
         message = nil
     }
@@ -750,7 +744,7 @@ private struct NativeStandaloneSignInView: View {
         let methods = try await NativeSignInAPI(transport: transport).methods()
         try Task.checkCancellation()
         guard methods.contains(.ownerCode) else {
-            message = "This server doesn’t offer sign-in with a code. Ask its owner for a full invitation."
+            message = "This server doesn’t offer sign-in with a code. Return to sign-in options to use a full invitation."
             return
         }
         origin = destination
@@ -780,7 +774,12 @@ private struct NativeStandaloneSignInView: View {
         guard operation == nil else { return }
         message = nil
         operation = Task { @MainActor in
-            defer { operation = nil }
+            defer {
+                operation = nil
+                if !Task.isCancelled, let origin {
+                    canResumeSignIn = launch.hasInterruptedSignIn(origin: origin, addingAccount: addingAccount)
+                }
+            }
             do { try await action() }
             catch where Task.isCancelled {}
             catch is CancellationError {}
@@ -788,7 +787,7 @@ private struct NativeStandaloneSignInView: View {
                 launch.diagnostics.record(area: .connection, phase: .approvedConnection,
                                           transition: .failed, error: error)
                 if origin == nil {
-                    message = "Couldn’t open that HTTPS dashboard. Check its address or use a full invitation."
+                    message = "Couldn’t open that HTTPS dashboard. Check its address, or return to sign-in options to use a full invitation."
                 } else {
                     message = "Sign-in couldn’t be completed. Check your code or ask the server owner for a fresh one."
                 }

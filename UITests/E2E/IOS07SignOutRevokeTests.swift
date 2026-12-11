@@ -172,14 +172,18 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         defer { app.terminate() }
         enterStandaloneAddress(origin, in: phone)
         XCTAssertTrue(app.staticTexts[
-            "This server doesn’t offer sign-in with a code. Ask its owner for a full invitation."
+            "This server doesn’t offer sign-in with a code. Return to sign-in options to use a full invitation."
         ].waitForExistence(timeout: 25))
         XCTAssertFalse(app.secureTextFields["sign-in-code"].exists)
         phone.attachScreen("Pre-S1 full invitation fallback")
+        phone.tapScrolling(app.buttons["Sign-in options"])
 
         let invite: ConnectionsInvitation = try await connectionsCall("invite", at: fixture, body: [:])
         phone.submitInvitation(invite.invitation)
         XCTAssertFalse(app.textFields["sign-in-server"].exists)
+        XCTAssertTrue(app.staticTexts["Verified address"].waitForExistence(timeout: 15))
+        assertNoSignInRecovery(in: app)
+        phone.attachScreen("Verified invitation review")
         let request = phone.submitJoinRequest(deviceName: "Pre-S1 fallback phone")
         let approval: ConnectionsApproval = try await connectionsCall(
             "approve", at: fixture, body: ["code": request.code, "deviceName": request.deviceLabel])
@@ -197,6 +201,8 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         let destination = app.staticTexts["sign-in-server-destination"]
         XCTAssertTrue(destination.waitForExistence(timeout: 25))
         XCTAssertEqual(destination.label, origin)
+        XCTAssertFalse(app.buttons["Sign in with an invite"].exists)
+        assertNoSignInRecovery(in: app)
         phone.attachScreen("Selected standalone dashboard and owner-code entry")
         let issued: StandaloneCode = try await connectionsCall("owner-code", at: fixture, body: [:])
         let field = app.secureTextFields["sign-in-code"]
@@ -212,14 +218,26 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         XCTAssertTrue(app.textFields["sign-in-email"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["Email me a code"].exists)
         XCTAssertFalse(app.textFields["sign-in-server"].exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "Sign in with an invite").count, 1)
+        assertNoSignInRecovery(in: app)
+        phone.attachScreen("Sign-in entry offers Hosted, Server and one invitation action")
         let standalone = app.buttons["Sign in to a Server"]
         XCTAssertTrue(phone.reveal(standalone))
         phone.tapScrolling(standalone)
         let field = app.textFields["sign-in-server"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Sign in with an invite"].exists)
+        assertNoSignInRecovery(in: app)
+        phone.attachScreen("HTTPS dashboard chooser")
         field.tap()
         field.typeText(origin)
         phone.tapScrolling(app.buttons["Continue"])
+    }
+
+    private func assertNoSignInRecovery(in app: XCUIApplication) {
+        for title in ["View unsent messages", "View unsent items", "View unsent text", "Unsent prompts"] {
+            XCTAssertFalse(app.buttons[title].exists, "\(title) belongs in the signed-in composer")
+        }
     }
 
     func testHostedAndStandaloneAccountSwitching() async throws {
