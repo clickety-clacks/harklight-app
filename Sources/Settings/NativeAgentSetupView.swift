@@ -6,7 +6,7 @@ struct NativeAgentSetupAccount {
     let title: String
     let origin: URL
 
-    var isHosted: Bool { origin == URL(string: "https://app.harklight.net") }
+    var isHosted: Bool { NativeHostedOrigin.matches(origin) }
     var connections: URL { origin.appending(path: "connections") }
     var webSetup: URL { origin.appending(path: isHosted ? "account/agents" : "connections") }
 
@@ -42,6 +42,23 @@ struct NativeAgentSetupAccount {
                 Once the connection is working, send me a sample message and wait for my reply.
                 """
         }
+    }
+}
+
+@MainActor
+struct NativeFirstAgentPrompt: View {
+    let connect: () -> Void
+    let deferSetup: () -> Void
+
+    var body: some View {
+        List {
+            HarklightFormSection {
+                Button("Connect an agent", action: connect)
+                Button("Not now", role: .cancel, action: deferSetup)
+            }
+        }
+        .harklightListSurface(.sheet)
+        .harklightSheetTitle("Connect your first agent")
     }
 }
 

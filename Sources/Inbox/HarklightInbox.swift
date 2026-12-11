@@ -32,6 +32,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     var notificationChatRouteDidOpen: (UInt64) -> Void = { _ in }
     var userOpenedMessage: () -> Void = {}
     var testNotificationRouter: NativeNotificationRouter? = nil
+    var firstAgentLaunch: NativeAppLaunch? = nil
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
@@ -39,6 +40,9 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     @State private var notificationRetryID: UUID?
     @State private var splitPresentation = InboxSplitPresentation()
     @State private var settings = false
+    @State private var firstAgentOffer: NativeFirstAgentScope?
+    @State private var firstAgentSheet: NativeFirstAgentScope?
+    @State private var showingFirstAgentSetup = false
     @AppStorage(MessageTextSize.preferenceKey) private var messageTextSize = MessageTextSize.standard
     @State private var fyiDigest = FYIDigest()
     // A plain reference: keeping a result must not invalidate the view.
@@ -69,6 +73,47 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             selectRequest: selectRequest,
             selectSample: { samples.select($0, departingFrom: $1) },
             currentItem: { currentItem(for: $0) })
+    }
+
+    private var canShowFirstAgentPrompt: Bool {
+        firstAgentSheet == nil && firstAgentOffer != nil && firstAgentOffer == firstAgentLaunch?.firstAgentScope &&
+            scenePhase == .active && workspaceTab == .inbox && selection == nil &&
+            !settings && !searchPresented && activeNotificationNavigation == nil
+    }
+
+    private func dismissFirstAgentSheet() {
+        if let scope = firstAgentSheet, !showingFirstAgentSetup {
+            firstAgentLaunch?.recordFirstAgentAction(.dismissed, for: scope)
+        }
+        firstAgentOffer = nil
+        firstAgentSheet = nil
+        showingFirstAgentSetup = false
+    }
+
+    private var firstAgentSheetPresented: Binding<Bool> {
+        Binding(get: {
+            firstAgentSheet != nil && firstAgentSheet == firstAgentLaunch?.firstAgentScope
+        }, set: { presented in
+            if !presented { dismissFirstAgentSheet() }
+        })
+    }
+
+    @ViewBuilder
+    private var firstAgentSheetContent: some View {
+        if let scope = firstAgentSheet, let launch = firstAgentLaunch,
+           let account = launch.firstAgentSetupAccount(for: scope) {
+            NavigationStack {
+                if showingFirstAgentSetup {
+                    NativeAgentSetupView(account: account, done: dismissFirstAgentSheet)
+                } else {
+                    NativeFirstAgentPrompt(connect: {
+                        launch.recordFirstAgentAction(.opened, for: scope)
+                        firstAgentOffer = nil
+                        showingFirstAgentSetup = true
+                    }, deferSetup: dismissFirstAgentSheet)
+                }
+            }
+        }
     }
 
     private var tabNavigationContext: InboxTabNavigationContext {
@@ -1081,6 +1126,22 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     settings = false
                     navigate(to: .request(key))
                 })
+        }
+        .task(id: firstAgentLaunch?.firstAgentScope) {
+            firstAgentOffer = nil
+            if firstAgentSheet != firstAgentLaunch?.firstAgentScope {
+                firstAgentSheet = nil
+                showingFirstAgentSetup = false
+            }
+            guard let launch = firstAgentLaunch, let scope = launch.firstAgentScope,
+                  await launch.firstAgentOffer(for: scope), !Task.isCancelled else { return }
+            firstAgentOffer = scope
+        }
+        .onChange(of: canShowFirstAgentPrompt, initial: true) { _, canShow in
+            if canShow, firstAgentSheet == nil { firstAgentSheet = firstAgentOffer }
+        }
+        .sheet(isPresented: firstAgentSheetPresented) {
+            firstAgentSheetContent
         }
         .alert("The message changed", isPresented: staleAnswerPresentation,
                presenting: conversationStore?.staleAnswerDialog) { dialog in

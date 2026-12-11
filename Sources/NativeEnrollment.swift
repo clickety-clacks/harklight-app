@@ -51,6 +51,20 @@ enum NativeSessionMigration: Codable, Equatable {
     case active(origin: URL, proof: NativeSessionProof)
 }
 
+enum NativeHostedOrigin {
+    static let production = URL(string: "https://app.harklight.net")!
+
+    static func matches(_ origin: URL) -> Bool {
+        #if DEBUG
+        let process = ProcessInfo.processInfo
+        if process.arguments.contains("--harklight-test-real-sign-in"),
+           let fixture = process.environment["HARKLIGHT_FIRST_AGENT_FIXTURE_ORIGIN"],
+           origin == URL(string: fixture) { return true }
+        #endif
+        return origin == production
+    }
+}
+
 struct NativeEnrollmentRecord: Codable, Equatable {
     var host: String
     var enrollmentPort: Int

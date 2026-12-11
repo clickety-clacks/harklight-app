@@ -7,6 +7,15 @@ import Security
 import UIKit
 import UserNotifications
 
+struct NativeFirstAgentScope: Equatable {
+    let context: ProfileContext
+    let attempt: UUID
+}
+
+enum NativeFirstAgentAction: String, Encodable {
+    case opened, dismissed
+}
+
 /// Material supplied only after an enrollment owner has verified the server's
 /// approved person/device record. This consumer never infers it from a push or
 /// from the bundled fictional fixture.
@@ -160,6 +169,7 @@ final class NativeAppLaunch {
     /// Whether the restore attempt in progress found the account unreadable.
     @ObservationIgnored private var storedAccountIsUnreadable = false
     @ObservationIgnored private var activationGeneration = UUID()
+    private var handledFirstAgentAccounts: Set<ProfileIdentity> = []
     @ObservationIgnored private let archivedPersistence: @MainActor () throws -> any PendingActionPersistence
     @ObservationIgnored private let accountPersistence: @Sendable () throws -> any PendingActionPersistence
     @ObservationIgnored private let departureLifecycle: NativeRelayLifecycle
@@ -1386,6 +1396,51 @@ final class NativeAppLaunch {
     var hasDeviceSession: Bool {
         if case .active = activeEnrollmentRecord?.sessionMigration { return true }
         return false
+    }
+
+    private static let firstAgentPath = "/v2/onboarding/first-agent"
+
+    private var hostedAgentSetupAccount: NativeAgentSetupAccount? {
+        guard let record = activeEnrollmentRecord,
+              case let .active(origin, _) = record.sessionMigration,
+              record.isApproved else { return nil }
+        let account = NativeAgentSetupAccount(title: record.accountTitle(among: signedInAccounts), origin: origin)
+        return account.isHosted ? account : nil
+    }
+
+    var firstAgentScope: NativeFirstAgentScope? {
+        guard case let .live(presentation) = state, !presentation.isReadOnly, !presentation.v2AccountPaused,
+              hostedAgentSetupAccount != nil,
+              let record = activeEnrollmentRecord,
+              record.matchesNotificationIdentity(presentation.notificationContext.identity),
+              let attempt = departureLifecycle.firstAgentTransportAttempt(for: presentation.notificationContext)
+        else { return nil }
+        return NativeFirstAgentScope(context: presentation.notificationContext, attempt: attempt)
+    }
+
+    func firstAgentOffer(for scope: NativeFirstAgentScope) async -> Bool {
+        guard firstAgentScope == scope, !handledFirstAgentAccounts.contains(scope.context.identity),
+              let response = await departureLifecycle.sendFirstAgentRequest(
+                .get(Self.firstAgentPath), expected: scope.context, attempt: scope.attempt),
+              response.status == 200, firstAgentScope == scope,
+              !handledFirstAgentAccounts.contains(scope.context.identity),
+              let json = try? JSONValue.parse(response.body) else { return false }
+        return json.uniqueValue(named: "eligible") == .bool(true)
+    }
+
+    func recordFirstAgentAction(_ action: NativeFirstAgentAction, for scope: NativeFirstAgentScope) {
+        guard firstAgentScope == scope, handledFirstAgentAccounts.insert(scope.context.identity).inserted else { return }
+        Task {
+            guard firstAgentScope == scope, let body = try? JSONEncoder().encode(["action": action]) else { return }
+            _ = await departureLifecycle.sendFirstAgentRequest(
+                APIRequest(method: .post, path: Self.firstAgentPath, body: body),
+                expected: scope.context, attempt: scope.attempt)
+        }
+    }
+
+    func firstAgentSetupAccount(for scope: NativeFirstAgentScope) -> NativeAgentSetupAccount? {
+        guard firstAgentScope == scope else { return nil }
+        return hostedAgentSetupAccount
     }
 
     func signedInDevices() async throws -> [NativeSignInAPI.Device] {
