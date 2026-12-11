@@ -47,14 +47,30 @@ struct NativeAgentSetupAccount {
 
 @MainActor
 struct NativeFirstAgentPrompt: View {
+    @Environment(\.colorScheme) private var colorScheme
     let connect: () -> Void
     let deferSetup: () -> Void
 
     var body: some View {
+        let palette = HarklightDesignSystem.palette(for: colorScheme)
         List {
             HarklightFormSection {
-                Button("Connect an agent", action: connect)
-                Button("Not now", role: .cancel, action: deferSetup)
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Get a question from your agent and answer it here.")
+                        .foregroundStyle(.hkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(action: connect) {
+                        Text("Connect an agent")
+                            .foregroundStyle(palette.onInverse)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .tint(palette.inverse)
+                    Button("Not now", role: .cancel, action: deferSetup)
+                        .buttonStyle(.borderless)
+                        .frame(maxWidth: .infinity)
+                }
             }
         }
         .harklightListSurface(.sheet)

@@ -201,6 +201,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         let prompt = app.staticTexts["Connect your first agent"]
         try await signInToHosted(email: firstEmail, mailbox: mail, in: phone, waitForInbox: false)
         XCTAssertTrue(prompt.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["Get a question from your agent and answer it here."].exists)
         phone.attachScreen("Hosted first agent offer over Inbox")
         let outageControl = phone.isPad ? nil :
             environment["HARKLIGHT_FIRST_AGENT_FIXTURE_OUTAGE_ORIGIN"].flatMap(URL.init(string:))
@@ -312,6 +313,29 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Connect your first agent"].waitForExistence(timeout: 5))
         openSettings(phone)
         XCTAssertTrue(phone.reveal(app.buttons["Connect an agent"]))
+    }
+
+    func testHostedFirstAgentOfferPurposeAndActions() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let origin = environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"],
+              let mailbox = environment["HARKLIGHT_HOSTED_FIXTURE_MAIL"].flatMap(URL.init(string:)),
+              let email = environment["HARKLIGHT_FIRST_AGENT_FIXTURE_VISUAL_EMAIL"] else {
+            throw XCTSkip("Requires one eligible synthetic Hosted account and its isolated mailbox.")
+        }
+
+        let phone = E2EApp(extraArguments: ["--harklight-test-no-apns"])
+        let app = phone.app
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = origin
+        app.launchEnvironment["HARKLIGHT_FIRST_AGENT_FIXTURE_ORIGIN"] = origin
+        phone.launch()
+        defer { app.terminate() }
+
+        try await signInToHosted(email: email, mailbox: mailbox, in: phone, waitForInbox: false)
+        XCTAssertTrue(app.staticTexts["Connect your first agent"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["Get a question from your agent and answer it here."].exists)
+        XCTAssertTrue(app.buttons["Connect an agent"].exists)
+        XCTAssertTrue(app.buttons["Not now"].exists)
+        phone.attachScreen("Hosted first agent offer with purpose and actions")
     }
 
     func testStandaloneOwnerCodeFirstSignInAndAddingToHosted() async throws {
