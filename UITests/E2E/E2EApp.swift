@@ -67,23 +67,31 @@ struct E2EApp {
     }
 
     func submitJoin(deviceName: String) -> String {
+        submitJoinRequest(deviceName: deviceName).code
+    }
+
+    func submitJoinRequest(deviceName: String) -> (code: String, deviceLabel: String) {
         let join = app.buttons["Join"]
         XCTAssertTrue(join.waitForExistence(timeout: Self.timeout), "the invitation reaches Join")
         let name = app.textFields["This device's name"]
+        var submittedLabel = deviceName
         if name.waitForExistence(timeout: 5) {
             tapScrolling(name)
+            name.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap()
             let previous = name.value as? String ?? ""
             if !previous.isEmpty, previous != name.placeholderValue {
                 name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count))
             }
             name.typeText(deviceName)
+            submittedLabel = (name.value as? String ?? deviceName).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         tapScrolling(join)
         XCTAssertTrue(app.staticTexts["Waiting for approval"].waitForExistence(timeout: Self.timeout),
                       "the app waits for the owner")
         let code = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Approval code ")).firstMatch
         XCTAssertTrue(code.waitForExistence(timeout: Self.timeout), "the app shows its approval code")
-        return code.label.replacingOccurrences(of: "Approval code ", with: "")
+        let approvalCode = String(code.label.dropFirst("Approval code ".count)).filter { !$0.isWhitespace }
+        return (approvalCode, submittedLabel)
     }
 
     /// Steps through first-run screens (Continue, Not now, Check again) until
