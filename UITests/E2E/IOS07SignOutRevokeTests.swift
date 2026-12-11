@@ -206,6 +206,50 @@ final class IOS07SignOutRevokeTests: XCTestCase {
                                        savedServer: savedServer, in: phone)
     }
 
+    func testDeletesOnlySelectedLocalAccount() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let origin = environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"],
+              let email = environment["HARKLIGHT_HOSTED_FIXTURE_EMAIL"],
+              let mail = environment["HARKLIGHT_HOSTED_FIXTURE_MAIL"].flatMap(URL.init(string:)),
+              let hostedServer = URL(string: origin)?.host,
+              let hostedAccount = environment["HARKLIGHT_HOSTED_FIXTURE_ACCOUNT_NAME"] else {
+            throw XCTSkip("Requires a synthetic Hosted mailbox and the isolated native Server fixture.")
+        }
+        let driver = try E2EDriver.connect()
+        let stack = try driver.stack()
+        let servers = try XCTUnwrap(stack["servers"] as? [String: [String: Any]])
+        let standaloneServer = try XCTUnwrap(servers["main"]?["name"] as? String)
+        let phone = E2EApp(extraArguments: ["--harklight-test-no-apns"])
+        let app = phone.app
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = origin
+        phone.launch()
+        defer { app.terminate() }
+
+        try await signInToHosted(email: email, mailbox: mail, in: phone)
+        openSettings(phone)
+        let hosted = app.buttons.matching(NSPredicate(
+            format: "label == %@ OR (label == %@ AND value == %@)",
+            hostedAccount, hostedServer, "Current")).firstMatch
+        assertAccount(hosted, isCurrent: true, in: phone)
+        let hostedRow = app.buttons[hosted.label]
+        closeSettings(phone)
+
+        showSecondInvitation(try driver.invitation(), in: phone)
+        phone.tapScrolling(app.buttons["Add account"])
+        try phone.approveJoin(driver: driver, deviceName: "Local delete fixture phone")
+        let savedServer = try prepareDisconnectedAccount(driver: driver, in: phone)
+        try selectStandaloneAccount(server: standaloneServer, in: phone)
+        openSettings(phone)
+        let standalone = app.buttons.matching(NSPredicate(
+            format: "label == %@ OR value BEGINSWITH[c] %@", standaloneServer, standaloneServer + ",")).firstMatch
+        assertAccount(standalone, isCurrent: true, in: phone)
+        assertAccount(hostedRow, isCurrent: false, in: phone)
+        assertSavedAccount(on: savedServer, in: phone)
+        try verifyLocalAccountDeletion(standalone: standalone, standaloneName: standalone.label,
+                                       standaloneServer: standaloneServer, hosted: hostedRow,
+                                       savedServer: savedServer, in: phone)
+    }
+
     private func verifyLocalAccountDeletion(standalone: XCUIElement, standaloneName: String,
                                             standaloneServer: String, hosted: XCUIElement,
                                             savedServer: String, in phone: E2EApp) throws {
@@ -219,7 +263,15 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(
             format: "label CONTAINS %@ AND label CONTAINS %@", namedAccount, "unsent text")).firstMatch.exists)
-        app.buttons["Cancel"].tap()
+        let cancel = app.buttons["Cancel"]
+        if cancel.waitForExistence(timeout: 1) {
+            cancel.tap()
+        } else if app.popovers.firstMatch.exists {
+            tapOutside(app.popovers.firstMatch, in: app)
+        } else {
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        }
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
         assertAccount(standalone, isCurrent: true, in: phone)
         assertAccount(hosted, isCurrent: false, in: phone)
         assertSavedAccount(on: savedServer, in: phone)
