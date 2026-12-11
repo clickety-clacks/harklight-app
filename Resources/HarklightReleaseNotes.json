@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "hosted-native-passkey",
+          "symbol": "key",
+          "title": "Use a passkey to sign in",
+          "detail": "When Harklight Hosted offers passkey sign-in, choose Use a passkey below the email button. The browser returns you to Harklight after sign-in. To keep your current account and add another, start from Add account in Settings."
+        },
+        {
           "id": "invitation-add-account-clarity",
           "symbol": "person.crop.circle.badge.plus",
           "title": "See which account an invitation will add",

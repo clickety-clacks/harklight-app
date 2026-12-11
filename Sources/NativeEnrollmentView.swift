@@ -1,3 +1,4 @@
+import AuthenticationServices
 import HarklightNativeRelay
 import UIKit
 import SwiftUI
@@ -378,6 +379,8 @@ struct NativeSharedSignInView: View {
     @State private var attempt: NativeHostedEmailCode?
     @State private var pending: NativePendingSignIn?
     @State private var showingAccounts = false
+    @State private var passkeyAvailable = false
+    @State private var passkeyTask: Task<Void, Never>?
     @State private var canResumeSignIn = false
     @State private var busy = false
     @State private var message: String?
@@ -399,7 +402,7 @@ struct NativeSharedSignInView: View {
     }
 
     var body: some View {
-        Group {
+        ZStack {
             switch step {
             case .email:
                 NativeSignInPage(title: addingAccount ? "Add account" : "Sign in") {
@@ -465,6 +468,10 @@ struct NativeSharedSignInView: View {
             }
         }
         .disabled(busy)
+        .onDisappear { passkeyTask?.cancel() }
+        .task(id: origin) {
+            passkeyAvailable = (try? await launch.hostedPasskeyAvailable(origin: origin)) ?? false
+        }
         .task {
             updateInterruptedSignIn()
         }
@@ -484,6 +491,17 @@ struct NativeSharedSignInView: View {
                 .focused($focus, equals: .email)
             primary("Email me a code") { run(requestCode) }
                 .disabled(email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if passkeyAvailable {
+                Button {
+                    passkeyTask = run {
+                        defer { passkeyTask = nil }
+                        try await signInWithPasskey()
+                    }
+                } label: {
+                    Text("Use a passkey").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
             status
         }
     }
@@ -559,6 +577,25 @@ struct NativeSharedSignInView: View {
         step = .code
     }
 
+    private func signInWithPasskey() async throws {
+        focus = nil
+        let pending = try await launch.beginSharedSignIn(origin: origin, rememberMethod: false,
+                                                         allowsLegacyRecovery: false,
+                                                         addingAccount: addingAccount)
+        try Task.checkCancellation()
+        guard let url = pending.transaction.sheetURL(origin: origin, method: .passkey) else {
+            throw URLError(.badURL)
+        }
+        let callback = try await NativeSignInSheet().authenticate(url)
+        try Task.checkCancellation()
+        guard pending.transaction.matchesCallback(callback) else {
+            throw URLError(.badServerResponse)
+        }
+        self.pending = pending
+        step = .finishing
+        try await finish()
+    }
+
     private func resumeSignIn() async throws {
         focus = nil
         if try await launch.retrySharedSignIn(origin: origin, addingAccount: addingAccount) {
@@ -603,17 +640,19 @@ struct NativeSharedSignInView: View {
         step = .email
     }
 
-    private func run(_ operation: @escaping @MainActor () async throws -> Void) {
-        guard !busy else { return }
+    @discardableResult
+    private func run(_ operation: @escaping @MainActor () async throws -> Void) -> Task<Void, Never>? {
+        guard !busy else { return nil }
         busy = true
         message = nil
-        Task { @MainActor in
+        return Task { @MainActor in
             defer {
                 busy = false
                 updateInterruptedSignIn()
             }
             do { try await operation() }
             catch is CancellationError {}
+            catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {}
             catch NativeHostedEmailCode.Failure.expired {
                 reset()
                 message = "This sign-in expired. Request a new code."
@@ -765,5 +804,57 @@ struct NativeSignInInvitationEntry: View {
 
     private func showInvalidLink() {
         message = "Use a complete account or iPhone invitation link."
+    }
+}
+
+@MainActor
+private final class NativeSignInSheet: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private var session: ASWebAuthenticationSession?
+    private var anchor: ASPresentationAnchor?
+    private var pending: CheckedContinuation<URL, Error>?
+
+    func authenticate(_ url: URL) async throws -> URL {
+        guard let anchor = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive })?.keyWindow else {
+            throw URLError(.cannotConnectToHost)
+        }
+        self.anchor = anchor
+        defer { self.anchor = nil; session = nil }
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                pending = continuation
+                let session = ASWebAuthenticationSession(url: url, callback: .customScheme("harklight")) { url, error in
+                    if let url {
+                        self.complete(.success(url))
+                    } else {
+                        self.complete(.failure(error ?? URLError(.badServerResponse)))
+                    }
+                }
+                session.presentationContextProvider = self
+                session.prefersEphemeralWebBrowserSession = true
+                self.session = session
+                if !session.start() {
+                    complete(.failure(URLError(.cannotConnectToHost)))
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in self.cancel() }
+        }
+    }
+
+    private func cancel() {
+        complete(.failure(CancellationError()))
+        session?.cancel()
+    }
+
+    private func complete(_ result: Result<URL, Error>) {
+        let continuation = pending
+        pending = nil
+        continuation?.resume(with: result)
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        anchor ?? ASPresentationAnchor()
     }
 }

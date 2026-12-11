@@ -1622,6 +1622,12 @@ final class NativeAppLaunch {
         try await connectSignedInSession(record)
     }
 
+    func hostedPasskeyAvailable(origin: URL) async throws -> Bool {
+        let transport = try signInTransport(origin, nil)
+        defer { transport.close() }
+        return try await NativeSignInAPI(transport: transport).methods().contains(.passkey)
+    }
+
     func beginSharedSignIn(origin: URL, rememberMethod: Bool, allowsLegacyRecovery: Bool,
                            addingAccount: Bool = false) async throws -> NativePendingSignIn {
         guard !deletingLocalAccount else { throw NativeJoinError.superseded }
