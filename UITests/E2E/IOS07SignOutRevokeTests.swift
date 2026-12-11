@@ -160,11 +160,12 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         assertAccount(hosted, isCurrent: false, in: phone)
     }
 
-    func testPreS1StandaloneSignInFallsBackToFullInvitation() throws {
-        guard let origin = ProcessInfo.processInfo.environment["HARKLIGHT_PRE_S1_FIXTURE_ORIGIN"] else {
-            throw XCTSkip("Requires an isolated pre-S1 Server as the stack’s main Server.")
+    func testPreS1StandaloneSignInFallsBackToFullInvitation() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let origin = environment["HARKLIGHT_PRE_S1_FIXTURE_ORIGIN"],
+              let fixture = environment["HARKLIGHT_STANDALONE_FIXTURE_URL"].flatMap(URL.init(string:)) else {
+            throw XCTSkip("Requires an isolated pre-S1 Server and invitation fixture.")
         }
-        let driver = try E2EDriver.connect()
         let phone = E2EApp(extraArguments: ["--harklight-test-no-apns"])
         let app = phone.app
         phone.launch()
@@ -175,7 +176,17 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         ].waitForExistence(timeout: 25))
         XCTAssertFalse(app.secureTextFields["sign-in-code"].exists)
         phone.attachScreen("Pre-S1 full invitation fallback")
-        try phone.join(driver: driver, invitation: try driver.invitation(), deviceName: "Pre-S1 fallback phone")
+
+        let invite: ConnectionsInvitation = try await connectionsCall("invite", at: fixture, body: [:])
+        phone.submitInvitation(invite.invitation)
+        XCTAssertFalse(app.textFields["sign-in-server"].exists)
+        let request = phone.submitJoinRequest(deviceName: "Pre-S1 fallback phone")
+        let approval: ConnectionsApproval = try await connectionsCall(
+            "approve", at: fixture, body: ["code": request.code, "deviceName": request.deviceLabel])
+        XCTAssertTrue(approval.approved)
+        try phone.waitForInbox(within: 180)
+        openSettings(phone)
+        assertAccount(app.buttons[invite.accountName], isCurrent: true, in: phone)
     }
 
     private struct StandaloneCode: Decodable { let code: String }
