@@ -874,6 +874,39 @@ final class V2RevocationRecoveryTests: XCTestCase {
     }
 
     @MainActor
+    func testUnsentPromptsUsePersistedRecencyAndStayInTheirAccount() throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("first.example"),
+                                       personID: ExactText("person"), deviceID: ExactText("phone"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let persistence = MemoryPendingActionPersistence()
+        let store = try ClientRepository(context: context, persistence: persistence)
+        let model = ServerModelV2Store(fileURL: nil)
+        let item = #"{"item_id":"item","rev":1,"sender":"sender","request_revision":1,"message":{"title":"Question","answer_ui":{"schema":"attention-client.actions/1","actions":[{"id":"reply","label":"Reply","kind":"text"}]}},"files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":true,"started":true}}"#
+        try model.apply([ServerModelV2Store.Change(rev: 1, kind: "item", data: Data(item.utf8))], cursor: 1)
+        try store.restoreCachedServerState(ServerModelV2Projection.cachedState(model.snapshot, identity: identity),
+                                           context: context)
+        let key = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"), messageID: ExactText("item"))
+        let binding = ConversationBinding(request: key, revision: 1)
+        XCTAssertTrue(try store.unsentConversationPrompts(context: context).isEmpty)
+        for index in 1...7 {
+            try store.saveConversationDraft(ConversationDraft(binding: binding, text: ExactText("Prompt \(index)")),
+                                            context: context)
+            _ = try store.queueChatMessage(binding, context: context)
+        }
+
+        let reopened = try ClientRepository(context: context, persistence: persistence)
+        let prompts = try reopened.unsentConversationPrompts(context: context)
+        XCTAssertEqual(prompts.map(\.text.rawValue), (1...7).reversed().map { "Prompt \($0)" })
+        XCTAssertEqual(prompts.prefix(5).map(\.text.rawValue), (3...7).reversed().map { "Prompt \($0)" })
+        XCTAssertTrue(prompts.allSatisfy { $0.binding == binding && $0.timestamp != nil })
+
+        let other = ProfileContext(identity: ProfileIdentity(trustedRelayAuthority: ExactText("other.example"),
+            personID: identity.personID, deviceID: identity.deviceID), transportMode: .relay)
+        XCTAssertThrowsError(try reopened.unsentConversationPrompts(context: other))
+        let otherStore = try ClientRepository(context: other, persistence: persistence)
+        XCTAssertTrue(try otherStore.unsentConversationPrompts(context: other).isEmpty)
+    }
+
     func testRevocationKeepsQueuedTextAndFlushedDraftBeforeAndAfterReenrolment() async throws {
         let namespace = "v2-revocation-test-" + UUID().uuidString
         let enrollment = NativeEnrollmentStore(service: namespace)

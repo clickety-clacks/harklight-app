@@ -1329,6 +1329,43 @@ private struct ConversationComposerSendButton: View {
     }
 }
 
+private struct ConversationUnsentPromptsView: View {
+    let store: LivePresentationStore
+    let prompts: [UnsentConversationPrompt]
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let recent = prompts.filter { $0.timestamp != nil }.prefix(5)
+        let other = prompts.dropFirst(recent.count)
+        NavigationStack {
+            List {
+                ForEach(Array(recent), id: \.self, content: promptRow)
+                if !other.isEmpty {
+                    Section("Other unsent prompts") {
+                        ForEach(Array(other), id: \.self, content: promptRow)
+                    }
+                }
+            }
+            .navigationTitle("Unsent prompts")
+            .toolbar { Button("Done") { dismiss() } }
+        }
+    }
+
+    private func promptRow(_ prompt: UnsentConversationPrompt) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(store.request(for: prompt.binding.request)?.title?.rawValue ?? "Chat")
+                .font(.headline)
+            if let timestamp = prompt.timestamp {
+                Text(timestamp, format: .dateTime.month().day().hour().minute())
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Text(prompt.text.rawValue).textSelection(.enabled)
+            Button("Copy") { UIPasteboard.general.string = prompt.text.rawValue }
+                .buttonStyle(.borderless)
+        }
+    }
+}
+
 @MainActor
 private struct ConversationComposer: View {
     let store: LivePresentationStore
@@ -1343,6 +1380,8 @@ private struct ConversationComposer: View {
     @State private var photoSelection: [PhotosPickerItem] = []
     @State private var textSession = ConversationComposerTextSession()
     @State private var retryTask: Task<Void, Never>?
+    @State private var unsentPrompts: [UnsentConversationPrompt] = []
+    @State private var showsUnsentPrompts = false
     @Environment(\.scenePhase) private var scenePhase
     private var thread: ConversationThread? { store.conversation(for: key) }
     private var draft: ConversationDraft { store.conversationDraft(for: key, revision: revision) }
@@ -1392,6 +1431,13 @@ private struct ConversationComposer: View {
         // Each regular glass button adds 7 points around its label, for a 44-point target.
         HStack(alignment: .bottom, spacing: 10) {
             Menu {
+                if !unsentPrompts.isEmpty {
+                    Button("Unsent prompts", systemImage: "text.bubble") {
+                        refreshUnsentPrompts()
+                        showsUnsentPrompts = !unsentPrompts.isEmpty
+                    }
+                    .accessibilityIdentifier("chat-unsent-prompts")
+                }
                 Button("Photos", systemImage: "photo.on.rectangle") {
                     guard persistStagedText() else { return }
                     if store.isLocalExample { addExample("Photo") } else {
@@ -1400,6 +1446,7 @@ private struct ConversationComposer: View {
                     }
                 }
                 .accessibilityIdentifier("sample-chat-add-photos")
+                .disabled(frozen || !allowsDraftEditing)
                 if ConversationCameraPicker.isAvailable {
                     Button("Camera", systemImage: "camera") {
                         guard persistStagedText() else { return }
@@ -1409,6 +1456,7 @@ private struct ConversationComposer: View {
                         }
                     }
                     .accessibilityIdentifier("sample-chat-add-camera")
+                    .disabled(frozen || !allowsDraftEditing)
                 }
                 Button("Files", systemImage: "folder") {
                     guard persistStagedText() else { return }
@@ -1418,6 +1466,7 @@ private struct ConversationComposer: View {
                     }
                 }
                 .accessibilityIdentifier("sample-chat-add-files")
+                .disabled(frozen || !allowsDraftEditing)
             } label: {
                 Image(systemName: "plus")
                     .foregroundStyle(.hkText)
@@ -1428,7 +1477,7 @@ private struct ConversationComposer: View {
                 .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.regular)
                 .accessibilityLabel(store.isLocalExample ? "Add sample attachment" : "Add attachment")
                 .accessibilityIdentifier("sample-chat-add-attachment")
-                .disabled(frozen || !allowsDraftEditing)
+                .disabled((frozen || !allowsDraftEditing) && unsentPrompts.isEmpty)
             VStack(alignment: .leading, spacing: 8) {
                 ConversationComposerTextInput(session: textSession,
                     isEnabled: !frozen && allowsDraftEditing,
@@ -1460,7 +1509,16 @@ private struct ConversationComposer: View {
                 action: sendStagedText)
         }
         }
+        .sheet(isPresented: $showsUnsentPrompts) {
+            ConversationUnsentPromptsView(store: store, prompts: unsentPrompts)
+                .harklightSheetSurface()
+        }
+        .onChange(of: store.notificationContext.identity) {
+            showsUnsentPrompts = false
+            refreshUnsentPrompts()
+        }
         .onChange(of: ConversationBinding(request: key, revision: revision), initial: true) { _, binding in
+            refreshUnsentPrompts()
             if let stagedBinding = textSession.stagedBinding, stagedBinding != binding {
                 store.endConversationImports(for: stagedBinding.request, revision: stagedBinding.revision)
                 _ = persistStagedText()
@@ -1485,6 +1543,7 @@ private struct ConversationComposer: View {
             }
         }
         .onChange(of: draft.disposition) { _, _ in
+            refreshUnsentPrompts()
             textSession.textSaveTask?.cancel()
             guard thread?.terminal == nil else {
                 _ = persistStagedText()
@@ -1546,12 +1605,19 @@ private struct ConversationComposer: View {
             guard !Task.isCancelled, textSession.stagedBinding == binding,
                   textSession.stagedText == expected else { return }
             await textSession.persistAfterTypingPause(in: store)
+            if !Task.isCancelled { refreshUnsentPrompts() }
         }
     }
 
     @discardableResult
     private func persistStagedText() -> Bool {
-        textSession.persist(in: store)
+        guard textSession.persist(in: store) else { return false }
+        refreshUnsentPrompts()
+        return true
+    }
+
+    private func refreshUnsentPrompts() {
+        unsentPrompts = store.unsentConversationPrompts()
     }
 
     /// Re-checks the connection, then sends the draft once if someone can now

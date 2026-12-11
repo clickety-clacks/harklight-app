@@ -2397,6 +2397,23 @@ public final class ClientRepository: @unchecked Sendable {
         return uniqueUnsentText(text)
     }
 
+    /// Only Chat prompts from this repository’s account, with their original request binding.
+    public func unsentConversationPrompts(context suppliedContext: ProfileContext) throws -> [UnsentConversationPrompt] {
+        lock.lock()
+        defer { lock.unlock() }
+        try validate(suppliedContext)
+        let prompts = state.pendingConversations.flatMap { $0.value.unsentPrompts(for: $0.key) } +
+            (state.previousProtocolInput?.conversations.flatMap { $0.value.unsentPrompts(for: $0.key) } ?? [])
+        return Array(Set(prompts)).sorted { lhs, rhs in
+            switch (lhs.timestamp, rhs.timestamp) {
+            case let (.some(left), .some(right)) where left != right: return left > right
+            case (.some, nil): return true
+            case (nil, .some): return false
+            default: return lhs.text.rawValue < rhs.text.rawValue
+            }
+        }
+    }
+
     public func conversationSnapshot(context suppliedContext: ProfileContext) throws -> ConversationSnapshot {
         lock.lock()
         defer { lock.unlock() }
@@ -2786,6 +2803,8 @@ public final class ClientRepository: @unchecked Sendable {
         }
         guard case .saved = draft.disposition else { throw ConversationError.invalidBinding }
         // An edited draft is a new submission, never new bytes under an old ID.
+        let previous = thread.drafts[draft.binding.revision]
+        draft.lastEditedAt = previous?.text == draft.text ? previous?.lastEditedAt : Date()
         draft.operationID = nil
         draft.wireFrame = nil
         draft.submittedAt = nil
@@ -2828,6 +2847,7 @@ public final class ClientRepository: @unchecked Sendable {
         }
         guard draft.text != text else { return draft }
         draft.text = text
+        draft.lastEditedAt = Date()
         draft.disposition = .saved
         draft.operationID = nil
         draft.wireFrame = nil
@@ -4567,6 +4587,21 @@ private struct PendingConversationActions: Codable {
     /// Client API v2 chat messages (APP-07), each with its own operation id,
     /// kept here so they survive a projection restore and a relaunch.
     var queuedMessages: [ConversationDraft]?
+
+    func unsentPrompts(for request: RequestKey) -> [UnsentConversationPrompt] {
+        let drafts = (Array(drafts.values) + (queuedMessages ?? [])).compactMap { draft -> UnsentConversationPrompt? in
+            if case .acceptedPendingReplay = draft.disposition { return nil }
+            guard !draft.text.rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return UnsentConversationPrompt(binding: draft.binding, text: draft.text,
+                                            timestamp: draft.submittedAt ?? draft.lastEditedAt)
+        }
+        let retained = (retainedUnsentText ?? [:]).compactMap { revision, text -> UnsentConversationPrompt? in
+            guard !text.rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return UnsentConversationPrompt(binding: ConversationBinding(request: request, revision: revision),
+                                            text: text, timestamp: nil)
+        }
+        return drafts + retained
+    }
 
     var unsentText: [ExactText] {
         var text = retainedUnsentText?.values.map { $0 } ?? []

@@ -3244,6 +3244,10 @@ final class LivePresentationStore {
         return saved
     }
 
+    func unsentConversationPrompts() -> [UnsentConversationPrompt] {
+        (try? attentionStore.unsentConversationPrompts(context: profileContext)) ?? []
+    }
+
     func recoveredPreviousProtocolText() throws -> [ExactText] {
         try attentionStore.recoveredPreviousProtocolText(context: profileContext)
     }
