@@ -374,7 +374,9 @@ private struct ProgressDetailUpdates: View {
                     .foregroundStyle(.hkSecondary)
             }
         }
-        ProgressUpdateTimeline(snapshot: snapshot, updatedAt: updatedAt, dueAt: dueAt) { saturation in
+        let timing = ProgressUpdateTiming(updatedAt: updatedAt ?? snapshot.updatedAt, dueAt: dueAt)
+        TimelineView(ProgressUpdateTiming.schedule) { timeline in
+            let saturation = timing.saturation(at: timeline.date)
             VStack(alignment: .leading, spacing: 18) {
                 ProgressUpdateBar(snapshot: snapshot, saturation: saturation, height: 22)
                 if let note = snapshot.note, !note.isEmpty {

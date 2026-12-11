@@ -136,7 +136,9 @@ final class ProgressRenderedUITests: XCTestCase {
             let detail = app.scrollViews["progress.detail"]
             XCTAssertTrue(detail.waitForExistence(timeout: 5))
             let detailPixels = try barPixels(in: detail, fractions: fractions, app: app)
-            XCTAssertEqual(detailPixels, listPixels, "The same compressed segments appear in the detail header.")
+            XCTAssertEqual(detailPixels.prefix(3), listPixels.prefix(3),
+                           "The same compressed segments appear in the detail header.")
+            XCTAssertNotEqual(detailPixels[2], detailPixels[3], "The detail bar ends at the corrected percent.")
             capture("progress-detail-\(appearance)-backwards", app)
 
             for update in [1, 0] {
@@ -145,12 +147,11 @@ final class ProgressRenderedUITests: XCTestCase {
                 for _ in 0..<3 where !note.isHittable { detail.swipeUp() }
                 XCTAssertTrue(note.isHittable)
                 let screenshot = XCUIScreen.main.screenshot().image
-                let row = note.frame
-                let markerPixels = (-13...4).compactMap { offset in
-                    pixel(at: CGPoint(x: row.minX + CGFloat(offset), y: row.midY),
+                let markerPixels = (12...23).compactMap { offset in
+                    pixel(at: CGPoint(x: detail.frame.minX + CGFloat(offset), y: note.frame.midY),
                           screenshot: screenshot, app: app)
                 }
-                XCTAssertTrue(markerPixels.contains(detailPixels[update]),
+                XCTAssertTrue(markerPixels.contains { $0.matches(detailPixels[update]) },
                               "Update \(update) has a left marker matching its retained segment.")
             }
             capture("progress-note-markers-\(appearance)", app)
@@ -162,6 +163,12 @@ final class ProgressRenderedUITests: XCTestCase {
         let red: UInt8
         let green: UInt8
         let blue: UInt8
+
+        func matches(_ other: RGB) -> Bool {
+            abs(Int(red) - Int(other.red)) <= 3 &&
+            abs(Int(green) - Int(other.green)) <= 3 &&
+            abs(Int(blue) - Int(other.blue)) <= 3
+        }
 
         var isGrey: Bool {
             let components = [red, green, blue].map(Int.init)

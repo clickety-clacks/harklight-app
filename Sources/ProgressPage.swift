@@ -55,17 +55,28 @@ enum ProgressDrawnSegments {
     }
 }
 
-/// Uses the same clock and Server times for the list bars and their detail.
-struct ProgressUpdateTimeline<Content: View>: View {
+/// Server timing shared by the list bars and the detail.
+struct ProgressUpdateTiming {
+    let updatedAt: Date
+    let dueAt: Date?
+
+    static var schedule: PeriodicTimelineSchedule { .periodic(from: .now, by: 60) }
+
+    func saturation(at date: Date) -> Double {
+        ProgressDrawnSegments.saturation(updatedAt: updatedAt, dueAt: dueAt, now: date)
+    }
+}
+
+private struct TimedProgressUpdateBar: View {
     let snapshot: ProgressSnapshot
     let updatedAt: Date?
     let dueAt: Date?
-    @ViewBuilder let content: (Double) -> Content
+    let height: CGFloat
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { timeline in
-            content(ProgressDrawnSegments.saturation(updatedAt: updatedAt ?? snapshot.updatedAt,
-                                                     dueAt: dueAt, now: timeline.date))
+        let timing = ProgressUpdateTiming(updatedAt: updatedAt ?? snapshot.updatedAt, dueAt: dueAt)
+        TimelineView(ProgressUpdateTiming.schedule) { timeline in
+            ProgressUpdateBar(snapshot: snapshot, saturation: timing.saturation(at: timeline.date), height: height)
         }
     }
 }
@@ -194,10 +205,8 @@ struct ProgressInboxRow: View {
                             .monospacedDigit()
                             .foregroundStyle(.hkLabel)
                     }
-                    ProgressUpdateTimeline(snapshot: snapshot, updatedAt: latest.progressUpdatedAt,
-                                           dueAt: latest.progressNextUpdateDueAt) { saturation in
-                        ProgressUpdateBar(snapshot: snapshot, saturation: saturation, height: 5)
-                    }
+                    TimedProgressUpdateBar(snapshot: snapshot, updatedAt: latest.progressUpdatedAt,
+                                           dueAt: latest.progressNextUpdateDueAt, height: 5)
                 }
             }
             .padding(HarklightDesignSystem.shape(.fyiDigestPadding))
@@ -299,10 +308,8 @@ struct ProgressPageBar: View {
                 .foregroundStyle(.hkSecondary)
                 .lineLimit(1)
             if let snapshot {
-                ProgressUpdateTimeline(snapshot: snapshot, updatedAt: row.progressUpdatedAt,
-                                       dueAt: row.progressNextUpdateDueAt) { saturation in
-                    ProgressUpdateBar(snapshot: snapshot, saturation: saturation, height: 10)
-                }
+                TimedProgressUpdateBar(snapshot: snapshot, updatedAt: row.progressUpdatedAt,
+                                       dueAt: row.progressNextUpdateDueAt, height: 10)
                 HStack(alignment: .firstTextBaseline) {
                     Text([ "\(ProgressPageText.percent(snapshot.percent))%", ProgressPageText.stage(snapshot.stage)]
                         .compactMap { $0 }.joined(separator: " · "))
