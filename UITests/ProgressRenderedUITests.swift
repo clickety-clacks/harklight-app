@@ -135,7 +135,9 @@ final class ProgressRenderedUITests: XCTestCase {
             card.tap()
             let detail = app.scrollViews["progress.detail"]
             XCTAssertTrue(detail.waitForExistence(timeout: 5))
+            let header = detail.descendants(matching: .any)["progress-update-bar"].firstMatch
             let detailPixels = try barPixels(in: detail, fractions: fractions, app: app)
+            let markerLeadingEdge = header.frame.minX
             XCTAssertEqual(detailPixels.prefix(3), listPixels.prefix(3),
                            "The same compressed segments appear in the detail header.")
             XCTAssertNotEqual(detailPixels[2], detailPixels[3], "The detail bar ends at the corrected percent.")
@@ -147,8 +149,9 @@ final class ProgressRenderedUITests: XCTestCase {
                 for _ in 0..<3 where !note.isHittable { detail.swipeUp() }
                 XCTAssertTrue(note.isHittable)
                 let screenshot = XCUIScreen.main.screenshot().image
-                let markerPixels = (12...23).compactMap { offset in
-                    pixel(at: CGPoint(x: detail.frame.minX + CGFloat(offset), y: note.frame.midY),
+                let centerY = note.frame.midY
+                let markerPixels = (0...3).compactMap { offset in
+                    pixel(at: CGPoint(x: markerLeadingEdge + CGFloat(offset), y: centerY),
                           screenshot: screenshot, app: app)
                 }
                 XCTAssertTrue(markerPixels.contains { $0.matches(detailPixels[update]) },
