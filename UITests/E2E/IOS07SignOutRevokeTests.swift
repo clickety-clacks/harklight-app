@@ -655,10 +655,20 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         let app = phone.app
         let settings = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
                                                         "inbox-settings", "Settings")).firstMatch
-        if !settings.waitForExistence(timeout: 10) {
-            let more = app.buttons["TopOverflowBarButtonItem"]
-            XCTAssertTrue(more.waitForExistence(timeout: 10), "the toolbar offers More")
-            more.tap()
+        if !settings.waitForExistence(timeout: 4) {
+            let sidebar = app.buttons["Show Sidebar"].firstMatch
+            if sidebar.exists && sidebar.isHittable { sidebar.tap() }
+        }
+        if !settings.waitForExistence(timeout: 5) {
+            let more = app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier CONTAINS[c] %@ OR label IN %@", "Overflow", ["More", "More Options"])).firstMatch
+            if more.exists && more.isHittable {
+                more.tap()
+            } else if UIDevice.current.userInterfaceIdiom == .pad {
+                // The portrait iPad's compact sidebar toolbar can render the ellipsis
+                // without an accessibility identifier in this runtime.
+                app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.213, dy: 0.046)).tap()
+            }
         }
         XCTAssertTrue(settings.waitForExistence(timeout: 10), "Settings is offered")
         phone.tapScrolling(settings)
