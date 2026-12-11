@@ -120,13 +120,13 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         defer { app.terminate() }
 
         try await signInToHosted(email: email, mailbox: mail, in: phone)
-        try prepareDisconnectedAccount(driver: driver, in: phone)
+        let savedServer = try prepareDisconnectedAccount(driver: driver, in: phone)
 
         openSettings(phone)
         let hosted = app.buttons[hostedAccount]
         assertAccount(hosted, isCurrent: true, in: phone)
         assertOneAccountsSection(in: app)
-        assertSavedAccounts(in: phone)
+        assertSavedAccount(on: savedServer, in: phone)
         phone.attachScreen("Hosted connected and a disconnected account")
         closeSettings(phone)
 
@@ -190,15 +190,16 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         assertAccount(hosted, isCurrent: false, in: phone)
         assertOneAccountsSection(in: app)
         phone.attachScreen("After switching back to standalone")
-        assertSavedAccounts(in: phone)
+        assertSavedAccount(on: savedServer, in: phone)
         phone.attachScreen("The disconnected account stays read-only after both switches")
         try verifyLocalAccountDeletion(standalone: standalone, standaloneName: invite.accountName,
-                                       standaloneServer: invite.serverName, hosted: hosted, in: phone)
+                                       standaloneServer: invite.serverName, hosted: hosted,
+                                       savedServer: savedServer, in: phone)
     }
 
     private func verifyLocalAccountDeletion(standalone: XCUIElement, standaloneName: String,
                                             standaloneServer: String, hosted: XCUIElement,
-                                            in phone: E2EApp) throws {
+                                            savedServer: String, in phone: E2EApp) throws {
         let app = phone.app
         let namedAccount = standaloneName == standaloneServer ? standaloneName : "\(standaloneName) on \(standaloneServer)"
         let actions = app.buttons["Actions for \(namedAccount)"]
@@ -212,16 +213,19 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         app.buttons["Cancel"].tap()
         assertAccount(standalone, isCurrent: true, in: phone)
         assertAccount(hosted, isCurrent: false, in: phone)
-        assertSavedAccounts(in: phone)
+        assertSavedAccount(on: savedServer, in: phone)
 
-        let disconnected = app.buttons.matching(NSPredicate(
-            format: "value CONTAINS %@", "Disconnected · Read-only")).firstMatch
+        let disconnected = savedAccountRows(on: savedServer, in: app).firstMatch
         XCTAssertTrue(phone.reveal(disconnected))
+        let savedTitle = disconnected.label
+        let savedName = savedTitle == savedServer ? savedTitle : "\(savedTitle) on \(savedServer)"
         disconnected.swipeLeft()
         let swipeDelete = app.buttons["Delete"].firstMatch
         XCTAssertTrue(swipeDelete.waitForExistence(timeout: 5))
         swipeDelete.tap()
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(
+            format: "label CONTAINS %@ AND label CONTAINS %@", savedName, "unsent text")).firstMatch.exists)
         app.buttons["Delete"].firstMatch.tap()
         XCTAssertTrue(disconnected.waitForNonExistence(timeout: 10))
         assertAccount(standalone, isCurrent: true, in: phone)
@@ -272,7 +276,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
 
     /// Sets up one archived account without disconnecting either account under test.
     /// This setup uses the separate released Server fixture, never the browser candidate.
-    private func prepareDisconnectedAccount(driver: E2EDriver, in phone: E2EApp) throws {
+    private func prepareDisconnectedAccount(driver: E2EDriver, in phone: E2EApp) throws -> String {
         showSecondInvitation(try driver.invitation(server: "invited"), in: phone)
         phone.tapScrolling(phone.app.buttons["Add account"])
         try phone.approveJoin(driver: driver, deviceName: "Archive fixture phone", server: "invited")
@@ -293,6 +297,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         phone.app.terminate()
         phone.launch()
         try phone.waitForInbox()
+        return server
     }
 
     private func verifyUnsentPromptInsertion(driver: E2EDriver, in phone: E2EApp) throws {
@@ -379,10 +384,15 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         XCTAssertEqual(row.isEnabled, !isCurrent)
     }
 
-    private func assertSavedAccounts(in phone: E2EApp) {
-        let disconnected = phone.app.buttons.matching(NSPredicate(
-            format: "value CONTAINS %@", "Disconnected · Read-only")).firstMatch
+    private func savedAccountRows(on server: String, in app: XCUIApplication) -> XCUIElementQuery {
+        app.buttons.matching(NSPredicate(format: "value == %@", "\(server), Disconnected · Read-only"))
+    }
+
+    private func assertSavedAccount(on server: String, in phone: E2EApp) {
+        let savedRows = savedAccountRows(on: server, in: phone.app)
+        let disconnected = savedRows.firstMatch
         XCTAssertTrue(phone.reveal(disconnected))
+        XCTAssertEqual(savedRows.count, 1)
         XCTAssertFalse(disconnected.isSelected)
         XCTAssertFalse(phone.app.buttons["View unsent items"].exists)
         XCTAssertFalse(phone.app.buttons["Unsent prompts"].exists)
