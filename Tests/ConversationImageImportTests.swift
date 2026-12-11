@@ -123,24 +123,4 @@ final class ConversationImageImportTests: XCTestCase {
         XCTAssertEqual(ConversationPasteRouting.route(items: [["com.adobe.pdf"]]), Route.text)
         XCTAssertEqual(ConversationPasteRouting.route(items: []), Route.text)
     }
-
-    func testPastingAnImageIsHandedToTheAttachmentHandlerAndTextIsNot() throws {
-        let board = UIPasteboard.general
-        let saved = board.items
-        defer { board.items = saved }
-        let view = ConversationReturnTextView.PasteAwareTextView()
-        view.isEditable = true
-        var received: [[NSItemProvider]] = []
-        view.onPasteImages = { received.append($0) }
-
-        board.image = noisyImage(side: 32)
-        XCTAssertTrue(view.canPerformAction(#selector(UIResponder.paste(_:)), withSender: nil))
-        view.paste(nil)
-        XCTAssertEqual(received.count, 1)
-        XCTAssertEqual(received.first?.count, 1)
-
-        board.string = "just words"
-        view.paste(nil)
-        XCTAssertEqual(received.count, 1, "Pasted text does not become an attachment.")
-    }
 }

@@ -113,7 +113,7 @@ final class ServerModelV2EntriesLoadTests: XCTestCase {
         let saved = ServerModelV2Store(fileURL: file)
         XCTAssertEqual(saved.heldCursor, 1)
         XCTAssertEqual(saved.snapshot.items[ExactText("a")]?.rev, 1)
-        XCTAssertEqual(saved.snapshot.items[ExactText("a")]?.seen, false)
+        XCTAssertEqual(saved.snapshot.items[ExactText("a")]?.acknowledged, false)
         XCTAssertTrue(saved.snapshot.orderedEntries(of: ExactText("a")).isEmpty)
         XCTAssertFalse(saved.snapshot.loadedEntryItems.contains(ExactText("a")))
     }

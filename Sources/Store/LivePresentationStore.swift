@@ -190,6 +190,9 @@ final class LivePresentationStore {
 
     /// An explicit Seen tap can precede publication of its durable pending flag.
     private var explicitSeenFlags: [RequestKey: ExplicitSeenFlag] = [:]
+    /// Seen (viewed) marks sent and not yet shown by the feed: the request
+    /// revision each was for.
+    private var localViewed: [RequestKey: UInt64] = [:]
     #if DEBUG
     var rejectFYIOpenInUITest = false
     #endif
@@ -321,11 +324,15 @@ final class LivePresentationStore {
     private(set) var retryingCleanupRequests: Set<RequestKey> = []
     @ObservationIgnored private let featureFlags: RemoteFeatureFlags
     var progressInboxEnabled: Bool { featureFlags.isEnabled(.progressInbox) }
+    var progressPageEnabled: Bool { featureFlags.isEnabled(.progressPage) }
     private(set) var presentation: PresentationSnapshot
     // Rows and detail controls repeatedly ask for the same request while rendering.
     // Replace this lookup with each snapshot instead of scanning/copying every request.
     private var requestsByKey: [RequestKey: PresentedRequest]
     private(set) var retractionVisibilityTime = Date()
+    /// Advanced when a Chat reaches its closing time, so views that ask
+    /// whether Chat is open read it again (the Server sends no change then).
+    private(set) var chatCloseTime = Date()
     private(set) var selectedRequestKey: RequestKey?
     private var activeRefreshCount = 0
     var isRefreshing: Bool { activeRefreshCount > 0 }
@@ -413,6 +420,7 @@ final class LivePresentationStore {
         return canSendToCurrentServer && request(for: key)?.inboxStateIsCurrent == true
     }
     func canEditDiscussionDraft(for key: RequestKey) -> Bool {
+        _ = chatCloseTime
         guard !isReadOnly, request(for: key)?.isProcessNotice != true,
               let thread = conversationThreads[key] else { return false }
         return thread.isComposerOpen
@@ -445,6 +453,7 @@ final class LivePresentationStore {
     }
 
     func canSendDiscussion(for key: RequestKey) -> Bool {
+        _ = chatCloseTime
         guard (canSendToCurrentServer || isLocalExample) && !isReadOnly,
               request(for: key)?.isProcessNotice != true,
               let thread = conversationThreads[key],
@@ -479,7 +488,8 @@ final class LivePresentationStore {
     // which changes when the cached rows are dropped.
     private struct InboxRowsCache {
         let rows: [InboxRequestRow]
-        let rowsByKey: [RequestKey: InboxRequestRow]
+        /// Each row's position in `rows`, the first when a key repeats.
+        let rowIndices: [RequestKey: Int]
         let canDismissProgress: Bool
         let validUntil: Date
         let duePhraseFormat: DuePhraseFormat
@@ -492,6 +502,40 @@ final class LivePresentationStore {
         static var current: Self { Self(calendar: .current, locale: .current) }
     }
     @ObservationIgnored private var inboxRowsCache: InboxRowsCache?
+    /// Everything one Inbox row is built from, other than the settings in
+    /// `InboxRowSettings`. A row whose inputs are unchanged is reused.
+    private struct InboxRowInputs: Equatable {
+        let request: PresentedRequest
+        let thread: ConversationThread?
+        let failedResponseWarning: FailedResponseWarning?
+        let hasMessageLoadWarning: Bool
+        let isCleared: Bool
+        let isSendingAnswer: Bool
+        let submissionProgress: InboxSubmissionProgress?
+        let submissionPhase: SubmissionControlPhase?
+        let explicitSeenFlagPending: Bool?
+    }
+    /// The store-wide settings every row is built under; rows built under
+    /// other settings, or before the clock passed a due time or midnight,
+    /// are all rebuilt.
+    private struct InboxRowSettings: Equatable {
+        let canSendToCurrentServer: Bool
+        let progressInboxEnabled: Bool
+        let isReadOnly: Bool
+        let canDismissProgress: Bool
+        let duePhraseFormat: DuePhraseFormat
+    }
+    private final class InboxRowMemo {
+        let inputs: InboxRowInputs
+        let row: InboxRequestRow?
+        init(inputs: InboxRowInputs, row: InboxRequestRow?) {
+            self.inputs = inputs
+            self.row = row
+        }
+    }
+    @ObservationIgnored private var inboxRowMemos: [RequestKey: InboxRowMemo] = [:]
+    @ObservationIgnored private var inboxRowMemoSettings: InboxRowSettings?
+    @ObservationIgnored private var inboxRowMemoValidUntil = Date.distantPast
     @ObservationIgnored private var inboxRowsCacheGeneration: UInt64 = 0
     private static var lastInboxRowsBuild: UInt64 = 0
     private var inboxRowsVersion: UInt64 = 0
@@ -831,6 +875,35 @@ final class LivePresentationStore {
         retractionVisibilityTime = now
     }
 
+    /// The next time an open Chat closes on its own clock.
+    var nextChatCloseDeadline: Date? {
+        let now = chatCloseTime
+        return conversationThreads.values.compactMap { thread -> Date? in
+            guard thread.chatClosed != true, let closesAt = thread.chatClosesAt,
+                  closesAt > now else { return nil }
+            return closesAt
+        }.min()
+    }
+
+    func refreshChatClosing(at now: Date = Date()) {
+        chatCloseTime = now
+    }
+
+    func waitForNextChatClose() async {
+        guard let deadline = nextChatCloseDeadline else { return }
+        while !Task.isCancelled {
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { break }
+            do {
+                try await Task.sleep(for: .seconds(remaining))
+            } catch {
+                return
+            }
+        }
+        guard !Task.isCancelled else { return }
+        refreshChatClosing()
+    }
+
     func waitForNextRetractionExpiry() async {
         guard let expiry = nextRetractionExpiry else { return }
         while !Task.isCancelled {
@@ -857,16 +930,9 @@ final class LivePresentationStore {
         clearedRetractions.contains(key)
     }
 
-    func clearRetracted(_ key: RequestKey) {
-        guard isRetracted(key), !clearedRetractions.contains(key) else { return }
-        clearedRetractions.insert(key)
-        if let data = try? JSONEncoder().encode(clearedRetractions) {
-            clearedRetractionDefaults.set(data, forKey: Self.clearedRetractionsDefaultsKey)
-        }
-    }
-
     func conversation(for key: RequestKey) -> ConversationThread? {
-        conversationThreads[key]
+        _ = chatCloseTime
+        return conversationThreads[key]
     }
 
     /// View-facing lookup; model projections keep using the whole-store lookup.
@@ -902,7 +968,7 @@ final class LivePresentationStore {
                   switch turn.kind {
                   case .none, .some(.discussion), .some(.reply):
                       return true // Older chat turns have no kind.
-                  case .some(.revision), .some(.result), .some(.terminal):
+                  case .some(.revision), .some(.result), .some(.terminal), .some(.unrecognized):
                       return false
                   }
               }) else { return nil }
@@ -1588,6 +1654,79 @@ final class LivePresentationStore {
         }
     }
 
+    /// True when the Server and this build have Seen (viewed) apart from
+    /// Acknowledged (the checkmark). Otherwise the viewed writes do nothing
+    /// and rows carry no viewed state.
+    var supportsViewedSeen: Bool {
+        NativeRelayLifecycle.shared.supportsViewedSeen(expected: profileContext)
+    }
+
+    var usesAcknowledgement: Bool {
+        NativeRelayLifecycle.shared.usesAcknowledgement(expected: profileContext)
+    }
+
+    /// Seen (viewed) for the revision the person is looking at. The row reads
+    /// as viewed at once; a refusal reverts it, and a moved revision is
+    /// dropped silently.
+    func markViewed(_ key: RequestKey, requestRevision: UInt64) {
+        guard let row = viewedCandidates([(key, requestRevision)]).first else { return }
+        let expected = profileContext
+        localViewed[row.key] = row.revision
+        Task {
+            let outcome = try? await NativeRelayLifecycle.shared.markViewed(row.key, revision: row.revision,
+                                                                            expected: expected)
+            guard profileContext == expected else { return }
+            if outcome?.isSeen != true { dropLocalViewed(row.key, revision: row.revision) }
+        }
+    }
+
+    /// Seen (viewed) for a displayed snapshot (Mark all seen), in one request.
+    func markViewed(_ rows: [(key: RequestKey, requestRevision: UInt64)]) {
+        let candidates = viewedCandidates(rows)
+        guard !candidates.isEmpty else { return }
+        let expected = profileContext
+        for row in candidates { localViewed[row.key] = row.revision }
+        Task {
+            let results = (try? await NativeRelayLifecycle.shared.markViewed(candidates, expected: expected)) ?? []
+            guard profileContext == expected else { return }
+            let answered = Dictionary(results.map { ($0.itemID, $0) }, uniquingKeysWith: { $1 })
+            for row in candidates {
+                let result = answered[row.key.messageID]
+                if result?.requestRevision != row.revision || result?.outcome.isSeen != true {
+                    dropLocalViewed(row.key, revision: row.revision)
+                }
+            }
+        }
+    }
+
+    /// The rows a viewed write is for: current revisions, not yet viewed,
+    /// never shared.
+    private func viewedCandidates(_ rows: [(key: RequestKey, requestRevision: UInt64)])
+        -> [(key: RequestKey, revision: UInt64)] {
+        guard canSendToCurrentServer, supportsViewedSeen else { return [] }
+        return rows.compactMap { row in
+            guard let request = requestsByKey[row.key], request.requestRevision == row.requestRevision,
+                  conversationThreads[row.key]?.shared == nil,
+                  request.fyiInboxEntry?.itemViewed != true,
+                  localViewed[row.key] != row.requestRevision else { return nil }
+            return (row.key, row.requestRevision)
+        }
+    }
+
+    private func dropLocalViewed(_ key: RequestKey, revision: UInt64) {
+        if localViewed[key] == revision { localViewed[key] = nil }
+    }
+
+    /// Local viewed marks end once the feed shows the revision viewed, or
+    /// the message moved on to another revision or is gone.
+    private func reconcileLocalViewed() {
+        guard !localViewed.isEmpty else { return }
+        localViewed = localViewed.filter { key, revision in
+            guard let request = requestsByKey[key], request.requestRevision == revision else { return false }
+            return request.fyiInboxEntry?.itemViewed != true
+        }
+    }
+
     /// Every Inbox and Replied row. The list and the app badge both read this
     /// on each update, so the rows are built once and shared until something
     /// they depend on changes: an observed input (tracked while building), the
@@ -1610,7 +1749,8 @@ final class LivePresentationStore {
         let generation = inboxRowsCacheGeneration
         var built: (rows: [InboxRequestRow], dueTimes: [Int]) = ([], [])
         withObservationTracking {
-            built = buildInboxRows(canDismissProgress: canDismissProgress)
+            built = buildInboxRows(canDismissProgress: canDismissProgress, now: now,
+                                   duePhraseFormat: duePhraseFormat)
         } onChange: { [weak self] in
             if Thread.isMainThread {
                 MainActor.assumeIsolated { self?.invalidateInboxRows(generation) }
@@ -1618,11 +1758,13 @@ final class LivePresentationStore {
                 Task { @MainActor in self?.invalidateInboxRows(generation) }
             }
         }
+        let validUntil = Self.inboxRowsValidUntil(now: now, dueTimes: built.dueTimes)
+        inboxRowMemoValidUntil = validUntil
         inboxRowsCache = InboxRowsCache(rows: built.rows,
-                                        rowsByKey: Dictionary(built.rows.map { ($0.key, $0) },
-                                                              uniquingKeysWith: { first, _ in first }),
+                                        rowIndices: Dictionary(built.rows.indices.map { (built.rows[$0].key, $0) },
+                                                               uniquingKeysWith: { first, _ in first }),
                                         canDismissProgress: canDismissProgress,
-                                        validUntil: Self.inboxRowsValidUntil(now: now, dueTimes: built.dueTimes),
+                                        validUntil: validUntil,
                                         duePhraseFormat: duePhraseFormat)
         return built.rows
     }
@@ -1658,21 +1800,85 @@ final class LivePresentationStore {
         return min(midnight, nextDue ?? midnight)
     }
 
-    private func buildInboxRows(canDismissProgress: Bool) -> (rows: [InboxRequestRow], dueTimes: [Int]) {
+    /// Builds the rows, reusing each row whose inputs have not changed since
+    /// the last build. Every observed property a row is built from is read
+    /// here whether or not any row is rebuilt, so a change to any of them
+    /// still invalidates the rows.
+    private func buildInboxRows(canDismissProgress: Bool, now: Date = Date(),
+                                duePhraseFormat: DuePhraseFormat = .current)
+        -> (rows: [InboxRequestRow], dueTimes: [Int]) {
         let skippedMessageRequestTags = completedSkippedMessageRequestTags
-        let requests = presentation.requests
-            .filter { $0.lifecycleStatus != .superseded ||
-                (!isReadOnly && $0.messageType == .progress) }
-            .filter { request in
-                guard isRetracted(request) else { return true }
-                return !Self.isRetractionExpired(
-                    retractionDate: retractionDate(request), at: retractionVisibilityTime)
-            }
-        let rows = requests.compactMap {
-            makeInboxRow(for: $0, skippedMessageRequestTags: skippedMessageRequestTags,
-                         canDismissProgress: canDismissProgress)
+        let presentation = presentation
+        let threads = conversationThreads
+        let warnings = failedResponseWarnings
+        let cleared = clearedRetractions
+        let sendingAnswers = sendingAnswerIntentIDs
+        let progressByKey = submissionProgress
+        let phases = submissionPhases
+        let explicitSeen = explicitSeenFlags
+        let isReadOnly = isReadOnly
+        let visibilityTime = retractionVisibilityTime
+        let settings = InboxRowSettings(canSendToCurrentServer: canSendToCurrentServer,
+                                        progressInboxEnabled: progressInboxEnabled,
+                                        isReadOnly: isReadOnly,
+                                        canDismissProgress: canDismissProgress,
+                                        duePhraseFormat: duePhraseFormat)
+        if settings != inboxRowMemoSettings || now >= inboxRowMemoValidUntil {
+            inboxRowMemos = [:]
+            inboxRowMemoSettings = settings
         }
-        return (rows, requests.compactMap(\.inboxDueAtMilliseconds))
+        // Each status's label is looked up once per build, not once per row.
+        var lifecycleLabels: [AppLifecycleStatus: String] = [:]
+        var memos: [RequestKey: InboxRowMemo] = [:]
+        memos.reserveCapacity(presentation.requests.count)
+        var rows: [InboxRequestRow] = []
+        rows.reserveCapacity(presentation.requests.count)
+        var dueTimes: [Int] = []
+        // One pass, without copying the requests into filtered arrays first.
+        for request in presentation.requests {
+            guard request.lifecycleStatus != .superseded ||
+                (!isReadOnly && request.messageType == .progress) else { continue }
+            let key = request.key
+            let thread = threads[key]
+            if Self.isRetracted(request, thread: thread),
+               Self.isRetractionExpired(retractionDate: retractionDate(request), at: visibilityTime) {
+                continue
+            }
+            if let due = request.inboxDueAtMilliseconds { dueTimes.append(due) }
+            // A failed answer's warning may read the diagnostic journal, so
+            // such rows are always built afresh.
+            let reusable = !request.answerNotDelivered && !request.noCommentUnavailable
+            let inputs = InboxRowInputs(
+                request: request,
+                thread: thread,
+                failedResponseWarning: warnings[key],
+                hasMessageLoadWarning: !skippedMessageRequestTags.isEmpty &&
+                    (requestTag(for: key).map(skippedMessageRequestTags.contains) ?? false),
+                isCleared: cleared.contains(key),
+                isSendingAnswer: request.intentReceipt.map { sendingAnswers.contains($0.intentID) } ?? false,
+                submissionProgress: progressByKey[key],
+                submissionPhase: phases[key],
+                explicitSeenFlagPending: explicitSeen[key].map { explicit in
+                    explicit.requestRevision == request.requestRevision &&
+                        presentation.revision < explicit.storeRevision
+                })
+            if reusable, let memo = inboxRowMemos[key], memo.inputs == inputs {
+                memos[key] = memo
+                if let row = memo.row { rows.append(row) }
+                continue
+            }
+            let row = makeInboxRow(for: request, skippedMessageRequestTags: skippedMessageRequestTags,
+                                   canDismissProgress: canDismissProgress) { status in
+                if let label = lifecycleLabels[status] { return label }
+                let label = String(localized: LiveLifecycleTitle(status).label)
+                lifecycleLabels[status] = label
+                return label
+            }
+            if reusable { memos[key] = InboxRowMemo(inputs: inputs, row: row) }
+            if let row { rows.append(row) }
+        }
+        inboxRowMemos = memos
+        return (rows, dueTimes)
     }
 
     var expiredRetractionSearchRows: [InboxRequestRow] {
@@ -1688,9 +1894,10 @@ final class LivePresentationStore {
     }
 
     var nextRetractionExpiry: Date? {
-        presentation.requests.compactMap { request -> Date? in
+        let threads = conversationThreads
+        return presentation.requests.compactMap { request -> Date? in
             guard request.lifecycleStatus != .superseded,
-                  isRetracted(request),
+                  Self.isRetracted(request, thread: threads[request.key]),
                   !clearedRetractions.contains(request.key),
                   let expiry = Self.retractionExpiryDate(for: retractionDate(request)),
                   expiry > retractionVisibilityTime else { return nil }
@@ -1752,7 +1959,8 @@ final class LivePresentationStore {
         if let cached = currentInboxRowsCache(
                canDismissProgress: NativeRelayLifecycle.shared.canDismissProgress(expected: profileContext),
                now: Date(), duePhraseFormat: .current),
-           let shared = cached.rowsByKey[key] {
+           let index = cached.rowIndices[key] {
+            let shared = cached.rows[index]
             return shared
         }
         guard let request = request(for: key) else { return nil }
@@ -1761,7 +1969,10 @@ final class LivePresentationStore {
 
     private func makeInboxRow(for request: PresentedRequest,
                               skippedMessageRequestTags: Set<String>,
-                              canDismissProgress: Bool? = nil) -> InboxRequestRow? {
+                              canDismissProgress: Bool? = nil,
+                              lifecycleLabel: (AppLifecycleStatus) -> String = {
+                                  String(localized: LiveLifecycleTitle($0).label)
+                              }) -> InboxRequestRow? {
         let retracted = isRetracted(request)
         if retracted, clearedRetractions.contains(request.key) { return nil }
         let thread = conversation(for: request.key)
@@ -1791,7 +2002,7 @@ final class LivePresentationStore {
             let lifecycle = retracted ? retractionLabel(for: request) :
                 thread?.sharedAnswerStatusText ??
                     request.defaultAnswerStatusText ??
-                    String(localized: LiveLifecycleTitle(request.lifecycleStatus).label)
+                    lifecycleLabel(request.lifecycleStatus)
             if request.lifecycleStatus != .open || retracted || request.defaultAnswerStatusText != nil ||
                 hasAcceptedSenderRevision {
                 statusParts.append(lifecycle)
@@ -1830,7 +2041,8 @@ final class LivePresentationStore {
             sender: request.key.senderID.rawValue,
             status: statusParts.joined(separator: " · "),
             senderDisplayName: request.senderDisplayName?.rawValue,
-            bodyText: request.body?.rawValue,
+            senderVia: request.via,
+            bodyText: request.needsNewerApp ? UpdateHarklight.message : request.body?.rawValue,
             symbol: request.informationalSeenStatus == nil ? "envelope" : "info.circle",
             isResolved: progress != nil ? request.isResolved :
                 (request.answerNotDelivered || receiptStatus == .failed || hasDeliveryWarning
@@ -1877,6 +2089,8 @@ final class LivePresentationStore {
             Date(timeIntervalSince1970: Double($0) / 1_000)
         }
         row.isSuperseded = request.lifecycleStatus == .superseded
+        row.usesAcknowledgement = usesAcknowledgement
+        row.viewed = localViewed[request.key] == request.requestRevision ? true : inboxEntry?.itemViewed
         guard row.isFYI || row.isProgress else { return row }
 
         row.usesSharedSeenFlag = thread?.shared.map { $0.answerPolicy == nil } == true
@@ -1890,12 +2104,22 @@ final class LivePresentationStore {
 
         if row.isProgress {
             row.progressDismissed = inboxEntry?.progressDismissed == true
+            row.progressNextUpdateDueAt = inboxEntry?.progressNextUpdateDueAtMilliseconds
+                .map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) }
+            row.progressUpdatedAt = inboxEntry?.progressUpdatedAtMilliseconds
+                .map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) }
             row.canDismissProgress = request.supportsProgressDismissal && !row.progressDismissed &&
                 !retracted && canSendToCurrentServer &&
                 (canDismissProgress ?? NativeRelayLifecycle.shared.canDismissProgress(expected: profileContext))
             row.progressIsFinished = !retracted && !request.isResolved &&
                 request.messageProgress?.snapshot?.percent == 100
             row.canAnswerProgressSeen = request.usesProgressControls && canAnswerSeen
+            // The Server ranks no level for Progress; bars order by the sender's urgency.
+            if progress != nil {
+                let urgency = (try? JSONValue.parse(Data(request.originalContentJSON.utf8)))?
+                    .uniqueValue(named: "urgency")?.stringValue?.rawValue
+                row.fyiPriority = urgency.flatMap(InboxMessagePriority.init(rawValue:)) ?? .normal
+            }
         } else {
             row.fyiGroupingEnabled = !isReadOnly
             row.fyiAnsweredOtherwise = (request.lifecycleStatus == .answered || request.lifecycleStatus == .noComment) &&
@@ -1926,7 +2150,11 @@ final class LivePresentationStore {
     }
 
     private func isRetracted(_ request: PresentedRequest) -> Bool {
-        if conversationThreads[request.key]?.isRetracted == true { return true }
+        Self.isRetracted(request, thread: conversationThreads[request.key])
+    }
+
+    private static func isRetracted(_ request: PresentedRequest, thread: ConversationThread?) -> Bool {
+        if thread?.isRetracted == true { return true }
         if let outcome = request.intentReceipt?.relayOutcome,
            case .refusedByRetraction = outcome { return true }
         return false
@@ -2472,6 +2700,15 @@ final class LivePresentationStore {
         stageDraftText(for: key, revision: requestRevision, update)
     }
 
+    /// The note on a UI/1 response pick (`features.ui1_selections`).
+    func stageNote(_ text: String, input: ExactText, for key: RequestKey, requestRevision: UInt64? = nil) {
+        let noteChanged = (draft(for: key, revision: requestRevision)?.inputs[input]?.note?.rawValue ?? "") != text
+        stageDraftText(for: key, revision: requestRevision) { draft in
+            if noteChanged { draft.noCommentSelected = false }
+            draft.inputs[input]?.note = ExactText(text)
+        }
+    }
+
     func updateCompatibilityText(_ text: String, action: ExactText, for key: RequestKey,
                                 requestRevision: UInt64? = nil) {
         let update: (inout RequestDraft) -> Void = { draft in
@@ -2575,7 +2812,7 @@ final class LivePresentationStore {
                 // Whitespace-only text is as incomplete as empty text; real text
                 // still goes out exactly as typed, surrounding spaces included.
                 return text.rawValue.contains { !$0.isWhitespace }
-            case .responseValue, .point, .compatibilityValue, .compatibilityChoiceNote:
+            case .responseValue, .responseNote, .point, .compatibilityValue, .compatibilityChoiceNote:
                 return true
             }
         }
@@ -3068,6 +3305,12 @@ final class LivePresentationStore {
                     }
                     switch action.kind {
                     case .value:
+                        // A pick may carry a note (`features.ui1_selections`);
+                        // a blank note is no note.
+                        if request.ui1Selections, let note = draft.note,
+                           note.rawValue.contains(where: { !$0.isWhitespace }) {
+                            return .responseNote(input: input.id, action: selected, note: note)
+                        }
                         return .responseValue(input: input.id, action: selected)
                     case .text:
                         return .responseText(input: input.id,
@@ -3111,6 +3354,26 @@ final class LivePresentationStore {
             case .text:
                 return [.compatibilityText(action: selected,
                                            text: answerDraft.compatibility.textByActionID[selected] ?? ExactText(""))]
+            }
+        case let .groups(groups):
+            // Every question is answered: a pick (with its note when it has
+            // text) or Other with its written answer.
+            return try groups.map { group in
+                guard let draft = answerDraft.inputs[group.id], group.isAnswered(by: draft),
+                      let selected = draft.selectedActionID,
+                      let action = group.actions.first(where: { $0.id == selected }) else {
+                    throw LiveReplyError.incomplete
+                }
+                switch action.kind {
+                case .value:
+                    if let note = draft.note, note.rawValue.contains(where: { !$0.isWhitespace }) {
+                        return .responseNote(input: group.id, action: selected, note: note)
+                    }
+                    return .responseValue(input: group.id, action: selected)
+                case .text:
+                    return .responseText(input: group.id, action: selected,
+                                         text: draft.textByActionID[selected] ?? ExactText(""))
+                }
             }
         case .unsupported:
             throw LiveReplyError.unsupported
@@ -3194,6 +3457,7 @@ final class LivePresentationStore {
         releaseAdoptedDrafts(at: snapshot.revision)
         requestsByKey = Dictionary(uniqueKeysWithValues: snapshot.requests.map { ($0.key, $0) })
         reconcileExplicitSeenFlags()
+        reconcileLocalViewed()
         if !locallyReconciledRead { reconcileReplyItemArea() }
         refreshFailedResponseWarnings(for: snapshot.requests)
         recordNoReplyRoutingChanges(from: previousRoutingStates, in: snapshot.requests)
@@ -3331,6 +3595,7 @@ final class LivePresentationStore {
             releaseAdoptedDrafts(at: snapshot.revision)
             requestsByKey = prepared.requestsByKey
             reconcileExplicitSeenFlags()
+            reconcileLocalViewed()
             failedResponseWarnings = prepared.failedResponseWarnings
             failedResponseWarningGeneration &+= 1
             recordNoReplyRoutingChanges(prepared.noReplyRoutingChanges)
@@ -3504,9 +3769,12 @@ final class LivePresentationStore {
     private nonisolated static func retryDraft(for submission: Submission,
                                                request: PresentedRequest) -> RequestDraft? {
         let blankInputs: [ExactText: InputDraft]
-        if case let .sender(sender) = request.projection {
+        switch request.projection {
+        case let .sender(sender):
             blankInputs = Dictionary(uniqueKeysWithValues: sender.inputs.map { ($0.id, InputDraft()) })
-        } else {
+        case let .groups(groups):
+            blankInputs = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, InputDraft()) })
+        default:
             blankInputs = [:]
         }
         var draft = RequestDraft(inputs: blankInputs)
@@ -3520,6 +3788,11 @@ final class LivePresentationStore {
             case let .responseValue(inputID, action):
                 guard var field = draft.inputs[inputID] else { return nil }
                 field.selectedActionID = action
+                draft.inputs[inputID] = field
+            case let .responseNote(inputID, action, note):
+                guard var field = draft.inputs[inputID] else { return nil }
+                field.selectedActionID = action
+                field.note = note
                 draft.inputs[inputID] = field
             case let .responseText(inputID, action, text):
                 guard var field = draft.inputs[inputID] else { return nil }

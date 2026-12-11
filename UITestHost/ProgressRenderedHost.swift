@@ -1,4 +1,5 @@
 import AttentionDomain
+import HarklightNativeRelay
 import SwiftUI
 
 /// Generated local content in the isolated UI-test host, never the product app.
@@ -14,11 +15,23 @@ struct ProgressRenderedHost: View {
                 personID: ExactText("progress-person"), deviceID: ExactText("progress-device"))
             let context = ProfileContext(identity: identity, transportMode: projectsChat ? .relay : .fixture)
             let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+            // The fixture exercises both the page and the Server's off override.
+            let showsProgressPage = ProcessInfo.processInfo.arguments.contains("--progress-page")
+            let flags = NativeRelayLifecycle.shared.featureFlags
+            let connection = UUID()
+            flags.connect(context: context, connectionID: connection)
+            flags.replace(RemoteFeatureFlagSnapshot(field: .object([
+                JSONMember("progress_page", .bool(showsProgressPage))
+            ])), connectionID: connection)
             let defaults = UserDefaults(suiteName: "progress-ui-\(UUID().uuidString)")!
             var messages: [StoredRequest] = []
             var projection = ServerModelV2Store(fileURL: nil)
             for index in 0..<(projectsChat ? 3 : 7) {
-                let date = "2026-11-09T10:0\(6-index):00Z"
+                // The Progress page fades bars as their next update comes due,
+                // so its captures use fresh updates; index 5 is past due.
+                let date = ProcessInfo.processInfo.arguments.contains("--progress-page")
+                    ? ISO8601DateFormatter().string(from: Date().addingTimeInterval(index == 5 ? -25 * 3600 : -Double(index) * 60))
+                    : "2026-11-09T10:0\(6-index):00Z"
                 let percent = !projectsChat && index == 1 ? 100 : 45
                 let progress: [String: Any] = [
                     "updated_at": date, "percent": percent, "stage": "packaging",
@@ -73,8 +86,15 @@ struct ProgressRenderedHost: View {
             "sender_kind": process ? "process" : "agent",
             "display_name": process ? "Studio monitor" : "Studio agent",
         ]
+        // Server due times: bar 2 is past its next-update time, so it draws grey;
+        // bar 1 is in its final quarter, so it is fading.
+        let now = UInt64(Date().timeIntervalSince1970 * 1000)
+        let hour: UInt64 = 3_600_000
+        let updated = index == 0 ? now : now - 3 * hour
+        let due = index == 0 ? now + 24 * hour : (index == 1 ? now + hour / 2 : now - hour)
         let item: [String: Any] = [
             "item_id": id, "rev": savedReply ? 2 : 1, "sender": "studio", "request_revision": 1,
+            "next_update_due_at_ms": due, "progress_updated_at_ms": updated,
             "message": message, "files": [], "seen": false,
             "chat": ["available": !process, "started": savedReply],
             "rank": ["key": id, "section": "current"],
@@ -99,6 +119,10 @@ struct ProgressRenderedHost: View {
                 ["id": "seen", "label": "Seen", "kind": "value", "value": ["acknowledgment": "seen"]]]]
         ]
         if let progress { payload["progress"] = progress }
+        // The Progress page orders bars by sender urgency after unseen.
+        if id == "progress-3", ProcessInfo.processInfo.arguments.contains("--progress-page") {
+            payload["urgency"] = "high"
+        }
         return StoredRequest(key: RequestKey(accountScope: context.identity.personID,
             senderID: ExactText("studio"), messageID: ExactText(id)),
             originalPayload: try JSONValue.parse(JSONSerialization.data(withJSONObject: payload)))

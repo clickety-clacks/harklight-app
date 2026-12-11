@@ -39,6 +39,11 @@ struct NativeSignedInDevicesView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    Text("You set up one connection for each agent app on each computer: one for Tightbeam (covering all its agents), one for each app you run yourself, like Claude Code or Codex, and one for the Claude.ai connector. So Tightbeam plus your own Claude Code and Codex is 3 connections. Each agent hears only the conversations it asks for, and your answer goes to the agent that asked.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 ForEach(devices) { device in
                     HStack {
                         Text(device.label)
@@ -51,12 +56,12 @@ struct NativeSignedInDevicesView: View {
                         }
                     }
                 }
-                if failed { Button("Couldn’t load devices. Retry") { Task { await reload() } } }
+                if failed { Button("Couldn’t load connections. Retry") { Task { await reload() } } }
             }
-            .navigationTitle("Devices")
+            .navigationTitle("Connections")
             .toolbar { Button("Done") { dismiss() } }
             .task { await reload() }
-            .alert("Remove device?", isPresented: Binding(
+            .alert("Remove connection?", isPresented: Binding(
                 get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
                 presenting: pendingRemoval) { device in
                     Button("Remove", role: .destructive) {

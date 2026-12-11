@@ -346,6 +346,7 @@ final class NativeClientDiagnosticJournal {
             case .emptyAPNsToken: return "notification_empty_token"
             case .invalidIdentity: return "enrollment_invalid_identity"
             case .identityStorage: return "enrollment_identity_storage"
+            case .credentialUnavailable: return "enrollment_credential_unavailable"
             case .noPendingEnrollment: return "enrollment_no_pending_request"
             case .wrongApprovedDevice: return "enrollment_wrong_approved_device"
             case .keyPending: return "enrollment_key_pending"

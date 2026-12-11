@@ -53,14 +53,13 @@ final class ClientAPIWritesTests: XCTestCase {
                        #"{"request_revision":1,"comment":"Ship it"}"#)
     }
 
-    func testThePlainReplyOfAnUnshowableScreenIsAComment() throws {
-        // The v2 client degrades a screen it cannot show to the plain reply.
+    func testAnUnshowableScreenTakesNoTextReply() throws {
+        // A screen this build cannot show is the update placeholder: there is
+        // no plain reply to send.
         let unknown = #"{"schema":"attention-client.future/9","anything":true}"#
-        let submission = try submit(message: #"{"title":"Question","answer_ui":\#(unknown)}"#,
+        XCTAssertThrowsError(try submit(message: #"{"title":"Question","answer_ui":\#(unknown)}"#,
             inputs: [.compatibilityText(action: ExactText("reply"), text: ExactText("Later"))],
-            rules: AnswerScreenRules(limits: .builtIn, degradesUnshowableScreens: true))
-        XCTAssertEqual(body(try ClientAPIWrites.answer(submission, answerUI: try json(unknown))),
-                       #"{"request_revision":1,"comment":"Later"}"#)
+            rules: AnswerScreenRules(limits: .builtIn)))
     }
 
     private func submission(inputs: [TypedInputRecord], answer: JSONValue, kind: SubmissionAnswerKind? = nil,
@@ -137,7 +136,7 @@ final class ClientAPIWritesTests: XCTestCase {
     func testTheTransportDoesNotEncodeTheIdAgain() throws {
         let transport = HTTPSClientAPITransport(baseURL: try XCTUnwrap(URL(string: "https://server.example:8443")),
                                                 configuration: .ephemeral, delegate: nil)
-        let write = ClientAPIWrites.seen(itemID: ExactText("a b/c"))
+        let write = ClientAPIWrites.acknowledge(itemID: ExactText("a b/c"), seenAcknowledgedSplit: false)
         let request = transport.urlRequest(for: APIRequest(method: write.write.method, path: write.write.path,
                                                            body: write.write.body))
         XCTAssertEqual(request.url?.absoluteString, "https://server.example:8443/v2/items/a%20b%2Fc/seen")
@@ -146,7 +145,7 @@ final class ClientAPIWritesTests: XCTestCase {
     }
 
     func testSeenReadPositionAndReplyRequests() throws {
-        let seen = ClientAPIWrites.seen(itemID: ExactText("a/b c"))
+        let seen = ClientAPIWrites.acknowledge(itemID: ExactText("a/b c"), seenAcknowledgedSplit: false)
         XCTAssertEqual(seen.write.path, "/v2/items/a%2Fb%20c/seen", "The opaque id is one path segment.")
         XCTAssertEqual(body(seen), "{}")
         XCTAssertEqual(seen.operation, "mark_seen")

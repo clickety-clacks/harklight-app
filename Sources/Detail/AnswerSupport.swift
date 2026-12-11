@@ -4,6 +4,65 @@ import Observation
 import SwiftUI
 import UIKit
 
+/// The shared appearance of editable answer fields, matching the request text input.
+struct AnswerFieldStyle: ViewModifier {
+    let colors: HarklightMessageColors
+
+    static func prompt(_ title: String, colors: HarklightMessageColors) -> Text {
+        Text(title).foregroundColor(colors.secondary)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .textFieldStyle(.plain)
+            .harklightType(.messageBody, scalesWithMessageText: true)
+            .foregroundStyle(colors.text)
+            .tint(colors.text)
+            .padding(12)
+            .background(colors.field, in: RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.small)))
+            .overlay(RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.small))
+                .strokeBorder(colors.line, lineWidth: HarklightDesignSystem.shape(.lineWidth)))
+    }
+}
+
+extension View {
+    /// Cancels a `TextEditor`'s built-in text insets (its text view's 5 point
+    /// line-fragment padding and 8 point container inset), so its text sits
+    /// where `AnswerFieldStyle` places a text field's text.
+    func cancelingTextEditorInsets() -> some View {
+        padding(.horizontal, -5).padding(.vertical, -8)
+    }
+}
+
+/// The card around a choice and what belongs to it (its label with Other's
+/// written reply or a choice's note): one fill and one border for the unit,
+/// the border in the type color once the choice is picked.
+struct ChoiceCardSurface: ViewModifier {
+    let selected: Bool
+    let colors: HarklightMessageColors
+    /// Off where a sender style gives the choice the system button surface.
+    var drawsSurface = true
+    var unselectedDash: [CGFloat] = []
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.card))
+        content
+            .background {
+                if drawsSurface {
+                    shape.fill(selected ? colors.pickedFill : colors.raised)
+                }
+            }
+            .clipShape(shape)
+            .overlay {
+                if drawsSurface {
+                    shape.strokeBorder(selected ? colors.beam : colors.line,
+                                       style: StrokeStyle(lineWidth: HarklightDesignSystem.shape(.lineWidth),
+                                                          dash: selected ? [] : unselectedDash))
+                }
+            }
+    }
+}
+
 struct SeenActionPresentation: Equatable {
     let status: InformationalSeenStatus
 
@@ -52,25 +111,43 @@ enum SharedAnswerPresentation {
         var note: String? = nil
     }
 
-    static func rows(in shared: APISharedItem) -> [Row] {
+    /// A UI/1 answer shows the picks its `selections` name, with their
+    /// notes, mapped onto the request's screen; never the raw result.
+    static func rows(in shared: APISharedItem, projection: AdmittedRequestProjection? = nil) -> [Row] {
         shared.answers.compactMap { entry in
             guard let answer = entry.terminal.answer else { return nil }
             let speaker = entry.terminal.speaker
             let name = shared.members.first { $0.person.id == entry.personID }?.person.displayName
                 ?? speaker?.displayName
             guard let name else { return nil }
+            let picks = projection.flatMap { projection in
+                RequestDraft.answered(selections: entry.terminal.selections, projection: projection)
+                    .map { (answer: $0, projection: projection) }
+            }
             let summary: String = switch answer.kind {
             case "no_comment": String(localized: "No comment")
             case "choice": answer.label?.rawValue ?? String(localized: "Answered")
             case "reply": answer.text?.rawValue ?? String(localized: "Answered")
             case "default":
                 answer.text?.rawValue ?? answer.value?.jsonString ?? String(localized: "Answered by default")
-            case "result": answer.value?.jsonString ?? String(localized: "Answered")
+            case "result": picks.flatMap { AnswerConfirmationText.formatted($0.answer, projection: $0.projection) }
+                ?? String(localized: "Answered")
+            case "groups": groupsText(answer, projection: projection) ?? String(localized: "Answered")
             default: String(localized: "Answered")
             }
-            return Row(id: entry.personID, name: name.rawValue, answer: summary,
-                       note: answer.kind == "choice" ? answer.note?.rawValue : nil)
+            let note = answer.kind == "choice" ? answer.note?.rawValue
+                : answer.kind == "result" ? picks.flatMap { AnswerConfirmationText.notes($0.answer, projection: $0.projection) }
+                : nil
+            return Row(id: entry.personID, name: name.rawValue, answer: summary, note: note)
         }
+    }
+
+    /// A grouped answer shows each question with its pick, note or Other
+    /// text, as the person's own answered card does.
+    private static func groupsText(_ answer: APIAnswer, projection: AdmittedRequestProjection?) -> String? {
+        guard case let .groups(outcomes)? = ServerModelV2Projection.answerOutcome(answer) else { return nil }
+        let rows = AnsweredGroup.rows(outcomes: outcomes, projection: projection)
+        return rows.isEmpty ? nil : AnsweredGroup.text(rows)
     }
 }
 
@@ -98,6 +175,9 @@ enum AnswerConfirmationText {
             return nil
         case let .some(.choice(_, label, _)):
             return label.rawValue
+        case let .some(.groups(outcomes)):
+            let rows = AnsweredGroup.rows(outcomes: outcomes, projection: projection)
+            if !rows.isEmpty { return AnsweredGroup.text(rows) }
         case .some(.result):
             // Shown as today's answered-with-result: the answer given here, if any.
             break
@@ -111,8 +191,22 @@ enum AnswerConfirmationText {
         return formatted(submittedAnswer, projection: projection)
     }
 
-    private static func formatted(_ answer: RequestDraft,
-                                  projection: AdmittedRequestProjection) -> String? {
+    /// The notes on a UI/1 answer's picks (`features.ui1_selections`), in
+    /// input order, one per line. Nil when no pick has one.
+    static func notes(_ answer: RequestDraft?, projection: AdmittedRequestProjection) -> String? {
+        guard let answer, !answer.noCommentSelected, case let .sender(sender) = projection else { return nil }
+        let notes = sender.inputs.compactMap { input -> String? in
+            guard case .response = input.kind,
+                  let note = answer.inputs[input.id]?.note?.rawValue
+                      .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !note.isEmpty else { return nil }
+            return note
+        }
+        return notes.isEmpty ? nil : notes.joined(separator: "\n")
+    }
+
+    static func formatted(_ answer: RequestDraft,
+                          projection: AdmittedRequestProjection) -> String? {
         switch projection {
         case let .compatibility(actions):
             return actionText(answer.compatibility.selectedActionID,
@@ -149,12 +243,15 @@ enum AnswerConfirmationText {
                 }
             }
             return lines.isEmpty ? nil : lines.joined(separator: "\n")
+        case .groups:
+            let rows = AnsweredGroup.rows(answer: answer, projection: projection)
+            return rows.isEmpty ? nil : AnsweredGroup.text(rows)
         case .unsupported:
             return nil
         }
     }
 
-    private static func actionText(_ selectedActionID: ExactText?,
+    fileprivate static func actionText(_ selectedActionID: ExactText?,
                                    textByActionID: [ExactText: ExactText],
                                    actions: [ProjectedAction]) -> String? {
         if let selectedActionID,
@@ -183,6 +280,10 @@ enum AnswerConfirmationText {
                   let input = sender.inputs.first(where: { $0.id == inputID }),
                   case let .response(actions) = input.kind else { return nil }
             return actions.first { $0.id == reference.actionID }
+        case let .groups(groups):
+            guard let inputID = reference.inputID,
+                  let group = groups.first(where: { $0.id == inputID }) else { return nil }
+            return group.actions.first { $0.id == reference.actionID }
         case .compatibility, .unsupported:
             return nil
         }
@@ -204,6 +305,95 @@ enum AnswerConfirmationText {
     }
 }
 
+/// A picked picture choice, shown in the answered card by its picture and label.
+struct AnsweredPicture: Equatable, Identifiable {
+    let actionID: ExactText
+    let label: String
+    let illustration: SenderIllustration
+
+    var id: ExactText { actionID }
+}
+
+enum AnsweredPictureChoice {
+    /// The picture choices this device's accepted answer picked, in input
+    /// order. Empty when there is no local answer or none of its picks has a
+    /// picture, so the card shows what it showed before.
+    static func pictures(acceptedOwnAnswer: RequestDraft?,
+                         projection: AdmittedRequestProjection) -> [AnsweredPicture] {
+        guard let acceptedOwnAnswer, !acceptedOwnAnswer.noCommentSelected,
+              case let .sender(sender) = projection else { return [] }
+        return sender.inputs.compactMap { input in
+            guard case let .response(actions) = input.kind,
+                  let actionID = acceptedOwnAnswer.inputs[input.id]?.selectedActionID,
+                  let action = actions.first(where: { $0.id == actionID }),
+                  action.kind == .value,
+                  let illustrationID = action.illustrationID,
+                  let illustration = sender.illustrations.first(where: { $0.id == illustrationID })
+            else { return nil }
+            return AnsweredPicture(actionID: action.id, label: action.label.rawValue,
+                                   illustration: illustration)
+        }
+    }
+}
+
+/// One question of an answered grouped request, as the answered card shows
+/// it: the question, its answer (the chosen choice's label or the Other
+/// text) and the note on a chosen choice.
+struct AnsweredGroup: Equatable, Identifiable {
+    let id: ExactText
+    let question: String
+    let answer: String
+    let note: String?
+
+    /// From the Server's `groups` outcome, so every device shows the same
+    /// answer. Questions come from the request; an outcome for a question the
+    /// request doesn't have still shows its answer.
+    static func rows(outcomes: [AccountGroupAnswerOutcome],
+                     projection: AdmittedRequestProjection?) -> [AnsweredGroup] {
+        let groups: [ProjectedChoiceGroup]
+        if case let .groups(projected)? = projection { groups = projected } else { groups = [] }
+        return outcomes.compactMap { outcome in
+            let question = groups.first(where: { $0.id == outcome.id })?.question.rawValue ?? ""
+            switch outcome.answer {
+            case let .choice(_, label, note):
+                let note = note?.rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                return AnsweredGroup(id: outcome.id, question: question, answer: label.rawValue,
+                                     note: note?.isEmpty == false ? note : nil)
+            case let .reply(text):
+                return AnsweredGroup(id: outcome.id, question: question, answer: text.rawValue, note: nil)
+            default:
+                return nil
+            }
+        }
+    }
+
+    /// From an answer given on this device, before the Server's outcome.
+    static func rows(answer: RequestDraft, projection: AdmittedRequestProjection) -> [AnsweredGroup] {
+        guard !answer.noCommentSelected, case let .groups(groups) = projection else { return [] }
+        return groups.compactMap { group in
+            guard let draft = answer.inputs[group.id],
+                  let text = AnswerConfirmationText.actionText(draft.selectedActionID,
+                                                               textByActionID: draft.textByActionID,
+                                                               actions: group.actions) else { return nil }
+            let selectedIsChoice = draft.selectedActionID.flatMap { id in
+                group.actions.first(where: { $0.id == id })
+            }?.kind == .value
+            let note = selectedIsChoice
+                ? draft.note?.rawValue.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+            return AnsweredGroup(id: group.id, question: group.question.rawValue, answer: text,
+                                 note: note?.isEmpty == false ? note : nil)
+        }
+    }
+
+    /// The rows as plain text: each question, then its answer and note.
+    static func text(_ rows: [AnsweredGroup]) -> String {
+        rows.map { row in
+            [row.question, row.answer, row.note].compactMap { $0?.isEmpty == false ? $0 : nil }
+                .joined(separator: "\n")
+        }.joined(separator: "\n\n")
+    }
+}
+
 struct AnswerConfirmationCard: View {
     /// Nil when the check and the answer say it all, as for a confirmed answer.
     let title: LocalizedStringResource?
@@ -215,12 +405,48 @@ struct AnswerConfirmationCard: View {
     /// The person's note under the chosen answer.
     var note: String? = nil
     var showsSentMark = false
+    /// Picked picture choices, each shown by its picture under the answer.
+    var pictures: [AnsweredPicture] = []
+    var deliveredFiles: [ConversationFile] = []
+    var pictureLoader: SenderPictureLoader? = nil
+    /// A grouped request's answer, one row per question. When present it is
+    /// shown in place of `answer` and `note`.
+    var groups: [AnsweredGroup] = []
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.harklightMessageType) private var messageType
 
     private var messageColors: HarklightMessageColors {
         HarklightDesignSystem.palette(for: colorScheme).message(messageType)
+    }
+
+    private func groupRow(_ row: AnsweredGroup) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if !row.question.isEmpty {
+                Text(MessageMarkdown.attributed(row.question))
+                    .harklightType(.messageBody, scalesWithMessageText: true)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(messageColors.secondary)
+                    .accessibilityIdentifier("\(answerIdentifier ?? "\(identifier)-answer")-group-\(row.id.rawValue)-question")
+            }
+            Text(row.answer)
+                .harklightType(.messageBody, scalesWithMessageText: true)
+                .fontWeight(.semibold)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .foregroundStyle(messageColors.text)
+                .accessibilityIdentifier("\(answerIdentifier ?? "\(identifier)-answer")-group-\(row.id.rawValue)")
+            if let note = row.note {
+                Text(note)
+                    .harklightType(.messageBody)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .foregroundStyle(messageColors.secondary)
+                    .accessibilityIdentifier("\(answerIdentifier ?? "\(identifier)-answer")-group-\(row.id.rawValue)-note")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
     }
 
     @ScaledMetric(relativeTo: .caption) private var symbolWidth = HarklightDesignSystem.shape(.answeredCardSymbolWidth)
@@ -257,16 +483,38 @@ struct AnswerConfirmationCard: View {
                     Text(title)
                         .font(.body.weight(.semibold))
                         .foregroundStyle(messageColors.text)
+                } else if !groups.isEmpty, let first = groups.first {
+                    groupRow(first)
                 } else if let answer, !answer.isEmpty {
                     answerText(answer)
                 }
             }
 
-            if title != nil, let answer, !answer.isEmpty {
+            if !groups.isEmpty {
+                ForEach(title != nil ? groups : Array(groups.dropFirst())) { row in
+                    groupRow(row)
+                        .padding(.leading, symbolName == nil ? 0 : symbolWidth + symbolSpacing)
+                }
+            } else if title != nil, let answer, !answer.isEmpty {
                 answerText(answer)
                     .padding(.leading, symbolName == nil ? 0 : symbolWidth + symbolSpacing)
             }
-            if let note, !note.isEmpty {
+            ForEach(pictures) { picture in
+                SenderIllustrationCanvas(illustration: picture.illustration, point: nil,
+                                         deliveredFiles: deliveredFiles,
+                                         pictureLoader: pictureLoader)
+                    .frame(maxWidth: HarklightDesignSystem.shape(.answeredCardPictureMaxWidth),
+                           alignment: .leading)
+                    .clipShape(RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.small)))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, symbolName == nil ? 0 : symbolWidth + symbolSpacing)
+                    // The canvas hides itself; this element speaks for the picture.
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityAddTraits(.isImage)
+                    .accessibilityLabel(picture.illustration.label.rawValue)
+                    .accessibilityIdentifier("\(answerIdentifier ?? "\(identifier)-answer")-picture-\(picture.actionID.rawValue)")
+            }
+            if groups.isEmpty, let note, !note.isEmpty {
                 Text(note)
                     .harklightType(.messageBody)
                     .fixedSize(horizontal: false, vertical: true)
@@ -301,6 +549,8 @@ struct ReplyEditorTarget: Hashable {
     let inputID: String?
     let actionID: String
     var isInputText: Bool = false
+    /// The note on a UI/1 response pick (`features.ui1_selections`).
+    var isNote: Bool = false
 
     var actionIdentifier: String { actionID }
 
@@ -369,6 +619,8 @@ final class ReplyEditorDraftSession {
             let input = ExactText(inputID)
             if target.isInputText {
                 updated.inputs[input]?.text = ExactText(text)
+            } else if target.isNote {
+                updated.inputs[input]?.note = ExactText(text)
             } else {
                 updated.inputs[input]?.textByActionID[ExactText(target.actionID)] = ExactText(text)
             }
@@ -441,6 +693,15 @@ final class ReplyEditorDraftSession {
                     default: break
                     }
                 }
+            case let (.groups(old), .groups(new)):
+                // A question carries over when it is still asked the same way.
+                for group in new {
+                    guard let previous = old.first(where: { $0.id == group.id && $0.question == group.question }),
+                          let value = draft.inputs[group.id] else { continue }
+                    var carried = Self.carryActions(value, from: previous.actions, to: group.actions)
+                    if carried.selectedActionID != nil { carried.note = value.note }
+                    updated.inputs[group.id] = carried
+                }
             default: break
             }
             replaceDraft(updated)
@@ -489,6 +750,13 @@ final class ReplyEditorDraftSession {
                 }
                 if !text.isEmpty { lines.append("\(input.label.rawValue)\n\(text)") }
             }
+        case let .groups(groups):
+            for group in groups {
+                guard let draft = value.inputs[group.id] else { continue }
+                var text = actionLines(draft, actions: group.actions)
+                if let note = draft.note?.rawValue, !note.isEmpty { text.append(note) }
+                if !text.isEmpty { lines.append("\(group.question.rawValue)\n\(text.joined(separator: "\n"))") }
+            }
         case .unsupported: break
         }
         if value.noCommentSelected { lines.append(String(localized: "No comment")) }
@@ -525,6 +793,9 @@ final class ReplyEditorDraftSession {
                     inputs[input.id] = InputDraft()
                 }
             }
+        }
+        if case let .groups(groups) = request.projection {
+            for group in groups { inputs[group.id] = InputDraft() }
         }
         return RequestDraft(inputs: inputs)
     }
@@ -634,16 +905,12 @@ struct ReplyChoiceCard: View {
                                ownAnswer: ownAnswer, drawsSurface: false, showsFailure: false)
             if showsEditor {
                 TextEditor(text: $text)
-                    .harklightType(.messageBody, scalesWithMessageText: true)
-                    .foregroundStyle(messageColors.text)
-                    .tint(messageColors.text)
                     .scrollContentBackground(.hidden)
+                    .cancelingTextEditorInsets()
                     .frame(maxWidth: .infinity,
                            minHeight: HarklightDesignSystem.shape(.replyPaneMinHeight),
                            alignment: .topLeading)
-                    .padding(.horizontal, HarklightDesignSystem.shape(.replyEditorHorizontalPadding))
-                    .padding(.vertical, HarklightDesignSystem.shape(.replyEditorVerticalPadding))
-                    .background(messageColors.replyPane)
+                    .modifier(AnswerFieldStyle(colors: messageColors))
                     .focused($focusedActionID, equals: target.actionIdentifier)
                     .accessibilityLabel(title)
                     .accessibilityIdentifier(target.fieldIdentifier)
@@ -680,19 +947,9 @@ struct ReplyChoiceCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            if !appearance.usesSystemSurface {
-                shape.fill(selected ? messageColors.pickedFill : messageColors.raised)
-            }
-        }
-        .clipShape(shape)
-        .overlay {
-            if !appearance.usesSystemSurface {
-                shape.strokeBorder(selected ? messageColors.beam : messageColors.line,
-                                  style: StrokeStyle(lineWidth: HarklightDesignSystem.shape(.lineWidth),
-                                                     dash: selected ? [] : HarklightDesignSystem.replyBorderDash))
-            }
-        }
+        .modifier(ChoiceCardSurface(selected: selected, colors: messageColors,
+                                    drawsSurface: !appearance.usesSystemSurface,
+                                    unselectedDash: HarklightDesignSystem.replyBorderDash))
         .animation(.smooth(duration: 0.25), value: selected)
 
         if showsEditor || isReadOnly || failedHere {

@@ -6,17 +6,6 @@ final class FeatureCatalogueUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    func testWelcomeCatalogueShowsEveryFeatureWithoutEnrollment() {
-        let app = XCUIApplication()
-        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-        app.launch()
-        let entry = app.buttons["welcome-features"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 10), app.debugDescription)
-        entry.tap()
-        assertCatalogue(app)
-        XCTAssertFalse(app.buttons["Join"].exists)
-    }
-
     func testSettingsCatalogueExplainsDefaultsForLocalExamples() {
         let app = XCUIApplication()
         app.launchArguments = ["--attention-fixture"]

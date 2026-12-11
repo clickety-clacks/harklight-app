@@ -154,6 +154,15 @@ final class InboxListModel {
     }
 
     private var fyis: [(key: FYIKey, value: FYIListProjected)] = []
+    private var keptItems: (build: UInt64, items: [InboxItem])?
+
+    /// The rows as list items, kept for one rows build.
+    func items(_ rows: [InboxRequestRow], build: UInt64?) -> [InboxItem] {
+        if let build, let kept = keptItems, kept.build == build { return kept.items }
+        let items = rows.map { InboxItem.request($0) }
+        if let build { keptItems = (build, items) }
+        return items
+    }
 
     func fyiProjection(rows: [InboxRequestRow], key: FYIKey) -> FYIListProjected {
         if key.rowsBuild != nil, let kept = fyis.first(where: { $0.key == key }) { return kept.value }
@@ -219,7 +228,8 @@ final class InboxListModel {
             replyReceiptDate: { replyReceiptDate($0) ?? dates[$0.key] })
         let value = InboxListProjected(
             progressRows: progressRows,
-            localReplies: localReplies, entries: entries)
+            localReplies: localReplies, entries: entries,
+            sections: key.tab == .inbox ? InboxNormalListProjection.inboxSections(entries) : (entries, []))
         if key.rowsBuild != nil {
             lists.removeAll { $0.key.rowsBuild != key.rowsBuild }
             if lists.count >= 4 { lists.removeFirst() }
@@ -228,13 +238,23 @@ final class InboxListModel {
         return value
     }
 
+    /// The last server list's History IDs. The list asks several times per
+    /// update; the same server list (usually the same storage) reuses them.
+    private static var keptHistoryIDs: (version: Int?, items: [InboxViewListItem]?,
+                                        ids: Set<InboxNormalListDisplayEntry.ID>)?
+
     static func freeHistoryIDs(tab: InboxWorkspaceTab, serverItems: [InboxViewListItem]?,
                                freeOrderVersion: Int?) -> Set<InboxNormalListDisplayEntry.ID> {
         guard tab == .inbox, InboxFreeOrder.isSupported(version: freeOrderVersion, items: serverItems) else { return [] }
-        return Set((serverItems ?? []).compactMap { item in
+        if let kept = keptHistoryIDs, kept.version == freeOrderVersion, kept.items == serverItems {
+            return kept.ids
+        }
+        let ids = Set((serverItems ?? []).compactMap { item -> InboxNormalListDisplayEntry.ID? in
             guard item.freeSection?.state == .history else { return nil }
             return item.kind == .reply ? .reply(item.key) : .message(.row(.request(item.key)))
         })
+        keptHistoryIDs = (freeOrderVersion, serverItems, ids)
+        return ids
     }
 
     private func localReplyEntries(rows: [InboxItem], key: ListKey,
@@ -267,6 +287,9 @@ struct InboxListProjected {
     let progressRows: [InboxRequestRow]
     let localReplies: [ReplyItemEntry]
     let entries: [InboxNormalListDisplayEntry]
+    /// The Inbox's entries split into the mixed list and retractions; other
+    /// tabs keep every entry in the mixed list.
+    let sections: (mixed: [InboxNormalListDisplayEntry], retracted: [InboxItem])
 }
 
 enum InboxOrder: String, CaseIterable, Identifiable {

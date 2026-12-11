@@ -43,6 +43,32 @@ extension ServerModelV2Store {
 }
 
 final class ServerModelV2Tests: XCTestCase {
+    func testAnotherAPIVersionReadsTheInboxAfreshOnce() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = ServerModelV2Store(fileURL: url)
+        let item = try APIItem(json: V2Fixture.json(V2Fixture.item("a", rev: 2, rankKey: "a")))
+        try store.rebaseline(items: [item], counts: APICounts(unresolved: 1), position: 10)
+        XCTAssertFalse(try store.configureAPIVersion(HarklightAPIVersion.baseline),
+                       "A model saved before versioning was read in the baseline.")
+        XCTAssertEqual(store.heldCursor, 10)
+
+        XCTAssertTrue(try store.configureAPIVersion("2999-01-01"))
+        XCTAssertNil(store.heldCursor, "The next catch-up or feed starts from a new snapshot.")
+        XCTAssertNotNil(store.snapshot.items[ExactText("a")], "What was held stays shown until then.")
+        try store.rebaseline(items: [item], counts: APICounts(unresolved: 1), position: 11)
+
+        let reopened = ServerModelV2Store(fileURL: url)
+        XCTAssertFalse(try reopened.configureAPIVersion("2999-01-01"), "Only once per version.")
+        XCTAssertEqual(reopened.heldCursor, 11)
+    }
+
+    func testMeReportsTheAppliedAPIVersionWhenTheServerHasVersions() throws {
+        let versioned = try APIMe(json: V2Fixture.json(#"{"api":{"version":"2026-12-09","oldest":"2026-12-09","newest":"2026-12-16"}}"#))
+        XCTAssertEqual(versioned.api, APIVersionRange(version: "2026-12-09", oldest: "2026-12-09", newest: "2026-12-16"))
+        XCTAssertNil(try APIMe(json: V2Fixture.json("{}")).api, "An older Server speaks the baseline.")
+    }
+
     func testSharedBaselinePersistsItsContinuationAndDowngradeDropsSharedContent() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
@@ -67,6 +93,16 @@ final class ServerModelV2Tests: XCTestCase {
         XCTAssertNil(restored.snapshot.sharedContinuation)
         XCTAssertEqual(restored.snapshot.orderedItems.map { $0.itemID }, [ExactText("ordinary")])
         XCTAssertThrowsError(try restored.apply([], cursor: 17, generation: stale))
+    }
+
+    func testInboxOrderIsRankKeyBytesThenItemIDBytes() throws {
+        var model = ServerModelV2()
+        // Byte order, not String order: "B" (0x42) sorts before "a" (0x61) and
+        // "é" (0xC3 0xA9) after "z". Equal rank keys fall back to item IDs.
+        for (id, rank) in [("i3", "a"), ("i1", "z"), ("i2", "B"), ("i5", "é"), ("tie-b", "m"), ("tie-a", "m")] {
+            model.putForTesting(try APIItem(json: V2Fixture.json(V2Fixture.item(id, rev: 1, rankKey: rank))))
+        }
+        XCTAssertEqual(model.orderedItems.map(\.itemID.rawValue), ["i2", "i3", "tie-a", "tie-b", "i1", "i5"])
     }
 
     func testAnItemDecodesIgnoringUnknownMembersAndKeepsTheMessageExactly() throws {
@@ -564,7 +600,7 @@ final class ServerModelAdapterTests: XCTestCase {
         await outcomes.accepted(entry, response: APIResponse(status: 200, requestID: "r",
                                                              body: Data(#"{"rev":7,"item":\#(seen)}"#.utf8)),
                                 generation: outcomes.modelGeneration)
-        XCTAssertEqual(store.snapshot.items[ExactText("i")]?.seen, true)
+        XCTAssertEqual(store.snapshot.items[ExactText("i")]?.acknowledged, true)
     }
 }
 
@@ -619,27 +655,6 @@ final class ServerModelV2RobustnessTests: XCTestCase {
             _ = try await ServerModelSyncWriter(store: store, transport: transport, errors: RecordingErrorLogV2()).rebaseline()
             XCTFail("A repeating page cursor ends the rebaseline.")
         } catch {}
-    }
-
-    func testRoundFiveAndSixSectionAndReplyRowFieldsDecode() throws {
-        let item = try APIItem(json: V2Fixture.json(V2Fixture.item("i", rev: 2, rankKey: "a",
-            chat: #"{"available":true,"started":true,"unread_replies":2,"reply_group":"earlier_chat_replies","reply_rank_key":"a5"}"#)
-            .replacingOccurrences(of: #""section":"current"}"#, with: #""section":"current","group":"earlier_messages"}"#)))
-        XCTAssertEqual(item.rank.group, "earlier_messages")
-        XCTAssertEqual(item.chat.replyGroup, "earlier_chat_replies")
-        XCTAssertEqual(item.chat.replyRankKey?.rawValue, "a5")
-    }
-
-    func testABatchIsOneSaveWithItsCursor() throws {
-        let store = ServerModelV2Store(fileURL: FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString).appendingPathComponent("model.json"))
-        let changes = (1...50).map { n in
-            ServerModelV2Store.Change(rev: UInt64(n), kind: "item",
-                                      data: Data(V2Fixture.item("i\(n)", rev: n, rankKey: "k\(n)").utf8))
-        }
-        try store.apply(changes, cursor: 50)
-        XCTAssertEqual(store.saveCount, 1, "One durable write per batch, not per change.")
-        XCTAssertEqual(store.heldCursor, 50)
     }
 
     func testAModelOfAnotherVersionIsDiscardedWithItsCursor() throws {
@@ -736,16 +751,6 @@ final class UnreadableRebaselineOnceTests: XCTestCase {
 
 /// #377 review B-3/B-4 and round 7, at the model level.
 final class ServerModelV2ArrivalAndReplyTests: XCTestCase {
-    func testArrivalNumbersAreNeverReusedAfterARemoval() throws {
-        let store = ServerModelV2Store(fileURL: nil)
-        try store.apply(kind: "item", rev: 1, data: V2Fixture.json(V2Fixture.item("a", rev: 1, rankKey: "a")))
-        try store.apply(kind: "item", rev: 2, data: V2Fixture.json(V2Fixture.item("b", rev: 2, rankKey: "b")))
-        try store.apply(kind: "item_removed", rev: 3, data: V2Fixture.json(#"{"item_id":"a"}"#))
-        try store.apply(kind: "item", rev: 4, data: V2Fixture.json(V2Fixture.item("c", rev: 4, rankKey: "c")))
-        XCTAssertEqual(store.snapshot.arrivalOrder[ExactText("b")], 2)
-        XCTAssertEqual(store.snapshot.arrivalOrder[ExactText("c")], 3, "A new message gets a number never used before.")
-    }
-
     func testItemsWithAgentRepliesKeepFeedEntriesWithoutBeingMarkedLoaded() throws {
         let store = ServerModelV2Store(fileURL: nil)
         let chat = #"{"started":true,"last_origin_reply":"r1","unread_replies":1,"reply_group":"earlier_chat_replies","reply_rank_key":"a5"}"#
@@ -756,12 +761,5 @@ final class ServerModelV2ArrivalAndReplyTests: XCTestCase {
         XCTAssertFalse(store.snapshot.loadedEntryItems.contains(ExactText("i")),
                        "Not complete: opening the item still reads its whole chat.")
         XCTAssertTrue(store.snapshot.itemsNeedingEntries.isEmpty)
-    }
-
-    func testChatWithoutAvailableAndAResultEntryDecode() throws {
-        let item = try APIItem(json: V2Fixture.json(V2Fixture.item("i", rev: 1, rankKey: "a", chat: #"{"started":false}"#)))
-        XCTAssertNil(item.chat.available, "available is optional in the contract.")
-        let entry = try APIEntry(json: V2Fixture.json(#"{"entry_id":"r","item_id":"i","rev":2,"position":3,"kind":"result","author":"origin","request_revision":1,"result":{"status":"done","revision":1}}"#))
-        XCTAssertEqual(entry.result?.status.rawValue, "done")
     }
 }

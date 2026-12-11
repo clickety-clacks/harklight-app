@@ -636,6 +636,7 @@ final class NativeConversationAvailability {
 @Observable
 private final class NativeRelaySnapshotState {
     var confirmedContext: ProfileContext?
+    var appUpdateContext: ProfileContext?
     var failure: (context: ProfileContext, result: NativeRelayRefreshResult)?
 }
 
@@ -672,6 +673,10 @@ final class NativeRelayLifecycle {
     var onV2FeedOpened: ((ProfileContext, UUID) -> Void)?
     var onV2AccountAccessChanged: ((ClientAPIAccessState, ProfileContext) -> Void)?
     var v2AccountAccess: ClientAPIAccessState? { v2Connection?.access.state }
+
+    func requiresAppUpdate(for context: ProfileContext) -> Bool {
+        snapshotState.appUpdateContext == context
+    }
 
     var shouldPollV2PausedAccount: Bool {
         v2Connection?.access.state == .paused && v2Connection?.canPollMe == true
@@ -786,14 +791,23 @@ final class NativeRelayLifecycle {
         try original.transferPending(to: next, legacyReceiptCutoff: legacyReceiptCutoff)
     }
 
-    static func clearV2Storage(for record: NativeEnrollmentRecord) throws {
+    static func clearV2Storage(for record: NativeEnrollmentRecord, keepingSavedMessages: Bool) throws {
         guard let person = record.personID else { throw NativeEnrollmentError.invalidIdentity }
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText(record.profileAuthority),
                                        personID: ExactText(person), deviceID: ExactText(record.deviceID))
         let directory = try v2Directory(for: identity)
+        let files = FileManager.default
         do {
-            try FileManager.default.removeItem(at: directory)
-        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+            if keepingSavedMessages {
+                // The archived Inbox projects messages from the model using the last /v2/me.
+                for file in try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                    where file.lastPathComponent != "server-model-v2.json" && file.lastPathComponent != "me-v2.json" {
+                    try files.removeItem(at: file)
+                }
+            } else {
+                try files.removeItem(at: directory)
+            }
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
             // A confirmed departure is also finished on relaunch.
         }
     }
@@ -813,7 +827,14 @@ final class NativeRelayLifecycle {
                   legacyReceiptCutoff: Date? = nil, diagnostics: NativeClientDiagnosticJournal? = nil) throws {
         let retainedFiles = try ConversationFileStorage(identity: context.identity)
         let attempt = UUID()
-        let access = ClientAPIAccess(transport: transport) { [weak self] _ in
+        let access = ClientAPIAccess(transport: transport, onAppUpdateChanged: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.activeTransportAttemptID == attempt,
+                      let connection = self.v2Connection else { return }
+                self.snapshotState.appUpdateContext = connection.access.requiresAppUpdate ? context : nil
+                if !connection.access.requiresAppUpdate { self.startV2Foreground() }
+            }
+        }) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.activeTransportAttemptID == attempt, self.v2DepartureTask == nil,
                       let state = self.v2AccountAccess else {
@@ -902,6 +923,7 @@ final class NativeRelayLifecycle {
         self.context = context
         activeTransportAttemptID = attempt
         v2Connection = connection
+        snapshotState.appUpdateContext = connection.access.requiresAppUpdate ? context : nil
         featureFlags.connect(context: context, connectionID: attempt)
         startV2Foreground()
         _ = requestV2PushRegistration()
@@ -1000,6 +1022,32 @@ final class NativeRelayLifecycle {
         try await connection.dismissProgress(itemID: key.messageID, requestRevision: revision)
     }
 
+    /// True when the active account's Server and this build speak a version
+    /// with Seen (viewed) split from Acknowledged.
+    func supportsViewedSeen(expected: ProfileContext) -> Bool {
+        context == expected && v2Connection?.supportsViewedSeen == true
+    }
+
+    func usesAcknowledgement(expected: ProfileContext) -> Bool {
+        context == expected && v2Connection?.seenAcknowledgedSplit == true
+    }
+
+    /// Seen (viewed) for one message revision. Nil when nothing was sent.
+    func markViewed(_ key: RequestKey, revision: UInt64, expected: ProfileContext) async throws -> ViewedOutcome? {
+        guard context == expected, let connection = v2Connection,
+              key.accountScope == expected.identity.personID else { return nil }
+        return try await connection.markViewed(itemID: key.messageID, requestRevision: revision)
+    }
+
+    /// Seen (viewed) for a displayed snapshot, one result per row sent.
+    func markViewed(_ rows: [(key: RequestKey, revision: UInt64)],
+                    expected: ProfileContext) async throws -> [ViewedResult] {
+        guard context == expected, let connection = v2Connection else { return [] }
+        let items = rows.filter { $0.key.accountScope == expected.identity.personID }
+            .map { (itemID: $0.key.messageID, requestRevision: $0.revision) }
+        return try await connection.markViewed(items)
+    }
+
     /// The server's per-file upload limit from `GET /v2/me`, or nil while it is unknown.
     func v2UploadCap(expected: ProfileContext) -> APIUploadCap? {
         guard let connection = v2Connection, context == expected else { return nil }
@@ -1059,10 +1107,6 @@ final class NativeRelayLifecycle {
         await connection.checkAcceptedReply(itemID: key.messageID)
     }
 
-    func v2LocatorForPush(_ payload: JSONValue) async -> NativeNotificationLocator? {
-        await v2DestinationForPush(payload)?.locator
-    }
-
     enum PushRecipient: Equatable {
         case unresolved
         case account(NativeEnrollmentRecord)
@@ -1080,16 +1124,17 @@ final class NativeRelayLifecycle {
             return Self.cachedNotificationSnapshot(identity)
         }
         if case .missing = recipient, let active, let liveSnapshot,
-           case .located = ClientAPIv2Connection.matchPush(payload, snapshot: liveSnapshot, identity: active) {
+           ClientAPIv2Connection.matchPush(payload, snapshot: liveSnapshot, identity: active) != nil {
             return .unresolved
         }
         return recipient
     }
 
-    func inactivePushRecipient(_ payload: JSONValue) async -> NativeEnrollmentRecord? {
-        guard case let .account(record) = await pushRecipient(payload),
-              record.accountIdentity != context?.identity else { return nil }
-        return record
+    /// An account opened from a push may have saved data without its Server
+    /// ID. Read it so the push can find its message.
+    func readMissingPushIdentity() async {
+        guard let connection = v2Connection, connection.model.snapshot.pushPrincipal == nil else { return }
+        _ = try? await connection.refreshMe()
     }
 
     static func cachedNotificationSnapshot(_ identity: ProfileIdentity) -> ServerModelV2? {
@@ -1104,33 +1149,64 @@ final class NativeRelayLifecycle {
         guard let attention = payload.uniqueValue(named: "attention"),
               attention.uniqueValue(named: "v")?.integerValue == 2,
               attention.uniqueValue(named: "type")?.stringValue?.rawValue == "sync",
-              let server = attention.uniqueValue(named: "server")?.stringValue, !server.rawValue.isEmpty,
-              let locator = attention.uniqueValue(named: "locator"),
+              let server = attention.uniqueValue(named: "server")?.stringValue, !server.rawValue.isEmpty else {
+            return .unresolved
+        }
+        guard attention.value(named: "locator") != nil else {
+            return serverRecipient(server, accounts: accounts, snapshot: snapshot)
+        }
+        guard let locator = attention.uniqueValue(named: "locator"),
               locator.uniqueValue(named: "v")?.integerValue == 2,
               let person = locator.uniqueValue(named: "person_id")?.stringValue, !person.rawValue.isEmpty,
               let device = locator.uniqueValue(named: "device_id")?.stringValue, !device.rawValue.isEmpty else {
             return .unresolved
         }
 
+        // The Server assigned this person and device, so they name the saved
+        // account. A cached Server ID only rules an account out when it differs.
+        // An account that isn't open may have no cached Server ID or binding:
+        // the app refreshes those only while the account is open.
         var knownAccount = false
         var recipients: [NativeEnrollmentRecord] = []
         for account in accounts {
             guard account.v2Revoked != true, let identity = account.accountIdentity,
                   identity.personID == person, identity.deviceID == device else { continue }
-            let saved = snapshot(identity)
-            if let principal = saved?.pushPrincipal,
+            if let principal = snapshot(identity)?.pushPrincipal,
                principal.personID == person, principal.deviceID == device,
                principal.serverID != server { continue }
             knownAccount = true
             guard account.v2PushRegistration?.removalID == nil,
-                  account.v2PushRegistration?.permissionRemovalID == nil,
-                  let saved, case .located = ClientAPIv2Connection.matchPush(payload, snapshot: saved, identity: identity)
-            else { continue }
+                  account.v2PushRegistration?.permissionRemovalID == nil else { continue }
             recipients.append(account)
         }
         if recipients.count > 1 { return .ambiguous }
         if let recipient = recipients.first { return .account(recipient) }
         return knownAccount ? .unresolved : .missing
+    }
+
+    /// A push relayed for a self-hosted Server carries only that Server's ID.
+    /// It belongs to the one saved account whose cached Server ID matches.
+    private static func serverRecipient(_ server: ExactText, accounts: [NativeEnrollmentRecord],
+                                        snapshot: (ProfileIdentity) -> ServerModelV2?) -> PushRecipient {
+        var knownAccount = false
+        var uncached = false
+        var recipients: [NativeEnrollmentRecord] = []
+        for account in accounts {
+            guard account.v2Revoked != true, let identity = account.accountIdentity else { continue }
+            guard let principal = snapshot(identity)?.pushPrincipal,
+                  principal.personID == identity.personID, principal.deviceID == identity.deviceID else {
+                uncached = true
+                continue
+            }
+            guard principal.serverID == server else { continue }
+            knownAccount = true
+            guard account.v2PushRegistration?.removalID == nil,
+                  account.v2PushRegistration?.permissionRemovalID == nil else { continue }
+            recipients.append(account)
+        }
+        if recipients.count > 1 { return .ambiguous }
+        if let recipient = recipients.first { return .account(recipient) }
+        return knownAccount || uncached ? .unresolved : .missing
     }
 
     func v2DestinationForPush(_ payload: JSONValue, synchronize: Bool = true) async -> NativePushDestination? {
@@ -1371,9 +1447,13 @@ final class NativeRelayLifecycle {
         let environment: APIPushEnvironment = PushRegistrationProfile.current == .sandbox ? .sandbox : .production
         if allowed, journal?.permissionRemovalID == nil {
             guard let address else { return }
+            // Without the cached Server ID, read /v2/me again so pushes can be
+            // told apart from another Server's.
+            let principal = model.snapshot.pushPrincipal
             if let registration = journal?.registration, registration.accepted,
                registration.token == address, registration.environment == environment,
-               model.snapshot.routablePushBindingID != nil { return }
+               model.snapshot.routablePushBindingID != nil,
+               principal?.personID == identity.personID, principal?.deviceID == identity.deviceID { return }
         }
         if !allowed {
             try model.setPushRoutingEnabled(false)
@@ -1384,8 +1464,9 @@ final class NativeRelayLifecycle {
         try Task.checkCancellation()
         let me = try APIMe(json: JSONValue.parse(response.body))
         guard let principal = me.pushPrincipal, principal.personID == identity.personID,
-              principal.deviceID == identity.deviceID, me.accountState != "paused" else { return }
+              principal.deviceID == identity.deviceID else { return }
         try model.savePushPrincipal(principal)
+        guard me.accountState != "paused" else { return }
         let push = ClientAPIPush(transport: transport, model: model, errors: errorLog)
         if !allowed || journal?.permissionRemovalID != nil {
             let status = try await push.status()
@@ -1512,6 +1593,7 @@ final class NativeRelayLifecycle {
         onV2AccountAccessChanged = nil
         onV2FeedOpened = nil
         v2Connection = nil
+        snapshotState.appUpdateContext = nil
         v2Task?.cancel()
         featureFlags.reset()
         refreshGeneration = UUID()
@@ -1562,10 +1644,14 @@ final class NativeRelayLifecycle {
             let attempt = activeTransportAttemptID
             let openingCount = connection.sync.feedStatus.openingCount
             do {
-                if connection.access.state == .paused {
+                do {
                     try await connection.refreshMe(userInitiated: userInitiated)
+                } catch where !Task.isCancelled && connection.access.state == .available &&
+                              !connection.access.requiresAppUpdate {
+                    // A profile read can fail while message sync still works.
                 }
-                guard v2Connection === connection, connection.access.state == .available else { return .unavailable }
+                guard v2Connection === connection, connection.access.state == .available,
+                      !connection.access.requiresAppUpdate else { return .unavailable }
                 try await connection.catchUp(userInitiated: userInitiated)
                 guard v2Connection === connection else { return .unavailable }
                 confirmedRelayContext = context

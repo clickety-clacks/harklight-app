@@ -115,6 +115,7 @@ public enum APIErrorToken: String, Equatable, Sendable, CaseIterable {
     case forbidden
     /// The account is paused. Not retryable; what the client holds stays readable.
     case accountPaused = "account_paused"
+    case appUpdateRequired = "app_update_required"
     case internalError = "internal_error"
     case retryLater = "retry_later"
     case storageUnavailable = "storage_unavailable"
@@ -159,6 +160,8 @@ public struct APIError: Error, Equatable, Sendable {
                   field: object?["field"] as? String, isAccountSearch: isAccountSearch)
     }
 
+    var requiresAppUpdate: Bool { status == 426 && token == .appUpdateRequired }
+
     var isSharedCapabilityRefusal: Bool { status == 400 && token == .unsupported }
 
     /// A definitive refusal: the same request will never succeed. A paused
@@ -172,7 +175,7 @@ public struct APIError: Error, Equatable, Sendable {
     /// Only a contract refusal is definitive; an answer outside the contract
     /// never drops the person's write at once.
     public var isPermanent: Bool {
-        token != .other && !retryable && status != 401 && status < 500 && token != .accountPaused
+        token != .other && !retryable && status != 401 && status < 500 && token != .accountPaused && !requiresAppUpdate
     }
 }
 

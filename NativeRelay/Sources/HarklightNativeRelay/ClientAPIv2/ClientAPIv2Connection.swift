@@ -75,12 +75,16 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 onAnswerFailureDiagnostic: @escaping @MainActor @Sendable (NativeClientDiagnosticEvent) -> Void = { _ in },
                 onMe: @escaping @Sendable (APIMe) -> Void = { _ in },
                 onPriorityLevelsChanged: @escaping @Sendable () -> Void = {},
-                onPublished: @escaping @Sendable () -> Void = {}) throws {
+                onPublished: @escaping @Sendable () -> Void = {},
+                apiPin: String = HarklightAPIVersion.pin) throws {
         try repository.validateContext(context: context)
         if let directory {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         }
         let model = ServerModelV2Store(fileURL: directory?.appendingPathComponent("server-model-v2.json"))
+        // The pin changes only with a new build, so before any feed opens.
+        // If the save fails, the next launch tries again.
+        _ = try? model.configureAPIVersion(HarklightAPIVersion.pin)
         meURL = directory?.appendingPathComponent("me-v2.json")
         let savedMe = directory.flatMap(Self.savedMe(in:))
         Self.saveHandoffCaptionFeature(savedMe?.handoffCaptionsEnabled == true, model: model, errors: errors)
@@ -88,7 +92,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         self.access = access
         let transport = access
         self.model = model
-        self.presentation = ServerModelV2Presentation(savedMe: savedMe)
+        self.presentation = ServerModelV2Presentation(savedMe: savedMe, apiPin: apiPin)
         self.transport = transport
         let files = ClientAPIFiles(transport: transport)
         self.files = files
@@ -122,9 +126,10 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 await relay.connection?.refreshSettings()
             }
             if entry.operation == "answer", error.token == .invalidField,
-               ClientAPIWrites.isChoiceWithNote(entry.write) {
-                // A Server without `choice_notes` (for example after a downgrade)
-                // refuses a note on a choice. Read its capabilities again, so the
+               (ClientAPIWrites.isChoiceWithNote(entry.write) || ClientAPIWrites.hasSelections(entry.write)) {
+                // A Server without `choice_notes` or `ui1_selections` (for
+                // example after a downgrade) refuses a note on a choice, or
+                // `selections`. Read its capabilities again, so the
                 // note is no longer offered; the person's draft stays editable.
                 _ = try? await relay.connection?.refreshMe()
             }
@@ -149,7 +154,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         })
         self.outbox = try ActionOutbox(persistence: persistence, transport: transport, outcomes: outcomes,
             errors: errors, startsPaused: foregroundOnlyWrites, canSend: { entry in
-                access.state == .available &&
+                access.state == .available && !access.requiresAppUpdate &&
                     relay.connection?.canSendInCurrentScope == true &&
                     (entry.operation != "priority_levels" || relay.connection?.priorityLevelsEditingEnabled == true) &&
                     (entry.operation != "dismiss_progress" || relay.connection?.presentation.progressDismissalEnabled == true) &&
@@ -188,6 +193,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                                        return (try? await connection.renegotiateSharedScope()) == true
                                    })
         relay.connection = self
+        access.restoreAppMinimum(from: savedMe)
         access.restorePause(from: model, savedMePaused: savedMe?.accountState == "paused", errors: errors)
     }
 
@@ -447,7 +453,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         lock.withLock { negotiatingForegroundScope = true }
         let discovered = await readMeUntilRead(userInitiated: true)
         lock.withLock { negotiatingForegroundScope = false }
-        guard discovered, access.state == .available, !Task.isCancelled else { return }
+        guard discovered, access.state == .available, !access.requiresAppUpdate, !Task.isCancelled else { return }
         let (signals, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (settings, settingsContinuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (queued, queuedContinuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -509,10 +515,8 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             guard try await renegotiateSharedScope(userInitiated: userInitiated) else { throw error }
             try await sync.catchUp(userInitiated: userInitiated)
         }
-        // Pull-to-refresh and push catch-up need not read /me again. Their
-        // authenticated refresh still recovers an earlier profile-read outage
-        // for this account. Endpoint-specific refusals still need a successful
-        // /me read; keep their retry action and unrelated failures.
+        // An authenticated catch-up can recover an earlier connectivity
+        // failure. Endpoint-specific refusals still need a successful /me read.
         errors.resolve(concern: .snapshot, operation: "me", resolvedBy: nil) {
             $0.retryable && ErrorLogReason.isConnectivityFailure(domain: $0.domain, code: $0.code)
         }
@@ -598,7 +602,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             } else if entry.operation == "mark_seen", let itemID = entry.resourceID {
                 guard let item = model.snapshot.items[ExactText(itemID)] else { return false }
                 publishModel()
-                _ = try repository.retireMessageOpen(entry.id, rejected: !item.seen, context: context)
+                _ = try repository.retireMessageOpen(entry.id, rejected: !item.acknowledged, context: context)
             }
             return true
         } catch {
@@ -1244,6 +1248,57 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                                     coalescingUnresolvedWrite: true)
     }
 
+    /// True when this client and the Server speak a version with Seen
+    /// (viewed) split from Acknowledged (the checkmark).
+    public var seenAcknowledgedSplit: Bool { presentation.seenAcknowledgedSplit }
+    public var supportsViewedSeen: Bool { presentation.viewedSeenEnabled }
+
+    /// Seen (viewed) for the revision the person looked at. Sent directly;
+    /// its item comes back as the write result. Nil when nothing was sent:
+    /// the Server has no Seen, the account is unavailable, or the item is
+    /// shared (never Seen). A moved revision answers `stale`.
+    public func markViewed(itemID: ExactText, requestRevision: UInt64) async throws -> ViewedOutcome? {
+        guard supportsViewedSeen, access.state == .available,
+              model.snapshot.items[itemID]?.shared == nil else { return nil }
+        let generation = model.syncPosition.generation
+        let response: APIResponse
+        do {
+            response = try await transport.send(ClientAPIWrites.viewed(itemID: itemID, requestRevision: requestRevision))
+        } catch let error as APIError where error.token == .staleRequest {
+            return .stale
+        } catch let error as APIError where error.token == .unsupported {
+            return .ineligible
+        }
+        let result = try APIWriteResult(json: JSONValue.parse(response.body))
+        if result.item?.itemID == itemID {
+            try model.apply(result, generation: generation)
+            publishModel()
+        }
+        return .seen
+    }
+
+    /// Seen (viewed) for a displayed snapshot in one request, with one
+    /// result per row sent, in order. Shared items are left out. The items
+    /// themselves arrive through the feed.
+    public func markViewed(_ items: [(itemID: ExactText, requestRevision: UInt64)]) async throws -> [ViewedResult] {
+        guard supportsViewedSeen, access.state == .available else { return [] }
+        let snapshot = model.snapshot
+        let rows = items.filter { snapshot.items[$0.itemID]?.shared == nil }
+        guard !rows.isEmpty else { return [] }
+        let response = try await transport.send(ClientAPIWrites.viewed(rows))
+        guard let results = try JSONValue.parse(response.body).uniqueValue(named: "results")?.arrayValues else {
+            throw ClientAPIModelError.invalid("results")
+        }
+        return rows.enumerated().map { index, row in
+            let answer = index < results.count ? results[index] : nil
+            let outcome = answer?.uniqueValue(named: "item_id")?.stringValue == row.itemID
+                ? answer?.uniqueValue(named: "outcome")?.stringValue.flatMap { ViewedOutcome(rawValue: $0.rawValue) }
+                : nil
+            return ViewedResult(itemID: row.itemID, requestRevision: row.requestRevision,
+                                outcome: outcome ?? .retryable)
+        }
+    }
+
     public func loadEntriesIfNeeded(itemID: ExactText) async throws {
         guard let item = model.snapshot.items[itemID] else { return }
         if item.chat.available == nil { _ = try? await fetchCurrentItem(itemID) }
@@ -1353,8 +1408,9 @@ extension ClientAPIv2Connection {
             for pending in try repository.snapshot(context: context).pendingMessageOpens {
                 let itemID = pending.requestKey.messageID
                 let shared = model.snapshot.items[itemID]?.shared != nil
-                let write = ClientAPIWrites.seen(itemID: itemID,
-                    requestRevision: shared ? pending.requestRevision : nil)
+                let write = ClientAPIWrites.acknowledge(itemID: itemID,
+                    requestRevision: shared ? pending.requestRevision : nil,
+                    seenAcknowledgedSplit: seenAcknowledgedSplit)
                 await handOffItemAction(write.operation, operationID: pending.id) {
                     try await outbox.submit(target: write.target, operation: write.operation, write: write.write,
                                             idempotencyKey: pending.id, retryRefused: false) { [repository, context] in
@@ -1410,19 +1466,23 @@ extension ClientAPIv2Connection {
 
     private func handOffAnswer(_ saved: Submission, retryRefused: Bool) async throws {
         let write: ClientAPIWrite
+        // Read at send time: a Server sends `selections` only when it says so.
+        let ui1Selections = presentation.answerScreenRules?.ui1Selections == true
         do {
-            write = try ClientAPIWrites.answer(saved)
+            write = try ClientAPIWrites.answer(saved, ui1Selections: ui1Selections)
         } catch ClientAPIWrites.BuildError.unsupportedAnswer where saved.answerUISchema == nil {
             guard let revision = saved.requestRevision else { throw ClientAPIWrites.BuildError.missingRequestRevision }
             let itemID = saved.requestKey.messageID
             if let held = model.snapshot.items[itemID], held.requestRevision == revision {
-                write = try ClientAPIWrites.answer(saved, answerUI: held.message.uniqueValue(named: "answer_ui"))
+                write = try ClientAPIWrites.answer(saved, answerUI: held.message.uniqueValue(named: "answer_ui"),
+                                                ui1Selections: ui1Selections)
             } else {
                 let item = ClientAPIWrites.component(itemID)
                 let response = try await transport.send(.get("/v2/items/\(item)/revisions/\(revision)"))
                 let document = try APIRevision(json: JSONValue.parse(response.body))
                 guard document.requestRevision == revision else { throw ClientAPIWrites.BuildError.missingRequestRevision }
-                write = try ClientAPIWrites.answer(saved, answerUI: document.message.uniqueValue(named: "answer_ui"))
+                write = try ClientAPIWrites.answer(saved, answerUI: document.message.uniqueValue(named: "answer_ui"),
+                                                ui1Selections: ui1Selections)
             }
         }
         try Task.checkCancellation()

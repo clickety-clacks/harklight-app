@@ -40,7 +40,7 @@ final class NativeGuidedJoinTests: XCTestCase {
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: otherDirectory, withIntermediateDirectories: true)
-        for leaf in ["server-model-v2.json", "error-log-v2.json"] {
+        for leaf in ["server-model-v2.json", "me-v2.json", "error-log-v2.json"] {
             try Data("{}".utf8).write(to: directory.appendingPathComponent(leaf))
         }
         let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
@@ -76,7 +76,8 @@ final class NativeGuidedJoinTests: XCTestCase {
                 "device_id": record.deviceID, "enrollment_revision": 2])
         }
         try await join.removeCurrentAccount(record)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: directory.path)),
+                       ["server-model-v2.json", "me-v2.json"])
         XCTAssertTrue(FileManager.default.fileExists(atPath: otherDirectory.path))
         let archive = try XCTUnwrap(join.archivedDepartures().first)
         XCTAssertTrue(archive.hasV2TextRecovery)
@@ -196,9 +197,7 @@ final class NativeGuidedJoinTests: XCTestCase {
         catch is URLError {}
         let reopened = NativeGuidedJoinStore(namespace: fixture.namespace, transport: transport)
         let resumed = try reopened.prepare(fixture.invitation, deviceLabel: "Changed after interruption")
-        var expected = first
-        expected.enrollmentIntent = .legacy
-        XCTAssertTrue(resumed == expected, "Only the persisted enrollment intent should change.")
+        XCTAssertEqual(resumed, first)
         let pending = try await reopened.submit()
         XCTAssertEqual(pending.phase, .pending)
         XCTAssertEqual(pending.approvalCode, "ABCDEF2345")
@@ -2024,64 +2023,9 @@ final class NativeGuidedJoinTests: XCTestCase {
         XCTAssertEqual(reencoded, none)
     }
 
-    func testEnrollmentIntentRequiresSuccessfulCapabilityDiscoveryAndSurvivesRetry() async throws {
-        for (status, capabilities, typed) in [
-            (200, ["enrollment_kind"], true),
-            (200, ["other"], false),
-            (404, ["enrollment_kind"], false),
-            (0, [], false)
-        ] {
-            let fixture = try Fixture()
-            defer { fixture.cleanup() }
-            let transport = FakeTransport()
-            let store = NativeGuidedJoinStore(namespace: fixture.namespace, transport: transport)
-            let attempt = try store.prepare(fixture.invitation, deviceLabel: "Phone", addingAccount: typed)
-            fixture.retainForCleanup(attempt)
-            var discoveries = 0
-            transport.discoveryHandler = { url, root in
-                discoveries += 1
-                XCTAssertEqual(url, fixture.invitation.enrollmentURL)
-                XCTAssertEqual(root, fixture.invitation.trustedRootDER)
-                if status == 0 { throw URLError(.notConnectedToInternet) }
-                return try response(["capabilities": capabilities], status: status)
-            }
-            var original: Data?
-            transport.handler = { url, method, body in
-                XCTAssertEqual(url, fixture.invitation.enrollmentURL)
-                XCTAssertEqual(method, "POST")
-                let body = try XCTUnwrap(body)
-                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: String])
-                XCTAssertEqual(fields["enrollment_kind"], typed ? "device" : nil)
-                let legacyKeys: Set<String> = ["invite_token", "public_certificate", "label", "status_secret"]
-                XCTAssertEqual(Set(fields.keys), typed ? legacyKeys.union(["enrollment_kind"]) : legacyKeys)
-                if let original {
-                    XCTAssertEqual(body, original)
-                    return try fixture.pendingResponse()
-                }
-                original = body
-                throw URLError(.networkConnectionLost)
-            }
-            do {
-                _ = try await store.submit()
-                XCTFail("Expected the synthetic lost response.")
-            } catch let error as URLError {
-                XCTAssertEqual(error.code, .networkConnectionLost)
-            }
-            let reopened = NativeGuidedJoinStore(namespace: fixture.namespace, transport: transport)
-            let retried = try await reopened.submit()
-            XCTAssertEqual(retried.phase, .pending)
-            XCTAssertEqual(discoveries, 1)
-        }
-    }
-
     private final class FakeTransport: NativeJoinTransport {
         var handler: ((URL, String, Data?) async throws -> NativeJoinResponse)?
-        var discoveryHandler: ((URL, Data) async throws -> NativeJoinResponse)?
         var removalHandler: (@MainActor (URL, Data, Data, SecIdentity) async throws -> NativeJoinResponse)?
-        func enrollmentDiscovery(_ url: URL, rootDER: Data) async throws -> NativeJoinResponse {
-            guard let discoveryHandler else { return NativeJoinResponse(statusCode: 404, data: Data()) }
-            return try await discoveryHandler(url, rootDER)
-        }
         func request(_ url: URL, method: String, body: Data?, rootDER: Data) async throws -> NativeJoinResponse {
             guard let handler else { throw NativeJoinError.unavailable }
             return try await handler(url, method, body)

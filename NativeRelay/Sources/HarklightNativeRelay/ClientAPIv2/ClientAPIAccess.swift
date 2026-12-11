@@ -12,7 +12,9 @@ public enum ClientAPIAccessState: Equatable, Sendable {
 public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
     private let transport: any ClientAPITransport
     private let onChanged: @Sendable (ClientAPIAccessState) -> Void
+    private let onAppUpdateChanged: @Sendable () -> Void
     private let lock = NSLock()
+    private var updateRequired = false
     private var current: ClientAPIAccessState = .available
     private var closed = false
     private var generation = 0
@@ -22,13 +24,39 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
     private var model: ServerModelV2Store?
     private var errors: any ErrorLogging = NoopErrorLog()
 
+    public convenience init(transport: any ClientAPITransport,
+                            onChanged: @escaping @Sendable (ClientAPIAccessState) -> Void = { _ in }) {
+        self.init(transport: transport, onAppUpdateChanged: {}, onChanged: onChanged)
+    }
+
     public init(transport: any ClientAPITransport,
+                onAppUpdateChanged: @escaping @Sendable () -> Void,
                 onChanged: @escaping @Sendable (ClientAPIAccessState) -> Void = { _ in }) {
         self.transport = transport
+        self.onAppUpdateChanged = onAppUpdateChanged
         self.onChanged = onChanged
     }
 
     public var state: ClientAPIAccessState { lock.withLock { current } }
+    public var requiresAppUpdate: Bool { lock.withLock { updateRequired } }
+
+    private static func requiresAppUpdate(minimum: Int?) -> Bool {
+        guard let minimum, let build = HTTPSClientAPITransport.iOSAppBuild else { return false }
+        return build < minimum
+    }
+
+    func restoreAppMinimum(from me: APIMe?) {
+        setAppUpdateRequired(Self.requiresAppUpdate(minimum: me?.minimumIOSAppBuild))
+    }
+
+    private func setAppUpdateRequired(_ required: Bool) {
+        let changed = lock.withLock {
+            guard !closed, current != .revoked, updateRequired != required else { return false }
+            updateRequired = required
+            return true
+        }
+        if changed { onAppUpdateChanged() }
+    }
 
     /// Local teardown is distinct from an authenticated revocation. It
     /// invalidates the transport without starting a re-enrolment flow.
@@ -70,12 +98,14 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
         case "paused": .paused
         default: nil
         }
-        return update(next, meCheck: check, progressKindEnabled: me.features["progress_kind"] == true)
+        return update(next, meCheck: check, progressKindEnabled: me.features["progress_kind"] == true,
+                      requiresAppUpdate: Self.requiresAppUpdate(minimum: me.minimumIOSAppBuild))
     }
 
     @discardableResult
     private func update(_ next: ClientAPIAccessState?, meCheck: MeCheck? = nil,
-                        progressKindEnabled: Bool? = nil) -> Bool {
+                        progressKindEnabled: Bool? = nil, requiresAppUpdate: Bool = false) -> Bool {
+        var appUpdateChanged = false
         let result: (accepted: Bool, changed: Bool, saveError: (any Error)?, errors: any ErrorLogging) = lock.withLock {
             guard !closed, current != .revoked else { return (false, false, nil, errors) }
             if let meCheck {
@@ -84,6 +114,8 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
                 }
                 latestMeCheck = meCheck.number
                 if let progressKindEnabled { progressKind = progressKindEnabled }
+                appUpdateChanged = updateRequired != requiresAppUpdate
+                updateRequired = requiresAppUpdate
             }
             guard let next, current != next else { return (true, false, nil, errors) }
             current = next
@@ -99,6 +131,7 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
             result.errors.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
                 operation: "account_pause_save", phase: "save", reason: .from(error: error), retryable: true))
         }
+        if appUpdateChanged { onAppUpdateChanged() }
         if result.changed, let next { onChanged(next) }
         return result.accepted
     }
@@ -118,9 +151,25 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
         }
     }
 
-    private func observe(_ error: any Error) {
-        if ChangeFeedSync.isRevocation(error) { revoke() }
-        else if (error as? APIError)?.token == .accountPaused { pause() }
+    /// A transport failure is not proof that the Server revoked this device.
+    /// Recheck enrollment on a separate authenticated request. TLS failures
+    /// (including an unreadable local identity) leave access unchanged.
+    private func observe(_ error: any Error) async {
+        if let api = error as? APIError, api.status == 401 {
+            do {
+                _ = try await transport.send(scoped(.get("/v2/me")))
+            } catch let confirmation as APIError where confirmation.status == 401 &&
+                confirmation.token == .unauthorized && !confirmation.retryable {
+                revoke()
+            } catch {
+                // An unavailable check cannot confirm revocation. The caller
+                // retains its normal retry/backoff and the enrollment stays.
+            }
+        } else if (error as? APIError)?.token == .accountPaused {
+            pause()
+        } else if (error as? APIError)?.requiresAppUpdate == true {
+            setAppUpdateRequired(true)
+        }
     }
 
     private var sharedScope: (enabled: Bool, continuation: String?) {
@@ -158,7 +207,7 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
             if request.method == .get { try check(allowPaused: allowPaused) }
             return response
         } catch {
-            observe(error)
+            await observe(error)
             throw error
         }
     }
@@ -170,7 +219,7 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
             try check()
             return response
         } catch {
-            observe(error)
+            await observe(error)
             throw error
         }
     }
@@ -182,8 +231,20 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
         guard !scope.enabled || scope.continuation != nil else {
             return AsyncThrowingStream { $0.finish(throwing: Self.missingContinuation) }
         }
-        return transport.changeFeed(after: after, continuation: scope.enabled ? scope.continuation : nil,
-                                    progressKind: progressKindEnabled)
+        let feed = transport.changeFeed(after: after, continuation: scope.enabled ? scope.continuation : nil,
+                                        progressKind: progressKindEnabled)
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    for try await event in feed { continuation.yield(event) }
+                    continuation.finish()
+                } catch {
+                    await observe(error)
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 
     public func changeBatch(after: Rev) async throws -> FeedBatch {
@@ -196,7 +257,7 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
             try check()
             return batch
         } catch {
-            observe(error)
+            await observe(error)
             throw error
         }
     }

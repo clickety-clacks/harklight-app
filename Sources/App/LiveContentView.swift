@@ -14,8 +14,6 @@ struct LiveContentView: View {
     let fixtureStore: PrototypeStore?
     var testNotificationNavigation: NativeInboxNavigation? = nil
     var testNotificationRouter: NativeNotificationRouter? = nil
-    var testOpenForegroundChatIndicator: (() -> Void)? = nil
-    var testConversationSheetDidAppear: (() -> Void)? = nil
     var testNotificationChatRouteDidOpen: ((UInt64) -> Void)? = nil
     @State private var replyEditorFocused = false
 #if DEBUG
@@ -29,8 +27,6 @@ struct LiveContentView: View {
          fixtureStore: PrototypeStore? = nil,
          testNotificationNavigation: NativeInboxNavigation? = nil,
          testNotificationRouter: NativeNotificationRouter? = nil,
-         testOpenForegroundChatIndicator: (() -> Void)? = nil,
-         testConversationSheetDidAppear: (() -> Void)? = nil,
          testNotificationChatRouteDidOpen: ((UInt64) -> Void)? = nil) {
         self.store = store
         self.samples = samples
@@ -39,8 +35,6 @@ struct LiveContentView: View {
         self.fixtureStore = fixtureStore
         self.testNotificationNavigation = testNotificationNavigation
         self.testNotificationRouter = testNotificationRouter
-        self.testOpenForegroundChatIndicator = testOpenForegroundChatIndicator
-        self.testConversationSheetDidAppear = testConversationSheetDidAppear
         self.testNotificationChatRouteDidOpen = testNotificationChatRouteDidOpen
     }
 
@@ -121,34 +115,34 @@ struct LiveContentView: View {
                 markNoCommentRequest: { key, revision in
                     store.submitNoCommentFromUser(key, requestRevision: revision)
                 },
-                clearRetractedRequest: { store.clearRetracted($0) },
                 requestDetail: { key, context in
                     if let request = store.request(for: key) {
                         let row = store.inboxRow(for: key)
-                        if store.progressInboxEnabled, request.usesProgressControls,
-                           let progress = request.messageProgress,
-                           !request.isResolved, row?.isRetracted != true {
-                            ProgressMessageDetail(request: request, progress: progress, store: store,
-                                context: context,
-                                itemID: store.isLocalExample ? nil : key.messageID,
-                                seenMark: row?.seenSubmissionMark,
-                                onSeen: row?.progressSeenAction != nil
-                                    ? { store.markProgressSeen(key, requestRevision: request.requestRevision) }
-                                    : nil,
-                                onRetrySeen: row?.canRetrySeen == true
-                                    ? { _ = store.retrySeen(key, requestRevision: request.requestRevision) }
-                                    : nil,
-                                onDismiss: row?.canDismissProgress == true
-                                    ? { store.dismissProgressFromUser(key, revision: request.requestRevision) } : nil,
-                                testNotificationRouter: testNotificationRouter,
-                                testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
-                                testConversationSheetDidAppear: testConversationSheetDidAppear)
-                        } else {
-                            LiveRequestDetail(request: request, store: store, context: context,
-                                fixtureStore: fixtureStore,
-                                testNotificationRouter: testNotificationRouter,
-                                testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
-                                testConversationSheetDidAppear: testConversationSheetDidAppear)
+                        let showsLegacyProgressSeen = !store.usesAcknowledgement
+                        Group {
+                            if store.progressInboxEnabled, request.usesProgressControls,
+                               let progress = request.messageProgress,
+                               !request.isResolved, row?.isRetracted != true {
+                                ProgressMessageDetail(request: request, progress: progress, store: store,
+                                    context: context,
+                                    itemID: store.isLocalExample ? nil : key.messageID,
+                                    seenMark: showsLegacyProgressSeen ? row?.seenSubmissionMark : nil,
+                                    onSeen: showsLegacyProgressSeen && row?.progressSeenAction != nil
+                                        ? { store.markProgressSeen(key, requestRevision: request.requestRevision) }
+                                        : nil,
+                                    onRetrySeen: showsLegacyProgressSeen && row?.canRetrySeen == true
+                                        ? { _ = store.retrySeen(key, requestRevision: request.requestRevision) }
+                                        : nil,
+                                    onDismiss: row?.canDismissProgress == true
+                                        ? { store.dismissProgressFromUser(key, revision: request.requestRevision) } : nil)
+                            } else {
+                                LiveRequestDetail(request: request, store: store, context: context,
+                                    fixtureStore: fixtureStore)
+                            }
+                        }
+                        .task(id: key) {
+                            guard !context.isSupersedesTarget, row?.canMarkViewed == true else { return }
+                            store.markViewed(key, requestRevision: request.requestRevision)
                         }
                     } else {
                         ContentUnavailableView("Request unavailable", systemImage: "questionmark.folder")
@@ -185,8 +179,7 @@ struct LiveContentView: View {
                     }
                 },
                 userOpenedMessage: { launch?.userOpenedMessage() },
-                testNotificationRouter: testNotificationRouter,
-                testOpenForegroundChatIndicator: testOpenForegroundChatIndicator)
+                testNotificationRouter: testNotificationRouter)
             .environment(\.errorLogModel, launch?.errorLogModel)
             .alert("Connection needs attention", isPresented: failureAlertPresented,
                    presenting: diagnostic) { diagnostic in
@@ -228,7 +221,10 @@ struct LiveContentView: View {
             .onChange(of: scenePhase) { _, phase in
                 NativeFocusReporter.shared.scenePhaseChanged(phase)
                 NativePushedViewCoordinator.shared.scenePhaseChanged(phase)
-                if phase == .active { refreshRetractionVisibilityForSceneActivation() }
+                if phase == .active {
+                    refreshRetractionVisibilityForSceneActivation()
+                    store.refreshChatClosing()
+                }
                 if phase == .background { store.flushPendingDrafts() }
             }
             .onPreferenceChange(ReplyEditorFocusKey.self) { isFocused in
@@ -245,6 +241,9 @@ struct LiveContentView: View {
             }
             .task(id: store.nextRetractionExpiry) {
                 await store.waitForNextRetractionExpiry()
+            }
+            .task(id: store.nextChatCloseDeadline) {
+                await store.waitForNextChatClose()
             }
         }
     }
@@ -268,6 +267,23 @@ struct LiveContentView: View {
                 launch.errorLog.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
                     operation: "me", phase: "read", reason: .serverReason(APIErrorToken.internalError.rawValue),
                     retryable: false, httpStatus: 500))
+            } else if arguments.contains("--harklight-test-live-reconnecting") {
+                // The fixture log is saved across launches; start from no live-connection failure.
+                for operation in ErrorLogDisplay.liveConnectionOperations {
+                    launch.errorLog.resolve(concern: .sync, operation: operation)
+                }
+                // A push for another saved account is logged but is not a live-updates failure.
+                launch.errorLog.report(ErrorLogReport(concern: .sync, connectionRole: .request,
+                    operation: "push_wake", phase: "match", reason: .app("push_identity_mismatch"),
+                    initiator: .unknown, retryable: false))
+                if !arguments.contains("--harklight-test-push-mismatch-only") {
+                    for _ in 0..<2 {
+                        launch.errorLog.report(ErrorLogReport(concern: .sync, connectionRole: .stream,
+                            operation: "change_feed", phase: "stream",
+                            reason: .from(error: URLError(.networkConnectionLost)),
+                            initiator: .osNetwork, retryable: true))
+                    }
+                }
             } else {
                 launch.errorLog.report(ErrorLogReport(concern: .sync, connectionRole: .stream,
                     operation: "catch_up", phase: "batch",

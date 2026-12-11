@@ -295,15 +295,6 @@ final class ClientAPIFocusTests: XCTestCase {
         XCTAssertNil(ClientAPIFocusWire.show(inResponse: Data(#"{"rev":1}"#.utf8)))
     }
 
-    func testAV2ShowReachesTheExistingPushedViewShape() throws {
-        let show = try XCTUnwrap(ClientAPIShow(data: Data(showJSON.utf8)))
-        let frame = ViewShowFrame.clientAPI(show, senderID: "agent")
-        XCTAssertEqual(frame.senderID, "agent")
-        XCTAssertEqual(frame.messageID, "i1")
-        XCTAssertEqual(frame.target, .chat)
-        XCTAssertEqual(frame.heldMilliseconds, 1500)
-    }
-
     func testAShowEventOnTheFeedHasNoIdAndNeverMovesTheCursor() async throws {
         XCTAssertEqual(try FeedEvent(ServerSentEvent(id: nil, event: "show", data: showJSON, hasExplicitID: false)),
                        .show(Data(showJSON.utf8)), "An id-less show is not a malformed change.")
@@ -409,7 +400,7 @@ final class ClientAPIFocusTests: XCTestCase {
         XCTAssertEqual(transport.sent.first?.path, "/v2/items/not-yet-held")
         XCTAssertEqual(transport.sent.first?.method, .get)
         XCTAssertEqual(connection.model.heldCursor, 1)
-        XCTAssertEqual(connection.model.snapshot.items[ExactText("not-yet-held")]?.seen, false)
+        XCTAssertEqual(connection.model.snapshot.items[ExactText("not-yet-held")]?.acknowledged, false)
     }
 
     func testSupersedesExactSearchHydratesOnlyTheMatchingPredecessor() async throws {

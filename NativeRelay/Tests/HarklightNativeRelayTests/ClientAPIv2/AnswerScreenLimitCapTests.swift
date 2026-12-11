@@ -41,7 +41,7 @@ final class AnswerScreenLimitCapTests: XCTestCase {
     private func v2(_ limit: WritableKeyPath<SenderDocumentLimits, Int>, _ value: Int) -> AnswerScreenRules {
         var limits = SenderDocumentLimits.builtIn
         limits[keyPath: limit] = value
-        return AnswerScreenRules(limits: limits, degradesUnshowableScreens: true)
+        return AnswerScreenRules(limits: limits)
     }
 
     private func assertRendersAtCapAndDegradesOver(_ limit: WritableKeyPath<SenderDocumentLimits, Int>,
@@ -54,12 +54,10 @@ final class AnswerScreenLimitCapTests: XCTestCase {
         guard case .sender = RequestInterface.recognize(screen, rules: atCap) else {
             return XCTFail("At the cap of \(cap), the screen renders.", file: file, line: line)
         }
-        XCTAssertFalse(RequestInterface.customScreenNotShown(screen, rules: atCap), file: file, line: line)
 
         let over = v2(limit, cap - 1)
-        XCTAssertEqual(RequestInterface.recognize(screen, rules: over), .plainReply,
-                       "One over the cap, the screen degrades to the plain reply.", file: file, line: line)
-        XCTAssertTrue(RequestInterface.customScreenNotShown(screen, rules: over), file: file, line: line)
+        XCTAssertEqual(RequestInterface.recognize(screen, rules: over), .unsupported(.unfamiliar),
+                       "One over the cap, the message is shown as the update placeholder.", file: file, line: line)
     }
 
     func testRequiredCapabilitiesAtTheCapRenderAndOneOverDegrades() throws {

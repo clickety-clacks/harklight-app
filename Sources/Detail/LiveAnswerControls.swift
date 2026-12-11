@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 
 @MainActor
-private func senderPictureLoader(for request: PresentedRequest,
+func senderPictureLoader(for request: PresentedRequest,
                                  store: LivePresentationStore) -> SenderPictureLoader {
     { file in
         try await store.prepareConversationPreview(file, for: request.key,
@@ -81,14 +81,6 @@ struct LiveRequestAnswerControls: View {
                 if canOfferNoComment { noCommentChoice }
             }
         case let .compatibility(actions):
-            if request.customAnswerScreenNotShown {
-                // Client API v2 (APP-09/10): a screen this app cannot show is
-                // replaced by the plain reply, and the person is told why.
-                Text("The sender's custom answer screen isn't shown. You can reply in text.")
-                    .font(.callout)
-                    .foregroundStyle(secondaryTextColor)
-                    .accessibilityIdentifier("custom-answer-screen-not-shown")
-            }
             LiveCompatibilityActions(request: request,
                                      actions: actions,
                                      store: store,
@@ -109,10 +101,25 @@ struct LiveRequestAnswerControls: View {
                                      openReplyEditor: { openReplyEditor($0) },
                                      closeReplyEditor: closeReplyEditor,
                                      onLocalReplyInteraction: markLocalReplyInteraction)
+        case let .groups(groups):
+            VStack(alignment: .leading, spacing: 10) {
+                LiveChoiceGroupsView(request: request,
+                                     groups: groups,
+                                     store: store,
+                                     readOnly: controlsReadOnly,
+                                     hideAnswerControls: isSupersedesReadOnly,
+                                     focusedReplyActionID: $focusedReplyActionID,
+                                     replyTextBinding: { replyTextBinding($0) },
+                                     localReplyDraftSession: localReplySession,
+                                     activeReplyEditor: activeReplyEditor,
+                                     openReplyEditor: { openReplyEditor($0) },
+                                     closeReplyEditor: closeReplyEditor,
+                                     onLocalReplyInteraction: markLocalReplyInteraction)
+                if canOfferNoComment { noCommentChoice }
+            }
         case .unsupported:
             VStack(alignment: .leading, spacing: 10) {
-                Text("This request uses an unsupported answer format.")
-                    .foregroundStyle(secondaryTextColor)
+                UpdateHarklightPlaceholder(secondaryTextColor: secondaryTextColor)
                 if canOfferNoComment { noCommentChoice }
             }
         }
@@ -334,18 +341,11 @@ private struct LiveProjectedInputView: View {
         return TextField(
             input.label.rawValue,
             text: textBinding,
-            prompt: Text(input.label.rawValue).foregroundColor(detailColors.secondary),
+            prompt: AnswerFieldStyle.prompt(input.label.rawValue, colors: detailColors),
             axis: .vertical
         )
             .lineLimit(4...8)
-            .textFieldStyle(.plain)
-            .harklightType(.messageBody, scalesWithMessageText: true)
-            .foregroundStyle(detailColors.text)
-            .tint(detailColors.text)
-            .padding(12)
-            .background(detailColors.field, in: RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.small)))
-            .overlay(RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.small))
-                .strokeBorder(detailColors.line, lineWidth: HarklightDesignSystem.shape(.lineWidth)))
+            .modifier(AnswerFieldStyle(colors: detailColors))
             .accessibilityLabel(input.label.rawValue)
             .accessibilityIdentifier("request-input-" + input.id.rawValue)
             .focused($focusedReplyActionID, equals: target.actionIdentifier)
@@ -566,30 +566,109 @@ private struct LiveProjectedInputView: View {
             }
             .disabled(readOnly)
         } else {
-            liveChoiceButton(style: action.style, selected: selected, readOnly: readOnly,
-                             perform: { activate(action) }) {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let artID = action.illustrationID,
-                       let illustration = sender.illustrations.first(where: { $0.id == artID }) {
-                        SenderIllustrationCanvas(illustration: illustration, point: nil,
-                                                 deliveredFiles: request.deliveredFiles,
-                                                 pictureLoader: senderPictureLoader(for: request, store: store))
-                    }
-                    let detail = localExample != nil && action.id.rawValue == "own"
-                        ? "Write it here, or say why none of these fit."
-                        : ""
-                    MessageChoiceLabel(title: action.label.rawValue, detail: detail,
-                                       selected: selected, multiple: false, suggested: false,
-                                       ownAnswer: action.id.rawValue == "own")
+            // A pick may carry a note (`features.ui1_selections`), picture
+            // picks included; the pick and its note share one card, as a
+            // listed choice and its note do.
+            let showsNote = request.ui1Selections && action.kind == .value && selected
+                && !request.isDefaultAnswered && !(readOnly && !hasNote)
+            if showsNote && !MessageChoiceAppearance(style: action.style).usesSystemSurface {
+                VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.replyHeaderPaneGap)) {
+                    projectedChoiceButton(action, selected: selected, drawsSurface: false)
+                    pickNote(action, inCard: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .modifier(ChoiceCardSurface(selected: selected, colors: detailColors))
+            } else {
+                projectedChoiceButton(action, selected: selected, drawsSurface: true)
+                if showsNote {
+                    pickNote(action, inCard: false)
                 }
             }
-            .accessibilityAddTraits(selected ? .isSelected : [])
-            .accessibilityValue(selected && submission.isSending(.answer) ? "Sending"
-                                : selected && submission.isFailed(.answer) ? "Did not send"
-                                : selected ? "Selected" : "Not selected")
         }
     }
 
+    private var hasNote: Bool {
+        draft?.note.map { !$0.rawValue.isEmpty } ?? false
+    }
+
+    private func pickNote(_ action: ProjectedAction, inCard: Bool) -> some View {
+        ChoiceNoteField(
+            text: replyTextBinding(ReplyEditorTarget(inputID: input.id.rawValue, actionID: action.id.rawValue,
+                                                     isNote: true)),
+            focusedID: $focusedReplyActionID,
+            fieldID: "note:" + input.id.rawValue + ":" + action.id.rawValue,
+            actionID: action.id.rawValue,
+            isReadOnly: readOnly,
+            inCard: inCard)
+    }
+
+    private func projectedChoiceButton(_ action: ProjectedAction, selected: Bool,
+                                       drawsSurface: Bool) -> some View {
+        liveChoiceButton(style: action.style, selected: selected, readOnly: readOnly,
+                         perform: { activate(action) }) {
+            let detail = localExample != nil && action.id.rawValue == "own"
+                ? "Write it here, or say why none of these fit."
+                : ""
+            if let artID = action.illustrationID,
+               let illustration = sender.illustrations.first(where: { $0.id == artID }) {
+                PictureChoiceCard(selected: selected, ownAnswer: action.id.rawValue == "own",
+                                  drawsSurface: drawsSurface) {
+                    SenderIllustrationCanvas(illustration: illustration, point: nil,
+                                             deliveredFiles: request.deliveredFiles,
+                                             pictureLoader: senderPictureLoader(for: request, store: store))
+                } label: {
+                    MessageChoiceLabel(title: action.label.rawValue, detail: detail,
+                                       selected: selected, multiple: false, suggested: false,
+                                       ownAnswer: action.id.rawValue == "own",
+                                       drawsSurface: false)
+                }
+            } else {
+                MessageChoiceLabel(title: action.label.rawValue, detail: detail,
+                                   selected: selected, multiple: false, suggested: false,
+                                   ownAnswer: action.id.rawValue == "own",
+                                   drawsSurface: drawsSurface)
+            }
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityValue(selected && submission.isSending(.answer) ? "Sending"
+                            : selected && submission.isFailed(.answer) ? "Did not send"
+                            : selected ? "Selected" : "Not selected")
+    }
+
+}
+
+/// A picture choice: its picture and its label inside one selection border,
+/// as the written-reply card holds its label and text.
+private struct PictureChoiceCard<Picture: View, Label: View>: View {
+    let selected: Bool
+    /// An own-answer choice keeps its dashed border while unpicked.
+    let ownAnswer: Bool
+    /// Off when the card sits inside a larger one with its note.
+    var drawsSurface = true
+    @ViewBuilder let picture: Picture
+    @ViewBuilder let label: Label
+
+    @Environment(\.harklightChoiceAppearance) private var appearance
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.harklightMessageType) private var messageType
+    @Environment(\.harklightSubmissionDisplay) private var submission
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            picture
+                .padding([.top, .horizontal], HarklightDesignSystem.shape(.choicePadding))
+                // The label steps back itself while another choice sends.
+                .opacity(submission.isSendingAny && !selected ? 0.45 : 1)
+            label
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(ChoiceCardSurface(
+            selected: selected,
+            colors: HarklightDesignSystem.palette(for: colorScheme).message(messageType),
+            drawsSurface: drawsSurface && !appearance.usesSystemSurface,
+            unselectedDash: ownAnswer ? HarklightDesignSystem.replyBorderDash : []))
+        .contentShape(RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.card)))
+    }
 }
 
 @MainActor
@@ -597,6 +676,7 @@ struct InformationalSeenControl: View {
     let status: InformationalSeenStatus
     let locallyCompleted: Bool
     let hidden: Bool
+    var acknowledges = false
     let sendDisabled: Bool
     let textColor: Color
     let secondaryTextColor: Color
@@ -614,7 +694,7 @@ struct InformationalSeenControl: View {
         Button {} label: {
             HStack(spacing: 8) {
                 SubmissionStatusMark(state: .sending, tint: textColor)
-                Text("Seen")
+                Text(acknowledges ? "Acknowledge" : "Seen")
             }
             .font(.body.weight(.semibold))
             .foregroundStyle(textColor)
@@ -625,7 +705,7 @@ struct InformationalSeenControl: View {
         .controlSize(.large)
         .fixedSize(horizontal: true, vertical: false)
         .disabled(true)
-        .accessibilityLabel("Seen, sending")
+        .accessibilityLabel(acknowledges ? "Acknowledgment, sending" : "Seen, sending")
         .accessibilityIdentifier("request-seen-action")
     }
 
@@ -633,9 +713,9 @@ struct InformationalSeenControl: View {
         if hidden {
             EmptyView()
         } else if locallyCompleted || seenActionPresentation.isCompleted {
-            AnswerConfirmationCard(title: "Seen", answer: nil,
+            AnswerConfirmationCard(title: acknowledges ? "Acknowledged" : "Seen", answer: nil,
                 identifier: "request-seen-confirmation",
-                accessibilityValue: "Completed", symbolName: "checkmark", showsSentMark: true)
+                accessibilityValue: "Completed", symbolName: acknowledges ? "checkmark" : "eye", showsSentMark: true)
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 switch status {
@@ -645,7 +725,7 @@ struct InformationalSeenControl: View {
                     // It did not go through: the button itself offers Retry.
                     Button(action: submission.retryAction(.seen) ?? onSeen) {
                         Label {
-                            Text("Seen")
+                            Text(acknowledges ? "Acknowledge" : "Seen")
                         } icon: {
                             SubmissionStatusMark(state: .failed, tint: textColor)
                         }
@@ -658,12 +738,13 @@ struct InformationalSeenControl: View {
                     .controlSize(.large)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(submission.retryAction(.seen) == nil && sendDisabled)
-                    .accessibilityLabel("Retry Seen")
+                    .accessibilityLabel(acknowledges ? "Retry Acknowledgment" : "Retry Seen")
                     .accessibilityValue("Did not send")
                     .accessibilityIdentifier("request-seen-action")
                 case .available:
                     Button(action: onSeen) {
-                        Label("Seen", systemImage: "eye")
+                        Label(acknowledges ? "Acknowledge" : "Seen",
+                              systemImage: acknowledges ? "checkmark" : "eye")
                             .font(.body.weight(.semibold))
                             .foregroundStyle(textColor)
                             .padding(.horizontal, 6)
@@ -673,15 +754,15 @@ struct InformationalSeenControl: View {
                     .controlSize(.large)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(sendDisabled)
-                    .accessibilityLabel(Text(seenActionPresentation.accessibilityLabel))
+                    .accessibilityLabel(Text(acknowledges ? "Acknowledge" : seenActionPresentation.accessibilityLabel))
                     .accessibilityValue(Text(seenActionPresentation.accessibilityValue))
                     .accessibilityIdentifier("request-seen-action")
                 case .pending:
                     sendingSeenButton
                 case .confirmed:
-                    AnswerConfirmationCard(title: "Seen", answer: nil,
+                    AnswerConfirmationCard(title: acknowledges ? "Acknowledged" : "Seen", answer: nil,
                         identifier: "request-seen-confirmation",
-                        accessibilityValue: "Completed", symbolName: "checkmark", showsSentMark: true)
+                        accessibilityValue: "Completed", symbolName: acknowledges ? "checkmark" : "eye", showsSentMark: true)
                 case .resolvedWithoutSeen:
                     Image(systemName: "checkmark.circle")
                         .accessibilityLabel("Resolved without Seen confirmation")
@@ -699,6 +780,9 @@ private struct ChoiceNoteField: View {
     let fieldID: String
     let actionID: String
     let isReadOnly: Bool
+    /// Inside the choice's card, the saved note fills the card's width below
+    /// the label, as Other's saved reply does.
+    var inCard = false
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.harklightMessageType) private var messageType
@@ -717,22 +801,23 @@ private struct ChoiceNoteField: View {
                     .foregroundStyle(messageColors.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("request-choice-note-saved")
+                    .padding(.horizontal, HarklightDesignSystem.shape(.replyEditorHorizontalPadding))
+                    .padding(.vertical, HarklightDesignSystem.shape(.replyEditorVerticalPadding))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(messageColors.replyPane,
+                                in: RoundedRectangle(cornerRadius: inCard ? 0 : HarklightDesignSystem.shape(.card)))
             } else {
-                TextField("Add a note", text: $text, axis: .vertical)
+                TextField("Add a note", text: $text,
+                          prompt: AnswerFieldStyle.prompt(String(localized: "Add a note"), colors: messageColors),
+                          axis: .vertical)
                     .lineLimit(1...6)
-                    .harklightType(.messageBody)
-                    .foregroundStyle(messageColors.text)
-                    .tint(messageColors.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .modifier(AnswerFieldStyle(colors: messageColors))
                     .focused($focusedID, equals: fieldID)
                     .accessibilityLabel("Add a note")
                     .accessibilityIdentifier("request-choice-note-\(actionID)")
             }
         }
-        .padding(.horizontal, HarklightDesignSystem.shape(.replyEditorHorizontalPadding))
-        .padding(.vertical, HarklightDesignSystem.shape(.replyEditorVerticalPadding))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(messageColors.replyPane,
-                    in: RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.card)))
     }
 }
 
@@ -850,6 +935,33 @@ struct LiveCompatibilityActions: View {
         choiceNotesMode && action.kind == .text ? String(localized: "Other") : action.label.rawValue
     }
 
+    private func choiceButton(_ action: ProjectedAction, option: SampleOption?,
+                              selected isSelected: Bool, drawsSurface: Bool) -> some View {
+        liveChoiceButton(style: style(for: action), selected: isSelected, readOnly: readOnly,
+                         perform: { activate(action) }) {
+            MessageChoiceLabel(title: title(for: action),
+                    detail: option?.detail ?? "",
+                    selected: isSelected, multiple: false,
+                    suggested: option.map { if case .suggested = $0.role { true } else { false } } ?? false,
+                    drawsSurface: drawsSurface)
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityValue(Text(isSelected && submission.isSending(.answer) ? "Sending"
+                                : isSelected && submission.isFailed(.answer) ? "Did not send"
+                                : isSelected ? "Selected" : "Not selected"))
+        .accessibilityIdentifier("request-choice-\(action.id.rawValue)")
+    }
+
+    private func choiceNote(_ action: ProjectedAction, inCard: Bool) -> some View {
+        ChoiceNoteField(
+            text: replyTextBinding(ReplyEditorTarget(inputID: nil, actionID: action.id.rawValue)),
+            focusedID: $focusedReplyActionID,
+            fieldID: "note:" + action.id.rawValue,
+            actionID: action.id.rawValue,
+            isReadOnly: readOnly,
+            inCard: inCard)
+    }
+
     @ViewBuilder
     private func compatibilityChoice(_ action: ProjectedAction,
                                      selected: Bool,
@@ -874,8 +986,10 @@ struct LiveCompatibilityActions: View {
             InformationalSeenControl(status: seenStatus,
                 locallyCompleted: localExample?.localSeenSelected == true,
                 hidden: hideAnswerControls ||
+                    (request.messageType == .progress && store.usesAcknowledgement) ||
                     (seenStatus == .available && request.messageType == .progress &&
                         store.inboxRow(for: request.key)?.isUnseenProgress == false),
+                acknowledges: store.usesAcknowledgement,
                 sendDisabled: sendDisabled,
                 textColor: detailColors.text,
                 secondaryTextColor: detailColors.secondary,
@@ -907,26 +1021,24 @@ struct LiveCompatibilityActions: View {
                     if action.kind == .text && (isSelected || hasText) {
                         compatibilityChoice(action, selected: isSelected, detail: option?.detail ?? "")
                     } else {
-                        liveChoiceButton(style: style(for: action), selected: isSelected, readOnly: readOnly,
-                                         perform: { activate(action) }) {
-                            MessageChoiceLabel(title: title(for: action),
-                                    detail: option?.detail ?? "",
-                                    selected: isSelected, multiple: false,
-                                    suggested: option.map { if case .suggested = $0.role { true } else { false } } ?? false)
-                        }
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        .accessibilityValue(Text(isSelected && submission.isSending(.answer) ? "Sending"
-                                                : isSelected && submission.isFailed(.answer) ? "Did not send"
-                                                : isSelected ? "Selected" : "Not selected"))
-                        .accessibilityIdentifier("request-choice-\(action.id.rawValue)")
-                        if choiceNotesMode, Self.isChoice(action), isSelected,
-                           !(readOnly && !hasText) {
-                            ChoiceNoteField(
-                                text: replyTextBinding(ReplyEditorTarget(inputID: nil, actionID: action.id.rawValue)),
-                                focusedID: $focusedReplyActionID,
-                                fieldID: "note:" + action.id.rawValue,
-                                actionID: action.id.rawValue,
-                                isReadOnly: readOnly)
+                        let showsNote = choiceNotesMode && Self.isChoice(action) && isSelected
+                            && !(readOnly && !hasText)
+                        // The picked choice and its note share one card, as
+                        // Other and its written reply do.
+                        let notedCard = showsNote
+                            && !MessageChoiceAppearance(style: style(for: action)).usesSystemSurface
+                        if notedCard {
+                            VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.replyHeaderPaneGap)) {
+                                choiceButton(action, option: option, selected: isSelected, drawsSurface: false)
+                                choiceNote(action, inCard: true)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .modifier(ChoiceCardSurface(selected: isSelected, colors: detailColors))
+                        } else {
+                            choiceButton(action, option: option, selected: isSelected, drawsSurface: true)
+                            if showsNote {
+                                choiceNote(action, inCard: false)
+                            }
                         }
                     }
                 }
@@ -936,6 +1048,174 @@ struct LiveCompatibilityActions: View {
                                        canOpenFailureDetails: canOpenFailureDetails,
                                        onSelect: onSelectNoComment)
                 }
+            }
+        }
+    }
+}
+
+/// A grouped request (`attention-client.choice-groups/1`): each question
+/// with its own choices, Other last, in today's choice look. A picked choice
+/// takes a note and Other takes a written answer, per question, as a single
+/// question's do. The draft keeps each question's answer under its group id.
+@MainActor
+struct LiveChoiceGroupsView: View {
+    let request: PresentedRequest
+    let groups: [ProjectedChoiceGroup]
+    let store: LivePresentationStore
+    let readOnly: Bool
+    var hideAnswerControls = false
+    @FocusState.Binding var focusedReplyActionID: String?
+    var replyTextBinding: (ReplyEditorTarget) -> Binding<String>
+    var localReplyDraftSession: ReplyEditorDraftSession? = nil
+    var activeReplyEditor: ReplyEditorTarget? = nil
+    var openReplyEditor: (ReplyEditorTarget) -> Void = { _ in }
+    var closeReplyEditor: () -> Void = {}
+    var onLocalReplyInteraction: () -> Void = {}
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.harklightMessageType) private var messageType
+    @Environment(\.harklightSubmissionDisplay) private var submission
+
+    private var detailColors: HarklightMessageColors {
+        HarklightDesignSystem.palette(for: colorScheme).message(messageType)
+    }
+
+    /// The answer the controls show: the one sending or that failed to send,
+    /// the one being edited, or the saved draft.
+    private var shownDraft: RequestDraft? {
+        if submission.isSending(.answer) { return request.submittedAnswer }
+        if submission.isFailed(.answer) { return request.failedAnswer }
+        if let localReplyDraftSession { return localReplyDraftSession.draft }
+        return readOnly ? (request.submittedAnswer ?? request.draft)
+            : store.draft(for: request.key, revision: request.requestRevision)
+    }
+
+    private func selected(_ group: ProjectedChoiceGroup) -> ExactText? {
+        if !submission.isSending(.answer), !submission.isFailed(.answer), let localReplyDraftSession {
+            return localReplyDraftSession.inputChoices[group.id]?.selectedActionID
+        }
+        return shownDraft?.inputs[group.id]?.selectedActionID
+    }
+
+    private func hasText(_ action: ProjectedAction, in group: ProjectedChoiceGroup) -> Bool {
+        if !submission.isSending(.answer), !submission.isFailed(.answer), let localReplyDraftSession {
+            return localReplyDraftSession.inputChoices[group.id]?.actionsWithText.contains(action.id) == true
+        }
+        return !(shownDraft?.inputs[group.id]?.textByActionID[action.id]?.rawValue ?? "").isEmpty
+    }
+
+    private func hasNote(_ group: ProjectedChoiceGroup) -> Bool {
+        !(shownDraft?.inputs[group.id]?.note?.rawValue ?? "").isEmpty
+    }
+
+    private static func hasChoices(_ group: ProjectedChoiceGroup) -> Bool {
+        group.actions.contains { $0.kind == .value }
+    }
+
+    private func title(for action: ProjectedAction, in group: ProjectedChoiceGroup) -> String {
+        action.kind == .text && Self.hasChoices(group) ? String(localized: "Other") : action.label.rawValue
+    }
+
+    private func target(_ group: ProjectedChoiceGroup, _ action: ProjectedAction,
+                        isNote: Bool = false) -> ReplyEditorTarget {
+        ReplyEditorTarget(inputID: group.id.rawValue, actionID: action.id.rawValue, isNote: isNote)
+    }
+
+    private func activate(_ action: ProjectedAction, in group: ProjectedChoiceGroup) {
+        withAnimation(.smooth(duration: 0.25), completionCriteria: .logicallyComplete) {
+            if let localReplyDraftSession {
+                localReplyDraftSession.selectAction(action.id, inputID: group.id)
+                onLocalReplyInteraction()
+            } else {
+                store.selectAction(action.id, input: group.id, for: request.key,
+                                   requestRevision: request.requestRevision)
+            }
+        } completion: {
+            if action.kind == .text {
+                openReplyEditor(target(group, action))
+            } else {
+                closeReplyEditor()
+            }
+        }
+    }
+
+    private func choiceButton(_ action: ProjectedAction, in group: ProjectedChoiceGroup,
+                              selected isSelected: Bool, drawsSurface: Bool) -> some View {
+        liveChoiceButton(style: nil, selected: isSelected, readOnly: readOnly,
+                         perform: { activate(action, in: group) }) {
+            MessageChoiceLabel(title: title(for: action, in: group), detail: "",
+                               selected: isSelected, multiple: false, suggested: false,
+                               drawsSurface: drawsSurface)
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityValue(Text(isSelected && submission.isSending(.answer) ? "Sending"
+                                : isSelected && submission.isFailed(.answer) ? "Did not send"
+                                : isSelected ? "Selected" : "Not selected"))
+        .accessibilityIdentifier("request-group-\(group.id.rawValue)-choice-\(action.id.rawValue)")
+    }
+
+    private func note(_ action: ProjectedAction, in group: ProjectedChoiceGroup, inCard: Bool) -> some View {
+        ChoiceNoteField(
+            text: replyTextBinding(target(group, action, isNote: true)),
+            focusedID: $focusedReplyActionID,
+            fieldID: "note:" + group.id.rawValue + ":" + action.id.rawValue,
+            actionID: group.id.rawValue + "-" + action.id.rawValue,
+            isReadOnly: readOnly,
+            inCard: inCard)
+    }
+
+    @ViewBuilder
+    private func actionRow(_ action: ProjectedAction, in group: ProjectedChoiceGroup) -> some View {
+        let isSelected = selected(group) == action.id
+        if action.kind == .text && (isSelected || hasText(action, in: group)) {
+            let target = target(group, action)
+            ReplyChoiceCard(title: title(for: action, in: group), detail: "",
+                            selected: isSelected, text: replyTextBinding(target),
+                            focusedActionID: $focusedReplyActionID,
+                            isEditing: activeReplyEditor == target,
+                            multiple: false, suggested: false, ownAnswer: false,
+                            style: nil, target: target, isReadOnly: readOnly,
+                            onOpen: { activate(action, in: group) })
+        } else {
+            let showsNote = action.kind == .value && isSelected && !(readOnly && !hasNote(group))
+            if showsNote {
+                // The picked choice and its note share one card, as a single
+                // question's do.
+                VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.replyHeaderPaneGap)) {
+                    choiceButton(action, in: group, selected: isSelected, drawsSurface: false)
+                    note(action, in: group, inCard: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .modifier(ChoiceCardSurface(selected: isSelected, colors: detailColors))
+            } else {
+                choiceButton(action, in: group, selected: isSelected, drawsSurface: true)
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.choiceListSpacing) * 3) {
+            ForEach(groups) { group in
+                VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.choiceListSpacing)) {
+                    Text(MessageMarkdown.attributed(group.question.rawValue))
+                        .harklightType(.messageBody, scalesWithMessageText: true)
+                        .fontWeight(.semibold)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .foregroundStyle(detailColors.text)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("request-group-\(group.id.rawValue)-question")
+                    if hideAnswerControls {
+                        ForEach(group.actions, id: \.id) { action in
+                            Text(title(for: action, in: group))
+                        }
+                    } else {
+                        ForEach(group.actions, id: \.id) { action in
+                            actionRow(action, in: group)
+                        }
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("request-group-\(group.id.rawValue)")
             }
         }
     }

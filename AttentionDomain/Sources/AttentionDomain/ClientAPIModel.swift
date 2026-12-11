@@ -50,7 +50,8 @@ public struct APIFileRef: Equatable, Codable, Sendable {
 }
 
 public struct APIChat: Equatable, Codable, Sendable {
-    /// Informational only; it gates nothing (chat is never closed by rule).
+    /// Whether the item has an agent conversation. It does not turn false
+    /// when Chat closes; `closed` and `closesAtMs` say that.
     public let available: Bool?
     public let started: Bool
     public let readPosition: ExactText?
@@ -64,6 +65,11 @@ public struct APIChat: Equatable, Codable, Sendable {
     /// The reply row's priority: the highest level among its unseen replies,
     /// with the row's score and due time (contract round 7).
     public let replyPriority: APIPriority?
+    /// When Chat closes: ten minutes after the item became terminal (Server
+    /// 0.2.45). Absent before the item is terminal and from older Servers.
+    public var closesAtMs: UInt64? = nil
+    /// True once that time has passed or the agent closed Chat.
+    public var closed: Bool? = nil
 }
 
 /// A priority as the server's view gives it: a level, with an optional score
@@ -94,6 +100,15 @@ public struct APIAnswer: Equatable, Codable, Sendable {
     public let label: ExactText?
     /// For `choice` (`features.choice_notes`): the person's optional note on that choice.
     public let note: ExactText?
+    /// For `groups`: one answer per question of a grouped request, in the
+    /// item's group order. Nil for every other kind.
+    public var groups: [APIGroupAnswer]? = nil
+}
+
+/// One question's answer in a `groups` outcome: a `choice` or `reply` answer.
+public struct APIGroupAnswer: Equatable, Codable, Sendable {
+    public let id: ExactText
+    public let answer: APIAnswer
 }
 
 public struct APISpeaker: Equatable, Codable, Sendable {
@@ -133,6 +148,8 @@ public struct APITerminal: Equatable, Codable, Sendable {
 
     public let speaker: APISpeaker?
     public let answerID: ExactText?
+    /// What the person chose on a UI/1 answer (`features.ui1_selections`).
+    public var selections: [UI1Selection]? = nil
 
     public var isNoComment: Bool { answer?.kind == "no_comment" }
 }
@@ -169,7 +186,14 @@ public struct APIItem: Equatable, Codable, Sendable {
         message.uniqueValue(named: "sender_kind")?.stringValue == ExactText("process")
     }
     public let files: [APIFileRef]
-    public let seen: Bool
+    /// The checkmark: the person acknowledged the item, and its agent is
+    /// told. `acknowledged` once Seen is split
+    /// (`HarklightAPIVersion.seenAcknowledgedSplit`), `seen` before.
+    public let acknowledged: Bool
+    /// The person viewed the item's current request revision (Seen). Nil
+    /// from a Server before the split, which has no Seen state, and
+    /// in caches saved before it.
+    public let viewed: Bool?
     /// Optional for caches saved before Progress dismissal was introduced.
     public let progressDismissed: Bool?
     /// `message` or `knock` when this client is a recipient, not the origin.
@@ -187,6 +211,44 @@ public struct APIItem: Equatable, Codable, Sendable {
     /// The effective group thread for adjacent inbox items from the same sender.
     public let thread: ExactText?
     public let shared: APISharedItem?
+    /// The proven connection the item came through; absent from older Servers.
+    public var via: APIVia? = nil
+    /// Progress: when the sender expects its next update, and when the Server
+    /// accepted the latest one. Absent from Servers without progress_reminders.
+    public var nextUpdateDueAtMs: UInt64? = nil
+    public var progressUpdatedAtMs: UInt64? = nil
+
+    /// Saved models keep the checkmark under `seen`, the name it had before
+    /// Seen was split, so caches of either age decode, and so does a model
+    /// saved by this build read by an earlier one.
+    enum CodingKeys: String, CodingKey {
+        case itemID, rev, sender, requestRevision, message, files
+        case acknowledged = "seen"
+        case viewed
+        case progressDismissed, recipientAs, chat, availability, terminal, result, rank, createdAtMs, arrival,
+             thread, shared, via, nextUpdateDueAtMs, progressUpdatedAtMs
+    }
+}
+
+/// The proven connection a message or Chat entry came through. The sender
+/// label is only a friendly name the agent picks; this is the identity.
+public struct APIVia: Equatable, Codable, Sendable {
+    /// device, connector or harklight. Unknown kinds are kept as sent.
+    public let kind: String
+    /// The connection's current name, shown beside the sender label.
+    public let label: ExactText
+    /// Opaque, for grouping and debugging; never displayed.
+    public let id: ExactText?
+
+    public init(kind: String, label: ExactText, id: ExactText? = nil) {
+        self.kind = kind
+        self.label = label
+        self.id = id
+    }
+
+    /// The one rule for a genuine Harklight notice. Only the Server produces
+    /// this kind; a sender label never establishes it.
+    public var isHarklightNotice: Bool { kind == "harklight" }
 }
 
 public struct APIEntryDelivery: Equatable, Codable, Sendable {
@@ -203,6 +265,18 @@ public struct APIEntryDelivery: Equatable, Codable, Sendable {
     public let agentActed: Bool?
     public let legacyCaption: Bool?
     public let receiptExpected: Bool?
+    /// What the agent reported about each attached file.
+    public var fileUses: [APIFileUseReport]? = nil
+}
+
+public struct APIFileUseReport: Equatable, Codable, Sendable {
+    public let fileID: ExactText
+    /// transferred or not_transferred.
+    public let transfer: String?
+    public let transferReason: ExactText?
+    /// used or unusable.
+    public let use: String?
+    public let useReason: ExactText?
 }
 
 public struct APIEntry: Equatable, Codable, Sendable {
@@ -233,6 +307,9 @@ public struct APIEntry: Equatable, Codable, Sendable {
     public let result: APIOriginResult?
     /// For an agent reply: its priority from the server's view (round 7).
     public let priority: APIPriority?
+    /// The proven connection an agent-, connector- or Harklight-authored entry
+    /// came through. Person-authored entries and older Servers omit it.
+    public var via: APIVia? = nil
 }
 
 public struct APICounts: Equatable, Codable, Sendable {
@@ -406,6 +483,11 @@ extension APIAnswer {
         label = try reader.optionalString("label")
         // An empty note is no note.
         note = try reader.optionalString("note").flatMap { $0.rawValue.isEmpty ? nil : $0 }
+        let groupValues = try reader.array("groups")
+        groups = groupValues.isEmpty ? nil : try groupValues.map { value in
+            let group = try Reader(value, "answer.groups")
+            return APIGroupAnswer(id: try group.string("id"), answer: try APIAnswer(group.object("answer")))
+        }
     }
 }
 
@@ -438,6 +520,14 @@ extension APISharedItem {
     }
 }
 
+extension APIVia {
+    fileprivate init(_ reader: Reader) throws {
+        kind = try reader.string("kind").rawValue
+        label = try reader.string("label")
+        id = try reader.optionalString("id")
+    }
+}
+
 extension APITerminal {
     fileprivate init(_ reader: Reader) throws {
         state = try reader.string("state").rawValue
@@ -449,6 +539,7 @@ extension APITerminal {
             ?? reader.optionalObject("answer").map(APIAnswer.init)
         speaker = try reader.optionalObject("speaker").map(APISpeaker.init)
         answerID = try reader.optionalString("answer_id")
+        selections = UI1Selection.list(reader.raw("selections"))
     }
 }
 
@@ -464,8 +555,20 @@ extension APIItem {
         }
         self.message = message
         files = try APIFileRef.list(reader.array("files"), "item.files")
-        seen = try reader.bool("seen")
+        // The one mapping from the wire to this shape. An item names its own
+        // dialect: once Seen is split the checkmark is `acknowledged`
+        // and `seen` means viewed; before it the checkmark is `seen` and
+        // there is no viewed state.
+        if let acknowledged = try reader.optionalBool("acknowledged") {
+            self.acknowledged = acknowledged
+            viewed = try reader.optionalBool("seen")
+        } else {
+            acknowledged = try reader.bool("seen")
+            viewed = nil
+        }
         progressDismissed = try reader.optionalBool("progress_dismissed")
+        nextUpdateDueAtMs = try reader.optionalUnsigned("next_update_due_at_ms")
+        progressUpdatedAtMs = try reader.optionalUnsigned("progress_updated_at_ms")
         recipientAs = try reader.optionalString("as")?.rawValue
         let chat = try reader.object("chat")
         self.chat = APIChat(available: try chat.optionalBool("available"), started: try chat.bool("started"),
@@ -474,7 +577,9 @@ extension APIItem {
                             unreadReplies: try chat.optionalUnsigned("unread_replies").map { Int($0) },
                             replyGroup: try chat.optionalString("reply_group")?.rawValue,
                             replyRankKey: try chat.optionalString("reply_rank_key"),
-                            replyPriority: try chat.optionalObject("reply_priority").map(APIPriority.init))
+                            replyPriority: try chat.optionalObject("reply_priority").map(APIPriority.init),
+                            closesAtMs: try chat.optionalUnsigned("closes_at_ms"),
+                            closed: try chat.optionalBool("closed"))
         availability = try reader.optionalObject("availability").map(APIAvailability.init)
         terminal = try reader.optionalObject("terminal").map(APITerminal.init)
         result = try reader.optionalObject("result").map { result in
@@ -498,6 +603,7 @@ extension APIItem {
         arrival = try reader.optionalUnsigned("arrival")
         thread = try reader.optionalString("thread")
         shared = try reader.optionalObject("shared").map(APISharedItem.init)
+        via = try reader.optionalObject("via").map(APIVia.init)
         guard rev >= 1 else { throw ClientAPIModelError.invalid("item.rev") }
     }
 }
@@ -522,7 +628,7 @@ extension APIEntry {
         terminal = try reader.optionalObject("terminal").map(APITerminal.init)
         availability = try reader.optionalObject("availability").map(APIAvailability.init)
         delivery = try reader.optionalObject("delivery").map { delivery in
-            APIEntryDelivery(delivered: try delivery.optionalBool("delivered"), acted: try delivery.optionalBool("acted"),
+            var decoded = APIEntryDelivery(delivered: try delivery.optionalBool("delivered"), acted: try delivery.optionalBool("acted"),
                              outcome: try delivery.optionalString("outcome")?.rawValue,
                              reason: try delivery.optionalString("reason"),
                              agent: try delivery.optionalString("agent"),
@@ -534,12 +640,22 @@ extension APIEntry {
                              legacyCaption: try delivery.optionalBool("legacy_caption"),
                              receiptExpected: delivery.value.uniqueValue(named: "receipt_expected") == .bool(false)
                                  ? false : nil)
+            decoded.fileUses = try delivery.array("file_uses").map { json in
+                let report = try Reader(json, "entry.delivery.file_uses")
+                return APIFileUseReport(fileID: try report.string("file_id"),
+                    transfer: try report.optionalString("transfer")?.rawValue,
+                    transferReason: try report.optionalString("transfer_reason"),
+                    use: try report.optionalString("use")?.rawValue,
+                    useReason: try report.optionalString("use_reason"))
+            }
+            return decoded
         }
         result = try reader.optionalObject("result").map { result in
             APIOriginResult(status: try result.string("status"), resultRef: try result.optionalString("result_ref"),
                             revision: try result.unsigned("revision"))
         }
         priority = try reader.optionalObject("priority").map(APIPriority.init)
+        via = try reader.optionalObject("via").map(APIVia.init)
         guard rev >= 1, position >= 1 else { throw ClientAPIModelError.invalid("entry.rev") }
     }
 }
@@ -720,6 +836,8 @@ public struct APIMe: Equatable, Sendable {
     public let answerUILimits: SenderDocumentLimits?
     /// Nil while the server has not supplied a usable file limit.
     public let uploadCap: APIUploadCap?
+    /// `api`: nil from a Server that predates API versions (it speaks the baseline).
+    public let api: APIVersionRange?
     public let body: JSONValue
 
     public var sharedMessagesServerID: ExactText? {
@@ -729,6 +847,8 @@ public struct APIMe: Equatable, Sendable {
               organizationIDs.contains(where: { $0.stringValue?.rawValue.isEmpty == false }) else { return nil }
         return pushPrincipal?.serverID
     }
+
+    public var minimumIOSAppBuild: Int? { body.uniqueValue(named: "min_ios_app_build")?.integerValue }
 
     public var handoffCaptionsEnabled: Bool { features["handoff_captions"] == true }
 
@@ -758,6 +878,12 @@ public struct APIMe: Equatable, Sendable {
             uploadCap = .bytes(UInt64(bytes))
         } else {
             uploadCap = nil
+        }
+        let rawAPI = reader.raw("api")
+        api = rawAPI?.uniqueValue(named: "version")?.stringValue.map { version in
+            APIVersionRange(version: version.rawValue,
+                            oldest: rawAPI?.uniqueValue(named: "oldest")?.stringValue?.rawValue,
+                            newest: rawAPI?.uniqueValue(named: "newest")?.stringValue?.rawValue)
         }
         body = json
     }

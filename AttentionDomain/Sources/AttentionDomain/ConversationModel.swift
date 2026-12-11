@@ -109,6 +109,8 @@ public struct ConversationTurn: Equatable, Codable, Identifiable, Sendable {
     /// True only when the Server says this discussion entry records ACK1.
     /// Nil preserves the behavior of entries from older Servers.
     public var deliveryAcks: Bool?
+    /// The proven connection a non-person entry came through (`entry.via`).
+    public var via: APIVia?
 
     /// Older Servers and saved person turns omit the speaker.
     public var isOwnTurn: Bool {
@@ -120,7 +122,9 @@ public struct ConversationTurn: Equatable, Codable, Identifiable, Sendable {
             (kind == .discussion && author == .person && !isOwnTurn)
     }
 
-    public enum Kind: String, Codable, Sendable { case discussion, reply, revision, result, terminal }
+    /// `unrecognized`: an entry kind added after this build, shown as the
+    /// update placeholder.
+    public enum Kind: String, Codable, Sendable { case discussion, reply, revision, result, terminal, unrecognized }
 
     public init(id: ExactText, binding: ConversationBinding, author: ConversationAuthor,
                 sessionHandle: ExactText, text: ExactText, inReplyTo: ExactText? = nil,
@@ -285,6 +289,24 @@ public struct ConversationTurnFacts: Equatable, Codable, Sendable {
     public var fileTransfers: [ExactText: ConversationFileTransfer] = [:]
     public var fileUses: [ExactText: ConversationFileUse] = [:]
 
+    /// The line shown under a sent file. Nothing while the agent has not
+    /// opened it and nothing has failed.
+    public func fileStatusLine(_ file: ExactText) -> String? {
+        func line(_ text: String, _ reason: ExactText?) -> String {
+            guard let reason = reason?.rawValue, !reason.isEmpty else { return text }
+            return text + ": " + reason
+        }
+        switch fileUses[file] ?? .unknown {
+        case .used: return "Your agent opened it"
+        case let .unusable(reason): return line("Your agent couldn’t open it", reason)
+        case .unknown: break
+        }
+        if case let .notTransferred(reason) = fileTransfers[file] {
+            return line("Your agent didn’t get it", reason)
+        }
+        return nil
+    }
+
     public init(acceptedAtMilliseconds: UInt64? = nil,
                 localLiveArrivalAtMilliseconds: UInt64? = nil) {
         self.acceptedAtMilliseconds = acceptedAtMilliseconds
@@ -308,7 +330,7 @@ public struct ConversationDraft: Equatable, Codable, Sendable {
     /// authoritative refusals. Keep its text available without resending it.
     public var isPermanentlyRefused: Bool {
         guard case let .rejected(reason) = disposition else { return false }
-        return reason.rawValue == "closed" || reason.rawValue == "not_found"
+        return reason.rawValue == "closed" || reason.rawValue == "already_closed" || reason.rawValue == "not_found"
     }
 
     public enum Disposition: Equatable, Codable, Sendable {
@@ -429,7 +451,7 @@ extension ConversationEvent.Fact {
             case .some(.revision): .revision
             case .some(.result): .result
             case .some(.terminal): .terminal
-            case nil: .turn
+            case .some(.unrecognized), nil: .turn
             }
         case .delivered: .receipt
         case .deliveryAck: .deliveryAck
@@ -461,6 +483,15 @@ public struct ConversationThread: Equatable, Codable, Sendable {
     public var revisions: [UInt64: JSONValue]
     public var currentRevision: UInt64
     var currentItemFiles: [APIFileRef]?
+    /// V2 Item.files offers every file available to the current answer screen,
+    /// including referenced files from earlier revisions, without loading Chat.
+    /// Legacy deliveries carry their image resources on the original turn.
+    var answerScreenFiles: [ConversationFile] {
+        if let currentItemFiles { return currentItemFiles.map(ServerModelV2Projection.file) }
+        return turns
+            .filter { $0.author == .origin && $0.kind == .revision && $0.binding.revision == 1 }
+            .flatMap(\.files)
+    }
     public var turns: [ConversationTurn] = []
     public var facts: [ExactText: ConversationTurnFacts] = [:]
     public var drafts: [UInt64: ConversationDraft] = [:]
@@ -502,6 +533,24 @@ public struct ConversationThread: Equatable, Codable, Sendable {
     public var hasNoConversation: Bool?
     /// An incomplete v2 item needs its current detail before offering writes.
     public var v2ChatAvailabilityUnconfirmed: Bool?
+    /// Client API v2 (Server 0.2.45): Chat closes ten minutes after the
+    /// message closes. The Server sends no change at that moment, so the app
+    /// closes Chat on its own clock. Absent from older Servers, which keep
+    /// today's rules. Optional so existing saved state stays readable.
+    public var chatClosesAtMilliseconds: UInt64?
+    /// The Server reports Chat closed: the window passed or the agent closed it.
+    public var chatClosed: Bool?
+
+    public var chatClosesAt: Date? {
+        chatClosesAtMilliseconds.map { Date(timeIntervalSince1970: Double($0) / 1_000) }
+    }
+
+    /// Whether Chat is closed at `now`: reported closed, or past its closing time.
+    public func isChatClosed(at now: Date) -> Bool {
+        if chatClosed == true { return true }
+        guard let chatClosesAt else { return false }
+        return now >= chatClosesAt
+    }
 
     public var isProcessNotice: Bool {
         revisions.values.contains {
@@ -561,8 +610,11 @@ public struct ConversationThread: Equatable, Codable, Sendable {
     public var isRetracted: Bool { retraction != nil || reportedRetractedAtMilliseconds != nil }
 
     /// Answering the request ends its answer flow, not its separate Chat.
-    public var allowsDiscussion: Bool {
+    public var allowsDiscussion: Bool { allowsDiscussion(at: Date()) }
+
+    public func allowsDiscussion(at now: Date) -> Bool {
         if hasNoConversation == true || v2ChatAvailabilityUnconfirmed == true || isProcessNotice { return false }
+        if isChatClosed(at: now) { return false }
         if let shared { return shared.chatWritable && !isRetracted }
         if chatNeverCloses == true { return true }
         guard !isRetracted else { return false }
@@ -572,10 +624,14 @@ public struct ConversationThread: Equatable, Codable, Sendable {
 
     /// Whether the composer is offered: today, only while the request is open
     /// and discussion is allowed; under the v2 chat rules, always.
-    public var isComposerOpen: Bool {
+    /// Under Server 0.2.45, Chat closes at its closing time or when reported closed.
+    public var isComposerOpen: Bool { isComposerOpen(at: Date()) }
+
+    public func isComposerOpen(at now: Date) -> Bool {
         guard hasNoConversation != true, v2ChatAvailabilityUnconfirmed != true, !isProcessNotice else { return false }
-        if shared != nil { return allowsDiscussion }
-        return chatNeverCloses == true || (terminal == nil && allowsDiscussion)
+        if isChatClosed(at: now) { return false }
+        if shared != nil { return allowsDiscussion(at: now) }
+        return chatNeverCloses == true || (terminal == nil && allowsDiscussion(at: now))
     }
 
     public var revisionNumbers: [UInt64] { Set(revisions.keys).union(redactedRevisions ?? []).sorted() }

@@ -139,9 +139,6 @@ struct ProgressMessageDetail: View {
     var onSeen: (() -> Void)? = nil
     var onRetrySeen: (() -> Void)? = nil
     var onDismiss: (() -> Void)? = nil
-    var testNotificationRouter: NativeNotificationRouter? = nil
-    var testOpenForegroundChatIndicator: (() -> Void)? = nil
-    var testConversationSheetDidAppear: (() -> Void)? = nil
 
     @State private var chatPresented = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -339,11 +336,7 @@ struct ProgressMessageDetail: View {
             chatPresented = true
         } panel: {
             ConversationPanel(store: store, key: request.key, sender: sender, title: title,
-                initialScrollTarget: chatScrollTarget, testNotificationRouter: testNotificationRouter,
-                testOpenForegroundChatIndicator: testOpenForegroundChatIndicator,
-                testConversationSheetDidAppear: testConversationSheetDidAppear)
-                .foregroundChatNotificationLayer(testRouter: testNotificationRouter,
-                                                 testOpen: testOpenForegroundChatIndicator)
+                initialScrollTarget: chatScrollTarget)
                 .onAppear { context.notificationChatRouteDidOpen?() }
                 .onDisappear { chatScrollTarget = nil }
         }
@@ -351,7 +344,8 @@ struct ProgressMessageDetail: View {
 
     private var byline: some View {
         let date = request.createdAt.map { InboxFriendlyDate.detailLabel(for: $0) }
-        return Text(verbatim: [sender, date].compactMap { $0 }.joined(separator: " · "))
+        return Text(verbatim: [SenderLine.text(label: sender, via: request.via), date].compactMap { $0 }
+            .joined(separator: " · "))
             .harklightType(.messageSender)
             .foregroundStyle(.hkSecondary)
     }

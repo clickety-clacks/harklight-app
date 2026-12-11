@@ -64,6 +64,10 @@ public struct BoundDocumentSelector: Equatable, Codable, Sendable {
 public enum TypedInputRecord: Equatable, Codable, Sendable {
     case responseValue(input: ExactText, action: ExactText)
     case responseText(input: ExactText, action: ExactText, text: ExactText)
+    /// A UI/1 response pick with the person's non-empty note
+    /// (`features.ui1_selections`); the result is the pick's, the note goes
+    /// in `selections`.
+    case responseNote(input: ExactText, action: ExactText, note: ExactText)
     case text(input: ExactText, text: ExactText)
     case point(input: ExactText, point: PointValue)
     case compatibilityValue(action: ExactText)
@@ -277,7 +281,36 @@ public struct AdmittedSenderProjection: Equatable, Sendable {
 public enum AdmittedRequestProjection: Equatable, Sendable {
     case sender(AdmittedSenderProjection)
     case compatibility([ProjectedAction])
+    /// A grouped request: each question with its choices, Other last.
+    case groups([ProjectedChoiceGroup])
     case unsupported(UnsupportedInterfaceReason)
+}
+
+/// One question of a grouped request as shown: its question and its
+/// choices, with Other as its one text action.
+public struct ProjectedChoiceGroup: Equatable, Sendable, Identifiable {
+    public let id: ExactText
+    public let question: ExactText
+    public let actions: [ProjectedAction]
+
+    public init(id: ExactText, question: ExactText, actions: [ProjectedAction]) {
+        self.id = id
+        self.question = question
+        self.actions = actions
+    }
+
+    /// True when the draft answers this question: a listed choice is
+    /// picked, or the picked written answer has text other than spaces.
+    public func isAnswered(by draft: InputDraft?) -> Bool {
+        guard let draft, let selected = draft.selectedActionID,
+              let action = actions.first(where: { $0.id == selected }) else { return false }
+        switch action.kind {
+        case .value: return true
+        case .text:
+            // Other answers its question only with text, not just spaces.
+            return (draft.textByActionID[selected]?.rawValue ?? "").contains { !$0.isWhitespace }
+        }
+    }
 }
 
 public enum InformationalSeenStatus: Equatable, Sendable {
@@ -291,6 +324,8 @@ public struct PresentedRequest: Equatable, Sendable {
     public let key: RequestKey
     /// Optional sender-authored display text. It never supplies request identity.
     public let senderDisplayName: ExactText?
+    /// The proven connection the message came through; nil from older Servers.
+    public let via: APIVia?
     public let isProcessNotice: Bool
     /// The exact sender-authored version represented by this projection.
     public let requestRevision: UInt64
@@ -303,7 +338,7 @@ public struct PresentedRequest: Equatable, Sendable {
     public let createdAt: Date?
     /// A UTF-8 JSON string for inert inspection. H must not parse it to render answers.
     public let originalContentJSON: String
-    /// Files delivered with the original request revision, used only to resolve
+    /// Files offered for the answer screen, used only to resolve
     /// sender-authored image primitives and the existing attachment list.
     public let deliveredFiles: [ConversationFile]
     public let selector: BoundDocumentSelector?
@@ -311,6 +346,9 @@ public struct PresentedRequest: Equatable, Sendable {
     /// The submitted answer projected from its durable intent, not from
     /// editable draft storage.
     public let submittedAnswer: RequestDraft?
+    /// The answer this device sent and the server accepted, kept after the
+    /// request is answered so the answered card can show which choice it was.
+    public let acceptedOwnAnswer: RequestDraft?
     /// What a definitively failed operation sent, while it is the request's
     /// latest one. That operation is not the presented submission, so this is
     /// how its control keeps showing the sent answer until Edit or a new answer.
@@ -323,6 +361,12 @@ public struct PresentedRequest: Equatable, Sendable {
     public let receiptFacts: ReceiptPresentationFacts?
     public let intentReceipt: IntentReceipt?
     public let projection: AdmittedRequestProjection
+    /// Its message type or answer format came after this build: it is shown
+    /// as "Can't show this message. Please update Harklight."
+    public var needsNewerApp: Bool {
+        if case .unsupported = projection { return true }
+        return false
+    }
     public let informationalSeenStatus: InformationalSeenStatus?
     /// Explicit sender-stated message type, if recognized from the current message.
     public let messageType: MessageTypeValue?
@@ -373,10 +417,12 @@ public struct PresentedRequest: Equatable, Sendable {
     public let supersedesMessageIDs: [ExactText]
     /// Locally received identities of accepted messages that replaced this one.
     public let supersededByMessageKeys: [RequestKey]
-    /// The sender's answer screen cannot be shown and the plain reply is
-    /// offered instead; the person is told so (client API v2, APP-09/10).
-    public let customAnswerScreenNotShown: Bool
     public let choiceNotes: Bool
+    /// `features.ui1_selections`: each UI/1 pick may carry a note.
+    public let ui1Selections: Bool
+    /// The answer the terminal's selections describe, for every device's
+    /// answered card. Nil when the terminal served none.
+    public let answeredSelections: RequestDraft?
 
     public var isResolved: Bool {
         lifecycleStatus != .open && lifecycleStatus != .pending
@@ -384,6 +430,7 @@ public struct PresentedRequest: Equatable, Sendable {
 
     public init(key: RequestKey,
                 senderDisplayName: ExactText? = nil,
+                via: APIVia? = nil,
                 isProcessNotice: Bool = false,
                 requestRevision: UInt64 = 1,
                 acceptanceOrder: UInt64,
@@ -395,6 +442,7 @@ public struct PresentedRequest: Equatable, Sendable {
                 selector: BoundDocumentSelector?,
                 draft: RequestDraft,
                 submittedAnswer: RequestDraft? = nil,
+                acceptedOwnAnswer: RequestDraft? = nil,
                 failedAnswer: RequestDraft? = nil,
                 ownAnswerWasRefusedByRetraction: Bool = false,
                 lifecycleStatus: AppLifecycleStatus,
@@ -428,9 +476,13 @@ public struct PresentedRequest: Equatable, Sendable {
                 inboxStateIsCurrent: Bool = true,
                 supersedesMessageIDs: [ExactText] = [],
                 supersededByMessageKeys: [RequestKey] = [],
-                customAnswerScreenNotShown: Bool = false, choiceNotes: Bool = false) {
+                choiceNotes: Bool = false,
+                ui1Selections: Bool = false, answeredSelections: RequestDraft? = nil) {
+        self.ui1Selections = ui1Selections
+        self.answeredSelections = answeredSelections
         self.key = key
         self.senderDisplayName = senderDisplayName
+        self.via = via
         self.isProcessNotice = isProcessNotice
         self.requestRevision = requestRevision
         self.acceptanceOrder = acceptanceOrder
@@ -442,6 +494,7 @@ public struct PresentedRequest: Equatable, Sendable {
         self.selector = selector
         self.draft = draft
         self.submittedAnswer = submittedAnswer
+        self.acceptedOwnAnswer = acceptedOwnAnswer
         self.failedAnswer = failedAnswer
         self.ownAnswerWasRefusedByRetraction = ownAnswerWasRefusedByRetraction
         self.lifecycleStatus = lifecycleStatus
@@ -482,7 +535,6 @@ public struct PresentedRequest: Equatable, Sendable {
         self.inboxStateIsCurrent = inboxStateIsCurrent
         self.supersedesMessageIDs = supersedesMessageIDs
         self.supersededByMessageKeys = supersededByMessageKeys
-        self.customAnswerScreenNotShown = customAnswerScreenNotShown
         self.choiceNotes = choiceNotes
     }
 
@@ -565,6 +617,8 @@ public final class AttentionDomainPort: @unchecked Sendable {
     public let context: PortContext
     private let profileContext: ProfileContext
     private let store: ClientRepository
+    private let contents = RequestContentMemo()
+    private let presented = PresentedRequestMemo()
 
     public init(store: ClientRepository) {
         self.store = store
@@ -603,18 +657,17 @@ public final class AttentionDomainPort: @unchecked Sendable {
         } else {
             viewSlot?.entry
         }
-        let deliveredFiles = thread.turns
-            .filter { $0.author == .origin && $0.kind == .revision && $0.binding.revision == 1 }
-            .flatMap(\.files)
-        return try present(StoredRequest(key: key, originalPayload: payload), acceptanceOrder: stored.acceptanceOrder ?? 0,
+        let deliveredFiles = thread.answerScreenFiles
+        return try present(StoredRequest(key: key, originalPayload: payload).assigningVia(stored.via),
+            acceptanceOrder: stored.acceptanceOrder ?? 0,
             draft: draft, deliveredFiles: deliveredFiles, rules: snapshot.answerScreenRules,
             session: nil, remote: nil, submission: nil, selector: nil,
             requestRevision: revision, supersedesMessageIDs: stored.supersedesMessageIDs,
             supersededByMessageKeys: snapshot.remoteStates[key]?.supersededByMessageKeys ?? [],
             currentRevisionByWhenMilliseconds: currentRequest.byWhenMilliseconds,
             inboxViewEntry: inboxViewEntry,
-            inboxReplyPriorities: Self.replyPriorities(for: key, in: snapshot.inboxView),
-            inboxReplyScores: Self.replyScores(for: key, in: snapshot.inboxView))
+            inboxReplyPriorities: Self.replyPriorities(in: (snapshot.inboxView?.replies ?? []).filter { $0.key == key }),
+            inboxReplyScores: Self.replyScores(in: (snapshot.inboxView?.replies ?? []).filter { $0.key == key }))
     }
 
     public func saveConversationDraft(_ draft: ConversationDraft, context suppliedContext: PortContext) throws {
@@ -733,9 +786,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
 
     private func deliveredFiles(for request: StoredRequest,
                                 in snapshot: AttentionStoreSnapshot) -> [ConversationFile] {
-        snapshot.conversationThreads[request.key]?.turns
-            .filter { $0.author == .origin && $0.kind == .revision && $0.binding.revision == 1 }
-            .flatMap(\.files) ?? []
+        snapshot.conversationThreads[request.key]?.answerScreenFiles ?? []
     }
 
     private func interface(for request: StoredRequest,
@@ -924,6 +975,10 @@ public final class AttentionDomainPort: @unchecked Sendable {
                 case let .responseValue(input, action):
                     submissions.append(InputSubmission(inputID: input, actionID: action))
                     draft.inputs[input]?.selectedActionID = action
+                case let .responseNote(input, action, note):
+                    submissions.append(InputSubmission(inputID: input, actionID: action))
+                    draft.inputs[input]?.selectedActionID = action
+                    draft.inputs[input]?.note = note
                 case let .responseText(input, action, text):
                     submissions.append(InputSubmission(inputID: input, actionID: action, text: text))
                     draft.inputs[input]?.selectedActionID = action
@@ -960,6 +1015,32 @@ public final class AttentionDomainPort: @unchecked Sendable {
             default:
                 throw AttentionStoreError.invalidSubmission
             }
+        case let .groups(form):
+            var submissions: [InputSubmission] = []
+            var draft = RequestDraft(interface: interface)
+            for record in records {
+                switch record {
+                case let .responseValue(group, action):
+                    submissions.append(InputSubmission(inputID: group, actionID: action))
+                    draft.inputs[group]?.selectedActionID = action
+                case let .responseNote(group, action, note):
+                    submissions.append(InputSubmission(inputID: group, actionID: action))
+                    draft.inputs[group]?.selectedActionID = action
+                    draft.inputs[group]?.note = note
+                case let .responseText(group, action, text):
+                    submissions.append(InputSubmission(inputID: group, actionID: action, text: text))
+                    draft.inputs[group]?.selectedActionID = action
+                    draft.inputs[group]?.textByActionID[action] = text
+                default:
+                    throw AttentionStoreError.invalidSubmission
+                }
+            }
+            // Every question is answered, once.
+            guard records.count == form.groups.count,
+                  Set(submissions.map(\.inputID)) == Set(form.groups.map(\.id)) else {
+                throw AttentionStoreError.invalidSubmission
+            }
+            return (.groups(submissions), draft)
         case .unsupported:
             throw AttentionStoreError.unsupportedInterface
         }
@@ -968,18 +1049,23 @@ public final class AttentionDomainPort: @unchecked Sendable {
     private func presentation(from snapshot: AttentionStoreSnapshot,
                               selectorFor selectors: [RequestKey: BoundDocumentSelector]?,
                               revisionFor revisions: [RequestKey: UInt64]? = nil) throws -> PresentationSnapshot {
-        let orderedRequests = try snapshot.requests.values.map { request -> (order: UInt64, request: StoredRequest) in
+        let unorderedRequests = try snapshot.requests.values.map { request -> (order: UInt64, request: StoredRequest) in
             guard let order = request.acceptanceOrder else {
                 throw AttentionStoreError.missingAcceptanceOrder
             }
             return (order, request)
-        }.sorted { left, right in
+        }
+        // Sorted by index: moving the requests themselves in a large inbox
+        // costs more than comparing them.
+        let orderedRequests = unorderedRequests.indices.sorted { leftIndex, rightIndex in
+            let left = unorderedRequests[leftIndex]
+            let right = unorderedRequests[rightIndex]
             if left.order != right.order { return left.order < right.order }
             if left.request.key.senderID.rawValue != right.request.key.senderID.rawValue {
                 return left.request.key.senderID.rawValue < right.request.key.senderID.rawValue
             }
             return left.request.key.messageID.rawValue < right.request.key.messageID.rawValue
-        }
+        }.map { unorderedRequests[$0] }
         guard Set(orderedRequests.map(\.order)).count == orderedRequests.count else {
             throw AttentionStoreError.duplicateAcceptanceOrder
         }
@@ -991,13 +1077,34 @@ public final class AttentionDomainPort: @unchecked Sendable {
         let intentsByRequest = Dictionary(grouping: snapshot.intents.values, by: \.requestKey)
         let opensByRequest = Dictionary(grouping: snapshot.pendingMessageOpens, by: \.requestKey)
         let refusedOpensByRequest = Dictionary(grouping: snapshot.failedMessageOpens, by: \.requestKey)
+        let repliesByKey = Dictionary(grouping: currentView?.replies ?? [], by: \.key)
+        // Only the current presentation is kept: one for a chosen revision or
+        // document selector is always built afresh.
+        let keepsPresented = selectors == nil && revisions == nil
+        var keptPresented: [RequestKey: PresentedRequestMemo.Kept] = [:]
+        if keepsPresented { keptPresented.reserveCapacity(orderedRequests.count) }
         var unprojectable: [RequestKey] = []
         let requests = try orderedRequests.map { item in
+            let key = item.request.key
             let session = snapshot.fixtureSessions[item.request.key]
             let thread = snapshot.conversationThreads[item.request.key]
-            let deliveredFiles = thread?.turns
-                .filter { $0.author == .origin && $0.kind == .revision && $0.binding.revision == 1 }
-                .flatMap(\.files) ?? []
+            let viewSlot = currentViewSlots[item.request.key]
+            let replies = repliesByKey[key] ?? []
+            let inputs = keepsPresented ? PresentedRequestMemo.Inputs(
+                request: item.request, order: item.order, session: session, thread: thread,
+                intents: intentsByRequest[key] ?? [], draft: snapshot.drafts[key],
+                rules: snapshot.answerScreenRules, remote: snapshot.remoteStates[key],
+                viewEntry: viewSlot?.entry, viewEntryIsInherited: viewSlot?.isInherited ?? false,
+                inboxStateIsCurrent: snapshot.inboxCurrentKeys.map { $0.contains(key) } ?? true,
+                opens: opensByRequest[key] ?? [], refusedOpens: refusedOpensByRequest[key] ?? [],
+                replies: replies) : nil
+            if let inputs, let kept = presented.kept(key, inputs: inputs) {
+                keptPresented[key] = kept
+                if kept.isUnprojectable { unprojectable.append(key) }
+                return kept.request
+            }
+            var isUnprojectable = false
+            let deliveredFiles = thread?.answerScreenFiles ?? []
             let deliveredFileNames = Set(deliveredFiles.map(\.name))
             let conversationRevision = thread?.currentRevision ?? 1
             let presentedRevision = selectors?[item.request.key]?.requestRevision ??
@@ -1011,18 +1118,17 @@ public final class AttentionDomainPort: @unchecked Sendable {
             let projectedRequest: StoredRequest
             if let payload = thread?.revisions[presentedRevision] {
                 projectedRequest = StoredRequest(key: item.request.key, originalPayload: payload)
-                    .assigningAcceptanceOrder(item.order)
+                    .assigningAcceptanceOrder(item.order).assigningVia(item.request.via)
             } else {
                 projectedRequest = item.request
             }
             let currentRevisionRequest: StoredRequest
             if let payload = thread?.revisions[conversationRevision] {
                 currentRevisionRequest = StoredRequest(key: item.request.key, originalPayload: payload)
-                    .assigningAcceptanceOrder(item.order)
+                    .assigningAcceptanceOrder(item.order).assigningVia(item.request.via)
             } else {
                 currentRevisionRequest = item.request
             }
-            let viewSlot = currentViewSlots[item.request.key]
             let inboxViewEntry: InboxViewEntry? = if let viewSlot, viewSlot.isInherited {
                 InboxViewEntry(key: item.request.key,
                                priority: viewSlot.entry.priority,
@@ -1036,12 +1142,14 @@ public final class AttentionDomainPort: @unchecked Sendable {
             if presentedRevision == conversationRevision {
                 currentDraft = snapshot.drafts[item.request.key] ??
                     thread?.answerDrafts?[presentedRevision] ??
-                    RequestDraft(interface: projectedRequest.interface(deliveredFileNames: deliveredFileNames,
-                                                                       rules: snapshot.answerScreenRules))
+                    RequestDraft(interface: contents.interface(of: projectedRequest,
+                                                                 deliveredFileNames: deliveredFileNames,
+                                                                 rules: snapshot.answerScreenRules))
             } else {
                 currentDraft = thread?.answerDrafts?[presentedRevision] ??
-                    RequestDraft(interface: projectedRequest.interface(deliveredFileNames: deliveredFileNames,
-                                                                       rules: snapshot.answerScreenRules))
+                    RequestDraft(interface: contents.interface(of: projectedRequest,
+                                                                 deliveredFileNames: deliveredFileNames,
+                                                                 rules: snapshot.answerScreenRules))
             }
             let hasUnsupportedNoComment = currentIntents.contains { candidate in
                 guard candidate.isNoComment else { return false }
@@ -1084,7 +1192,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                            submittedRevision: submittedRevision,
                                            currentRevision: currentRevision)
             }.sorted { $0.currentRevision < $1.currentRevision }.last
-            return try present(projectedRequest,
+            let request = try present(projectedRequest,
                         acceptanceOrder: item.order,
                         draft: currentDraft,
                         deliveredFiles: deliveredFiles,
@@ -1106,23 +1214,38 @@ public final class AttentionDomainPort: @unchecked Sendable {
                         currentRevisionByWhenMilliseconds: currentRevisionRequest.byWhenMilliseconds,
                         defaultAnswerAction: presentedRevision == conversationRevision
                             ? Self.defaultAnswerAction(for: snapshot.remoteStates[item.request.key]?.accountAnswerOutcome,
-                                interface: currentRevisionRequest.interface(deliveredFileNames: deliveredFileNames,
-                                                                            rules: snapshot.answerScreenRules))
+                                interface: contents.interface(of: currentRevisionRequest,
+                                                                deliveredFileNames: deliveredFileNames,
+                                                                rules: snapshot.answerScreenRules))
                             : nil,
                         inboxViewEntry: inboxViewEntry,
                         usesSharedSeenFlag: thread?.shared.map { $0.answerPolicy == nil } == true,
                         itemOpenPending: opensByRequest[item.request.key]?.contains {
                             $0.requestRevision == presentedRevision ||
-                                (presentedRevision == conversationRevision && MessageProgress.read(from: currentRevisionRequest.originalPayload) != nil)
+                                (presentedRevision == conversationRevision && contents.progress(of: currentRevisionRequest) != nil)
                         } == true,
                         itemOpenFailed: refusedOpensByRequest[item.request.key]?.contains {
                             $0.requestRevision == presentedRevision
                         } == true,
-                        inboxReplyPriorities: Self.replyPriorities(for: item.request.key, in: currentView),
-                        inboxReplyScores: Self.replyScores(for: item.request.key, in: currentView),
-                        onUnprojectableScene: { unprojectable.append(item.request.key) })
+                        inboxReplyPriorities: Self.replyPriorities(in: replies),
+                        inboxReplyScores: Self.replyScores(in: replies),
+                        onUnprojectableScene: {
+                            unprojectable.append(item.request.key)
+                            isUnprojectable = true
+                        })
+            if let inputs {
+                keptPresented[key] = PresentedRequestMemo.Kept(inputs: inputs, request: request,
+                                                               isUnprojectable: isUnprojectable)
+            }
+            return request
         }
-        let displayRequests = requests.sorted { left, right in
+        if keepsPresented {
+            presented.keep(keptPresented)
+            contents.keepOnly(requests.map(\.key))
+        }
+        let displayRequests = requests.indices.sorted { leftIndex, rightIndex in
+            let left = requests[leftIndex]
+            let right = requests[rightIndex]
             if left.inboxStateIsCurrent != right.inboxStateIsCurrent {
                 return left.inboxStateIsCurrent
             }
@@ -1134,23 +1257,25 @@ public final class AttentionDomainPort: @unchecked Sendable {
                 return left.key.senderID.rawValue < right.key.senderID.rawValue
             }
             return left.key.messageID.rawValue < right.key.messageID.rawValue
-        }
+        }.map { requests[$0] }
         var sourceOrderedRequests: [PresentedRequest]
         if currentView != nil {
-            let localRank = Dictionary(uniqueKeysWithValues: displayRequests.enumerated().map {
-                ($0.element.key, $0.offset)
-            })
-            sourceOrderedRequests = displayRequests.filter { !$0.isResolved }.sorted { left, right in
-                let leftRank = currentViewSlots[left.key]?.rank
-                let rightRank = currentViewSlots[right.key]?.rank
-                switch (leftRank, rightRank) {
+            // Each open request's view rank and its place in the display
+            // order, read once rather than on every comparison.
+            let open = displayRequests.enumerated().filter { !$0.element.isResolved }.map {
+                (request: $0.element, viewRank: currentViewSlots[$0.element.key]?.rank, localRank: $0.offset)
+            }
+            sourceOrderedRequests = open.indices.sorted { leftIndex, rightIndex in
+                let left = open[leftIndex]
+                let right = open[rightIndex]
+                switch (left.viewRank, right.viewRank) {
                 case let (.some(leftRank), .some(rightRank)) where leftRank != rightRank:
                     return leftRank < rightRank
                 case (.some, .none): return true
                 case (.none, .some): return false
-                default: return localRank[left.key, default: .max] < localRank[right.key, default: .max]
+                default: return left.localRank < right.localRank
                 }
-            }
+            }.map { open[$0].request }
             sourceOrderedRequests += displayRequests.filter(\.isResolved)
         } else {
             sourceOrderedRequests = displayRequests
@@ -1195,20 +1320,18 @@ public final class AttentionDomainPort: @unchecked Sendable {
         return result
     }
 
-    private static func replyPriorities(for key: RequestKey,
-                                        in view: InboxView?) -> [UInt64: InboxMessagePriority] {
+    /// One message's reply priorities, from its replies in the view's order.
+    private static func replyPriorities(in replies: [InboxViewReply]) -> [UInt64: InboxMessagePriority] {
         var priorities: [UInt64: InboxMessagePriority] = [:]
-        for reply in view?.replies ?? [] where reply.key == key {
+        for reply in replies {
             if let priority = reply.priority { priorities[reply.conversationSequence] = priority }
         }
         return priorities
     }
 
-    private static func replyScores(for key: RequestKey,
-                                    in view: InboxView?) -> [UInt64: Double] {
-        guard let replies = view?.replies, !replies.isEmpty else { return [:] }
+    private static func replyScores(in replies: [InboxViewReply]) -> [UInt64: Double] {
         var scores: [UInt64: Double] = [:]
-        for reply in replies where reply.key == key {
+        for reply in replies {
             if let score = reply.score { scores[reply.conversationSequence] = score }
         }
         return scores
@@ -1239,6 +1362,9 @@ public final class AttentionDomainPort: @unchecked Sendable {
                 action.value?.semanticallyEquals(value) == true {
                 return ProjectedActionReference(inputID: nil, actionID: action.id)
             }
+        case .groups:
+            // A grouped answer's value is keyed by group, never one action's value.
+            break
         case .unsupported:
             break
         }
@@ -1337,7 +1463,8 @@ public final class AttentionDomainPort: @unchecked Sendable {
         if let submission, case .refusedByRetraction = submission.disposition {
             ownAnswerWasRefusedByRetraction = true
         }
-        let interface = request.interface(deliveredFileNames: Set(deliveredFiles.map(\.name)), rules: rules)
+        let interface = contents.interface(of: request, deliveredFileNames: Set(deliveredFiles.map(\.name)),
+                                             rules: rules)
         switch interface {
         case let .sender(document):
             let scene: SceneNode
@@ -1380,7 +1507,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                     readable = members.filter { ["title", "body"].contains($0.key.rawValue) }
                 }
                 return try present(StoredRequest(key: request.key, originalPayload: .object(readable))
-                                       .assigningAcceptanceOrder(acceptanceOrder),
+                                       .assigningAcceptanceOrder(acceptanceOrder).assigningVia(request.via),
                                    acceptanceOrder: acceptanceOrder, draft: draft, deliveredFiles: [], rules: rules,
                                    session: session, remote: remote, submission: submission, selector: selector,
                                    requestRevision: requestRevision, inboxStateIsCurrent: inboxStateIsCurrent,
@@ -1423,24 +1550,36 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                 value: action.value,
                                 style: request.choiceStyles[action.id])
             })
+        case let .groups(form):
+            projection = .groups(form.groups.map { group in
+                ProjectedChoiceGroup(id: group.id, question: group.question,
+                                     actions: group.form.actions.map { action in
+                    ProjectedAction(id: action.id,
+                                    label: action.label,
+                                    kind: action.kind == .value ? .value : .text,
+                                    value: action.value)
+                })
+            })
         case let .unsupported(reason):
             projection = .unsupported(reason)
         }
 
         return PresentedRequest(key: request.key,
                                 senderDisplayName: request.senderDisplayName,
+                                via: request.via,
                                 isProcessNotice: request.isProcessNotice,
                                 requestRevision: requestRevision,
                                 acceptanceOrder: acceptanceOrder,
                                 title: request.originalPayload.uniqueValue(named: "title")?.stringValue,
                                 body: request.originalPayload.uniqueValue(named: "body")?.stringValue,
                                 createdAt: request.createdAt,
-                                originalContentJSON: request.originalPayload.canonicalJSON,
+                                originalContentJSON: contents.canonicalJSON(of: request),
                                 deliveredFiles: deliveredFiles,
                                 selector: selector,
                                 draft: draft,
                                 submittedAnswer: hasAccountTerminal || (session == nil && status != .pending) ? nil :
                                     submittedAnswer(for: submission, interface: interface),
+                                acceptedOwnAnswer: acceptedOwnAnswer(for: submission, interface: interface),
                                 failedAnswer: submittedAnswer(for: failedSubmission, interface: interface),
                                 ownAnswerWasRefusedByRetraction: ownAnswerWasRefusedByRetraction,
                                 lifecycleStatus: status,
@@ -1453,7 +1592,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                     itemSeen: inboxViewEntry?.itemSeen, itemOpenPending: itemOpenPending),
                                 messageType: request.messageType,
                                 messageKind: request.messageKind,
-                                messageProgress: MessageProgress.read(from: request.originalPayload),
+                                messageProgress: contents.progress(of: request),
                                 accountAnswerOutcome: remote?.accountAnswerOutcome
                                     ?? session?.lifecycle.terminalValue?.accountAnswerOutcome,
                                 defaultAnswerAction: defaultAnswerAction,
@@ -1484,8 +1623,17 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                 inboxStateIsCurrent: inboxStateIsCurrent,
                                 supersedesMessageIDs: supersedesMessageIDs,
                                 supersededByMessageKeys: supersededByMessageKeys,
-                                customAnswerScreenNotShown: request.customAnswerScreenNotShown(
-                                    deliveredFileNames: Set(deliveredFiles.map(\.name)), rules: rules), choiceNotes: rules.choiceNotes)
+                                choiceNotes: rules.choiceNotes,
+                                ui1Selections: rules.ui1Selections,
+                                answeredSelections: RequestDraft.answered(selections: remote?.selections,
+                                                                          projection: projection))
+    }
+
+    private func acceptedOwnAnswer(for submission: Submission?,
+                                   interface: RequestInterface) -> RequestDraft? {
+        guard let submission, case .accepted = submission.disposition,
+              !submission.isNoComment else { return nil }
+        return submittedAnswer(for: submission, interface: interface)
     }
 
     private func submittedAnswer(for submission: Submission?,
@@ -1500,6 +1648,9 @@ public final class AttentionDomainPort: @unchecked Sendable {
             switch input {
             case let .responseValue(inputID, actionID):
                 answer.inputs[inputID]?.selectedActionID = actionID
+            case let .responseNote(inputID, actionID, note):
+                answer.inputs[inputID]?.selectedActionID = actionID
+                answer.inputs[inputID]?.note = note
             case let .responseText(inputID, actionID, text):
                 answer.inputs[inputID]?.selectedActionID = actionID
                 answer.inputs[inputID]?.textByActionID[actionID] = text
@@ -1616,5 +1767,115 @@ private extension SenderActionKind {
     var isValue: Bool {
         if case .value = self { return true }
         return false
+    }
+}
+
+/// What is read from each request's content, kept while that content (and,
+/// for the answer screen, its delivered files and rules) stays the same.
+/// Every published change presents every request again; these readings are
+/// pure functions of their inputs, so an unchanged request is not read again.
+/// Each request's last presentation, reused while everything it is
+/// presented from stays the same. A live change then presents only the
+/// requests it touched.
+final class PresentedRequestMemo: @unchecked Sendable {
+    struct Inputs: Equatable {
+        let request: StoredRequest
+        let order: UInt64
+        let session: RequestSession?
+        let thread: ConversationThread?
+        let intents: [Submission]
+        let draft: RequestDraft?
+        let rules: AnswerScreenRules
+        let remote: RemoteRequestState?
+        let viewEntry: InboxViewEntry?
+        let viewEntryIsInherited: Bool
+        let inboxStateIsCurrent: Bool
+        let opens: [PendingMessageOpen]
+        let refusedOpens: [PendingMessageOpen]
+        let replies: [InboxViewReply]
+    }
+
+    final class Kept {
+        let inputs: Inputs
+        let request: PresentedRequest
+        let isUnprojectable: Bool
+        init(inputs: Inputs, request: PresentedRequest, isUnprojectable: Bool) {
+            self.inputs = inputs
+            self.request = request
+            self.isUnprojectable = isUnprojectable
+        }
+    }
+
+    private let lock = NSLock()
+    private var kept: [RequestKey: Kept] = [:]
+
+    func kept(_ key: RequestKey, inputs: Inputs) -> Kept? {
+        guard let kept = lock.withLock({ kept[key] }), kept.inputs == inputs else { return nil }
+        return kept
+    }
+
+    /// Replaces the kept presentations with one presentation's, so requests
+    /// that have gone are not kept.
+    func keep(_ presentations: [RequestKey: Kept]) {
+        lock.withLock { kept = presentations }
+    }
+}
+
+final class RequestContentMemo: @unchecked Sendable {
+    private struct Interface {
+        let payload: JSONValue
+        let deliveredFileNames: Set<ExactText>
+        let rules: AnswerScreenRules
+        let interface: RequestInterface
+    }
+
+    private struct Content {
+        let payload: JSONValue
+        let canonicalJSON: String
+        let progress: MessageProgress?
+    }
+
+    private let lock = NSLock()
+    private var interfaces: [RequestKey: Interface] = [:]
+    private var contents: [RequestKey: Content] = [:]
+
+    func interface(of request: StoredRequest, deliveredFileNames: Set<ExactText>,
+                   rules: AnswerScreenRules) -> RequestInterface {
+        if let kept = lock.withLock({ interfaces[request.key] }), kept.payload == request.originalPayload,
+           kept.deliveredFileNames == deliveredFileNames, kept.rules == rules {
+            return kept.interface
+        }
+        let interface = request.interface(deliveredFileNames: deliveredFileNames, rules: rules)
+        lock.withLock {
+            interfaces[request.key] = Interface(payload: request.originalPayload,
+                                                deliveredFileNames: deliveredFileNames, rules: rules,
+                                                interface: interface)
+        }
+        return interface
+    }
+
+    /// Drops readings for requests that have left, once there are more
+    /// readings than requests.
+    func keepOnly(_ keys: [RequestKey]) {
+        lock.withLock {
+            guard interfaces.count > keys.count || contents.count > keys.count else { return }
+            let current = Set(keys)
+            interfaces = interfaces.filter { current.contains($0.key) }
+            contents = contents.filter { current.contains($0.key) }
+        }
+    }
+
+    func canonicalJSON(of request: StoredRequest) -> String { content(of: request).canonicalJSON }
+
+    func progress(of request: StoredRequest) -> MessageProgress? { content(of: request).progress }
+
+    private func content(of request: StoredRequest) -> Content {
+        if let kept = lock.withLock({ contents[request.key] }), kept.payload == request.originalPayload {
+            return kept
+        }
+        let content = Content(payload: request.originalPayload, canonicalJSON: request.originalPayload.canonicalJSON,
+                              progress: MessageProgress.read(from: request.originalPayload))
+        lock.withLock { contents[request.key] = content }
+        return content
     }
 }

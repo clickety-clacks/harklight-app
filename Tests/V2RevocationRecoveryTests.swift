@@ -240,6 +240,99 @@ final class V2RevocationRecoveryTests: XCTestCase {
         await lifecycle.deactivate()
     }
 
+    /// Two accounts on one phone: Hosted is open, and the person's own Server
+    /// isn't. That account's saved data has its push binding but no Server ID,
+    /// as data saved by an earlier app version does. Its pushes still show a
+    /// banner while the app is open, and tapping one opens that account. A
+    /// relayed push naming only Hosted's Server opens Hosted at its Inbox, and
+    /// tapping a Hosted push opens Hosted and shows its message.
+    @MainActor
+    func testPushForTheAccountThatIsNotOpenShowsAndOpensWithoutACachedServerID() async throws {
+        let namespace = "inactive-account-push-test-" + UUID().uuidString
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        let router = NativeNotificationRouter(defaults: try XCTUnwrap(UserDefaults(suiteName: namespace)))
+        let ownServer = String(repeating: "a", count: 32)
+        let hostedServer = String(repeating: "b", count: 32)
+        let binding = "00000000-0000-0000-0000-000000000001"
+        var directories: [URL] = []
+        defer {
+            for directory in directories { try? FileManager.default.removeItem(at: directory) }
+            UserDefaults.standard.removePersistentDomain(forName: namespace)
+            _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                               kSecAttrService as String: namespace] as CFDictionary)
+        }
+
+        func enroll(_ name: String, cachedServer: String?) throws -> NativeEnrollmentRecord {
+            let origin = try XCTUnwrap(URL(string: "https://\(name).example"))
+            let person = "\(namespace)/\(name)"
+            let result = try JSONDecoder().decode(NativeSignInAPI.Result.self, from:
+                Data(#"{"person_id":"\#(person)","device_id":"\#(name)-device","duplicate":false}"#.utf8))
+            let record = try enrollment.retainSignedInSession(origin: origin, proof: NativeSessionProof(),
+                result: result, label: "Phone", attachedLegacy: nil, addingAccount: true)
+            let identity = try XCTUnwrap(record.accountIdentity)
+            let directory = try NativeRelayLifecycle.v2Directory(for: identity)
+            directories.append(directory)
+            let cache = ServerModelV2Store(fileURL: directory.appendingPathComponent("server-model-v2.json"))
+            if let cachedServer {
+                try cache.savePushPrincipal(APIPushPrincipal(serverID: ExactText(cachedServer),
+                    personID: identity.personID, deviceID: identity.deviceID))
+            }
+            try cache.apply([
+                .init(rev: 1, kind: "item", data: Data(#"{"item_id":"item","rev":1,"sender":"sender","request_revision":1,"message":{"title":"Cached"},"files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":true,"started":true}}"#.utf8)),
+                .init(rev: 2, kind: "settings", data: Data(#"{"rev":2,"priority_levels":[],"push":{"state":"ready","revision":2,"environment":"sandbox","binding_id":"\#(binding)"}}"#.utf8))
+            ], cursor: 2)
+            return record
+        }
+
+        let own = try enroll("own", cachedServer: nil)
+        let hosted = try enroll("hosted", cachedServer: hostedServer)
+        let ownIdentity = try XCTUnwrap(own.accountIdentity)
+        let hostedIdentity = try XCTUnwrap(hosted.accountIdentity)
+        let launch = NativeAppLaunch(arguments: [], enrollmentStore: enrollment,
+            joinStore: NativeGuidedJoinStore(namespace: namespace), notificationRouter: router,
+            refreshOperation: { _ in .unavailable })
+        await launch.restoreInstallation()
+        XCTAssertEqual(try enrollment.load()?.accountIdentity, hostedIdentity)
+
+        func push(to identity: ProfileIdentity, from server: String) throws -> JSONValue {
+            try JSONValue.parse(Data(#"{"aps":{"alert":{"title":"Build finished","body":"Ready"},"sound":"default","content-available":1},"attention":{"v":2,"type":"sync","server":"\#(server)","locator":{"v":2,"binding_id":"\#(binding)","person_id":"\#(identity.personID.rawValue)","device_id":"\#(identity.deviceID.rawValue)","item_id":"item","rev":2}}}"#.utf8))
+        }
+
+        await NativeRelayLifecycle.shared.deactivate()
+        let lifecycle = NativeRelayLifecycle(v2NotificationPermission: NativeNotificationPermission(
+            status: { .authorized }, request: { true }, register: {}), enrollment: enrollment)
+        let ownPush = try push(to: ownIdentity, from: ownServer)
+        let recipient = await lifecycle.pushRecipient(ownPush)
+        XCTAssertEqual(recipient, .account(own), "The push belongs to the account it names.")
+        let otherServer = await lifecycle.pushRecipient(try push(to: hostedIdentity, from: ownServer))
+        XCTAssertEqual(otherServer, .missing, "A cached Server ID that differs still rules the account out.")
+
+        router.pendingV2Tap = ownPush
+        await launch.handleNotification(lifecycle: lifecycle)
+        XCTAssertEqual(try enrollment.load()?.accountIdentity, ownIdentity)
+        XCTAssertEqual(launch.inboxPresentation?.notificationContext.identity, ownIdentity)
+
+        // A push relayed for a self-hosted Server names only the Server. Tapping
+        // one for Hosted's Server opens Hosted at its Inbox.
+        router.pendingV2Tap = try JSONValue.parse(Data(#"{"attention":{"v":2,"type":"sync","server":"\#(hostedServer)"}}"#.utf8))
+        await launch.handleNotification(lifecycle: lifecycle)
+        XCTAssertEqual(try enrollment.load()?.accountIdentity, hostedIdentity)
+        XCTAssertEqual(launch.notificationNavigation?.opensInbox, true)
+
+        router.pendingV2Tap = ownPush
+        await launch.handleNotification(lifecycle: lifecycle)
+        XCTAssertEqual(try enrollment.load()?.accountIdentity, ownIdentity)
+
+        // Now Hosted isn't open. Tapping its push opens Hosted and shows that message.
+        router.pendingV2Tap = try push(to: hostedIdentity, from: hostedServer)
+        await launch.handleNotification(lifecycle: lifecycle)
+        XCTAssertEqual(try enrollment.load()?.accountIdentity, hostedIdentity)
+        XCTAssertEqual(launch.inboxPresentation?.notificationContext.identity, hostedIdentity)
+        XCTAssertEqual(launch.notificationNavigation?.request,
+            RequestKey(accountScope: hostedIdentity.personID, senderID: ExactText("sender"), messageID: ExactText("item")))
+        await lifecycle.deactivate()
+    }
+
     @MainActor
     func testStartupRetainsSelectedAccountWithUnavailableCertificate() async throws {
         let namespace = "account-restore-test-" + UUID().uuidString
@@ -266,6 +359,409 @@ final class V2RevocationRecoveryTests: XCTestCase {
         XCTAssertEqual(recovery, selected)
         XCTAssertEqual(try enrollment.load(), selected)
         XCTAssertEqual(try enrollment.accounts(), [other, selected])
+    }
+
+    @MainActor
+    func testTemporarilyUnreadableCredentialsKeepEnrollmentAndRecoverAfterUnlock() async throws {
+        for itemClass in [kSecClassGenericPassword, kSecClassKey, kSecClassCertificate, kSecClassIdentity] {
+            for status in [errSecInteractionNotAllowed, errSecNotAvailable, errSecDecode] {
+                let namespace = "locked-credential-test-" + UUID().uuidString
+                let enrollment = NativeEnrollmentStore(service: namespace)
+                let join = NativeGuidedJoinStore(namespace: namespace)
+                let identities = NativeInstallationIdentityStore(namespace: namespace + ".key.fixture")
+                defer {
+                    try? identities.retire()
+                    _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                                       kSecAttrService as String: namespace] as CFDictionary)
+                }
+                let identity = try identities.loadOrCreate()
+                let record = NativeEnrollmentRecord(host: "relay.example", enrollmentPort: 18444, relayPort: 18443,
+                    trustedRootDER: identity.certificateDER, identityLabel: identity.label, deviceID: identity.deviceID,
+                    approvalCode: "", statusSecret: "", expiresAt: nil, statusExpiresAt: nil, personID: "person")
+                try enrollment.retainAccount(record)
+                let keychain = TemporarilyUnreadableKeychain(itemClass: itemClass, status: status)
+                let lockedEnrollment = NativeEnrollmentStore(service: namespace, keychainLookup: keychain.lookup)
+                let launch = NativeAppLaunch(arguments: [], enrollmentStore: lockedEnrollment, joinStore: join)
+                await launch.restoreInstallation()
+                XCTAssertEqual(launch.route, .restoring, "A temporary Keychain error must quietly reconnect.")
+                XCTAssertTrue(launch.waitingForStoredAccount)
+                XCTAssertFalse(launch.accountOpenFailed)
+                XCTAssertEqual(try enrollment.load(), record)
+                XCTAssertTrue(try join.archivedDepartures().isEmpty)
+                await launch.retryAccountOpening()
+                XCTAssertEqual(launch.route, .restoring, "A retry before unlock preserves the enrollment.")
+
+                let lifecycle = NativeRelayLifecycle(enrollment: enrollment)
+                launch.guidedJoin.connectApproved = { restored in
+                    XCTAssertEqual(restored, record)
+                    try await launch.activate(lockedEnrollment.material(from: restored), lifecycle: lifecycle)
+                    return true
+                }
+                keychain.unlock()
+                if itemClass as String == kSecClassGenericPassword as String {
+                    await launch.retryAccountOpening()
+                } else {
+                    // The protected-data event and foreground loop use this same path.
+                    await launch.retryStoredInstallationIfNeeded()
+                }
+                XCTAssertEqual(launch.route, .inbox)
+                XCTAssertEqual(launch.inboxPresentation?.notificationContext.identity, record.accountIdentity)
+                XCTAssertEqual(try enrollment.load(), record)
+                XCTAssertTrue(try join.archivedDepartures().isEmpty)
+                launch.guidedJoin.connectApproved = nil
+                await lifecycle.deactivate()
+            }
+        }
+    }
+
+    @MainActor
+    func testUnreadableLocalStoreKeepsApprovedDeviceEnrolledAndReconnectsAfterUnlock() async throws {
+        let namespace = "locked-store-test-" + UUID().uuidString
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        let join = NativeGuidedJoinStore(namespace: namespace)
+        let identities = NativeInstallationIdentityStore(namespace: namespace + ".key.fixture")
+        defer {
+            try? identities.retire()
+            _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                               kSecAttrService as String: namespace] as CFDictionary)
+        }
+        let identity = try identities.loadOrCreate()
+        let record = NativeEnrollmentRecord(host: "relay.example", enrollmentPort: 18444, relayPort: 18443,
+            trustedRootDER: identity.certificateDER, identityLabel: identity.label, deviceID: identity.deviceID,
+            approvalCode: "", statusSecret: "", expiresAt: nil, statusExpiresAt: nil, personID: "person")
+        try enrollment.retainAccount(record)
+        let store = TemporarilyUnreadableStore()
+        let launch = NativeAppLaunch(arguments: [], enrollmentStore: enrollment, joinStore: join,
+            accountPersistence: { try store.open() })
+        await launch.restoreInstallation()
+        XCTAssertEqual(launch.route, .restoring, "An approved phone must not be offered sign-in.")
+        XCTAssertTrue(launch.waitingForStoredAccount)
+        XCTAssertEqual(try enrollment.load(), record)
+        // The protected-data event and foreground loop use this same path.
+        await launch.retryStoredInstallationIfNeeded()
+        XCTAssertEqual(launch.route, .restoring, "A retry before unlock preserves the enrollment.")
+
+        let lifecycle = NativeRelayLifecycle(enrollment: enrollment)
+        launch.guidedJoin.connectApproved = { restored in
+            XCTAssertEqual(restored, record)
+            XCTAssertEqual(launch.route, .restoring, "Opening the account must not show sign-in.")
+            try await launch.activate(enrollment.material(from: restored), lifecycle: lifecycle)
+            return true
+        }
+        store.unlock()
+        await launch.retryStoredInstallationIfNeeded()
+        XCTAssertEqual(launch.route, .inbox)
+        XCTAssertEqual(launch.inboxPresentation?.notificationContext.identity, record.accountIdentity)
+        XCTAssertFalse(launch.waitingForStoredAccount)
+        XCTAssertEqual(try enrollment.load(), record)
+        launch.guidedJoin.connectApproved = nil
+        await lifecycle.deactivate()
+    }
+
+    @MainActor
+    func testKnownRevokedCredentialStillRequiresSignInWhileKeychainIsLocked() async throws {
+        let namespace = "revoked-locked-test-" + UUID().uuidString
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        defer { _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                                  kSecAttrService as String: namespace] as CFDictionary) }
+        var record = NativeEnrollmentRecord(host: "relay.example", enrollmentPort: 18444, relayPort: 18443,
+            trustedRootDER: Data([1]), identityLabel: "missing", deviceID: "device",
+            approvalCode: "", statusSecret: "", expiresAt: nil, statusExpiresAt: nil, personID: "person")
+        record.v2Revoked = true
+        try enrollment.retainAccount(record)
+        let keychain = TemporarilyUnreadableKeychain(itemClass: kSecClassIdentity, status: errSecInteractionNotAllowed)
+        let launch = NativeAppLaunch(arguments: [],
+            enrollmentStore: NativeEnrollmentStore(service: namespace, keychainLookup: keychain.lookup),
+            joinStore: NativeGuidedJoinStore(namespace: namespace))
+        await launch.restoreInstallation()
+        XCTAssertEqual(launch.route, .signIn)
+        guard case .reenrolmentRequired = launch.state else { return XCTFail("Expected revoked recovery.") }
+        XCTAssertFalse(launch.accountOpenFailed)
+    }
+
+    func testSigningInAgainAsTheSavedAccountWorksAndAnotherPersonIsStillRefused() throws {
+        let origin = try XCTUnwrap(URL(string: "https://session.example"))
+        func result(person: String, device: String, oldDevice: String = "unknown") throws -> NativeSignInAPI.Result {
+            try JSONDecoder().decode(NativeSignInAPI.Result.self, from: Data(
+                "{\"person_id\":\"\(person)\",\"device_id\":\"\(device)\",\"duplicate\":false,\"old_device\":\"\(oldDevice)\"}".utf8))
+        }
+        func signIn(_ store: NativeEnrollmentStore, _ result: NativeSignInAPI.Result,
+                    attachedLegacy: NativeEnrollmentRecord? = nil) throws -> NativeEnrollmentRecord {
+            try store.retainSignedInSession(origin: origin, proof: NativeSessionProof(), result: result,
+                                            label: "Phone", attachedLegacy: attachedLegacy)
+        }
+        // An invitation-approved phone, as in the report, and a signed-in one.
+        let approved = NativeEnrollmentRecord(host: "session.example", enrollmentPort: 18444, relayPort: 18443,
+            trustedRootDER: Data([1]), identityLabel: "certificate", deviceID: "device",
+            approvalCode: "", statusSecret: "", expiresAt: nil, statusExpiresAt: nil, personID: "person")
+        for savesApprovedDevice in [true, false] {
+            let namespace = "sign-in-again-test-" + UUID().uuidString
+            let store = NativeEnrollmentStore(service: namespace)
+            defer { _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                                      kSecAttrService as String: namespace] as CFDictionary) }
+            let saved: NativeEnrollmentRecord
+            if savesApprovedDevice {
+                try store.retainAccount(approved)
+                saved = approved
+            } else {
+                saved = try signIn(store, result(person: "person", device: "device"))
+            }
+
+            XCTAssertThrowsError(try signIn(store, result(person: "another-person", device: "another-device")))
+            XCTAssertEqual(try store.accounts(), [saved])
+
+            // A new device from the server is kept beside the saved account,
+            // so the earlier sign-in and what it saved stay reachable.
+            let again = try signIn(store, result(person: "person", device: "new-device"))
+            XCTAssertEqual(try store.accounts(), [saved, again])
+            XCTAssertEqual(try store.load(), again)
+        }
+
+        // A server that attaches the session to the approved device keeps one account.
+        let namespace = "sign-in-again-test-" + UUID().uuidString
+        let store = NativeEnrollmentStore(service: namespace)
+        defer { _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                                  kSecAttrService as String: namespace] as CFDictionary) }
+        try store.retainAccount(approved)
+        let attached = try signIn(store, result(person: "person", device: "device", oldDevice: "attached"),
+                                  attachedLegacy: approved)
+        XCTAssertEqual(attached.accountIdentity, approved.accountIdentity)
+        XCTAssertEqual(try store.accounts(), [attached])
+        XCTAssertEqual(try store.load(), attached)
+    }
+
+    @MainActor
+    func testSigningInAgainAsTheSavedAccountLeavesOneEntryAndRemovesTheEarlierDevice() async throws {
+        // An invitation-approved phone, as in the report, and a signed-in one.
+        for savesApprovedDevice in [true, false] {
+            try await signInAgainWithNewDevice(savesApprovedDevice: savesApprovedDevice, oldDevice: "unknown")
+        }
+    }
+
+    @MainActor
+    func testServerReportingTheEarlierDeviceRemovedLeavesNoEntryThatOpensToSignIn() async throws {
+        try await signInAgainWithNewDevice(savesApprovedDevice: true, oldDevice: "removed")
+    }
+
+    /// Signs in again as the saved account at the same server, which answers
+    /// with a new device, and checks that the person is left with one entry.
+    @MainActor
+    private func signInAgainWithNewDevice(savesApprovedDevice: Bool, oldDevice: String) async throws {
+        let namespace = "sign-in-again-" + UUID().uuidString
+        let origin = try XCTUnwrap(URL(string: "https://sign-in-again.example"))
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        let join = NativeGuidedJoinStore(namespace: namespace)
+        defer { _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                                  kSecAttrService as String: namespace] as CFDictionary) }
+        func result(person: String, device: String) throws -> NativeSignInAPI.Result {
+            try JSONDecoder().decode(NativeSignInAPI.Result.self, from: Data(
+                "{\"person_id\":\"\(person)\",\"device_id\":\"\(device)\",\"duplicate\":false}".utf8))
+        }
+        let saved: NativeEnrollmentRecord
+        if savesApprovedDevice {
+            saved = NativeEnrollmentRecord(host: "sign-in-again.example", enrollmentPort: 18444, relayPort: 18443,
+                trustedRootDER: Data([1]), identityLabel: "certificate", deviceID: "earlier-device",
+                approvalCode: "", statusSecret: "", expiresAt: nil, statusExpiresAt: nil, personID: "person")
+            try enrollment.retainAccount(saved)
+        } else {
+            saved = try enrollment.retainSignedInSession(origin: origin, proof: NativeSessionProof(),
+                result: result(person: "person", device: "earlier-device"), label: "Phone", attachedLegacy: nil)
+        }
+        // Another person's account on the same server is not touched.
+        let other = try enrollment.retainSignedInSession(origin: origin, proof: NativeSessionProof(),
+            result: result(person: "another-person", device: "other-device"), label: "Phone",
+            attachedLegacy: nil, addingAccount: true)
+        try enrollment.selectAccount(XCTUnwrap(saved.accountIdentity))
+
+        // The earlier entry has a queued reply and a draft that was never sent.
+        let earlierIdentity = try XCTUnwrap(saved.accountIdentity)
+        let newIdentity = ProfileIdentity(trustedRelayAuthority: ExactText(origin.absoluteString),
+            personID: ExactText("person"), deviceID: ExactText("new-device"))
+        let directories = try [earlierIdentity, newIdentity].map { try NativeRelayLifecycle.v2Directory(for: $0) }
+        defer { for directory in directories { try? FileManager.default.removeItem(at: directory) } }
+        let queues = directories.map { FileOutboxPersistence(url: $0.appendingPathComponent("outbox-v2.json")) }
+        let entry = try Self.queuedReply("Queued before signing in again")
+        try queues[0].save([entry])
+        let persistence = MemoryPendingActionPersistence()
+        let earlierContext = ProfileContext(identity: earlierIdentity, transportMode: .relay)
+        let earlierStore = try ClientRepository(context: earlierContext, persistence: persistence)
+        let model = ServerModelV2Store(fileURL: nil)
+        let item = #"{"item_id":"item","rev":1,"sender":"sender","request_revision":1,"message":{"title":"Question","answer_ui":{"schema":"attention-client.actions/1","actions":[{"id":"reply","label":"Reply","kind":"text"}]}},"files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":true,"started":true}}"#
+        try model.apply([ServerModelV2Store.Change(rev: 1, kind: "item", data: Data(item.utf8))], cursor: 1)
+        try earlierStore.restoreCachedServerState(
+            ServerModelV2Projection.cachedState(model.snapshot, identity: earlierIdentity), context: earlierContext)
+        let key = RequestKey(accountScope: earlierIdentity.personID, senderID: ExactText("sender"),
+                             messageID: ExactText("item"))
+        try earlierStore.saveConversationDraft(ConversationDraft(binding: ConversationBinding(request: key, revision: 1),
+            text: ExactText("Draft before signing in again")), context: earlierContext)
+
+        let server = SignInAgainServer(result: Data(
+            "{\"person_id\":\"person\",\"device_id\":\"new-device\",\"duplicate\":false,\"old_device\":\"\(oldDevice)\"}".utf8))
+        let launch = NativeAppLaunch(arguments: [], enrollmentStore: enrollment, joinStore: join,
+            initialState: .enrollmentRequired, accountPersistence: { persistence },
+            archivedPersistence: { persistence }, signInTransport: { _, bearer in server.connection(bearer: bearer) })
+        let pending = try await launch.beginSharedSignIn(origin: origin, rememberMethod: false,
+                                                         allowsLegacyRecovery: true)
+        try await launch.finishSharedSignIn(pending)
+        await NativeRelayLifecycle.shared.deactivate()
+
+        // One entry for the person: the new sign-in.
+        XCTAssertEqual(Set(try enrollment.accounts().map(\.deviceID)), ["new-device", "other-device"])
+        XCTAssertEqual(launch.signedInAccounts.filter { $0.personID == "person" }.map(\.deviceID), ["new-device"])
+        XCTAssertEqual(try enrollment.load()?.deviceID, "new-device")
+        XCTAssertEqual(launch.inboxPresentation?.notificationContext.identity, newIdentity)
+        XCTAssertTrue(try enrollment.accounts().contains(other))
+        // The earlier device is removed on the server, so it is sent no more
+        // notifications. A device the server already removed is left alone.
+        XCTAssertEqual(server.removedDevices, oldDevice == "removed" ? [] : ["earlier-device"])
+        XCTAssertTrue(server.removalBearers.allSatisfy { $0 != nil }, "Removal uses the new sign-in.")
+        // What the earlier entry held is not lost: its queued reply moves to
+        // the new sign-in and its draft stays readable from the signed-out entry.
+        XCTAssertTrue(try queues[0].load().isEmpty)
+        XCTAssertEqual(try queues[1].load().map(\.id), [entry.id])
+        let archive = try XCTUnwrap(join.archivedDepartures().first { $0.record.deviceID == "earlier-device" })
+        XCTAssertTrue(try launch.recoveredUnsentText(for: archive).contains(ExactText("Draft before signing in again")))
+
+        // Reopening the app opens the new sign-in, with no earlier entry
+        // left to open to sign-in.
+        let relaunched = NativeAppLaunch(arguments: [], enrollmentStore: enrollment, joinStore: join,
+            accountPersistence: { persistence }, archivedPersistence: { persistence })
+        await relaunched.restoreInstallation()
+        XCTAssertEqual(relaunched.route, .inbox)
+        XCTAssertEqual(relaunched.inboxPresentation?.notificationContext.identity, newIdentity)
+        XCTAssertEqual(relaunched.signedInAccounts.filter { $0.personID == "person" }.count, 1)
+        await NativeRelayLifecycle.shared.deactivate()
+    }
+
+    private static func queuedReply(_ text: String) throws -> OutboxEntry {
+        let body = try JSONSerialization.data(withJSONObject: ["text": text])
+        let encoded: [String: Any] = ["idempotencyKey": UUID().uuidString, "target": "item:question",
+            "operation": "reply", "write": ["method": "POST", "path": "/v2/items/question/replies",
+                "body": body.base64EncodedString(), "contentType": "application/json"],
+            "createdAt": Date().timeIntervalSinceReferenceDate, "outcomeUnknown": false, "attempts": 0]
+        return try JSONDecoder().decode(OutboxEntry.self, from: JSONSerialization.data(withJSONObject: encoded))
+    }
+
+    @MainActor
+    func testApprovedDeviceReconnectsInsteadOfSigningInAfterLocalOrTransientLaunchErrors() async throws {
+        let failures: [(String, any Error)] = [
+            ("device key unreadable while locked", NativeEnrollmentError.credentialUnavailable),
+            ("another local file unreadable", CocoaError(.fileReadNoPermission)),
+            ("server unreachable", URLError(.notConnectedToInternet)),
+            ("server temporarily failing", APIError(status: 503, token: .retryLater, retryable: true, requestID: nil)),
+            ("saved account changed while opening", NativeJoinError.superseded)
+        ]
+        for (name, failure) in failures {
+            try await openApprovedDevice(failingFirstWith: failure) { launch, record in
+                XCTAssertEqual(launch.route, .restoring, "\(name): an approved phone must not be offered sign-in.")
+                XCTAssertTrue(launch.waitingForStoredAccount, name)
+                // The unlock event, foreground loop and Retry use this path.
+                await launch.retryStoredInstallationIfNeeded()
+                XCTAssertEqual(launch.route, .inbox, name)
+                XCTAssertEqual(launch.inboxPresentation?.notificationContext.identity, record.accountIdentity, name)
+                XCTAssertFalse(launch.waitingForStoredAccount, name)
+            }
+        }
+    }
+
+    @MainActor
+    func testApprovedDeviceRefusedOrPermanentlyBrokenStillGoesToSignIn() async throws {
+        let failures: [(String, any Error)] = [
+            ("server refuses the device", APIError(status: 401, token: .unauthorized, retryable: false, requestID: nil)),
+            ("device key missing or mismatched", NativeEnrollmentError.invalidIdentity),
+            ("server rejects the request", APIError(status: 400, token: .invalidField, retryable: false, requestID: nil)),
+            ("server identity can't be verified", URLError(.serverCertificateUntrusted))
+        ]
+        for (name, failure) in failures {
+            try await openApprovedDevice(failingFirstWith: failure) { launch, _ in
+                XCTAssertEqual(launch.route, .signIn, name)
+                XCTAssertFalse(launch.waitingForStoredAccount, name)
+            }
+        }
+    }
+
+    @MainActor
+    func testSigningInAgainFromAHostedLinkWhileTheEarlierEntryIsOpenLeavesOneEntry() async throws {
+        let namespace = "hosted-sign-in-again-" + UUID().uuidString
+        let origin = try XCTUnwrap(URL(string: "https://hosted-recovery.example"))
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        let join = NativeGuidedJoinStore(namespace: namespace)
+        defer { _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                                  kSecAttrService as String: namespace] as CFDictionary) }
+        let earlierResult = try JSONDecoder().decode(NativeSignInAPI.Result.self, from:
+            Data("{\"person_id\":\"\(namespace)\",\"device_id\":\"earlier-device\",\"duplicate\":false}".utf8))
+        let earlier = try enrollment.retainSignedInSession(origin: origin, proof: NativeSessionProof(),
+            result: earlierResult, label: "Phone", attachedLegacy: nil)
+        let identities = try [earlier.accountIdentity, ProfileIdentity(
+            trustedRelayAuthority: ExactText(origin.absoluteString), personID: ExactText(namespace),
+            deviceID: ExactText("new-device"))].map { try XCTUnwrap($0) }
+        let directories = try identities.map { try NativeRelayLifecycle.v2Directory(for: $0) }
+        defer { for directory in directories { try? FileManager.default.removeItem(at: directory) } }
+        let persistence = MemoryPendingActionPersistence()
+        let server = SignInAgainServer(result: Data())
+        let launch = NativeAppLaunch(arguments: [], enrollmentStore: enrollment, joinStore: join,
+            accountPersistence: { persistence }, archivedPersistence: { persistence },
+            signInTransport: { _, bearer in server.connection(bearer: bearer) })
+        await launch.restoreInstallation()
+        let open = try XCTUnwrap(launch.inboxPresentation)
+        XCTAssertEqual(open.notificationContext.identity, identities[0])
+
+        let session = try await NativeSignInAPI(transport: HostedRecoveryExchange(personID: namespace))
+            .redeemHostedLink(NativeHostedSignInLink(url: XCTUnwrap(URL(string:
+                "harklight://hosted-signin?server=https%3A%2F%2Fhosted-recovery.example&token=setup-fixture"))),
+                label: "Phone")
+        try await launch.acceptHostedSignIn(origin: origin, session: session)
+        await NativeRelayLifecycle.shared.deactivate()
+
+        XCTAssertEqual(try enrollment.accounts().map(\.deviceID), ["new-device"])
+        XCTAssertEqual(server.removedDevices, ["earlier-device"])
+        XCTAssertTrue(open.isReadOnly, "The earlier entry's open Inbox stops taking new input.")
+        XCTAssertEqual(launch.inboxPresentation?.notificationContext.identity, identities[1])
+        XCTAssertNotNil(try join.archivedDepartures().first { $0.record.deviceID == "earlier-device" })
+    }
+
+    /// Launches with a saved invitation-approved account whose first opening
+    /// fails, then hands the launch to `check`.
+    @MainActor
+    private func openApprovedDevice(failingFirstWith failure: any Error,
+                                    check: (NativeAppLaunch, NativeEnrollmentRecord) async throws -> Void) async throws {
+        let namespace = "approved-launch-error-" + UUID().uuidString
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        let identities = NativeInstallationIdentityStore(namespace: namespace + ".key.fixture")
+        defer {
+            try? identities.retire()
+            _ = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                               kSecAttrService as String: namespace] as CFDictionary)
+        }
+        let identity = try identities.loadOrCreate()
+        let record = NativeEnrollmentRecord(host: "relay.example", enrollmentPort: 18444, relayPort: 18443,
+            trustedRootDER: identity.certificateDER, identityLabel: identity.label, deviceID: identity.deviceID,
+            approvalCode: "", statusSecret: "", expiresAt: nil, statusExpiresAt: nil, personID: "person")
+        try enrollment.retainAccount(record)
+        let persistence = MemoryPendingActionPersistence()
+        // A file error fails the real account opening; other failures come
+        // from the connection step that follows reading the saved account.
+        let failsFileOpening = failure is CocoaError
+        let attempts = AttemptCounter()
+        let launch = NativeAppLaunch(arguments: [], enrollmentStore: enrollment,
+            joinStore: NativeGuidedJoinStore(namespace: namespace),
+            accountPersistence: {
+                if failsFileOpening, attempts.next() == 1 { throw failure }
+                return persistence
+            })
+        let lifecycle = NativeRelayLifecycle(enrollment: enrollment)
+        var connections = 0
+        launch.guidedJoin.connectApproved = { restored in
+            connections += 1
+            if !failsFileOpening, connections == 1 { throw failure }
+            try await launch.activate(enrollment.material(from: restored), lifecycle: lifecycle)
+            return true
+        }
+        await launch.restoreInstallation()
+        XCTAssertEqual(try enrollment.load(), record, "The saved account is kept either way.")
+        try await check(launch, record)
+        launch.guidedJoin.connectApproved = nil
+        await lifecycle.deactivate()
     }
 
     @MainActor
@@ -466,4 +962,91 @@ private struct HostedRecoveryExchange: ClientAPITransport {
         AsyncThrowingStream { $0.finish() }
     }
     func changeBatch(after: Rev) async throws -> FeedBatch { throw URLError(.unsupportedURL) }
+}
+
+/// A server that signs the saved account in again with a new device.
+private final class SignInAgainServer: @unchecked Sendable {
+    private let lock = NSLock()
+    private let result: Data
+    private var removed: [(String, String?)] = []
+
+    init(result: Data) { self.result = result }
+
+    var removedDevices: [String] { lock.withLock { removed.map(\.0) } }
+    var removalBearers: [String?] { lock.withLock { removed.map(\.1) } }
+
+    func connection(bearer: String?) -> any ClientAPITransport { Connection(server: self, bearer: bearer) }
+
+    fileprivate func answer(_ request: APIRequest, bearer: String?) throws -> APIResponse {
+        func json(_ object: Any) throws -> APIResponse {
+            APIResponse(status: 200, requestID: nil, body: try JSONSerialization.data(withJSONObject: object))
+        }
+        switch (request.method, request.path) {
+        case (.post, "/v2/auth/transactions"): return try json(["transaction": "transaction"])
+        case (.post, "/v2/auth/sign-in"): return APIResponse(status: 200, requestID: nil, body: result)
+        case (.get, "/v2/devices/known"): return try json(["known": true])
+        case (.delete, let path) where path.hasPrefix("/v2/devices/"):
+            let device = String(path.dropFirst("/v2/devices/".count))
+            lock.withLock { removed.append((device, bearer)) }
+            return APIResponse(status: 204, requestID: nil, body: Data())
+        default: throw URLError(.unsupportedURL)
+        }
+    }
+
+    private struct Connection: ClientAPITransport {
+        let server: SignInAgainServer
+        let bearer: String?
+        func send(_ request: APIRequest) async throws -> APIResponse { try server.answer(request, bearer: bearer) }
+        func changeFeed(after: Rev) -> AsyncThrowingStream<FeedEvent, any Error> {
+            AsyncThrowingStream { $0.finish() }
+        }
+        func changeBatch(after: Rev) async throws -> FeedBatch { throw URLError(.unsupportedURL) }
+    }
+}
+
+private final class AttemptCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func next() -> Int { lock.withLock { count += 1; return count } }
+}
+
+/// Returns the OS status seen while protected Keychain data is unavailable,
+/// then reads the same real fixture identity after unlock.
+/// Fails the way the protected unsent-actions file does while the phone is locked.
+private final class TemporarilyUnreadableStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private let persistence = MemoryPendingActionPersistence()
+    private var isLocked = true
+
+    func unlock() { lock.withLock { isLocked = false } }
+
+    func open() throws -> any PendingActionPersistence {
+        if lock.withLock({ isLocked }) {
+            throw AttentionStoreError.persistence("The file is protected while the phone is locked.")
+        }
+        return persistence
+    }
+}
+
+private final class TemporarilyUnreadableKeychain: @unchecked Sendable {
+    private let lock = NSLock()
+    private let itemClass: CFString
+    private let status: OSStatus
+    private var isLocked = true
+
+    init(itemClass: CFString, status: OSStatus) {
+        self.itemClass = itemClass
+        self.status = status
+    }
+
+    func unlock() { lock.withLock { isLocked = false } }
+
+    func lookup(_ query: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus {
+        let fields = query as NSDictionary
+        if lock.withLock({ isLocked }), fields[kSecReturnAttributes] as? Bool != true,
+           fields[kSecClass] as? String == itemClass as String {
+            return status
+        }
+        return SecItemCopyMatching(query, result)
+    }
 }

@@ -12,7 +12,12 @@ struct NativeNotificationPermission {
     let register: @MainActor () -> Void
 
     static var system: Self {
-        Self(status: { await UNUserNotificationCenter.current().notificationSettings().authorizationStatus },
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--harklight-test-no-apns") {
+            return Self(status: { .notDetermined }, request: { false }, register: {})
+        }
+        #endif
+        return Self(status: { await UNUserNotificationCenter.current().notificationSettings().authorizationStatus },
              request: { try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) },
              register: {
                  #if !targetEnvironment(simulator)

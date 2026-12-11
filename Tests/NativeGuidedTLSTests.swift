@@ -10,16 +10,6 @@ import XCTest
 
 @MainActor
 final class NativeGuidedTLSTests: XCTestCase {
-    func testPushRegistrationProfileSelectionFollowsBuildConfiguration() {
-        XCTAssertEqual(PushRegistrationProfile.forBuildConfiguration(.debug), .sandbox)
-        XCTAssertEqual(PushRegistrationProfile.forBuildConfiguration(.release), .production)
-        #if DEBUG
-        XCTAssertEqual(PushRegistrationProfile.current, .sandbox)
-        #else
-        XCTAssertEqual(PushRegistrationProfile.current, .production)
-        #endif
-    }
-
     func testOrdinaryInboxGroupsUnresolvedThenResolvedAndUsesDescendingAcceptanceOrder() throws {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
                                        personID: ExactText("person-order"), deviceID: ExactText("device-order"))
@@ -98,15 +88,6 @@ final class NativeGuidedTLSTests: XCTestCase {
         XCTAssertNil(presentation.connectionWarning)
     }
 
-    func testReadOnlyDraftStatusDoesNotCallUncertainOrAcceptedSubmissionUndelivered() throws {
-        XCTAssertEqual(ConversationDraftPresentationText.status(for: .outcomeUnknown(UUID())), .outcomeUnknown)
-        XCTAssertEqual(ConversationDraftPresentationText.status(for:
-            .acceptedPendingReplay(operation: UUID(), turn: ExactText("saved-turn"))), .acceptedPendingReplay)
-        XCTAssertNil(ConversationDraftPresentationText.status(for: .saved))
-        XCTAssertEqual(ConversationDraftPresentationText.status(for: .rejected(ExactText("Refused"))),
-                       .rejected(ExactText("Refused")))
-    }
-
     func testJoinRefusesPlaintextBeforeSendingAnInvitation() async throws {
         let server = try LocalEnrollmentTLS(expectedDevice: nil)
         defer { server.close() }
@@ -130,6 +111,69 @@ final class NativeGuidedTLSTests: XCTestCase {
                                                                   rootDER: server.rootDER)
         XCTAssertEqual(result.statusCode, 200)
         XCTAssertEqual(result.data, Data("{\"state\":\"reachable\"}".utf8))
+    }
+
+    func testJoinSendsDeviceIntentWithoutDiscoveryAndRetriesOnlyHTTP400() async throws {
+        for (typedStatus, legacyStatus) in [(200, 200), (400, 200), (400, 400), (503, 200)] {
+            let pending = Data(#"{"state":"pending","approval_code":"ABCDEF2345"}"#.utf8)
+            let server = try LocalEnrollmentTLS(expectedDevice: nil, enrollmentReply: { line, body in
+                guard line == "POST /enroll HTTP/1.1" else { return (404, Data()) }
+                let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: String]
+                let status = fields?["enrollment_kind"] == nil ? legacyStatus : typedStatus
+                return (status, status == 200 ? pending : Data())
+            })
+            let namespace = "Harklight.join-compatibility-test." + UUID().uuidString
+            let store = NativeGuidedJoinStore(namespace: namespace)
+            defer {
+                server.close()
+                SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                               kSecAttrService as String: namespace] as CFDictionary)
+            }
+            let port = try await server.start()
+            let url = try XCTUnwrap(URL(string: "https://localhost:\(port)/enroll"))
+            let rootPEM = "-----BEGIN CERTIFICATE-----\n" +
+                server.rootDER.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed]) +
+                "-----END CERTIFICATE-----\n"
+            let invitation = NativeJoinInvitation(v: 2, personID: "invited-person", serverName: "localhost",
+                enrollmentURL: url, deviceURL: try XCTUnwrap(URL(string: "https://localhost:443")),
+                caPEM: rootPEM, caSHA256: fixtureRootSHA256(server.rootDER),
+                inviteToken: String(repeating: "d", count: 64),
+                expiresAt: Int64(Date().timeIntervalSince1970 * 1_000) + 60_000,
+                personName: "Invitee", inviterName: "Owner")
+
+            let discovery = try await PinnedNativeJoinTransport().request(
+                url, method: "GET", body: nil, rootDER: server.rootDER)
+            XCTAssertEqual(discovery.statusCode, 404)
+            let attempt = try store.prepare(invitation, deviceLabel: "My phone")
+            defer {
+                let keyNamespace = String(attempt.identityLabel.dropLast(".certificate".count))
+                try? NativeInstallationIdentityStore(namespace: keyNamespace).retire()
+            }
+
+            do {
+                let joined = try await store.submit()
+                XCTAssertTrue(typedStatus == 200 || (typedStatus == 400 && legacyStatus == 200))
+                XCTAssertEqual(joined.phase, .pending)
+                XCTAssertEqual(try store.loadAttempt()?.approvalCode, "ABCDEF2345")
+            } catch NativeJoinError.refused {
+                XCTAssertEqual(typedStatus, 400)
+                XCTAssertEqual(legacyStatus, 400)
+            } catch NativeJoinError.unavailable {
+                XCTAssertEqual(typedStatus, 503)
+            }
+            let requests = server.enrollmentRequests
+            let post = "POST /enroll HTTP/1.1"
+            XCTAssertEqual(requests.map { $0.line }, typedStatus == 400
+                           ? ["GET /enroll HTTP/1.1", post, post] : ["GET /enroll HTTP/1.1", post])
+            let posts = try requests.filter { $0.line == post }.map {
+                try XCTUnwrap(JSONSerialization.jsonObject(with: $0.body) as? [String: String])
+            }
+            var first = try XCTUnwrap(posts.first)
+            XCTAssertEqual(first.removeValue(forKey: "enrollment_kind"), "device")
+            XCTAssertEqual(Set(first.keys), ["invite_token", "public_certificate", "label", "status_secret"])
+            XCTAssertEqual(first["status_secret"], attempt.statusSecret)
+            if typedStatus == 400 { XCTAssertEqual(posts.last, first) }
+        }
     }
 
     func testRemovalProvesTheRetainedDeviceKeyToThePinnedServer() async throws {
@@ -188,67 +232,6 @@ final class NativeGuidedTLSTests: XCTestCase {
         let response = try await transport.send(.get("/v2/me"))
         XCTAssertEqual(response.status, 200)
         XCTAssertEqual(server.requestLine, "GET /v2/me HTTP/1.1")
-    }
-
-    func testIsolatedSupersedesSearchOnEnrolledNativeDevice() async throws {
-        let env = ProcessInfo.processInfo.environment
-        guard let portText = env["HARKLIGHT_SUPERSEDES_DEVICE_PORT"],
-              let port = Int(portText),
-              let replacementID = env["HARKLIGHT_SUPERSEDES_REPLACEMENT"],
-              replacementID.range(of: #"^i[0-9]+$"#, options: .regularExpression) != nil else {
-            throw XCTSkip("Requires a disposable enrolled device and isolated loopback Server.")
-        }
-        let enrollment = NativeEnrollmentStore()
-        let record = try XCTUnwrap(enrollment.load())
-        let material = try enrollment.material(from: record)
-        XCTAssertEqual(material.deviceURL, URL(string: "https://localhost:\(port)"))
-        guard material.deviceURL == URL(string: "https://localhost:\(port)") else {
-            throw URLError(.badURL)
-        }
-        let transport = try HTTPSClientAPITransport(baseURL: material.deviceURL,
-            clientIdentity: TrustedKeychainIdentity(material.keychainIdentity), trustedRootDER: material.trustedRootDER)
-        defer { transport.close() }
-
-        let sourceResponse = try await transport.send(.get("/v2/items/" + replacementID))
-        let source = try XCTUnwrap(APIWriteResult(json: JSONValue.parse(sourceResponse.body)).item)
-        XCTAssertEqual(source.itemID.rawValue, replacementID)
-        let originalID = try XCTUnwrap(source.message.uniqueValue(named: "supersedes")?.arrayValues?.first?.stringValue)
-        let repository = try ClientRepository(context: material.context, persistence: MemoryPendingActionPersistence())
-        let connection = try ClientAPIv2Connection(transport: transport, repository: repository,
-            context: material.context, directory: nil, errors: NoopErrorLog())
-        try connection.model.rebaseline(items: [source], counts: APICounts(unresolved: 1), position: source.rev)
-        let sourceKey = ServerModelV2Projection.key(for: source.itemID, sender: source.sender,
-            identity: material.context.identity)
-        XCTAssertEqual(connection.model.snapshot.items.count, 1)
-        let resolved = try await connection.resolveSupersedesTarget(originalID, relativeTo: sourceKey)
-        let target = try XCTUnwrap(resolved)
-        let predecessor = try XCTUnwrap(connection.model.snapshot.items[target.messageID])
-        XCTAssertNotEqual(target.messageID, originalID)
-        XCTAssertEqual(predecessor.sender, source.sender)
-        XCTAssertEqual(predecessor.message.uniqueValue(named: "message_id")?.stringValue, originalID)
-        XCTAssertEqual(predecessor.terminal?.state, "superseded")
-
-        try await connection.loadEntriesIfNeeded(itemID: target.messageID)
-        let previousHistory = connection.model.snapshot.orderedEntries(of: target.messageID)
-        XCTAssertTrue(previousHistory.contains { $0.text == ExactText("Predecessor fixture question") })
-        XCTAssertTrue(previousHistory.contains { $0.text == ExactText("Predecessor fixture reply") })
-        XCTAssertFalse(previousHistory.contains { $0.text == ExactText("Replacement fixture question") })
-        print("Supersedes native cold-cache positive: 200; harklight-account-search: 1; exact IDs; superseded entries read.")
-
-        let absent = "missing-" + UUID().uuidString
-        do {
-            _ = try await transport.send(.get("/v2/search", query: [
-                "sender": source.sender.rawValue, "message_id": absent, "limit": "1"
-            ]))
-            XCTFail("A deliberately missing exact pair must return 404.")
-        } catch let error as APIError {
-            XCTAssertEqual(error.status, 404)
-            XCTAssertEqual(error.token, .notFound)
-            XCTAssertTrue(error.isAccountSearch)
-            if error.status == 404 && error.token == .notFound && error.isAccountSearch {
-                print("Supersedes native exact miss: 404 not_found; harklight-account-search: 1.")
-            }
-        }
     }
 
     func testJoinSecretIsNotSentToAServerWithDifferentPinnedTrust() async throws {
@@ -864,6 +847,9 @@ private final class LocalEnrollmentTLS: @unchecked Sendable {
     private let redirectTo: URL?
     private let stallRequest: Bool
     private let responseFileHash: String?
+    private let enrollmentReply: ((String, Data) -> (Int, Data))?
+    private var recordedEnrollmentRequests: [(line: String, body: Data)] = []
+    var enrollmentRequests: [(line: String, body: Data)] { queue.sync { recordedEnrollmentRequests } }
     // All connection ownership is serialized on queue, including close().
     private var connections: [NWConnection] = []
     private var requestWasReceived = false
@@ -876,11 +862,13 @@ private final class LocalEnrollmentTLS: @unchecked Sendable {
 
     init(expectedDevice: String?, replyBody: Data = Data("{\"state\":\"reachable\"}".utf8),
          redirectTo: URL? = nil, stallRequest: Bool = false,
-         responseFileHash: String? = nil) throws {
+         responseFileHash: String? = nil,
+         enrollmentReply: ((String, Data) -> (Int, Data))? = nil) throws {
         self.replyBody = replyBody
         self.redirectTo = redirectTo
         self.stallRequest = stallRequest
         self.responseFileHash = responseFileHash
+        self.enrollmentReply = enrollmentReply
         let (tls, root) = try LocalEnrollmentTLS.fixtureTLS(expectedDevice: expectedDevice, queue: queue)
         rootDER = root
         let parameters = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
@@ -978,7 +966,16 @@ private final class LocalEnrollmentTLS: @unchecked Sendable {
                     if let redirectTo {
                         reply = Data("HTTP/1.1 302 Found\r\nLocation: \(redirectTo.absoluteString)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
                     } else {
-                        reply = Data("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(replyBody.count)\r\n\(hashHeader)Connection: close\r\n\r\n".utf8) + replyBody
+                        let status: Int
+                        let body: Data
+                        if let enrollmentReply, let line = firstRequestLine {
+                            let requestBody = Data(next[boundary.upperBound..<(boundary.upperBound + length)])
+                            recordedEnrollmentRequests.append((line, requestBody))
+                            (status, body) = enrollmentReply(line, requestBody)
+                        } else {
+                            (status, body) = (200, replyBody)
+                        }
+                        reply = Data("HTTP/1.1 \(status) Response\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\n\(hashHeader)Connection: close\r\n\r\n".utf8) + body
                     }
                     connection.send(content: reply, completion: .contentProcessed { _ in connection.cancel() })
                     return

@@ -47,6 +47,7 @@ enum AppRoute: Equatable {
         var isRestoring = false
         var isOpeningAccount = false
         var accountOpenFailed = false
+        var waitingForStoredAccount = false
         var hasSelectedArchive = false
         var showsEnrollment = false
         var hasJoinProgress = false
@@ -59,6 +60,7 @@ enum AppRoute: Equatable {
         if input.isOpeningAccount && !input.hasInbox { return .restoring }
         if input.isRestoring && !input.hasInbox && !input.hasSelectedArchive &&
             !input.hasDisconnectedArchive && !input.hasJoinProgress { return .restoring }
+        if input.waitingForStoredAccount && !input.hasInbox { return .restoring }
         if input.accountOpenFailed { return .recovery }
         if input.state == .reenrolmentRequired { return .signIn }
         if input.hasSelectedArchive { return .archive }
@@ -151,10 +153,17 @@ final class NativeAppLaunch {
     @ObservationIgnored private let guidedJoinStore: NativeGuidedJoinStore
     @ObservationIgnored private let notifications = NativeNotificationPermission.system
     @ObservationIgnored private var didRestore = false
+    /// The saved account is intact, but its Keychain credential or local
+    /// store cannot be read yet, as happens while the phone is locked.
+    private(set) var waitingForStoredAccount = false { didSet { updateRoute() } }
+    /// Whether the restore attempt in progress found the account unreadable.
+    @ObservationIgnored private var storedAccountIsUnreadable = false
     @ObservationIgnored private var activationGeneration = UUID()
     @ObservationIgnored private let archivedPersistence: @MainActor () throws -> any PendingActionPersistence
     @ObservationIgnored private let accountPersistence: @Sendable () throws -> any PendingActionPersistence
     @ObservationIgnored private let departureLifecycle: NativeRelayLifecycle
+    /// Opens the connection used to sign in at a server, with an optional session bearer.
+    @ObservationIgnored private let signInTransport: (_ origin: URL, _ bearer: String?) throws -> any ClientAPITransport
 
     init(arguments: [String] = ProcessInfo.processInfo.arguments,
          enrollmentStore: NativeEnrollmentStore? = nil,
@@ -174,6 +183,9 @@ final class NativeAppLaunch {
          },
          archivedPersistence: @escaping @MainActor () throws -> any PendingActionPersistence = {
              try FilePendingActionPersistence.applicationSupport()
+         },
+         signInTransport: @escaping (URL, String?) throws -> any ClientAPITransport = {
+             try HTTPSClientAPITransport(origin: $0, bearer: $1)
          }) {
         #if DEBUG
         let failureSeed = SubmissionFailureTestSeed.requestedKind(in: arguments)
@@ -195,8 +207,14 @@ final class NativeAppLaunch {
             ?? NativeGuidedJoinStore()
         self.enrollment = enrollment
         self.archivedPersistence = archivedPersistence
+        #if DEBUG
+        self.accountPersistence = arguments.contains("--harklight-test-unreadable-store-at-launch")
+            ? Self.unreadableAtLaunch(accountPersistence) : accountPersistence
+        #else
         self.accountPersistence = accountPersistence
+        #endif
         self.departureLifecycle = departureLifecycle
+        self.signInTransport = signInTransport
         guidedJoinStore = joinStore
         hasPriorAppState = fixture ? false : NativeInstallationHistory.hasPriorAppState(
             enrollment: enrollment, guidedJoin: joinStore)
@@ -257,7 +275,8 @@ final class NativeAppLaunch {
                 repliedFixture: arguments.contains("--harklight-test-fyi-tab-switch"),
                 includeBulkReplied: arguments.contains("--harklight-test-fyi-bulk-replied"),
                 includeInboxSortRows: arguments.contains("--harklight-test-inbox-sort"),
-                typingLoad: arguments.contains("--harklight-test-typing-load")) {
+                typingLoad: arguments.contains("--harklight-test-typing-load"),
+                digestCompression: arguments.contains("--harklight-test-digest-compression")) {
                 seeded.rejectFYIOpenInUITest = arguments.contains("--harklight-test-fyi-seen-refusal")
                 state = .live(seeded)
                 isIsolatedRelayTestSeed = true
@@ -338,6 +357,9 @@ final class NativeAppLaunch {
         guidedJoin.notificationChoice = { [weak self] enabled in
             await self?.chooseNotifications(enabled)
         }
+        guidedJoin.didFailToReopenApprovedAccount = { [weak self] in
+            self?.waitForStoredAccount()
+        }
         guidedJoinStore.prepareV2Removal = { [weak self] record in
             guard let self else { throw NativeJoinError.superseded }
             try await self.prepareV2Removal(record)
@@ -397,6 +419,7 @@ final class NativeAppLaunch {
             isRestoring: !didFinishRestoring,
             isOpeningAccount: isOpeningAccount && guidedJoin.screen == .welcome,
             accountOpenFailed: accountOpenFailed && kind == .enrollmentRequired && guidedJoin.screen == .welcome,
+            waitingForStoredAccount: waitingForStoredAccount,
             hasSelectedArchive: selectedArchivedPresentation != nil && selectedArchivedAccount != nil,
             showsEnrollment: showsEnrollment,
             hasJoinProgress: guidedJoin.isShowing && guidedJoin.screen != .welcome,
@@ -419,7 +442,29 @@ final class NativeAppLaunch {
         if isIsolatedRelayTestSeed { return }
 #endif
         try? guidedJoinStore.resumeArchivedDepartureCleanup()
-        if let record = try? enrollment.load(), !canOpenStoredCredential(record) {
+        // A retry keeps waiting until it has opened the account or found it
+        // still unreadable, so opening it never shows sign-in in between.
+        storedAccountIsUnreadable = false
+        defer { waitingForStoredAccount = storedAccountIsUnreadable }
+        let storedRecord: NativeEnrollmentRecord?
+        do { storedRecord = try enrollment.load() }
+        catch NativeEnrollmentError.credentialUnavailable {
+            waitForStoredAccount()
+            return
+        } catch {
+            // Retain the existing handling for missing or invalid saved data.
+            storedRecord = nil
+        }
+        let canOpen: Bool
+        do { canOpen = try storedRecord.map(canOpenStoredCredential) ?? true }
+        catch NativeEnrollmentError.credentialUnavailable {
+            activeEnrollmentRecord = storedRecord
+            state = .enrollmentRequired
+            waitForStoredAccount()
+            return
+        } catch { canOpen = false }
+        if let record = storedRecord, !canOpen {
+            accountOpenFailed = false
             refreshArchivedAccounts()
             let archived = NativeAccountDeparture(record: record, replacement: nil, removed: true)
             let source = archivedAccountDepartures.first { $0.archiveID == archived.archiveID } ?? archived
@@ -428,6 +473,7 @@ final class NativeAppLaunch {
             state = .reenrolmentRequired(record)
             return
         }
+        accountOpenFailed = false
         refreshArchivedAccounts()
         if let departure = try? guidedJoinStore.departure(),
            departure.replacement == nil, departure.removed || departure.v2SignOut != true {
@@ -485,12 +531,21 @@ final class NativeAppLaunch {
             do { try await connectSignedInSession(record) }
             catch {
                 diagnostics.record(area: .connection, phase: .approvedConnection, transition: .failed, error: error)
+                if case AttentionStoreError.persistence = error { waitForStoredAccount() }
             }
             await guidedJoin.restorePendingAddition()
             return
         }
         await guidedJoin.restore()
         await guidedJoin.restorePendingAddition()
+    }
+
+    /// Keychain data and the local store can be unreadable until the phone is
+    /// unlocked. Keep restoration retryable instead of offering a new sign-in.
+    private func waitForStoredAccount() {
+        storedAccountIsUnreadable = true
+        waitingForStoredAccount = true
+        accountOpenFailed = false
     }
 
     func disconnectCurrentAccount() async {
@@ -1390,11 +1445,17 @@ final class NativeAppLaunch {
         (try? enrollment.accounts().filter { $0.isApproved && $0.v2Revoked != true }) ?? []
     }
 
-    private func canOpenStoredCredential(_ record: NativeEnrollmentRecord) -> Bool {
+    private func canOpenStoredCredential(_ record: NativeEnrollmentRecord) throws -> Bool {
         guard record.isApproved, record.v2Revoked != true else { return false }
         switch record.sessionMigration {
         case .active, .activating: return true
-        default: return (try? enrollment.material(from: record)) != nil
+        default:
+            do {
+                _ = try enrollment.material(from: record)
+                return true
+            } catch NativeEnrollmentError.credentialUnavailable {
+                throw NativeEnrollmentError.credentialUnavailable
+            } catch { return false }
         }
     }
 
@@ -1439,6 +1500,8 @@ final class NativeAppLaunch {
     func acceptHostedSignIn(origin: URL, session: NativeSignInAPI.HostedSession) async throws {
         guard !signingOutSession, disconnectRemovalBusyIDs.isEmpty else { throw NativeJoinError.superseded }
         try persistDraftsBeforeChangingAccounts()
+        try await replaceEarlierEntries(origin: origin, result: session.result, proof: session.proof,
+                                        provedDeviceID: nil)
         if session.result.oldDevice != .attached {
             try await restoreAuthorizedOutboxes(origin: origin, result: session.result,
                 proof: session.proof, provedDeviceID: nil)
@@ -1453,7 +1516,7 @@ final class NativeAppLaunch {
 
     func beginSharedSignIn(origin: URL, rememberMethod: Bool, allowsLegacyRecovery: Bool,
                            addingAccount: Bool = false) async throws -> NativePendingSignIn {
-        let transport = try HTTPSClientAPITransport(origin: origin)
+        let transport = try signInTransport(origin, nil)
         defer { transport.close() }
         let transaction = try await NativeSignInAPI(transport: transport).begin()
         let pending = NativePendingSignIn(origin: origin, transaction: transaction,
@@ -1469,7 +1532,7 @@ final class NativeAppLaunch {
               pending.transaction.verifier == expected.transaction.verifier else {
             throw NativeJoinError.superseded
         }
-        let transport = try HTTPSClientAPITransport(origin: pending.origin)
+        let transport = try signInTransport(pending.origin, nil)
         defer { transport.close() }
         let api = NativeSignInAPI(transport: transport)
         if let code {
@@ -1490,6 +1553,8 @@ final class NativeAppLaunch {
         guard let redemption = pending.redemption else { throw NativeEnrollmentError.invalidIdentity }
         let result = try await api.redeem(redemption)
         if pending.addingAccount == true { try persistDraftsBeforeChangingAccounts() }
+        try await replaceEarlierEntries(origin: pending.origin, result: result, proof: redemption.proof,
+                                        provedDeviceID: legacy?.deviceID)
         if result.oldDevice != .attached {
             try await restoreAuthorizedOutboxes(origin: pending.origin, result: result, proof: redemption.proof,
                                                   provedDeviceID: legacy?.deviceID)
@@ -1508,6 +1573,62 @@ final class NativeAppLaunch {
         try await connectSignedInSession(record)
     }
 
+    /// Signing in again as a saved account leaves one entry for that person.
+    /// When the server gives this sign-in a new device, each earlier entry
+    /// for the same person at this server is removed on the server, so it
+    /// gets no more notifications, and is kept as a signed-out account. Its
+    /// unsent replies then move to the new sign-in and its drafts stay
+    /// readable, as they do for a revoked account. An earlier device the
+    /// server already reports as removed is only signed out here.
+    private func replaceEarlierEntries(origin: URL, result: NativeSignInAPI.Result,
+                                       proof: NativeSessionProof, provedDeviceID: String?) async throws {
+        let removedOnServer = result.oldDevice == .removed ? provedDeviceID : nil
+        let earlier = signedInAccounts.filter {
+            $0.deviceID != result.deviceID && $0.isSameAccount(origin: origin, personID: result.personID)
+        }
+        guard !earlier.isEmpty else { return }
+        try persistDraftsBeforeChangingAccounts()
+        // An open earlier entry stops before its device is removed, so the
+        // removal is not also handled as that account being revoked.
+        var replacedPresentation: LivePresentationStore?
+        var staged: [ExactText] = []
+        if case let .live(presentation) = state, let active = activeEnrollmentRecord,
+           earlier.contains(where: { $0.sameNotificationProfile(as: active) }) {
+            staged = presentation.prepareRevokedTextRecovery().staged
+            replacedPresentation = presentation
+            activationGeneration = UUID()
+            await NativeRelayLifecycle.shared.deactivate()
+        }
+        let transport = try signInTransport(origin, proof.bearer)
+        defer { transport.close() }
+        let api = NativeSignInAPI(transport: transport)
+        for record in earlier where record.deviceID != removedOnServer {
+            do { try await api.removeDevice(record.deviceID) }
+            catch let error as APIError where error.status == 404 {}
+        }
+        let selected = try enrollment.load()
+        for record in earlier {
+            guard let identity = record.accountIdentity else { continue }
+            let isOpen = activeEnrollmentRecord?.sameNotificationProfile(as: record) == true
+            // Archiving works on the selected entry.
+            try enrollment.selectAccount(identity)
+            try enrollment.markV2Revoked(record)
+            try guidedJoinStore.archiveRevokedInstallation(record, stagedText: isOpen ? staged : [],
+                                                           clearActive: true)
+        }
+        // Another account that was selected stays selected until the new
+        // sign-in is saved, so a later failure still reopens it.
+        if let selected, selected.v2Revoked != true, let identity = selected.accountIdentity,
+           !earlier.contains(where: { $0.accountIdentity == identity }) {
+            try enrollment.selectAccount(identity)
+        }
+        refreshArchivedAccounts()
+        guard let replacedPresentation else { return }
+        replacedPresentation.enterReadOnlyMode()
+        activeEnrollmentRecord = nil
+        state = .enrollmentRequired
+    }
+
     private func restoreAuthorizedOutboxes(origin: URL, result: NativeSignInAPI.Result,
                                            proof: NativeSessionProof, provedDeviceID: String?) async throws {
         let candidates = archivedAccountDepartures.filter {
@@ -1515,7 +1636,7 @@ final class NativeAppLaunch {
                 NativeAuthorityBinding.samePerson($0.record.personID, result.personID)
         }
         guard !candidates.isEmpty else { return }
-        let transport = try HTTPSClientAPITransport(origin: origin, bearer: proof.bearer)
+        let transport = try signInTransport(origin, proof.bearer)
         defer { transport.close() }
         let api = NativeSignInAPI(transport: transport)
         let destination = ProfileIdentity(trustedRelayAuthority: ExactText(origin.absoluteString),
@@ -1545,10 +1666,19 @@ final class NativeAppLaunch {
         return candidates.first { !$0.identityLabel.isEmpty && $0.matchesRecoveryOrigin(origin) }
     }
 
-    func retrySharedSignIn(origin: URL, addingAccount: Bool = false) async throws -> Bool {
+    func hasInterruptedSignIn(origin: URL, addingAccount: Bool) -> Bool {
+        (try? interruptedSignIn(origin: origin, addingAccount: addingAccount)) != nil
+    }
+
+    private func interruptedSignIn(origin: URL, addingAccount: Bool) throws -> NativePendingSignIn? {
         guard let pending = try enrollment.pendingSignIn(), pending.origin == origin,
               (pending.addingAccount == true) == addingAccount,
-              pending.redemption != nil else { return false }
+              pending.redemption != nil else { return nil }
+        return pending
+    }
+
+    func retrySharedSignIn(origin: URL, addingAccount: Bool) async throws -> Bool {
+        guard let pending = try interruptedSignIn(origin: origin, addingAccount: addingAccount) else { return false }
         do {
             try await finishSharedSignIn(pending)
             return true
@@ -1564,7 +1694,19 @@ final class NativeAppLaunch {
 
     func requestAccountOpeningRetry() { accountOpenRetryID = UUID() }
 
+    func retryStoredInstallationIfNeeded() async {
+        guard waitingForStoredAccount, !isOpeningAccount else { return }
+        isOpeningAccount = true
+        defer { isOpeningAccount = false }
+        await restoreStoredInstallation()
+        await resolveMessageDeepLink(synchronized: notificationSynchronized)
+    }
+
     func retryAccountOpening() async {
+        if waitingForStoredAccount {
+            await retryStoredInstallationIfNeeded()
+            return
+        }
         guard !isOpeningAccount, let record = activeEnrollmentRecord else { return }
         do { try await switchToSelectedAccount(record) }
         catch {
@@ -1787,12 +1929,6 @@ final class NativeAppLaunch {
         return shouldCheck
     }
 
-    func openForegroundChatIndicator(id: UUID) async {
-        guard let indicator = notificationRouter.consumeForegroundChatIndicator(id: id) else { return }
-        notificationRouter.pendingV2Tap = indicator.payload
-        await handleNotification()
-    }
-
     private func nextNotificationNavigationSerial(atLeast serial: UInt64) -> UInt64 {
         notificationNavigationSerial = max(notificationNavigationSerial &+ 1, serial)
         return notificationNavigationSerial
@@ -1846,6 +1982,7 @@ final class NativeAppLaunch {
                 notificationNavigationMessage = "Could not open the account for this notification."
                 return
             }
+            await lifecycle.readMissingPushIdentity()
         case .unresolved:
             break
         }
@@ -1919,6 +2056,20 @@ final class NativeAppLaunch {
 
 #if DEBUG
 extension NativeAppLaunch {
+    /// UI-test seam: the saved account's local store cannot be read for the
+    /// first seconds of this launch, as happens while the phone is locked.
+    static func unreadableAtLaunch(
+        _ open: @escaping @Sendable () throws -> any PendingActionPersistence
+    ) -> @Sendable () throws -> any PendingActionPersistence {
+        let readableAt = ProcessInfo.processInfo.systemUptime + 10
+        return {
+            if ProcessInfo.processInfo.systemUptime < readableAt {
+                throw AttentionStoreError.persistence("The local store is unreadable in this test.")
+            }
+            return try open()
+        }
+    }
+
     static func makeFYITestStore(includeProgress: Bool = false, progressPercent: Int? = nil,
                                  progressSeen: Bool = false, progressTerminal: String = "",
                                  messageKindFixture: MessageKindValue? = nil,
@@ -1926,7 +2077,8 @@ extension NativeAppLaunch {
                                  includeBulk: Bool = false, repliedFixture: Bool = false,
                                  includeBulkReplied: Bool = false,
                                  includeInboxSortRows: Bool = false,
-                                 typingLoad: Bool = false) throws -> LivePresentationStore {
+                                 typingLoad: Bool = false,
+                                 digestCompression: Bool = false) throws -> LivePresentationStore {
         // Typing load: the bulk Inbox, one open Chat with a long history, and
         // the saved-actions file on disk, so typing exercises real saves.
         let includeBulk = includeBulk || typingLoad
@@ -1940,6 +2092,12 @@ extension NativeAppLaunch {
         let model = ServerModelV2Store(fileURL: nil)
         let gardenKind = messageKindFixture == nil ? "" : #""message_kind":"success","#
         let museumKind = messageKindFixture == nil ? "" : #""message_kind":"blocker","#
+        let gardenBody = "The community garden reopened after repairs." + (digestCompression
+            ? String(repeating: " Volunteers will help visitors find the new beds and share tips for the growing season.", count: 7)
+            : "")
+        let museumBody = digestCompression
+            ? #"Five reference lines Second Third Fourth Fifth"#
+            : "The museum is open late on Fridays. Visit the sculpture gallery before 8 p.m. and pick up a free map in the foyer. Details at https://example.org."
         // Separate pages with opaque server and legacy-shaped identifiers. The
         // sender label in the payload does not determine the stored request key.
         var pages = [
@@ -1948,7 +2106,7 @@ extension NativeAppLaunch {
                 {"item_id":"legacy/fyi-garden","rev":1,"sender":"app:fixture/community",
                  "request_revision":1,"created_at_ms":1700000000000,"seen":\#(gardenSeen),
                  "message":{"message_type":"fyi",\#(gardenKind)"title":"Community garden",
-                            "body":"The community garden reopened after repairs."},
+                            "body":"\#(gardenBody)"},
                  "files":[],"chat":{"started":false},"rank":{"key":"a","score":0.9,"section":"current"}}
             ]}
             """#,
@@ -1957,7 +2115,7 @@ extension NativeAppLaunch {
                 {"item_id":"i-204","rev":2,"sender":"fixture:community",
                  "request_revision":1,"created_at_ms":1700000001000,"seen":\#(museumSeen),
                  "message":{"message_type":"fyi",\#(museumKind)"title":"Museum hours",
-                            "body":"The museum is open late on Fridays. Visit the sculpture gallery before 8 p.m. and pick up a free map in the foyer. Details at https://example.org."},
+                            "body":"\#(museumBody)"},
                  "files":[],"chat":{"started":false},"rank":{"key":"b","score":0.5,"section":"current"}}
             ]}
             """#

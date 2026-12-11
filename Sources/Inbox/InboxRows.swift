@@ -10,6 +10,8 @@ struct InboxRequestRow: Identifiable {
     let sender: String
     let status: String
     var senderDisplayName: String? = nil
+    /// The proven connection the message came through; nil from older Servers.
+    var senderVia: APIVia? = nil
     var bodyText: String? = nil
     var symbol: String = "envelope"
     var isResolved = false
@@ -21,6 +23,10 @@ struct InboxRequestRow: Identifiable {
     var declaredMessageKind: MessageKindValue? = nil
     var progress: MessageProgress? = nil
     var progressDismissed = false
+    /// From Servers with progress_reminders; otherwise the due time defaults
+    /// to one day after the latest update.
+    var progressNextUpdateDueAt: Date? = nil
+    var progressUpdatedAt: Date? = nil
     var canDismissProgress = false
     var canMarkSeen = false
     var canNoComment = false
@@ -59,6 +65,10 @@ struct InboxRequestRow: Identifiable {
     var serverPostedAt: Date? = nil
     var postedAt: Date? { serverPostedAt ?? createdAt }
     var serverSeen: Bool? = nil
+    /// Seen (viewed) at this revision. Nil when the Server has no Seen
+    /// state, and for shared messages.
+    var viewed: Bool? = nil
+    var usesAcknowledgement = false
     var usesSharedSeenFlag = false
     var seenHasEnded = false
     var seenFlagPending = false
@@ -88,8 +98,11 @@ struct InboxRequestRow: Identifiable {
         return isResolved || seenHasEnded || finishedAndSeen || isSharedAnswerSettled ? .replied : .inbox
     }
 
-    var isUnseenFYI: Bool { isFYI && isUnseen }
-    var isUnseenProgress: Bool { isProgress && serverSeen != true && isUnseen }
+    var canMarkViewed: Bool { viewed == false && !isRetracted }
+    var isUnseenFYI: Bool { isFYI && (viewed == nil ? isUnseen : canMarkViewed) }
+    var isUnseenProgress: Bool {
+        isProgress && !isRetracted && (viewed.map { !$0 } ?? (serverSeen != true && isUnseen))
+    }
 
     private var isUnseen: Bool {
         guard !isRetracted, !localSeenSelected else { return false }
@@ -100,7 +113,7 @@ struct InboxRequestRow: Identifiable {
     }
 
     var isActiveFYI: Bool {
-        isFYI && !seenHasEnded && !isRepliedFYI && (isSeenPending || isUnseenFYI)
+        isFYI && !seenHasEnded && !isRepliedFYI && (isSeenPending || isUnseen)
     }
 
     var isRepliedFYI: Bool {
@@ -145,7 +158,8 @@ struct InboxRequestRow: Identifiable {
     }
 
     var progressSeenAction: MessageSeenAction? {
-        explicitSeenAction(isUnseen: isUnseenProgress, canAnswer: canAnswerProgressSeen)
+        guard !usesAcknowledgement else { return nil }
+        return explicitSeenAction(isUnseen: isUnseenProgress, canAnswer: canAnswerProgressSeen)
     }
 
     private func explicitSeenAction(isUnseen: Bool, canAnswer: Bool) -> MessageSeenAction? {
@@ -165,7 +179,7 @@ struct InboxRequestRow: Identifiable {
     func progressRowActions(isLive: Bool, isReplied: Bool) -> [InboxRowAction] {
         guard isLive, isProgress, !isRetracted, !progressDismissed else { return [] }
         let dismiss: [InboxRowAction] = canDismissProgress ? [.dismissProgress] : []
-        return dismiss + seenRowActions(progressSeenAction, isReplied: isReplied)
+        return !usesAcknowledgement ? dismiss + seenRowActions(progressSeenAction, isReplied: isReplied) : dismiss
     }
 
     private func seenRowActions(_ action: MessageSeenAction?, isReplied: Bool) -> [InboxRowAction] {
@@ -183,6 +197,16 @@ struct InboxRequestRow: Identifiable {
 
     var senderLabel: String {
         InboxSenderDisplay.label(displayName: senderDisplayName, senderID: sender)
+    }
+
+    /// The sender label followed by the connection the message came through.
+    var senderLine: String { SenderLine.text(label: senderLabel, via: senderVia) }
+
+    /// Chat-reply rows: the item's connection is the origin connection that
+    /// authors its replies, so they show the parent's sender line. Without a
+    /// parent row, the sender label alone.
+    static func replySenderLine(parent: InboxRequestRow?, senderID: String) -> String {
+        parent?.senderLine ?? senderID
     }
 
     var resolvedMessageType: HarklightMessageType {
@@ -333,21 +357,9 @@ enum InboxFriendlyDate {
 }
 
 enum InboxSenderDisplay {
+    /// The sender label is a friendly name shown exactly as sent, older
+    /// `app:x/y` labels included; it is never parsed or reformatted.
     static func label(displayName: String?, senderID: String) -> String {
-        displayName ?? name(for: senderID)
-    }
-
-    /// Detail and conversation surfaces retain the complete sender identity
-    /// when no sender-authored display name was supplied.
-    static func detailLabel(displayName: String?, senderID: String) -> String {
         displayName ?? senderID
-    }
-
-    static func name(for senderID: String) -> String {
-        let withoutKind = senderID.split(separator: ":", omittingEmptySubsequences: false).last
-            .map(String.init) ?? senderID
-        let agentName = withoutKind.split(separator: "/", omittingEmptySubsequences: false).last
-            .map(String.init) ?? withoutKind
-        return agentName.isEmpty ? senderID : agentName
     }
 }

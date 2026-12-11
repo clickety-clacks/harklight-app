@@ -212,9 +212,6 @@ final class SampleResponse {
         viewModel.isRetracted(key) && viewModel.isRetractionCleared(key)
     }
 
-    func clearRetractedLocally() {
-        viewModel.clearRetracted(key)
-    }
 
     var canMarkSeenLocally: Bool {
         guard let request = viewModel.request(for: key),
@@ -271,6 +268,8 @@ final class SampleResponse {
                   let action = actions.first(where: { $0.id == selected }) else { return false }
             return action.kind != .text || request.draft.compatibility.textByActionID[selected]?.rawValue
                 .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        case let .groups(groups):
+            return groups.allSatisfy { $0.isAnswered(by: request.draft.inputs[$0.id]) }
         case .unsupported:
             return false
         }

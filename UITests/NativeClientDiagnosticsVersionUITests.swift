@@ -4,14 +4,16 @@ import XCTest
 final class NativeClientDiagnosticsVersionUITests: XCTestCase {
     func testCopiedDiagnosticsReportInstalledAppVersionAndBuild() throws {
         let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-real-sign-in"]
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = "Harklight.diagnostics." + UUID().uuidString
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = "https://localhost:1"
         app.launch()
 
-        let server = app.textFields["Server"]
-        XCTAssertTrue(server.waitForExistence(timeout: 5), app.debugDescription)
-        server.tap()
-        let serverText = try XCTUnwrap(server.value as? String)
-        server.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: serverText.count) + "invalid")
-        app.buttons["Continue"].tap()
+        let email = app.textFields["sign-in-email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 5), app.debugDescription)
+        email.tap()
+        email.typeText("reader@example.invalid")
+        app.buttons["Email me a code"].tap()
 
         XCTAssertTrue(app.staticTexts["Sign-in couldn’t be completed. Try again."].waitForExistence(timeout: 5),
                       app.debugDescription)

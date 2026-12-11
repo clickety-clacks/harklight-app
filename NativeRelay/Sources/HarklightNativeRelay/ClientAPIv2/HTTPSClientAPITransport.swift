@@ -1,3 +1,4 @@
+import AttentionDomain
 import Foundation
 import Security
 
@@ -123,6 +124,14 @@ public final class HTTPSClientAPITransport: ClientAPITransport, @unchecked Senda
         return result
     }
 
+    static let iOSAppBuild: Int? = {
+        #if os(iOS)
+        return (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap(Int.init)
+        #else
+        return nil
+        #endif
+    }()
+
     func urlRequest(for request: APIRequest, accept: String = "application/json") -> URLRequest {
         // The path is already percent-encoded (ids are encoded once, where the
         // request is built); appending it as a component would encode it again.
@@ -142,6 +151,10 @@ public final class HTTPSClientAPITransport: ClientAPITransport, @unchecked Senda
         urlRequest.httpShouldHandleCookies = false
         if let bearer { urlRequest.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
         urlRequest.setValue(request.accept ?? accept, forHTTPHeaderField: "Accept")
+        urlRequest.setValue(HarklightAPIVersion.pin, forHTTPHeaderField: HarklightAPIVersion.headerName)
+        if let build = Self.iOSAppBuild {
+            urlRequest.setValue(String(build), forHTTPHeaderField: "Harklight-iOS-App-Build")
+        }
         if let contentType = request.contentType { urlRequest.setValue(contentType, forHTTPHeaderField: "Content-Type") }
         if let disposition = request.contentDisposition {
             urlRequest.setValue(disposition, forHTTPHeaderField: "Content-Disposition")

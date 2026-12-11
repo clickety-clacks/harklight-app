@@ -3,9 +3,20 @@ import Observation
 import SwiftUI
 import UIKit
 
+/// The account label on the Setup-link confirmation. When the display name is
+/// missing or is the same address as the email, the address is shown once.
+func hostedSignInIdentityLabel(displayName: String?, email: String?) -> String {
+    let name = displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let address = email?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    var labels: [String] = []
+    if !name.isEmpty { labels.append(name) }
+    if !address.isEmpty, address.caseInsensitiveCompare(name) != .orderedSame { labels.append(address) }
+    return labels.isEmpty ? "the account from Hosted Setup" : labels.joined(separator: " · ")
+}
+
 @MainActor
 @Observable
-private final class HostedSignInPresentation: Identifiable {
+final class HostedSignInPresentation: Identifiable {
     enum Stage { case loading, confirm, exchanging, account, accepting, complete, failed, fallback }
     let id = UUID()
     let origin: URL?
@@ -53,10 +64,7 @@ private final class HostedSignInPresentation: Identifiable {
             try Task.checkCancellation()
             self.session = session
             let result = session.result
-            let labels = [result.displayName, result.email].compactMap { value in
-                value.flatMap { $0.isEmpty ? nil : $0 }
-            }
-            identity = labels.isEmpty ? "the account from Hosted Setup" : labels.joined(separator: " · ")
+            identity = hostedSignInIdentityLabel(displayName: result.displayName, email: result.email)
             stage = previousAccount == nil ? .accepting : .account
         } catch is CancellationError {
             session = nil
@@ -106,7 +114,7 @@ struct HostedSignInLinkHandler: ViewModifier {
     }
 }
 
-private struct HostedSignInSheet: View {
+struct HostedSignInSheet: View {
     let pending: HostedSignInPresentation
     let launch: NativeAppLaunch
     @Environment(\.dismiss) private var dismiss
@@ -116,7 +124,6 @@ private struct HostedSignInSheet: View {
             Group {
                 if pending.stage == .fallback {
                     NativeSharedSignInView(launch: launch, addingAccount: pending.previousAccount != nil,
-                        server: pending.origin?.absoluteString ?? "https://app.harklight.net",
                         onSignIn: { dismiss() })
                 } else {
                     HostedSignInContent(pending: pending, dismiss: { dismiss() })
@@ -178,6 +185,132 @@ private struct HostedSignInContent: View {
             .padding(24)
             .frame(maxWidth: 480, alignment: .leading)
             .frame(maxWidth: .infinity)
+        }
+    }
+}
+
+/// One Hosted email challenge, including its first-party cookies and CSRF token.
+@MainActor
+final class NativeHostedEmailCode {
+    struct Account: Decodable, Identifiable {
+        let id: String
+        let label: String
+    }
+
+    enum Verification {
+        case complete
+        case chooseAccount([Account])
+    }
+
+    enum Failure: Error {
+        case expired
+        case invalidCode
+        case invalidAccount
+        case unavailable
+    }
+
+    private struct Seed: Decodable {
+        let csrfToken: String
+
+        enum CodingKeys: String, CodingKey { case csrfToken = "csrf_token" }
+    }
+
+    private struct Reply: Decodable {
+        enum Status: String, Decodable {
+            case codeRequested = "code_requested"
+            case complete
+            case chooseAccount = "choose_account"
+        }
+
+        let status: Status
+        let transaction: String?
+        let accounts: [Account]?
+    }
+
+    private struct ErrorReply: Decodable { let error: String }
+
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    private let origin: URL
+    private let transaction: String
+    private let session: URLSession
+    private var csrfToken: String?
+
+    init(origin: URL, transaction: String) {
+        self.origin = origin
+        self.transaction = transaction
+        session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+    }
+
+    deinit { session.invalidateAndCancel() }
+
+    func request(_ email: String) async throws {
+        let start = endpoint("start").appending(queryItems: [URLQueryItem(name: "transaction", value: transaction)])
+        let seed = try await send(URLRequest(url: start), as: Seed.self)
+        csrfToken = seed.csrfToken
+        let reply = try await post("request", ["email": email])
+        guard reply.status == .codeRequested else { throw Failure.unavailable }
+    }
+
+    func resend() async throws {
+        let reply = try await post("resend", [:])
+        guard reply.status == .codeRequested else { throw Failure.unavailable }
+    }
+
+    func verify(_ code: String) async throws -> Verification {
+        let reply = try await post("verify", ["code": code])
+        if reply.status == .chooseAccount, let accounts = reply.accounts, !accounts.isEmpty {
+            return .chooseAccount(accounts)
+        }
+        return try complete(reply)
+    }
+
+    func choose(_ account: Account) async throws -> Verification {
+        try complete(await post("choose-account", ["account": account.id]))
+    }
+
+    private func complete(_ reply: Reply) throws -> Verification {
+        guard reply.status == .complete, reply.transaction == transaction else { throw Failure.unavailable }
+        return .complete
+    }
+
+    private func endpoint(_ action: String) -> URL {
+        origin.appending(path: "account/sign-in/native").appending(path: action)
+    }
+
+    private func post(_ action: String, _ fields: [String: String]) async throws -> Reply {
+        guard let csrfToken else { throw Failure.expired }
+        var request = URLRequest(url: endpoint(action))
+        request.httpMethod = "POST"
+        request.httpBody = try JSONEncoder().encode(fields)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(csrfToken, forHTTPHeaderField: "X-CSRFToken")
+        request.setValue(origin.absoluteString, forHTTPHeaderField: "Origin")
+        request.setValue(endpoint("start").absoluteString, forHTTPHeaderField: "Referer")
+        return try await send(request, as: Reply.self)
+    }
+
+    private func send<Value: Decodable>(_ request: URLRequest, as type: Value.Type) async throws -> Value {
+        var request = request
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await session.data(for: request)
+        guard let response = response as? HTTPURLResponse else { throw Failure.unavailable }
+        switch response.statusCode {
+        case 200: return try JSONDecoder().decode(type, from: data)
+        case 403: throw Failure.expired
+        default:
+            switch (try? JSONDecoder().decode(ErrorReply.self, from: data))?.error {
+            case "flow_expired": throw Failure.expired
+            case "invalid_code": throw Failure.invalidCode
+            case "invalid_account": throw Failure.invalidAccount
+            default: throw Failure.unavailable
+            }
         }
     }
 }

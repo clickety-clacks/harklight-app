@@ -10,7 +10,13 @@ public struct ClientAPIPushRegistrationState: Codable, Equatable, Sendable {
         public let revision: UInt64
         public let operationID: UUID
         public let sharedMessages: Bool?
+        /// The API version this registration was sent under. The Server keeps
+        /// it on the binding to shape pushes; nil was saved before versioning,
+        /// which is the baseline.
+        public let apiVersion: String?
         public fileprivate(set) var accepted: Bool
+
+        var registeredAPIVersion: String { apiVersion ?? HarklightAPIVersion.baseline }
     }
 
     public private(set) var registration: Registration?
@@ -25,7 +31,8 @@ public struct ClientAPIPushRegistrationState: Codable, Equatable, Sendable {
                                              sharedMessages: Bool = false) throws -> Registration? {
         guard removalID == nil, permissionRemovalID == nil else { return nil }
         if let registration, registration.token == token, registration.environment == environment,
-           (registration.sharedMessages == true) == sharedMessages {
+           (registration.sharedMessages == true) == sharedMessages,
+           registration.registeredAPIVersion == HarklightAPIVersion.pin {
             return registration.accepted ? nil : registration
         }
         return try replaceRegistration(token: token, environment: environment, sharedMessages: sharedMessages, after: 0)
@@ -92,7 +99,8 @@ public struct ClientAPIPushRegistrationState: Codable, Equatable, Sendable {
         let previous = max(revisionFloor, serverRevision)
         guard previous < UInt64(Int64.max) else { throw ClientAPIModelError.invalid("push.revision") }
         let intent = Registration(token: token, environment: environment, revision: previous + 1,
-                                  operationID: UUID(), sharedMessages: sharedMessages ? true : nil, accepted: false)
+                                  operationID: UUID(), sharedMessages: sharedMessages ? true : nil,
+                                  apiVersion: HarklightAPIVersion.pin, accepted: false)
         revisionFloor = intent.revision
         registration = intent
         return intent

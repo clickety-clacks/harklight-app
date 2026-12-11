@@ -79,24 +79,16 @@ final class DevelopmentPushRegistration: NSObject, UIApplicationDelegate, UNUser
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void) {
-        let content = notification.request.content
+        // Every push shows as a system notification, whichever account it's
+        // for and even while the app is open. A push for the open account also
+        // brings its Inbox up to date.
+        completionHandler([.banner, .list, .sound])
         let payload = Self.notificationNavigationPayload(
             actionIdentifier: UNNotificationDefaultActionIdentifier,
-            userInfo: content.userInfo)
-        guard let payload else { completionHandler([]); return }
-        let title = content.title
-        let body = content.body
-
+            userInfo: notification.request.content.userInfo)
+        guard let payload else { return }
         Task { @MainActor in
-            if await NativeRelayLifecycle.shared.inactivePushRecipient(payload) != nil {
-                completionHandler([.banner, .list])
-                return
-            }
-            completionHandler([])
-            if let locator = await NativeRelayLifecycle.shared.v2LocatorForPush(payload) {
-                NativeNotificationRouter.shared.receiveForegroundNotification(payload, locator: locator,
-                                                                            title: title, body: body)
-            }
+            _ = await NativeRelayLifecycle.shared.refreshV2ForPush(payload)
         }
     }
 

@@ -10,6 +10,9 @@ struct AnimatedInboxRows<Row: Identifiable, Content: View>: View {
     let rows: [Row]
     let rollbackKeys: Set<RequestKey>
     let requestKeys: (Row) -> [RequestKey]
+    /// Changes when rows are added that are not news (the next page of
+    /// History): the list takes them as they are, without motion.
+    var quietGeneration = 0
     @ViewBuilder let content: ([Row], Set<Row.ID>) -> Content
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -23,6 +26,7 @@ struct AnimatedInboxRows<Row: Identifiable, Content: View>: View {
     @State private var animating = false
     @State private var generation = 0
     @State private var phaseDeadline: Task<Void, Never>?
+    @State private var adoptedQuietGeneration = 0
 
     var body: some View {
         let ids = rows.map(\.id)
@@ -35,6 +39,11 @@ struct AnimatedInboxRows<Row: Identifiable, Content: View>: View {
             }
             .onChange(of: ids, initial: true) { _, _ in
                 target = rows
+                if quietGeneration != adoptedQuietGeneration {
+                    adoptedQuietGeneration = quietGeneration
+                    snapToTarget()
+                    return
+                }
                 captureRemovalPositions(nextIDs: Set(ids))
                 advance()
             }
@@ -329,13 +338,31 @@ struct InboxMessageRowContent: View {
     }
 }
 
+/// The one swipe action an Inbox row offers. Seen is for FYIs, which have no
+/// choices; a request offers No comment instead; Progress keeps Dismiss.
+/// Rows that can't act here (Replied, retracted, already answered) have none.
+enum InboxRowSwipeAction: Equatable {
+    case dismissProgress
+    case seen
+    case noComment
+
+    static func applicable(canDismissProgress: Bool, canAct: Bool,
+                           canMarkSeen: Bool, canNoComment: Bool) -> InboxRowSwipeAction? {
+        if canDismissProgress { return .dismissProgress }
+        guard canAct else { return nil }
+        if canMarkSeen { return .seen }
+        if canNoComment { return .noComment }
+        return nil
+    }
+}
+
 /// Commands shared by active rows; the row never retains its parent view.
 @MainActor
 struct InboxMessageActions {
     let dismissProgress: (RequestKey, UInt64) -> Void
     let markSeen: (InboxSelection) -> Void
     let markNoComment: (InboxSelection) -> Void
-    let clearRetracted: (InboxSelection) -> Void
+    var markViewed: (InboxRequestRow) -> Void = { _ in }
 }
 
 struct InboxMessageRow: View {
@@ -359,7 +386,16 @@ struct InboxMessageRow: View {
                 swipeActions
             }
             .swipeActions(edge: .leading, allowsFullSwipe: allowsFullSwipe) {
-                swipeActions
+                if case let .request(request) = row, request.viewed != nil {
+                    if request.canMarkViewed && !request.isProgress {
+                        Button { actions.markViewed(request) } label: {
+                            Label("Seen", systemImage: "eye")
+                        }
+                        .accessibilityIdentifier("inbox-mark-viewed")
+                    }
+                } else {
+                    swipeActions
+                }
             }
             .id(InboxListRowScrollTarget(tab: tab, selection: row.id))
             .accessibilityIdentifier(row.accessibilityID)
@@ -370,54 +406,43 @@ struct InboxMessageRow: View {
 
     @ViewBuilder
     private var swipeActions: some View {
-        let canAct = tab.messageTab == .inbox && !row.belongsToReplied
-        let clearButton = Button { actions.clearRetracted(row.id) } label: {
-            Label("Clear", systemImage: "xmark")
-        }
-        .disabled(!canAct || !row.isRetracted)
-        .tint(designPalette.secondary)
-        .accessibilityIdentifier("inbox-clear-retracted")
-        let seenButton = Button { actions.markSeen(row.id) } label: {
-            Label("Seen", systemImage: "checkmark")
-        }
-        .disabled(!canAct || !row.canMarkSeen)
-        .tint(designPalette.teal)
-        .accessibilityIdentifier("inbox-mark-seen")
-        let noCommentButton = Button { actions.markNoComment(row.id) } label: {
-            Label("No comment", systemImage: "hand.raised")
-        }
-        .disabled(!canAct || !row.canNoComment)
-        .tint(designPalette.secondary)
-        .accessibilityIdentifier("inbox-no-comment")
-
-        // Full swipe invokes the first action. Keep the applicable action first
-        // while retaining the unavailable controls as visible, disabled buttons.
-        // A row that can never act here (Replied: an accepted answer is final)
-        // has no swipe action at all.
-        if case let .request(request) = row, request.canDismissProgress {
-            Button {
-                actions.dismissProgress(request.key, request.requestRevision)
-            } label: { Label("Dismiss", systemImage: "xmark") }
-            .accessibilityIdentifier("progress-dismiss")
-        } else if !canAct {
+        // Only the one action that applies, so a full swipe does what it shows.
+        switch swipeAction {
+        case .dismissProgress?:
+            if case let .request(request) = row {
+                Button {
+                    actions.dismissProgress(request.key, request.requestRevision)
+                } label: { Label("Dismiss", systemImage: "xmark") }
+                .accessibilityIdentifier("progress-dismiss")
+            }
+        case .seen?:
+            Button { actions.markSeen(row.id) } label: {
+                if case let .request(request) = row, request.usesAcknowledgement {
+                    Label("Acknowledge", systemImage: "checkmark")
+                } else {
+                    Label("Seen", systemImage: "eye")
+                }
+            }
+            .tint(designPalette.teal)
+            .accessibilityIdentifier("inbox-mark-seen")
+        case .noComment?:
+            Button { actions.markNoComment(row.id) } label: {
+                Label("No comment", systemImage: "hand.raised")
+            }
+            .tint(designPalette.secondary)
+            .accessibilityIdentifier("inbox-no-comment")
+        case nil:
             EmptyView()
-        } else if row.isRetracted {
-            clearButton
-            seenButton
-            noCommentButton
-        } else if row.canMarkSeen {
-            seenButton
-            clearButton
-            noCommentButton
-        } else if row.canNoComment {
-            noCommentButton
-            clearButton
-            seenButton
-        } else {
-            clearButton
-            seenButton
-            noCommentButton
         }
+    }
+
+    private var swipeAction: InboxRowSwipeAction? {
+        let canDismissProgress = if case let .request(request) = row { request.canDismissProgress } else { false }
+        return InboxRowSwipeAction.applicable(
+            canDismissProgress: canDismissProgress,
+            canAct: tab.messageTab == .inbox && !row.belongsToReplied,
+            canMarkSeen: row.canMarkSeen,
+            canNoComment: row.canNoComment && !row.noCommentUnavailable)
     }
 }
 
@@ -576,7 +601,7 @@ struct InboxThreadGroupRow: View {
         let sender = members.first.map { item -> String in
             switch item {
             case let .request(row): row.senderLabel
-            case let .example(message, _): InboxSenderDisplay.name(for: message.sender)
+            case let .example(message, _): message.sender
             }
         } ?? String(localized: "Sender")
         return HStack(spacing: 10) {
@@ -601,6 +626,8 @@ struct InboxThreadGroupRow: View {
 struct InboxReplyItemActions {
     let open: (RequestKey, ExactText?, UInt64?) -> Void
     let loadDiscussion: (RequestKey) async -> Void
+    /// Marks the row's replies read; nil while they can't be marked yet.
+    let markSeen: (() -> Void)?
 }
 
 struct InboxReplyItemRow: View {
@@ -610,6 +637,7 @@ struct InboxReplyItemRow: View {
     let content: ReplyItemNormalRowContent
     let rowSurface: Color
     let actions: InboxReplyItemActions
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Button {
@@ -627,6 +655,10 @@ struct InboxReplyItemRow: View {
             await actions.loadDiscussion(reference.key)
         }
         .tint(.clear)
+        // The same Seen swipe as message rows: read through the row's newest
+        // reply, which takes the row out of the list.
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) { seenButton }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) { seenButton }
         .tag(InboxSelection.request(reference.key))
         .id(InboxListRowScrollTarget(tab: tab,
                                      selection: .request(reference.key),
@@ -636,6 +668,15 @@ struct InboxReplyItemRow: View {
         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
         .listRowSeparator(.hidden)
         .listRowBackground(rowSurface)
+    }
+
+    private var seenButton: some View {
+        Button { actions.markSeen?() } label: {
+            Label("Seen", systemImage: "eye")
+        }
+        .disabled(actions.markSeen == nil)
+        .tint(HarklightDesignSystem.palette(for: colorScheme).teal)
+        .accessibilityIdentifier("inbox-mark-seen")
     }
 }
 
@@ -647,6 +688,9 @@ struct InboxList: View {
     var rowsBuild: UInt64? = nil
     let warnings: [String]
     var fyiInboxRow: FYIInboxRow? = nil
+    var progressInboxRow: ProgressInboxRow? = nil
+    /// With the Progress page, the list shows one Progress entry instead of its Progress section.
+    var showsProgressPage = false
     var activeFYIsOnly = false
     var inboxOrder: Binding<InboxOrder>? = nil
     var showsBasicOrderMarker = false
@@ -664,7 +708,6 @@ struct InboxList: View {
     let showSettings: () -> Void
     let markSeen: (InboxSelection) -> Void
     let markNoComment: (InboxSelection) -> Void
-    let clearRetracted: (InboxSelection) -> Void
     let fetchOlderInboxPage: (() async -> Bool)?
     let notificationNavigation: NativeInboxNavigation?
     var notificationPendingPresentation: InboxNotificationPendingPresentation? = nil
@@ -692,6 +735,8 @@ struct InboxList: View {
     @State private var restoreWaitedForAnswer = false
     @State private var restoreWaitingForMount = false
     @State private var visibleThreadGroups: Set<InboxListRowScrollTarget> = []
+    /// How many History entries are shown; see `pagedHistory`.
+    @State private var shownHistory = InboxNormalListProjection.historyPageSize
     // A plain reference: keeping a result must not invalidate the view.
     @State private var listModel = InboxListModel()
 
@@ -746,7 +791,9 @@ struct InboxList: View {
 
         var id: RequestKey { reference.key }
         var parentTitle: String { parent?.title ?? reference.key.messageID.rawValue }
-        var senderLabel: String { parent?.senderLabel ?? reference.key.senderID.rawValue }
+        var senderLabel: String {
+            InboxRequestRow.replySenderLine(parent: parent, senderID: reference.key.senderID.rawValue)
+        }
     }
 
     private var designPalette: HarklightDesignSource.Appearance {
@@ -852,6 +899,9 @@ struct InboxList: View {
             projection: normalReplyProjection(for: reference),
             parent: parent)
         let targetTurnID = item.projection?.openTargetTurnID ?? local?.earliestUnseenReply?.turnID
+        let readThrough = conversationStore == nil ? nil
+            : ReplyItemDismissal.readThroughTurnID(reference: reference,
+                projection: item.projection, local: local)
         return InboxReplyItemRow(reference: reference, tab: tab, targetTurnID: targetTurnID,
             content: ReplyItemNormalRowContent(
                 reference: item.reference,
@@ -875,6 +925,11 @@ struct InboxList: View {
                 },
                 loadDiscussion: { [store = conversationStore] key in
                     _ = await store?.loadDiscussionOnOpen(key)
+                },
+                markSeen: readThrough.map { turnID in
+                    { [store = conversationStore] in
+                        store?.markConversationRead(reference.key, through: turnID)
+                    }
                 }))
     }
 
@@ -1181,7 +1236,11 @@ struct InboxList: View {
                 dismissProgress: { [store = conversationStore] key, revision in
                     store?.dismissProgressFromUser(key, revision: revision)
                 }, markSeen: markSeen,
-                markNoComment: markNoComment, clearRetracted: clearRetracted))
+                markNoComment: markNoComment, markViewed: markViewed))
+    }
+
+    private func markViewed(_ row: InboxRequestRow) {
+        conversationStore?.markViewed(row.key, requestRevision: row.requestRevision)
     }
 
     private func threadExpansionBinding(for id: InboxListEntryID) -> Binding<Bool> {
@@ -1236,7 +1295,7 @@ struct InboxList: View {
                     actions: InboxMessageActions(
                         dismissProgress: { [store = conversationStore] key, revision in
                             store?.dismissProgressFromUser(key, revision: revision)
-                        }, markSeen: markSeen, markNoComment: markNoComment, clearRetracted: clearRetracted),
+                        }, markSeen: markSeen, markNoComment: markNoComment, markViewed: markViewed),
                     isExpanded: threadExpansionBinding(for: messageEntry.id)) { memberSelection, isVisible in
                     guard memberSelection == members[0].id else { return }
                     if isVisible { visibleThreadGroups.insert(group) }
@@ -1277,7 +1336,7 @@ struct InboxList: View {
                 dismissProgress: { [store = conversationStore] key, revision in
                     store?.dismissProgressFromUser(key, revision: revision)
                 }, markSeen: markSeen,
-                markNoComment: markNoComment, clearRetracted: clearRetracted),
+                markNoComment: markNoComment),
             isExpanded: $isRetractedExpanded)
     }
 
@@ -1286,11 +1345,19 @@ struct InboxList: View {
                              using proxy: ScrollViewProxy) -> some View {
         let projection = projected
         let progressRows = projection.progressRows
-        let shownProgressRows = ProgressInboxProjection.shown(progressRows, expanded: isProgressExpanded)
+        let shownProgressRows = showsProgressPage ? []
+            : ProgressInboxProjection.shown(progressRows, expanded: isProgressExpanded)
         let localReplies = projection.localReplies
-        let entries = projection.entries
-        let sections = tab == .inbox ? InboxNormalListProjection.inboxSections(entries) : (mixed: entries, retracted: [])
-        let normalEntries = sections.mixed
+        let sections = projection.sections
+        let historyIDs = freeHistoryIDs
+        let isRepliedList = tab.messageTab == .replied
+        let paged = InboxNormalListProjection.pagedHistory(sections.mixed, shownHistory: shownHistory,
+            keeping: [selected, lastViewedSelection].compactMap { $0 }) { entry in
+            if isRepliedList { return true }
+            if case let .heading(heading) = entry { return heading.state == .history }
+            return historyIDs.contains(entry.id)
+        }
+        let normalEntries = paged.entries
         let history = matchingExpiredRetractionRows
         let retractionRows = tab == .inbox
             ? InboxNormalListProjection.retractedRows(current: sections.retracted, history: history,
@@ -1311,11 +1378,13 @@ struct InboxList: View {
                   row.hidesDuringInboxSubmission || row.hasFailedResponse || row.seenFlagFailed else { return nil }
             return row.key
         })
-        AnimatedInboxRows(rows: desired, rollbackKeys: pending, requestKeys: \.requestKeys) {
+        AnimatedInboxRows(rows: desired, rollbackKeys: pending, requestKeys: \.requestKeys,
+                          quietGeneration: shownHistory) {
             shown, shrinking in
             stagedList(for: tab, using: proxy, shown: shown, shrinking: shrinking,
                        progressRowCount: progressRows.count, localReplies: localReplies,
-                       desiredNormalEntries: normalEntries)
+                       desiredNormalEntries: normalEntries, loadsMoreHistoryAfter: paged.loadsMoreAfter,
+                       shownHistoryLimit: paged.shown)
         }
         .id(tab)
     }
@@ -1323,7 +1392,9 @@ struct InboxList: View {
     private func stagedList(for tab: InboxWorkspaceTab, using proxy: ScrollViewProxy,
                             shown: [AnimatedRow], shrinking: Set<AnimatedRow.ID>,
                             progressRowCount: Int, localReplies: [ReplyItemEntry],
-                            desiredNormalEntries: [InboxNormalListDisplayEntry]) -> some View {
+                            desiredNormalEntries: [InboxNormalListDisplayEntry],
+                            loadsMoreHistoryAfter: InboxNormalListDisplayEntry.ID?,
+                            shownHistoryLimit: Int) -> some View {
         let repliesByParent = Dictionary(uniqueKeysWithValues: localReplies.map { ($0.parent, $0) })
         let shownProgressRows = shown.compactMap {
             if case let .progress(row) = $0 { return row }
@@ -1359,6 +1430,15 @@ struct InboxList: View {
             if let digest {
                 digest
                     .inboxRowMotion(shrinking: shrinking.contains(.digest))
+                    .listRowInsets(EdgeInsets(top: HarklightDesignSystem.shape(.fyiDigestTopInset),
+                                              leading: HarklightDesignSystem.shape(.fyiDigestHorizontalInset),
+                                              bottom: HarklightDesignSystem.shape(.fyiDigestBottomInset),
+                                              trailing: HarklightDesignSystem.shape(.fyiDigestHorizontalInset)))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(rowSurface)
+            }
+            if let progressInboxRow {
+                progressInboxRow
                     .listRowInsets(EdgeInsets(top: HarklightDesignSystem.shape(.fyiDigestTopInset),
                                               leading: HarklightDesignSystem.shape(.fyiDigestHorizontalInset),
                                               bottom: HarklightDesignSystem.shape(.fyiDigestBottomInset),
@@ -1408,6 +1488,13 @@ struct InboxList: View {
                               threadMembers: threadMembers, shrinking: shrinking, using: proxy)
                     .opacity(historyIDs.contains(entry.id) ? 0.7 : 1)
                     .inboxRowMotion(shrinking: shrinking.contains(.normal(entry.id)))
+                    .onAppear {
+                        // The page may already reach past shownHistory to a
+                        // kept message; the next page starts after it.
+                        if entry.id == loadsMoreHistoryAfter {
+                            shownHistory = shownHistoryLimit + InboxNormalListProjection.historyPageSize
+                        }
+                    }
             }
             // Row modifiers inside the conditional row builders do not reach
             // the list, so the list-row surface is set on each ForEach.

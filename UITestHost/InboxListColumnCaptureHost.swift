@@ -141,6 +141,7 @@ struct InboxListColumnCaptureHost: View {
         case let .request(key): return key.messageID.rawValue
         case let .sample(id): return "sample:\(id)"
         case .fyis: return "fyis"
+        case .progress: return "progress"
         case let .notificationPending(serial): return "notification-pending:\(serial)"
         }
     }
@@ -163,7 +164,6 @@ struct InboxListColumnCaptureHost: View {
             showSettings: {},
             markSeen: { _ in },
             markNoComment: { _ in },
-            clearRetracted: { _ in },
             fetchOlderInboxPage: nil,
             notificationNavigation: nil,
             triggerNotification: nil,

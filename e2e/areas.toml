@@ -1,0 +1,112 @@
+# Maps this repository's paths to the shared e2e areas (contract C3 in
+# harklight-e2e). A change selects the tests of every suite that name one of
+# its areas. A path that matches no area and is not ignored selects this
+# repository's own suites (app-lib, ios-iphone, ios-ipad) and is reported as
+# an unmapped path, so this file gets fixed.
+
+[areas.enroll]
+paths = [
+  "Sources/NativeEnrollment*.swift", "Sources/NativeGuidedJoin*.swift", "Sources/NativeJoinInvitation.swift",
+  "Sources/BoundedNativeJoinExchange.swift", "Sources/NativeInstallationIdentity.swift",
+  "Sources/NativeHostedSignInView.swift", "Sources/PreviousDeviceUnsentTextView.swift",
+  "NativeRelay/Sources/HarklightNativeRelay/ClientTLSIdentity.swift",
+  "NativeRelay/Sources/HarklightNativeRelay/ClientAPIv2/ClientAPIAccess.swift",
+  "NativeRelay/Sources/HarklightNativeRelay/ClientAPIv2/NativeHostedSignIn.swift",
+  "NativeRelay/Sources/HarklightNativeRelay/ClientAPIv2/NativeSessionProof.swift",
+  "NativeRelay/Sources/HarklightNativeRelay/ClientAPIv2/NativeSignInAPI.swift",
+]
+
+[areas.feed]
+paths = [
+  "Sources/NativeRelayLifecycle.swift", "Sources/App/**",
+  "NativeRelay/Sources/HarklightNativeRelay/ClientAPIv2/ChangeFeedSync.swift",
+  "NativeRelay/Sources/HarklightNativeRelay/ClientAPIv2/ClientAPIv2Connection.swift",
+  "NativeRelay/Sources/HarklightNativeRelay/ClientAPIv2/HTTPSClientAPITransport.swift",
+  "NativeRelay/Sources/HarklightNativeRelay/ClientAPIv2/ServerSentEvents.swift",
+  "NativeRelay/Sources/HarklightNativeRelay/ClientAPIv2/ClientAPI.swift",
+  "AttentionDomain/Sources/AttentionDomain/RevGate.swift",
+  "AttentionDomain/Sources/AttentionDomain/ServerModelV2.swift",
+]
+
+[areas.inbox]
+paths = [
+  "Sources/Inbox/**", "Sources/InboxBadge.swift", "Sources/InboxItem.swift", "Sources/InboxMessageSurface.swift",
+  "Sources/Store/**", "Sources/MessageMetadataPresentation.swift", "Sources/SharedMessageRendering.swift",
+  "AttentionDomain/Sources/AttentionDomain/ServerModelV2Projection.swift",
+  "AttentionDomain/Sources/AttentionDomain/ServerModelV2Projector.swift",
+  "AttentionDomain/Sources/AttentionDomain/ClientAPIModel.swift",
+  "AttentionDomain/Sources/AttentionDomain/ExactJSON.swift",
+  "NativeRelay/Sources/HarklightNativeRelay/ClientAPIv2/ServerModelAdapters.swift",
+]
+
+[areas.answer]
+paths = [
+  "Sources/Detail/**", "Sources/SubmissionControlPhase.swift", "Sources/InboxSubmissionProgress.swift",
+  "AttentionDomain/Sources/AttentionDomain/AttentionPort.swift",
+  "AttentionDomain/Sources/AttentionDomain/SenderDocument.swift",
+  "AttentionDomain/Sources/AttentionDomain/SenderLine.swift",
+  "AttentionDomain/Sources/AttentionDomain/UI1Selections.swift",
+  "AttentionDomain/Sources/AttentionDomain/StoreModel.swift",
+  "NativeRelay/Sources/HarklightNativeRelay/ClientAPIv2/ActionOutbox.swift",
+  "NativeRelay/Sources/HarklightNativeRelay/ClientAPIv2/ClientAPIWrites.swift",
+]
+
+[areas.chat]
+paths = [
+  "Sources/Conversation*.swift", "Sources/ReplyItemArea.swift",
+  "AttentionDomain/Sources/AttentionDomain/ConversationModel.swift",
+  "NativeRelay/Sources/HarklightNativeRelay/ClientAPIv2/QueuedReplyUploads.swift",
+]
+
+[areas.files]
+paths = [
+  "Sources/ConversationFileStorage.swift", "Sources/ConversationImageImport.swift",
+  "Sources/ConversationCameraPicker.swift",
+  "NativeRelay/Sources/HarklightNativeRelay/ClientAPIv2/ClientAPIFiles.swift",
+  "NativeRelay/Sources/HarklightNativeRelay/ClientAPIv2/QueuedReplyUploads.swift",
+]
+
+[areas.fyi-progress]
+paths = [
+  "Sources/Inbox/FYIViews.swift", "Sources/ProgressInboxProjection.swift", "Sources/ProgressMessageViews.swift",
+  "Sources/RemoteFeatureFlags.swift",
+  "AttentionDomain/Sources/AttentionDomain/MessageProgress.swift",
+  "NativeRelay/Sources/HarklightNativeRelay/RemoteFeatureFlagSnapshot.swift",
+]
+
+[areas.focus-priority]
+paths = [
+  "Sources/NativeFocus*.swift", "Sources/NativePushedViewCoordinator.swift", "Sources/Settings/**",
+  "AttentionDomain/Sources/AttentionDomain/PriorityLevels.swift",
+  "NativeRelay/Sources/HarklightNativeRelay/ClientFocus.swift",
+  "NativeRelay/Sources/HarklightNativeRelay/ClientAPIv2/ClientAPIFocus.swift",
+]
+
+[areas.push]
+paths = [
+  "Sources/NativeNotification*.swift", "Sources/DevelopmentPushRegistration.swift",
+  "NativeRelay/Sources/HarklightNativeRelay/PushRegistrationProfile.swift",
+  "NativeRelay/Sources/HarklightNativeRelay/ClientAPIv2/ClientAPIPush.swift",
+  "NativeRelay/Sources/HarklightNativeRelay/ClientAPIv2/ClientAPIPushRegistrationState.swift",
+]
+
+[areas.upgrade]
+# The saved model, outbox and repository on disk: an app installed over the
+# public build must keep its messages.
+paths = [
+  "AttentionDomain/Sources/AttentionDomain/ClientRepository.swift",
+  "AttentionDomain/Sources/AttentionDomain/ServerProjectionCache.swift",
+  "Sources/DeferredLedgerPersistence.swift",
+]
+major = true
+
+[major]
+paths = ["project.yml", "Signing/**", "Configuration/**"]
+
+[ignore]
+paths = [
+  "**/*.md", "docs/**", "Design/**", ".github/review-assets/**",
+  "Tests/**", "NativeRelay/Tests/HarklightNativeRelayTests/**", "UITests/**", "UITestHost/**", "TestResources/**",
+  "Resources/HarklightReleaseNotes.json", "ci_scripts/**",
+  "Sources/Sample*.swift", "Sources/PrototypeStore.swift", "Sources/FeatureCatalogue*.swift",
+]

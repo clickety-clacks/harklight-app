@@ -20,10 +20,36 @@ public enum ClientAPIWrites {
         case missingRequestRevision
     }
 
-    /// `POST /v2/items/{item_id}/seen`.
-    public static func seen(itemID: ExactText, requestRevision: UInt64? = nil) -> ClientAPIWrite {
-        let fields = requestRevision.map { [JSONMember("request_revision", .number(JSONNumber(lexeme: String($0))))] } ?? []
-        return write(itemID, "mark_seen", .post, "seen", body: .object(fields))
+    /// The checkmark's flag form: `POST /v2/items/{item_id}/acknowledge`
+    /// once Seen is split from Acknowledged, `POST /v2/items/{item_id}/seen`
+    /// before. The operation keeps its saved name, `mark_seen`.
+    public static func acknowledge(itemID: ExactText, requestRevision: UInt64? = nil,
+                                   seenAcknowledgedSplit: Bool) -> ClientAPIWrite {
+        let fields = requestRevision.map { [JSONMember("request_revision", number($0))] } ?? []
+        return write(itemID, "mark_seen", .post, seenAcknowledgedSplit ? "acknowledge" : "seen", body: .object(fields))
+    }
+
+    /// Seen (viewed), once Seen is split: `POST /v2/items/{item_id}/seen`
+    /// with the request revision the person viewed. Sent directly, with no
+    /// Idempotency-Key: a repeat converges.
+    public static func viewed(itemID: ExactText, requestRevision: UInt64) -> APIRequest {
+        let body = JSONValue.object([JSONMember("request_revision", number(requestRevision))])
+        return APIRequest(method: .post, path: "/v2/items/\(component(itemID))/seen", body: Data(body.jsonString.utf8))
+    }
+
+    /// Seen (viewed) for a displayed snapshot, once Seen is split:
+    /// `POST /v2/items/seen`, one row per item, answered row by row in order.
+    public static func viewed(_ items: [(itemID: ExactText, requestRevision: UInt64)]) -> APIRequest {
+        let rows: [JSONValue] = items.map { item in
+            .object([JSONMember("item_id", .string(item.itemID)),
+                     JSONMember("request_revision", number(item.requestRevision))])
+        }
+        let body = JSONValue.object([JSONMember("items", .array(rows))])
+        return APIRequest(method: .post, path: "/v2/items/seen", body: Data(body.jsonString.utf8))
+    }
+
+    private static func number(_ value: UInt64) -> JSONValue {
+        .number(JSONNumber(lexeme: String(value)))
     }
 
     /// Dismiss the exact Progress revision displayed when the person acted.
@@ -87,19 +113,27 @@ public enum ClientAPIWrites {
     /// - An answer made on an `attention-client.ui/1` screen sends its built
     ///   result as `result`, whatever JSON it is, `null` included, and also
     ///   when the screen has no inputs (round 16). The screen's schema
-    ///   decides, never the inputs or the value's shape.
-    public static func answer(_ submission: Submission, answerUI: JSONValue? = nil) throws -> ClientAPIWrite {
+    ///   decides, never the inputs or the value's shape. With
+    ///   `ui1Selections` (`features.ui1_selections`) it also sends what the
+    ///   person chose as `selections`, notes included; an older Server
+    ///   refuses that member, so it is never sent otherwise.
+    /// - An answer to a grouped request (`attention-client.choice-groups/1`)
+    ///   sends `groups`, one element per question.
+    public static func answer(_ submission: Submission, answerUI: JSONValue? = nil,
+                              ui1Selections: Bool = false) throws -> ClientAPIWrite {
         guard let revision = submission.requestRevision, revision >= 1 else {
             throw BuildError.missingRequestRevision
         }
         var members = [JSONMember("request_revision", .number(JSONNumber(lexeme: String(revision))))]
         if !submission.isNoComment {
-            members.append(contentsOf: try answerMembers(submission, answerUI: answerUI))
+            members.append(contentsOf: try answerMembers(submission, answerUI: answerUI,
+                                                         ui1Selections: ui1Selections))
         }
         return write(submission.requestKey.messageID, "answer", .post, "answer", body: .object(members))
     }
 
-    private static func answerMembers(_ submission: Submission, answerUI: JSONValue?) throws -> [JSONMember] {
+    private static func answerMembers(_ submission: Submission, answerUI: JSONValue?,
+                                      ui1Selections: Bool) throws -> [JSONMember] {
         let inputs = submission.typedInputs
         if inputs.count == 1, let only = inputs.first {
             switch only {
@@ -120,16 +154,47 @@ public enum ClientAPIWrites {
             }
         }
         let schema = submission.answerUISchema ?? answerUI?.uniqueValue(named: "schema")?.stringValue
+        if schema == ChoiceGroupsForm.schema {
+            return [JSONMember("groups", try groupsValue(inputs))]
+        }
         let senderScreen = schema?.rawValue == "attention-client.ui/1"
         let senderInputs = inputs.allSatisfy {
             switch $0 {
-            case .responseValue, .responseText, .text, .point: return true
+            case .responseValue, .responseText, .responseNote, .text, .point: return true
             case .compatibilityValue, .compatibilityText, .compatibilityChoiceNote: return false
             }
         }
         guard senderScreen, senderInputs else { throw BuildError.unsupportedAnswer }
         // Present, so `null` is a structured answer whose value is null.
-        return [JSONMember("result", submission.answer)]
+        var members = [JSONMember("result", submission.answer)]
+        if ui1Selections, let selections = UI1Selection.wireValue(for: inputs) {
+            members.append(JSONMember("selections", selections))
+        }
+        return members
+    }
+
+    /// A grouped request's answer (`attention-client.choice-groups/1`): one
+    /// element per question. A pick sends `choice`, with its note trimmed as
+    /// `comment` when it has text; the Other answer sends `comment` alone.
+    private static func groupsValue(_ inputs: [TypedInputRecord]) throws -> JSONValue {
+        var elements: [JSONValue] = []
+        for record in inputs {
+            switch record {
+            case let .responseValue(group, action):
+                elements.append(.object([JSONMember("id", .string(group)), JSONMember("choice", .string(action))]))
+            case let .responseNote(group, action, note):
+                var members = [JSONMember("id", .string(group)), JSONMember("choice", .string(action))]
+                let trimmed = note.rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { members.append(JSONMember("comment", .string(ExactText(trimmed)))) }
+                elements.append(.object(members))
+            case let .responseText(group, _, text):
+                elements.append(.object([JSONMember("id", .string(group)), JSONMember("comment", .string(text))]))
+            default:
+                throw BuildError.unsupportedAnswer
+            }
+        }
+        guard !elements.isEmpty else { throw BuildError.unsupportedAnswer }
+        return .array(elements)
     }
 
     /// True for an answer that carries a choice with a note: the one an older
@@ -138,6 +203,14 @@ public enum ClientAPIWrites {
         guard let body = write.body,
               let members = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return false }
         return members["choice"] != nil && members["comment"] != nil
+    }
+
+    /// True for an answer that carries `selections`: the member an older
+    /// Server refuses with `400 invalid_field`.
+    public static func hasSelections(_ write: FrozenWrite) -> Bool {
+        guard let body = write.body,
+              let members = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return false }
+        return members["selections"] != nil
     }
 
     private static func write(_ itemID: ExactText, _ operation: String, _ method: APIRequest.Method,
@@ -152,5 +225,34 @@ public enum ClientAPIWrites {
         var allowed = CharacterSet.urlPathAllowed
         allowed.remove(charactersIn: "/")
         return id.rawValue.addingPercentEncoding(withAllowedCharacters: allowed) ?? id.rawValue
+    }
+}
+
+/// One row's answer to a Seen (viewed) write.
+public enum ViewedOutcome: String, Equatable, Sendable {
+    /// Committed.
+    case seen
+    /// That revision was already Seen.
+    case alreadySeen = "already_seen"
+    /// The item has another current revision; nothing was written.
+    case stale
+    /// Not an ordinary item this person can read, including shared items.
+    case ineligible
+    /// Not confirmed. Also any outcome this build does not know.
+    case retryable
+
+    /// The Server holds this revision as Seen.
+    public var isSeen: Bool { self == .seen || self == .alreadySeen }
+}
+
+public struct ViewedResult: Equatable, Sendable {
+    public let itemID: ExactText
+    public let requestRevision: UInt64
+    public let outcome: ViewedOutcome
+
+    public init(itemID: ExactText, requestRevision: UInt64, outcome: ViewedOutcome) {
+        self.itemID = itemID
+        self.requestRevision = requestRevision
+        self.outcome = outcome
     }
 }

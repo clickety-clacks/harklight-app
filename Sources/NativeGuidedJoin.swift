@@ -19,7 +19,6 @@ enum NativeJoinError: Error {
 
 struct NativeJoinAttempt: Codable, Equatable {
     enum Phase: String, Codable { case prepared, pending, approved, expired, declined, revoked, cancelled }
-    enum EnrollmentIntent: String, Codable { case undiscovered, legacy, device }
     let id: UUID
     let invitation: NativeJoinInvitation
     let identityLabel: String
@@ -35,7 +34,6 @@ struct NativeJoinAttempt: Codable, Equatable {
     var cancellationRequested: Bool?
     var requestGeneration: Int64?
     var addingAccount: Bool? = nil
-    var enrollmentIntent: EnrollmentIntent? = nil
 
     // A lost first reply may have left no approval code. Only the bound server
     // response can establish whether the original request still exists.
@@ -103,15 +101,10 @@ struct NativeJoinResponse {
 @MainActor
 protocol NativeJoinTransport {
     func request(_ url: URL, method: String, body: Data?, rootDER: Data) async throws -> NativeJoinResponse
-    func enrollmentDiscovery(_ url: URL, rootDER: Data) async throws -> NativeJoinResponse
     func remove(_ url: URL, body: Data, rootDER: Data, identity: SecIdentity) async throws -> NativeJoinResponse
 }
 
 extension NativeJoinTransport {
-    func enrollmentDiscovery(_ url: URL, rootDER: Data) async throws -> NativeJoinResponse {
-        try await request(url, method: "GET", body: nil, rootDER: rootDER)
-    }
-
     func remove(_ url: URL, body: Data, rootDER: Data, identity: SecIdentity) async throws -> NativeJoinResponse {
         throw NativeJoinError.unavailable
     }
@@ -181,6 +174,7 @@ final class NativeGuidedJoinStore {
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         let status = SecItemCopyMatching(query as CFDictionary, &value)
+        try NativeEnrollmentError.checkCredentialRead(status)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = value as? Data else { throw NativeEnrollmentError.identityStorage }
         let attempt: NativeJoinAttempt
@@ -260,7 +254,7 @@ final class NativeGuidedJoinStore {
                                         deviceID: identity.deviceID, certificateDER: identity.certificateDER,
                                         deviceLabel: deviceLabel,
                                         statusSecret: secret.map { String(format: "%02x", $0) }.joined(),
-                                        phase: .prepared, addingAccount: addingAccount, enrollmentIntent: .undiscovered)
+                                        phase: .prepared, addingAccount: addingAccount)
         try save(attempt)
         // Keep the confirmed receipt until its successor request is durable.
         if let confirmedDeparture, confirmedDeparture.replacement != nil,
@@ -271,19 +265,9 @@ final class NativeGuidedJoinStore {
     }
 
     func submit() async throws -> NativeJoinAttempt {
-        guard var attempt = try loadAttempt() else { throw NativeEnrollmentError.noPendingEnrollment }
+        guard let attempt = try loadAttempt() else { throw NativeEnrollmentError.noPendingEnrollment }
         guard attempt.phase == .prepared || attempt.phase == .pending else { throw NativeJoinError.expired }
-        if attempt.enrollmentIntent == .undiscovered {
-            let supportsIntent = await discoversEnrollmentIntent(attempt.invitation)
-            try Task.checkCancellation()
-            attempt = try currentAttempt(matching: attempt)
-            guard attempt.phase == .prepared || attempt.phase == .pending else { throw NativeJoinError.expired }
-            if attempt.enrollmentIntent == .undiscovered {
-                attempt.enrollmentIntent = supportsIntent ? .device : .legacy
-                // A lost POST response must not change the request on retry.
-                try save(attempt)
-            }
-        }
+        try Task.checkCancellation()
         let certificate = "-----BEGIN CERTIFICATE-----\n" +
             attempt.certificateDER.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed]) +
             "\n-----END CERTIFICATE-----\n"
@@ -291,13 +275,22 @@ final class NativeGuidedJoinStore {
             "invite_token": attempt.invitation.inviteToken,
             "public_certificate": certificate,
             "label": attempt.deviceLabel,
-            "status_secret": attempt.statusSecret
+            "status_secret": attempt.statusSecret,
+            "enrollment_kind": "device"
         ]
-        if attempt.enrollmentIntent == .device { fields["enrollment_kind"] = "device" }
+        let url = attempt.invitation.enrollmentURL
+        let root = attempt.invitation.trustedRootDER
         let body = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
-        let reply = try await transport.request(attempt.invitation.enrollmentURL, method: "POST", body: body,
-                                                rootDER: attempt.invitation.trustedRootDER)
+        var reply = try await transport.request(url, method: "POST", body: body, rootDER: root)
         try assertCurrent(attempt)
+        if reply.statusCode == 400 {
+            // Older servers reject the enrollment kind. Retry the same request in their format.
+            try Task.checkCancellation()
+            fields.removeValue(forKey: "enrollment_kind")
+            let legacyBody = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
+            reply = try await transport.request(url, method: "POST", body: legacyBody, rootDER: root)
+            try assertCurrent(attempt)
+        }
         if reply.statusCode == 410 {
             let current = try currentAttempt(matching: attempt)
             guard current == attempt else { return current }
@@ -318,15 +311,6 @@ final class NativeGuidedJoinStore {
         next.approvalExpiresAt = response.expiresAt
         next.statusExpiresAt = response.statusExpiresAt
         return try apply(response, to: next)
-    }
-
-    private func discoversEnrollmentIntent(_ invitation: NativeJoinInvitation) async -> Bool {
-        struct Discovery: Decodable { let capabilities: [String] }
-        guard let reply = try? await transport.enrollmentDiscovery(invitation.enrollmentURL,
-                                                                  rootDER: invitation.trustedRootDER),
-              reply.statusCode == 200,
-              let discovery = try? JSONDecoder().decode(Discovery.self, from: reply.data) else { return false }
-        return discovery.capabilities.contains("enrollment_kind")
     }
 
     func checkApproval() async throws -> NativeJoinAttempt {
@@ -710,7 +694,8 @@ final class NativeGuidedJoinStore {
         let record = saved.record
         if saved.cleanupPending == true {
             if saved.v2SignOut == true {
-                try NativeRelayLifecycle.clearV2Storage(for: record)
+                try NativeRelayLifecycle.clearV2Storage(for: record,
+                    keepingSavedMessages: saved.replacement == nil)
                 if try enrollment.accounts().allSatisfy({ sameInstallation($0, record) }) {
                     try enrollment.clearV2APNsToken()
                 }
@@ -885,6 +870,8 @@ final class NativeGuidedJoinStore {
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
+        // Saved join data is unreadable, not missing, before the first unlock.
+        try NativeEnrollmentError.checkCredentialRead(status)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = result as? Data else { throw NativeEnrollmentError.identityStorage }
         return data

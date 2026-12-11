@@ -20,59 +20,14 @@ public enum ServerModelV2Projection {
         RequestKey(accountScope: identity.personID, senderID: sender, messageID: itemID)
     }
 
+    /// The whole model projected afresh. The live path keeps a
+    /// `ServerModelV2Projector`, which gives the same result for the same model
+    /// while projecting only what changed since its last publish.
     public static func cachedState(_ model: ServerModelV2, identity: ProfileIdentity,
                                    handoffCaptions: Bool = false,
                                    answerScreenRules: AnswerScreenRules = .today) -> CachedAttentionServerState {
-        let ordered = model.orderedItems
-        let keys = Dictionary(uniqueKeysWithValues: ordered.map {
-            ($0.itemID, key(for: $0.itemID, sender: $0.sender, identity: identity))
-        })
-
-        var requests: [RequestKey: StoredRequest] = [:]
-        for item in ordered {
-            guard let key = keys[item.itemID] else { continue }
-            let order: UInt64
-            if let arrival = item.arrival {
-                order = serverArrivalBase + arrival
-            } else if let local = model.arrivalOrder[item.itemID] {
-                order = local
-            } else {
-                continue
-            }
-            requests[key] = StoredRequest(key: key, originalPayload: item.message)
-                .assigningAcceptanceOrder(order)
-        }
-
-        var remoteStates: [RequestKey: RemoteRequestState] = [:]
-        var conversations: [RequestKey: ConversationThread] = [:]
-        var readPositions: [RequestKey: UInt64] = [:]
-        for item in ordered {
-            guard let key = keys[item.itemID] else { continue }
-            remoteStates[key] = RemoteRequestState(state: terminalState(item.terminal),
-                                                   accountAnswerOutcome: answerOutcome(item.terminal?.answer))
-            let entries = model.orderedEntries(of: item.itemID)
-            var conversation = thread(for: item, key: key, entries: entries)
-            conversation.handoffCaptions = handoffCaptions
-            if handoffCaptions {
-                for entry in entries where model.needsHandoffCaptionRefresh(entry) &&
-                    (entry.speaker?.id ?? identity.personID) == identity.personID {
-                    conversation.facts[entry.entryID]?.handoffCaptionRefreshPending = true
-                }
-            }
-            conversations[key] = conversation
-            if let read = item.chat.readPosition,
-               let position = entries.first(where: { $0.entryID == read })?.position {
-                readPositions[key] = position
-            }
-        }
-
-        return CachedAttentionServerState(
-            identity: identity, requests: requests, remoteStates: remoteStates,
-            cursor: 0, conversationCursor: 0, conversations: conversations,
-            inboxView: inboxView(ordered, keys: keys, model: model),
-            currentRequestKeys: Set(keys.values),
-            chatReadPositions: readPositions, priorityLevels: model.settings?.priorityLevels,
-            answerScreenRules: answerScreenRules)
+        ServerModelV2Projector().cachedState(model, identity: identity, handoffCaptions: handoffCaptions,
+                                             answerScreenRules: answerScreenRules)
     }
 
     /// Server arrival numbers sit above every local one.
@@ -97,10 +52,11 @@ public enum ServerModelV2Projection {
         }
     }
 
-    static func answerOutcome(_ answer: APIAnswer?) -> AccountAnswerOutcome? {
+    public static func answerOutcome(_ answer: APIAnswer?) -> AccountAnswerOutcome? {
         guard let answer else { return nil }
         switch answer.kind {
-        case "seen": return .seen
+        // The checkmark's outcome: `acknowledged` once Seen is split.
+        case "seen", "acknowledged": return .seen
         case "reply": return .reply(answer.text ?? ExactText(""))
         case "no_comment": return .noComment
         case "default": return .defaultAnswer(value: answer.value, text: answer.text)
@@ -111,6 +67,11 @@ public enum ServerModelV2Projection {
             // Chosen by the screen, never by the value's shape; null is a value.
             guard let value = answer.value else { return nil }
             return .result(value)
+        case "groups":
+            let groups = (answer.groups ?? []).compactMap { group in
+                answerOutcome(group.answer).map { AccountGroupAnswerOutcome(id: group.id, answer: $0) }
+            }
+            return groups.isEmpty ? nil : .groups(groups)
         default: return nil
         }
     }
@@ -123,6 +84,8 @@ public enum ServerModelV2Projection {
         thread.currentItemFiles = item.files
         thread.terminal = terminalState(item.terminal)
         thread.chatNeverCloses = true
+        thread.chatClosesAtMilliseconds = item.chat.closesAtMs
+        thread.chatClosed = item.chat.closed
         thread.shared = item.shared
         thread.answerSpeaker = item.terminal?.speaker
         if item.shared != nil { thread.sharedUnreadReplies = item.chat.unreadReplies }
@@ -142,7 +105,7 @@ public enum ServerModelV2Projection {
             case "origin": .origin
             default: .server
             }
-            let turn = ConversationTurn(
+            var turn = ConversationTurn(
                 id: entry.entryID,
                 binding: ConversationBinding(request: key, revision: entry.requestRevision),
                 author: author, sessionHandle: item.itemID, text: entry.text ?? ExactText(""),
@@ -150,6 +113,7 @@ public enum ServerModelV2Projection {
                 contentRedacted: entry.state == "retracted" || entry.state == "withdrawn" ? true : nil,
                 kind: kind, resultStatus: entry.result?.status, conversationSequence: entry.position,
                 speaker: entry.speaker, createdAtMilliseconds: entry.atMs)
+            turn.via = entry.via
             thread.turns.append(turn)
             if let delivery = entry.delivery, author != .person || turn.isOwnTurn {
                 var facts = ConversationTurnFacts(acceptedAtMilliseconds: entry.atMs)
@@ -166,6 +130,19 @@ public enum ServerModelV2Projection {
                         acknowledgerSystem: nil, acknowledgerAgent: delivery.agent)
                 default: break
                 }
+                for report in delivery.fileUses ?? [] {
+                    switch report.transfer {
+                    case "transferred": facts.fileTransfers[report.fileID] = .transferred
+                    case "not_transferred":
+                        facts.fileTransfers[report.fileID] = .notTransferred(reason: report.transferReason ?? ExactText(""))
+                    default: break
+                    }
+                    switch report.use {
+                    case "used": facts.fileUses[report.fileID] = .used
+                    case "unusable": facts.fileUses[report.fileID] = .unusable(reason: report.useReason)
+                    default: break
+                    }
+                }
                 thread.facts[entry.entryID] = facts
             }
         }
@@ -179,14 +156,16 @@ public enum ServerModelV2Projection {
 
     /// Replies are chat turns (the person's are discussions); revision entries
     /// mark a new request revision. Lifecycle and availability entries are
-    /// carried on the item instead.
+    /// carried on the item instead. A kind added after this build is shown as
+    /// the update placeholder.
     static func turnKind(_ entry: APIEntry) -> ConversationTurn.Kind? {
         switch entry.kind {
         case "reply": entry.author == "person" ? .discussion : .reply
         case "revision": .revision
         // Today's result status turns (contract round 7).
         case "result": .result
-        default: nil
+        case "lifecycle", "availability": nil
+        default: .unrecognized
         }
     }
 
@@ -240,47 +219,6 @@ public enum ServerModelV2Projection {
                                   postedAtMilliseconds: quote?.atMs,
                                   priority: unread > 0 ? Self.priority(item.chat.replyPriority?.level) : nil))
     }
-
-    static func inboxView(_ ordered: [APIItem], keys: [ExactText: RequestKey], model: ServerModelV2) -> InboxView {
-        let entries = ordered.compactMap { item -> InboxViewEntry? in
-            guard let key = keys[item.itemID] else { return nil }
-            return InboxViewEntry(key: key, priority: Self.priority(item.rank.level),
-                                  score: item.rank.score.flatMap { Double($0.lexeme) },
-                                  thread: item.thread,
-                                  dueAtMilliseconds: item.rank.dueAtMs.map { Int($0) },
-                                  itemCreatedAtMilliseconds: item.createdAtMs, itemSeen: item.seen,
-                                  progressDismissed: item.progressDismissed)
-        }
-        // Item rows and unread-reply rows share Rank.key's space.
-        var rows: [(sortKey: [UInt8], item: InboxViewListItem)] = []
-        for item in ordered {
-            guard let key = keys[item.itemID] else { continue }
-            let state: InboxFreeSection.State = item.rank.section == "resolved" ? .history : .active
-            let group: InboxFreeSection.Group = item.rank.group == "earlier_messages" ? .earlierMessages : .common
-            rows.append((Array(item.rank.key.rawValue.utf8),
-                         InboxViewListItem(kind: .message, key: key,
-                                           score: item.rank.score.flatMap { Double($0.lexeme) },
-                                           freeSection: InboxFreeSection(state: state, group: group))))
-            if let row = replyRow(for: item, key: key, model: model) {
-                rows.append(row)
-            }
-        }
-        let listItems = rows.sorted { $0.sortKey.lexicographicallyPrecedes($1.sortKey) }.map(\.item)
-        // Each held agent reply's own priority, for the reply rows and New.
-        let replies = ordered.flatMap { item -> [InboxViewReply] in
-            guard let key = keys[item.itemID] else { return [] }
-            return model.orderedEntries(of: item.itemID).compactMap { entry in
-                guard entry.kind == "reply", entry.author == "origin", let priority = entry.priority else { return nil }
-                return InboxViewReply(key: key, conversationSequence: entry.position,
-                                      priority: Self.priority(priority.level),
-                                      score: priority.score.flatMap { Double($0.lexeme) })
-            }
-        }
-        let freeOrder = ordered.contains { $0.rank.group != nil } ||
-            listItems.contains { $0.kind == .reply && $0.freeSection != nil }
-        return InboxView(revision: ExactText("v2"), entries: entries, replies: replies, listItems: listItems,
-                         freeOrderVersion: freeOrder ? 1 : nil)
-    }
 }
 
 /// The one way the v2 model reaches the screen. The answer-screen rules
@@ -295,10 +233,16 @@ public final class ServerModelV2Presentation: @unchecked Sendable {
 
     private let lock = NSLock()
     private var me: APIMe?
+    /// Each publish projects only the items that changed since the last one.
+    private let projector = ServerModelV2Projector()
+
+    /// The version this build declares; tests may name a later one.
+    private let apiPin: String
 
     /// `savedMe` is the last `GET /v2/me` kept with the model, so a launch
     /// without a connection shows the saved model under the same rules.
-    public init(savedMe: APIMe? = nil) {
+    public init(savedMe: APIMe? = nil, apiPin: String = HarklightAPIVersion.pin) {
+        self.apiPin = apiPin
         if let savedMe { apply(savedMe) }
     }
 
@@ -309,12 +253,22 @@ public final class ServerModelV2Presentation: @unchecked Sendable {
 
     public var answerScreenRules: AnswerScreenRules? { lock.withLock { me.map(AnswerScreenRules.v2) } }
     public var progressDismissalEnabled: Bool { lock.withLock { me?.features["progress_dismissal"] == true } }
+    /// True when this client and the Server speak a version with Seen split
+    /// from Acknowledged. Before the first `GET /v2/me`, the baseline.
+    public var seenAcknowledgedSplit: Bool {
+        lock.withLock { HarklightAPIVersion.includesSeenAcknowledgedSplit(me?.api, pin: apiPin) }
+    }
+    public var viewedSeenEnabled: Bool {
+        lock.withLock {
+            me?.features["seen"] == true && HarklightAPIVersion.includesSeenAcknowledgedSplit(me?.api, pin: apiPin)
+        }
+    }
     public var hasRules: Bool { lock.withLock { me != nil } }
     public var uploadCap: APIUploadCap? { lock.withLock { me?.uploadCap } }
 
     public func cachedState(_ model: ServerModelV2, identity: ProfileIdentity) throws -> CachedAttentionServerState {
         guard let me = lock.withLock({ self.me }) else { throw PresentationError.rulesNotRead }
-        return ServerModelV2Projection.cachedState(model, identity: identity,
+        return projector.cachedState(model, identity: identity,
             handoffCaptions: me.handoffCaptionsEnabled, answerScreenRules: .v2(me))
     }
 }

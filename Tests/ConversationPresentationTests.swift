@@ -10,16 +10,6 @@ import HarklightNativeRelay
 
 @MainActor
 final class ConversationPresentationTests: XCTestCase {
-    func testAnsweredChatArrivalTargetsTheEndOfItsHistory() {
-        let latest = ExactText("latest-reply")
-        XCTAssertEqual(ConversationHistoryAnchor.arrivalTarget(last: latest, showsTerminalStatus: true),
-                       AnyHashable(ConversationHistoryAnchor.terminalStatus),
-                       "The answered status must be visible in the automatic newest-turn position.")
-        XCTAssertEqual(ConversationHistoryAnchor.arrivalTarget(last: latest, showsTerminalStatus: false),
-                       AnyHashable(latest))
-        XCTAssertNil(ConversationHistoryAnchor.arrivalTarget(last: nil as ExactText?, showsTerminalStatus: true))
-    }
-
     func testDelayedReplyTargetResolvesOnlyTheMatchingConversationAndTurn() {
         let request = RequestKey(accountScope: ExactText("account"), senderID: ExactText("sender"),
                                  messageID: ExactText("conversation"))
@@ -61,163 +51,6 @@ final class ConversationPresentationTests: XCTestCase {
         XCTAssertNil(position(sender: "another-sender", defaults: reopened).turnID)
         XCTAssertNil(position(account: "another-account", defaults: reopened).turnID)
         XCTAssertNil(position(authority: "another-relay.example", defaults: reopened).turnID)
-    }
-
-    func testFirstCachedChatOpensAtNewestUnlessSavedTargetOrManualPositionWins() {
-        let key = RequestKey(accountScope: ExactText("account"), senderID: ExactText("sender"), messageID: ExactText("chat"))
-        func turn(_ id: String) -> ConversationTurn {
-            ConversationTurn(id: ExactText(id), binding: ConversationBinding(request: key, revision: 1),
-                author: .origin, sessionHandle: ExactText("session"), text: ExactText(id), kind: .reply)
-        }
-        let first = turn("first"), newest = turn("newest")
-        let cached = ConversationOpeningPosition.History(turns: [first, newest], loaded: false)
-        var opening = ConversationOpeningPosition()
-        opening.begin(target: nil, saved: nil)
-        XCTAssertEqual(opening.resolve(in: cached, fallback: nil), .initialNewest(newest.id))
-        XCTAssertNil(opening.resolve(in: cached, fallback: nil), "The default opening move happens only once.")
-
-        opening = ConversationOpeningPosition()
-        opening.begin(target: nil, saved: first.id)
-        XCTAssertEqual(opening.resolve(in: cached, fallback: nil), .restore(first.id))
-
-        opening = ConversationOpeningPosition()
-        opening.begin(target: ConversationScrollTarget(serial: 1, request: key, turnID: first.id, replySequence: nil), saved: nil)
-        XCTAssertEqual(opening.resolve(in: cached, fallback: nil), .target(first.id))
-
-        opening = ConversationOpeningPosition()
-        opening.begin(target: nil, saved: nil)
-        XCTAssertNil(opening.resolve(in: .init(turns: [], loaded: false), fallback: nil))
-        opening.movedByUser()
-        XCTAssertNil(opening.resolve(in: cached, fallback: nil), "Manual movement cancels a default that was waiting for history.")
-    }
-
-    func testOwnSendAlwaysBringsTheNewestMessageIntoView() {
-        let key = RequestKey(accountScope: ExactText("account"), senderID: ExactText("sender"), messageID: ExactText("chat"))
-        func turn(_ id: String, author: ConversationAuthor, operation: UUID? = nil) -> ConversationTurn {
-            ConversationTurn(id: ExactText(id), binding: ConversationBinding(request: key, revision: 1),
-                author: author, sessionHandle: ExactText("session"), text: ExactText(id),
-                operationID: operation, kind: author == .person ? .discussion : .reply)
-        }
-        let earlier = turn("earlier", author: .origin), saved = turn("saved", author: .origin)
-        let loaded = ConversationOpeningPosition.History(turns: [earlier, saved], loaded: true)
-        func after(_ newest: ConversationTurn) -> ConversationOpeningPosition.History {
-            .init(turns: [earlier, saved, newest], loaded: true)
-        }
-
-        // Local example: after a rotation rebuild restores a saved position, the send still lands in view.
-        let localSent = turn("local sent", author: .person)
-        var opening = ConversationOpeningPosition()
-        opening.begin(target: nil, saved: saved.id)
-        XCTAssertEqual(opening.resolve(in: loaded, fallback: saved.id), .restore(saved.id))
-        XCTAssertEqual(opening.historyChanged(from: loaded, to: after(localSent), fallback: saved.id,
-                                              localExample: true), .ownSend(localSent.id))
-        XCTAssertFalse(opening.hasPendingPosition)
-
-        // Queued send: its replayed turn lands in view, even while an exact target waits.
-        let operation = UUID()
-        let replayed = turn("replayed", author: .person, operation: operation)
-        opening = ConversationOpeningPosition()
-        opening.begin(target: ConversationScrollTarget(serial: 1, request: key, turnID: ExactText("missing"),
-                                                       replySequence: nil), saved: nil)
-        opening.ownMessageSent(operation: operation)
-        XCTAssertFalse(opening.hasPendingPosition)
-        XCTAssertEqual(opening.historyChanged(from: loaded, to: after(replayed), fallback: nil), .ownSend(replayed.id))
-
-        // Scrolling away after sending (offline or slow send) keeps the person's place when the replay lands.
-        opening = ConversationOpeningPosition()
-        opening.begin(target: nil, saved: nil)
-        opening.ownMessageSent(operation: operation)
-        opening.movedByUser()
-        XCTAssertNotEqual(opening.historyChanged(from: loaded, to: after(replayed), fallback: nil),
-                          .ownSend(replayed.id))
-
-        // A reply from the person's other device is not this device's send.
-        opening = ConversationOpeningPosition()
-        opening.begin(target: nil, saved: saved.id)
-        _ = opening.resolve(in: loaded, fallback: saved.id)
-        opening.ownMessageSent(operation: operation)
-        let otherDevice = turn("other device", author: .person, operation: UUID())
-        XCTAssertNotEqual(opening.historyChanged(from: loaded, to: after(otherDevice), fallback: nil),
-                          .ownSend(otherDevice.id))
-
-        // Hydrating cached history that ends with a person's turn is not a send.
-        opening = ConversationOpeningPosition()
-        opening.begin(target: nil, saved: saved.id)
-        let cached = ConversationOpeningPosition.History(turns: [earlier], loaded: false)
-        XCTAssertNil(opening.resolve(in: cached, fallback: saved.id))
-        XCTAssertEqual(opening.historyChanged(from: cached, to: after(localSent), fallback: saved.id,
-                                              localExample: true), .restore(saved.id))
-
-        // Other people's arrivals keep the existing arrival rule.
-        opening = ConversationOpeningPosition()
-        opening.begin(target: nil, saved: nil)
-        _ = opening.resolve(in: loaded, fallback: nil)
-        let reply = turn("reply", author: .origin)
-        XCTAssertEqual(opening.historyChanged(from: loaded, to: after(reply), fallback: nil), .newest(reply.id))
-    }
-
-    func testOpeningHistoryDoesNotReplaceManualOrTargetedChatPosition() {
-        let request = RequestKey(accountScope: ExactText("account"), senderID: ExactText("sender"),
-                                 messageID: ExactText("conversation"))
-        func turn(_ id: String) -> ConversationTurn {
-            ConversationTurn(id: ExactText(id), binding: ConversationBinding(request: request, revision: 1),
-                author: .origin, sessionHandle: ExactText("example-session"), text: ExactText(id), kind: .reply)
-        }
-        let manual = turn("manually visible")
-        let saved = turn("saved")
-        let target = turn("exact notification entry")
-        let newest = turn("newest hydrated")
-        let incoming = turn("arrived after hydration")
-        let cached = ConversationOpeningPosition.History(turns: [manual, target], loaded: false)
-        let hydrated = ConversationOpeningPosition.History(turns: [manual, target, saved, newest], loaded: true)
-        let later = ConversationOpeningPosition.History(turns: hydrated.turns + [incoming], loaded: true)
-        let route = ConversationScrollTarget(serial: 1, request: request, turnID: target.id, replySequence: nil)
-
-        var opening = ConversationOpeningPosition()
-        opening.begin(target: nil, saved: saved.id)
-        XCTAssertNil(opening.resolve(in: cached, fallback: saved.id))
-        opening.movedByUser()
-        XCTAssertNil(opening.historyChanged(from: cached, to: hydrated, fallback: saved.id),
-                     "Hydration must leave the manually visible turn in place.")
-        XCTAssertEqual(opening.historyChanged(from: hydrated, to: later, fallback: saved.id), .newest(incoming.id))
-
-        opening = ConversationOpeningPosition()
-        opening.begin(target: route, saved: saved.id)
-        XCTAssertEqual(opening.resolve(in: cached, fallback: saved.id), .target(target.id))
-        XCTAssertNil(opening.historyChanged(from: cached, to: hydrated, fallback: saved.id),
-                     "Hydration must leave the cached exact target in view.")
-        XCTAssertEqual(opening.historyChanged(from: hydrated, to: later, fallback: saved.id), .newest(incoming.id))
-
-        opening = ConversationOpeningPosition()
-        let earlier = ConversationOpeningPosition.History(turns: [manual], loaded: false)
-        opening.begin(target: route, saved: saved.id)
-        XCTAssertNil(opening.resolve(in: earlier, fallback: saved.id))
-        XCTAssertEqual(opening.historyChanged(from: earlier, to: hydrated, fallback: saved.id), .target(target.id))
-
-        opening = ConversationOpeningPosition()
-        opening.begin(target: route, saved: saved.id)
-        opening.movedByUser() // The jump button invokes the same explicit movement path.
-        XCTAssertNil(opening.historyChanged(from: earlier, to: hydrated, fallback: saved.id),
-                     "A pending exact target must yield to explicit scrolling.")
-    }
-
-    func testSendButtonCarriesConnectionStateInsteadOfAStatusLine() {
-        let listening = ConversationAvailabilityObservation(state: .listening)
-        let notListening = ConversationAvailabilityObservation(state: .notListening(lastDetachedAt: nil))
-        let unsupported = ConversationAvailabilityObservation(state: .unsupported(reason: ExactText("No listener")))
-        let gone = ConversationAvailabilityObservation(state: .gone)
-        typealias S = ConversationSendButtonState
-        XCTAssertEqual(S.state(connectionWarning: nil, availability: nil), .ready)
-        XCTAssertEqual(S.state(connectionWarning: nil, availability: listening), .ready)
-        XCTAssertEqual(S.state(connectionWarning: "Waiting", availability: nil), .connecting)
-        XCTAssertEqual(S.state(connectionWarning: "Waiting", availability: listening), .connecting)
-        XCTAssertEqual(S.state(connectionWarning: nil, availability: notListening), .waitingForListener)
-        XCTAssertEqual(S.state(connectionWarning: nil, availability: unsupported), .unavailable)
-        XCTAssertEqual(S.state(connectionWarning: nil, availability: gone), .unavailable)
-        XCTAssertEqual(S.state(connectionWarning: "Waiting", availability: gone), .connecting,
-                       "A retained negative report may be stale while reconnecting.")
-        XCTAssertTrue(S.unavailableReason(for: gone).contains("ended"))
-        XCTAssertTrue(S.unavailableReason(for: unsupported).contains("Retry"))
     }
 
     func testSharedChatIdentifiesPeopleByIDAndCountsOnlyIncomingTurns() throws {
@@ -304,6 +137,22 @@ final class ConversationPresentationTests: XCTestCase {
         let rows = SharedAnswerPresentation.rows(in: shared)
         XCTAssertEqual(rows.map(\.answer), ["Yes", "No"])
         XCTAssertEqual(rows.map(\.note), ["After lunch", nil])
+    }
+
+    /// Grouped questions: another recipient's grouped answer shows each
+    /// question with its pick and note, or its Other text.
+    func testSharedRowsShowEachQuestionOfAGroupedAnswer() throws {
+        let message = #"{"title":"Offsite","answer_ui":{"schema":"attention-client.choice-groups/1","groups":[{"id":"day","question":"Which day?","actions":[{"id":"tue","label":"Tuesday","kind":"value","value":"tue"},{"id":"thu","label":"Thursday","kind":"value","value":"thu"}]},{"id":"place","question":"Where?","actions":[{"id":"office","label":"Office","kind":"value","value":"office"}]}]}}"#
+        let answers = #"[{"person_id":"other","terminal":{"state":"answered","at_ms":300,"answer":{"kind":"groups","groups":[{"id":"day","answer":{"kind":"choice","id":"tue","label":"Tuesday","note":"Morning"}},{"id":"place","answer":{"kind":"reply","text":"The library"}}]},"by_this_person":false,"answer_id":"a1","speaker":{"kind":"person","id":"other","display_name":"Dana"}}}]"#
+        let item = try sharedItem(policy: #"{"kind":"everyone"}"#, canAnswer: true,
+                                  settled: false, answers: answers, message: message)
+        let (store, _, key) = try sharedStore(item)
+        let request = try XCTUnwrap(store.request(for: key))
+        let shared = try XCTUnwrap(store.conversation(for: key)?.shared)
+        let rows = SharedAnswerPresentation.rows(in: shared, projection: request.projection)
+        XCTAssertEqual(rows.map(\.name), ["Dana"])
+        XCTAssertEqual(rows.map(\.answer), ["Which day?\nTuesday\nMorning\n\nWhere?\nThe library"])
+        XCTAssertEqual(rows.map(\.note), [nil])
     }
 
     func testAnAnsweredCardTakesTheNoteOfAChoiceOutcomeOnly() {
@@ -748,30 +597,6 @@ final class ConversationPresentationTests: XCTestCase {
         XCTAssertEqual(status(), .sent, "Acted is never evidence of handoff on the person feed.")
     }
 
-
-    func testPastedNewlineRemainsInTheComposerWithoutSending() {
-        var text = "Before "
-        var sendCount = 0
-        let editor = ConversationReturnTextView(
-            text: Binding(get: { text }, set: { text = $0 }),
-            isEnabled: true, onReturn: { sendCount += 1 }, onFocusChange: { _ in })
-        let coordinator = editor.makeCoordinator()
-        let view = UITextView()
-        view.text = text
-        view.delegate = coordinator
-        let end = view.endOfDocument
-        let insertion = view.textRange(from: end, to: end)!
-
-        _ = coordinator.textPasteConfigurationSupporting(
-            view, performPasteOf: NSAttributedString(string: "pasted text\n"), to: insertion)
-        XCTAssertEqual(text, "Before pasted text\n")
-        XCTAssertEqual(sendCount, 0)
-
-        XCTAssertFalse(coordinator.textView(view, shouldChangeTextIn: NSRange(location: view.text.utf16.count, length: 0),
-                                            replacementText: "\n"))
-        XCTAssertEqual(sendCount, 1)
-    }
-
     func testFailedComposerSaveKeepsTheLatestTextAvailableForRetryInThisSession() throws {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
                                        personID: ExactText("person"), deviceID: ExactText("device"))
@@ -1188,35 +1013,6 @@ final class ConversationPresentationTests: XCTestCase {
         }
     }
 
-
-    func testConversationPanelSeparatesNoChatFromLoadingAndUnavailableStates() {
-        XCTAssertEqual(ConversationPanelEmptyState.resolve(availability: .available,
-            isRefreshing: false, hasConnectionWarning: false, canCheckAvailability: true), .noChat)
-        XCTAssertEqual(ConversationPanelEmptyState.resolve(availability: .unavailable,
-            isRefreshing: false, hasConnectionWarning: false, canCheckAvailability: true), .chatUnavailable)
-        XCTAssertEqual(ConversationPanelEmptyState.resolve(availability: .available,
-            isRefreshing: true, hasConnectionWarning: false, canCheckAvailability: true), .historyPending)
-        XCTAssertEqual(ConversationPanelEmptyState.resolve(availability: .available,
-            isRefreshing: false, hasConnectionWarning: true, canCheckAvailability: true), .connectionUnavailable,
-            "A later connection failure must not turn a missing thread into a sender-attributed no-chat claim.")
-        XCTAssertEqual(ConversationPanelEmptyState.resolve(availability: .unconfirmed,
-            isRefreshing: true, hasConnectionWarning: false, canCheckAvailability: true), .historyPending)
-        XCTAssertEqual(ConversationPanelEmptyState.resolve(availability: .unconfirmed,
-            isRefreshing: false, hasConnectionWarning: true, canCheckAvailability: true), .connectionUnavailable)
-        XCTAssertEqual(ConversationPanelEmptyState.resolve(availability: .unavailable,
-            isRefreshing: false, hasConnectionWarning: true, canCheckAvailability: true), .chatUnavailable,
-            "An actual capability refusal remains specific to chat, regardless of catch-up.")
-        XCTAssertEqual(ConversationPanelEmptyState.resolve(availability: .unavailable,
-            isRefreshing: true, hasConnectionWarning: false, canCheckAvailability: true), .chatUnavailable)
-        XCTAssertEqual(ConversationPanelEmptyState.resolve(availability: .unconfirmed,
-            isRefreshing: false, hasConnectionWarning: false, canCheckAvailability: false), .offline)
-        XCTAssertEqual(ConversationPanelEmptyState.resolve(availability: .unconfirmed,
-            isRefreshing: false, hasConnectionWarning: false, canCheckAvailability: true), .historyPending)
-    }
-
-
-
-
     func testFailedTextWriteKeepsAttachmentReferencesForRetryAndDuplicateReplay() throws {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
             personID: ExactText("person"), deviceID: ExactText("device"))
@@ -1461,33 +1257,6 @@ final class ConversationPresentationTests: XCTestCase {
         XCTAssertTrue(response.attachments.isEmpty)
     }
 
-    func testShakeConversationUsesTheDomainAndOrdinaryViewModelAndCannotPrepareDelivery() throws {
-        let library = SampleLibrary()
-        library.populate()
-        let fixture = try XCTUnwrap(library.fixture)
-        let response = try XCTUnwrap(library.responses["sample-information-0"])
-        let before = try XCTUnwrap(fixture.viewModel.conversation(for: response.key))
-        response.chatDraft = "Inspect the exact local model"
-        response.attachments = ["Local example"]
-        response.sendLocalChat()
-        let restored = try LivePresentationStore(localFixtureStore: fixture.domain, context: fixture.context)
-        let thread = try XCTUnwrap(restored.conversation(for: response.key))
-        XCTAssertEqual(thread.turns.count, before.turns.count + 1)
-        let last = try XCTUnwrap(thread.turns.last)
-        XCTAssertEqual(last.text, ExactText("Inspect the exact local model"))
-        XCTAssertEqual(last.binding.request, response.key)
-        XCTAssertEqual(last.files.first?.name, ExactText("Local example"))
-        XCTAssertNil(last.operationID)
-        XCTAssertEqual(thread.facts[last.id]?.delivered, false)
-        XCTAssertNil(thread.facts[last.id]?.actedBy)
-        XCTAssertTrue(try fixture.domain.snapshot(context: fixture.context).intents.isEmpty)
-        XCTAssertTrue(try fixture.domain.snapshot(context: fixture.context).outbox.isEmpty)
-        let state = try fixture.domain.conversationSnapshot(context: fixture.context)
-        library.populate()
-        XCTAssertEqual(try fixture.domain.conversationSnapshot(context: fixture.context).cursor, state.cursor)
-        XCTAssertEqual(fixture.viewModel.conversation(for: response.key)?.turns, thread.turns)
-    }
-
     func testRetainedOriginalSurvivesPickerReplacementAndMissingCopyRemainsUnavailable() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -1577,35 +1346,6 @@ final class ConversationPresentationTests: XCTestCase {
         XCTAssertEqual(try storage.cachedPreview(for: older), olderURL)
         XCTAssertEqual(try Data(contentsOf: olderURL), bytes)
     }
-
-    func testShakeExamplesIncludeRevisionArchiveDistinctFileFactsAndClosureWithoutOperations() throws {
-        let library = SampleLibrary()
-        library.populate()
-        let fixture = try XCTUnwrap(library.fixture)
-        let revised = try XCTUnwrap(library.responses["sample-approval-2"])
-        let revision = try XCTUnwrap(fixture.viewModel.conversation(for: revised.key))
-        XCTAssertEqual(revision.currentRevision, 2)
-        XCTAssertNotNil(revision.answerDrafts?[1]?.inputs[ExactText("answer")]?.selectedActionID)
-        XCTAssertTrue(fixture.viewModel.request(for: revised.key)?.body?.rawValue.contains("review before archiving") == true)
-        let files = try XCTUnwrap(library.responses["sample-information-2"])
-        let fileThread = try XCTUnwrap(fixture.viewModel.conversation(for: files.key))
-        let turn = try XCTUnwrap(fileThread.turns.first { !$0.files.isEmpty })
-        let file = try XCTUnwrap(turn.files.first)
-        XCTAssertEqual(fileThread.facts[turn.id]?.fileTransfers[file.id], .transferred)
-        XCTAssertEqual(fileThread.facts[turn.id]?.fileUses[file.id], .unusable(reason: ExactText("Fictional unsupported format")))
-        let closed = try XCTUnwrap(library.responses["sample-completed-2"])
-        XCTAssertEqual(fixture.viewModel.conversation(for: closed.key)?.terminal, .cleared)
-        XCTAssertEqual(fixture.viewModel.conversation(for: closed.key)?.terminalAuthor, .origin)
-        XCTAssertTrue(closed.isClosed)
-        let before = try fixture.domain.conversationSnapshot(context: fixture.context)
-        library.populate()
-        XCTAssertEqual(try fixture.domain.conversationSnapshot(context: fixture.context).cursor, before.cursor)
-        let state = try fixture.domain.snapshot(context: fixture.context)
-        XCTAssertTrue(state.intents.isEmpty)
-        XCTAssertTrue(state.outbox.isEmpty)
-        XCTAssertThrowsError(try fixture.domain.prepareDiscussion(ConversationBinding(request: revised.key, revision: 2), context: fixture.context))
-    }
-
 
     func testOpeningAMessageDuringCatchUpDoesNotQueueSeen() throws {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),

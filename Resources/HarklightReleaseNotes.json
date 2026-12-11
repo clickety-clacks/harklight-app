@@ -836,6 +836,96 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "email-first-iphone-sign-in",
+          "symbol": "envelope",
+          "title": "Sign in with your email",
+          "detail": "Enter your email to get a sign-in code. To join with an invitation, choose Sign in with an invite and paste the full link. If sign-in was interrupted, you can continue that attempt or request a new code."
+        },
+        {
+          "id": "digest-five-line-toggle",
+          "symbol": "arrow.up.and.down.text.horizontal",
+          "title": "Skim the FYI Digest",
+          "detail": "Use Compress Messages at the bottom of the FYI Digest to show up to five lines per message. Tap it again to restore full messages."
+        },
+        {
+          "id": "disconnected-inbox-relaunch",
+          "symbol": "tray.full",
+          "title": "Read saved messages after disconnecting",
+          "detail": "Your saved Inbox stays available in read-only mode after you close and reopen Harklight."
+        },
+        {
+          "id": "join-server-compatibility",
+          "symbol": "person.badge.plus",
+          "title": "Join your account across Server versions",
+          "detail": "Invitations work when the Server cannot report its enrollment features, including on older versions."
+        },
+        {
+          "id": "account-app-update",
+          "symbol": "arrow.down.app",
+          "title": "See when an account needs a newer Harklight",
+          "detail": "If an account needs a newer version, Harklight tells you which account and takes you to the update. You can still switch to your other accounts."
+        },
+        {
+          "id": "notifications-for-every-account",
+          "symbol": "bell.badge",
+          "title": "Notifications for every account",
+          "detail": "Notifications now show while Harklight is open, for every account on your phone. Tapping one opens the account it's for."
+        },
+        {
+          "id": "reconnect-after-locked-launch",
+          "symbol": "lock.open",
+          "title": "Stay signed in after your phone was locked",
+          "detail": "If Harklight starts while your phone is locked, it no longer shows the sign-in screen. It reconnects by itself once you unlock. Signing in again to an account that is already on your phone also works, and keeps one entry for it."
+        },
+        {
+          "id": "chat-closes-ten-minutes-after-message",
+          "symbol": "clock",
+          "title": "Chat closes 10 minutes after a message closes",
+          "detail": "You can keep chatting for 10 minutes after a message is answered or closed. Then Chat shows as closed, and anything you typed is kept."
+        },
+        {
+          "id": "live-updates-reconnecting-status",
+          "symbol": "arrow.triangle.2.circlepath",
+          "title": "Clearer live updates status",
+          "detail": "While Harklight reconnects live updates by itself, the Inbox says Reconnecting live updates instead of showing a pause button you couldn’t use. A notification for another account no longer makes live updates look paused."
+        },
+        {
+          "id": "sent-file-status",
+          "symbol": "doc",
+          "title": "Plainer status under files you send",
+          "detail": "The unclear transfer and agent use lines are gone. When your agent reports that it opened a file, you’ll see “Your agent opened it”, and you’ll see a line if it couldn’t."
+        },
+        {
+          "id": "reconnect-after-keychain-unlock",
+          "symbol": "arrow.clockwise",
+          "title": "Stay signed in when reopening Harklight",
+          "detail": "Harklight quietly reconnects when your phone temporarily cannot read your saved sign-in."
+        },
+        {
+          "id": "keep-session-through-connection-problems",
+          "symbol": "wifi",
+          "title": "Stay signed in",
+          "detail": "Harklight no longer signs you out after a brief connection problem."
+        },
+        {
+          "id": "picture-answer-files",
+          "symbol": "photo.on.rectangle",
+          "title": "See pictures in answer choices",
+          "detail": "Picture questions show their attached images when you open them, and send your answer when you tap a picture."
+        },
+        {
+          "id": "picture-choice-shows-pick",
+          "symbol": "checkmark.rectangle",
+          "title": "See which picture you picked",
+          "detail": "Picture choices now show which picture you picked after you answer, and each picture shares one border with its label."
+        },
+        {
+          "id": "sender-via-connection",
+          "symbol": "link",
+          "title": "See which connection a message came through",
+          "detail": "Messages and Chat replies now show the connection they came through next to the sender’s name."
+        },
+        {
           "id": "whats-new-shows-only-new",
           "symbol": "sparkles",
           "title": "What’s New shows only what’s new",
@@ -846,6 +936,60 @@
           "symbol": "keyboard",
           "title": "Smoother typing in long Chat messages",
           "detail": "Typing stays quick as a Chat message gets longer, because the message box no longer remeasures the whole message on every keystroke."
+        },
+        {
+          "id": "consistent-note-fields",
+          "symbol": "text.alignleft",
+          "title": "Consistent text fields",
+          "detail": "Note fields now look like the other text fields, and a picked choice shares one border with its note."
+        },
+        {
+          "id": "one-swipe-action",
+          "symbol": "hand.draw",
+          "title": "One swipe action per message",
+          "detail": "Swiping a message in the Inbox shows just the action that fits: Seen for an FYI, No comment for a request. Clear is gone."
+        },
+        {
+          "id": "swipe-chat-reply-seen",
+          "symbol": "arrowshape.turn.up.left",
+          "title": "Swipe a Chat reply in the Inbox to dismiss it",
+          "detail": "Swipe a Chat reply in the Inbox to mark it Seen. It leaves the Inbox and stays in its message’s Chat."
+        },
+        {
+          "id": "notes-on-picture-picks",
+          "symbol": "photo.badge.plus",
+          "title": "Add a note to any pick",
+          "detail": "On custom answer screens, including picture choices, you can add a note to what you pick. Everyone sees the pick and your note once it’s answered."
+        },
+        {
+          "id": "devices-renamed-connections",
+          "symbol": "link",
+          "title": "Devices is now Connections",
+          "detail": "The Devices page in Settings is now called Connections. It explains that you set up one connection for each agent app on each computer, like Tightbeam, Claude Code or Codex."
+        },
+        {
+          "id": "update-placeholder",
+          "symbol": "arrow.down.app",
+          "title": "Messages from a newer Harklight",
+          "detail": "A message this version can’t show now says so, with a link to update Harklight. Its title and sender stay visible."
+        },
+        {
+          "id": "grouped-questions",
+          "symbol": "list.bullet.rectangle",
+          "title": "Several questions in one message",
+          "detail": "Agents can now ask a few questions in one message. Each has its own choices and Other, and a choice can take a note. Answer every question, then send. On a shared message, you see each person\u2019s answer to every question."
+        },
+        {
+          "id": "synced-seen-and-acknowledged",
+          "symbol": "eye",
+          "title": "Seen and Acknowledged are separate",
+          "detail": "On supported servers, opening a message marks it Seen on your devices. Swipe right to mark a message Seen or left to Acknowledge it. Only Acknowledged sends a response to the agent."
+        },
+        {
+          "id": "progress-page",
+          "symbol": "chart.bar",
+          "title": "See your agents’ progress in one place",
+          "detail": "Open Progress for status bars and their latest updates. The bars fade as the next update comes due. Open a bar for details or clear it when you’re done."
         }
       ]
     }

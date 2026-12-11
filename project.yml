@@ -102,6 +102,7 @@ targets:
           - ConversationSampleUITests.swift
           - FreeRenderedUITests.swift
           - ProgressRenderedUITests.swift
+          - E2E/**
       - path: TestResources/guided-local-tls.p12
         buildPhase: resources
     dependencies:
@@ -139,7 +140,34 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGNING_ALLOWED: NO
         TEST_TARGET_NAME: HarklightConversationUITestHost
+  # The simulator journeys of the e2e suite (e2e/run, ios-iphone and
+  # ios-ipad). They need a stack and the e2e driver, and skip without them.
+  HarklightE2EUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests/E2E
+      - path: UITests/WorkspaceTabQuery.swift
+    dependencies:
+      - target: Harklight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.attentionclient.duo-prototype.e2e.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        IPHONEOS_DEPLOYMENT_TARGET: "27.0"
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGNING_ALLOWED: NO
+        TEST_TARGET_NAME: Harklight
 schemes:
+  HarklightE2E:
+    build:
+      targets:
+        Harklight: all
+    test:
+      config: Debug
+      targets:
+        - HarklightE2EUITests
   Harklight:
     build:
       targets:
