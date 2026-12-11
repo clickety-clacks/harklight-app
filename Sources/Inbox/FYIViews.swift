@@ -381,19 +381,27 @@ struct InboxSortMenu: View {
     }
 }
 
-private struct FYIDigestDensityIcon: Shape {
-    let lineCount: Int
+@MainActor
+private enum FYIDigestDensityIcon {
+    static let compressed = make(lineCount: 3)
+    static let full = make(lineCount: 5)
 
-    func path(in rect: CGRect) -> Path {
-        Path { path in
+    private static func make(lineCount: Int) -> UIImage {
+        let size = CGSize(width: 22, height: 22)
+        return UIGraphicsImageRenderer(size: size).image { renderer in
+            let context = renderer.cgContext
+            context.setStrokeColor(UIColor.black.cgColor)
+            context.setLineWidth(1.5)
+            context.setLineCap(.round)
             let spacing: CGFloat = 3.5
-            let top = rect.midY - CGFloat(lineCount - 1) * spacing / 2
+            let top = size.height / 2 - CGFloat(lineCount - 1) * spacing / 2
             for line in 0..<lineCount {
                 let y = top + CGFloat(line) * spacing
-                path.move(to: CGPoint(x: rect.minX + 3, y: y))
-                path.addLine(to: CGPoint(x: rect.maxX - 3, y: y))
+                context.move(to: CGPoint(x: 3, y: y))
+                context.addLine(to: CGPoint(x: size.width - 3, y: y))
             }
-        }
+            context.strokePath()
+        }.withRenderingMode(.alwaysTemplate)
     }
 }
 
@@ -468,15 +476,9 @@ struct FYIList: View {
                     Button {
                         compressMessages.toggle()
                     } label: {
-                        Label {
-                            Text(compressMessages ? "Compress Messages, On" : "Compress Messages, Off")
-                        } icon: {
-                            FYIDigestDensityIcon(lineCount: compressMessages ? 3 : 5)
-                                .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                                .frame(width: 22, height: 22)
-                        }
-                        .labelStyle(.iconOnly)
+                        Image(uiImage: compressMessages ? FYIDigestDensityIcon.compressed : FYIDigestDensityIcon.full)
                     }
+                    .accessibilityLabel(compressMessages ? "Compress Messages, On" : "Compress Messages, Off")
                     .accessibilityAddTraits(compressMessages ? .isSelected : [])
                     .accessibilityIdentifier("fyi-compress-messages")
                 }

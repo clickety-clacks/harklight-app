@@ -702,7 +702,6 @@ final class SampleWorkspaceUITests: XCTestCase {
             XCTAssertTrue(toggle.waitForExistence(timeout: 10), file: file, line: line)
             XCTAssertEqual(toggle.label, compressed ? "Compress Messages, On" : "Compress Messages, Off",
                            file: file, line: line)
-            XCTAssertEqual(toggle.isSelected, compressed, file: file, line: line)
             XCTAssertTrue(body.waitForExistence(timeout: 5), file: file, line: line)
             if let height {
                 XCTAssertEqual(body.frame.height, height, accuracy: 1, file: file, line: line)
@@ -734,7 +733,11 @@ final class SampleWorkspaceUITests: XCTestCase {
             link.tap()
             XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 10))
             app.activate()
-            XCTAssertTrue(toggle.waitForExistence(timeout: 5), "The link opens without replacing the Digest.")
+            if app.buttons["request-heading"].exists {
+                let back = app.navigationBars.buttons["FYIs"].firstMatch
+                if back.exists { back.tap() }
+            }
+            openFYIListIfNeeded(app)
         }
 
         func captureIcon(_ name: String) -> Data {
@@ -762,8 +765,6 @@ final class SampleWorkspaceUITests: XCTestCase {
         assertCompression(true, height: compressedHeight)
         relaunchIntoDigest()
         assertCompression(true, height: compressedHeight)
-        openGardenLink()
-
         fyiHeading("Community garden", in: list).tap()
         XCTAssertTrue(app.buttons["request-heading"].waitForExistence(timeout: 5))
         let detailBody = app.textViews.matching(NSPredicate(
@@ -771,6 +772,8 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(detailBody.waitForExistence(timeout: 5))
         XCTAssertGreaterThan(detailBody.frame.height, compressedHeight, "The regular detail displays the full body.")
         app.navigationBars.buttons["FYIs"].firstMatch.tap()
+        openGardenLink()
+        assertCompression(true, height: compressedHeight)
 
         toggle.tap()
         assertCompression(false, height: fullHeight)

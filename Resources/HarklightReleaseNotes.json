@@ -887,7 +887,7 @@
           "id": "digest-five-line-toggle",
           "symbol": "line.3.horizontal",
           "title": "Remember how FYIs are displayed",
-          "detail": "The FYI Digest starts with full messages. Use Compress Messages to show up to five lines per message. Harklight remembers your choice the next time you open the Digest."
+          "detail": "The FYI Digest starts with full messages. Use Compress Messages to show up to five lines per message. The icon shows fewer lines when compressed. Harklight remembers your choice when you reopen the Digest or relaunch the app."
         },
         {
           "id": "disconnected-inbox-relaunch",
