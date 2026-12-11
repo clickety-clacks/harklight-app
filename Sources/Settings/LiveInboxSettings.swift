@@ -156,7 +156,7 @@ struct LiveInboxSettings: View {
                     }
                 } else if launch != nil {
                     HarklightFormSection("Connection") {
-                        Text("This phone is registered to this account.")
+                        Text("This device is registered to this account.")
                             .foregroundStyle(.hkSecondary)
                         if let launch {
                             ForEach(launch.unconfirmedAccountDepartures, id: \.archiveID) { departure in

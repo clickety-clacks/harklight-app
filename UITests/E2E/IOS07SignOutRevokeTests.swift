@@ -120,6 +120,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         openSettings(phone)
         let setup = app.buttons["Connect an agent"]
         XCTAssertTrue(phone.reveal(setup))
+        XCTAssertTrue(app.staticTexts["This device is registered to this account."].exists)
         phone.attachScreen("Settings entry for Agent setup")
         phone.tapScrolling(setup)
         XCTAssertTrue(app.buttons["Claude Code"].waitForExistence(timeout: 15))

@@ -839,7 +839,7 @@
           "id": "connect-an-agent-from-settings",
           "symbol": "link",
           "title": "Set up an agent from Settings",
-          "detail": "Choose Connect an agent in Settings for Claude Code or Codex instructions and standalone Tightbeam setup. If you joined by invitation, enter your Server’s HTTPS dashboard address."
+          "detail": "Open Settings on iPhone or iPad and choose Connect an agent for Claude Code, Codex, or standalone Tightbeam setup. Invitation accounts can enter the Server’s HTTPS dashboard address."
         },
         {
           "id": "swipe-mark-seen-or-unseen",
