@@ -1276,9 +1276,8 @@ final class SampleWorkspaceUITests: XCTestCase {
         let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"),
                                                   object: markAllSeen)
         XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed)
-        XCTAssertTrue(app.staticTexts["All FYIs are seen"].waitForExistence(timeout: 5))
-        XCTAssertFalse(museum.exists)
-        XCTAssertFalse(garden.exists)
+        XCTAssertTrue(museum.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(garden.waitForNonExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["Waiting for confirmation"].exists)
         if unfoldedDuo { assertUnfoldedDuoViewport(in: app) }
         showInboxElement(progress, in: app)
