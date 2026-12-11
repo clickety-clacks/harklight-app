@@ -175,6 +175,7 @@ final class ProgressRenderedUITests: XCTestCase {
         let ordinary = app.descendants(matching: .any)["progress-bar-progress-0"].firstMatch
         let blocked = app.descendants(matching: .any)["progress-bar-progress-2"].firstMatch
         XCTAssertTrue(blocked.waitForExistence(timeout: 5))
+        XCTAssertTrue(ordinary.descendants(matching: .any)["progress-update-bar"].firstMatch.exists)
         XCTAssertFalse(ordinary.staticTexts["progress-blocked-reason"].exists)
         try verifyBlockedBar(in: blocked, app: app)
         capture("progress-blocked-list-with-timeout", app)
