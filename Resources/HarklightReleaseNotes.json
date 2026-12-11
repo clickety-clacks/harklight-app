@@ -978,6 +978,12 @@
           "symbol": "eye",
           "title": "Seen and Acknowledged are separate",
           "detail": "On supported servers, opening a message marks it Seen on your devices. Swipe right to mark a message Seen or left to Acknowledge it. Only Acknowledged sends a response to the agent."
+        },
+        {
+          "id": "progress-page",
+          "symbol": "chart.bar",
+          "title": "See your agents’ progress in one place",
+          "detail": "Open Progress for status bars and their latest updates. The bars fade as the next update comes due. Open a bar for details or clear it when you’re done."
         }
       ]
     }

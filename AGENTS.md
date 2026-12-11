@@ -54,7 +54,7 @@ Add a row when you add a flag, update it when the default changes, and delete th
 | --- | --- | --- | --- |
 | `progress_inbox` | Client PO and the Progress feature owner | **on** (recorded exception: Progress was requested, is reviewed and merged in #293, and the server has no flag support yet, so default-off would hide it with no way to turn it on) | the Progress list and detail behavior is accepted |
 | `priority_level_editing` | Client PO and the priority-levels feature owner | off | native read and save of priority levels (#203) are accepted |
-| `progress_page` | Client PO and the Progress page feature owner | off | the Progress page (one Progress entry in the list, the page in the detail pane, Seen for bars) is accepted |
+| `progress_page` | Client PO and the Progress page feature owner | on | the Progress page (one Progress entry in the list, the page in the detail pane, Seen for bars) is accepted |
 | `server_matched_push_routing` | Client PO and the account-aware notifications feature owner | **on** as the app's built-in default, which applies only when a server does not report the flag. Hosted production reports it **off**: the Server reports it on only when its operator's flags file sets it, and Hosted sets none | server-matched notification routing and removing the device's push registration on leaving an account are accepted |
 
 ## Project generation
