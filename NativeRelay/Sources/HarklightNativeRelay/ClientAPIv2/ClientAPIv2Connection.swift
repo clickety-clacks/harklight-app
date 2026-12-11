@@ -1266,6 +1266,8 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             response = try await transport.send(ClientAPIWrites.viewed(itemID: itemID, requestRevision: requestRevision,
                                                                          seen: seen))
         } catch let error as APIError where error.token == .staleRequest {
+            // Refresh the row without replaying the gesture against a newer revision.
+            _ = try? await fetchCurrentItem(itemID)
             return .stale
         } catch let error as APIError where error.token == .unsupported {
             return .ineligible
