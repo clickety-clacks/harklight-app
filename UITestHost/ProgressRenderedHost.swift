@@ -7,6 +7,8 @@ import SwiftUI
 struct ProgressRenderedHost: View {
     @State private var store: LivePresentationStore
     @State private var samples = SampleLibrary()
+    @State private var planEditApplied = false
+    private let applyPlanEdit: (() throws -> Void)?
 
     init() {
         do {
@@ -26,6 +28,7 @@ struct ProgressRenderedHost: View {
             let defaults = UserDefaults(suiteName: "progress-ui-\(UUID().uuidString)")!
             var messages: [StoredRequest] = []
             var projection = ServerModelV2Store(fileURL: nil)
+            var planEdit: Data?
             for index in 0..<(projectsChat ? 3 : 7) {
                 // The Progress page fades bars as their next update comes due,
                 // so its captures use fresh updates; index 5 is past due.
@@ -48,7 +51,8 @@ struct ProgressRenderedHost: View {
                 ]
                 let title = index == 0 ? "Prepare the studio handoff" : "Generated progress work \(index + 1)"
                 if projectsChat {
-                    try Self.addChatProjection(index: index, title: title, progress: progress, to: &projection)
+                    let edit = try Self.addChatProjection(index: index, title: title, progress: progress, to: &projection)
+                    if let edit { planEdit = edit }
                     continue
                 }
                 let member = index == 6 ? NSNull() as Any : progress
@@ -60,11 +64,20 @@ struct ProgressRenderedHost: View {
             if projectsChat {
                 try domain.restoreCachedServerState(ServerModelV2Projection.cachedState(projection.snapshot, identity: identity),
                                                     context: context)
+                if let planEdit {
+                    var edited = projection
+                    try edited.apply([.init(rev: 4, kind: "item", data: planEdit)], cursor: 4)
+                    let cached = try ServerModelV2Projection.cachedState(edited.snapshot, identity: identity)
+                    applyPlanEdit = { try domain.restoreCachedServerState(cached, context: context) }
+                } else {
+                    applyPlanEdit = nil
+                }
                 let availability = NativeConversationAvailability()
                 availability.confirm(for: context, conversationsUnavailable: false)
                 _store = State(initialValue: try LivePresentationStore(store: domain, context: context,
                     conversationAvailability: availability, replyItemAreaDefaults: defaults))
             } else {
+                applyPlanEdit = nil
                 try domain.registerFixtureRequests(messages, context: context)
                 _store = State(initialValue: try LivePresentationStore(localFixtureStore: domain, context: context,
                     replyItemAreaDefaults: defaults))
@@ -74,18 +87,36 @@ struct ProgressRenderedHost: View {
 
     var body: some View {
         LiveContentView(store: store, samples: samples)
+            .safeAreaInset(edge: .bottom) {
+                if let applyPlanEdit, !planEditApplied {
+                    Button("Apply plan revision") {
+                        do {
+                            try applyPlanEdit()
+                            planEditApplied = true
+                        } catch {
+                            preconditionFailure("Could not publish plan fixture revision: \(error)")
+                        }
+                    }
+                    .accessibilityIdentifier("fixture-apply-plan-revision")
+                }
+            }
     }
 
     private static func addChatProjection(index: Int, title: String, progress: [String: Any],
-                                          to projection: inout ServerModelV2Store) throws {
+                                          to projection: inout ServerModelV2Store) throws -> Data? {
         let id = "progress-\(index)"
         let process = index != 0
         let savedReply = index != 1
         var progress = progress
-        if index == 2, ProcessInfo.processInfo.arguments.contains("--progress-blocked") {
+        let plans = index == 2 && ProcessInfo.processInfo.arguments.contains("--progress-plan")
+        if index == 2, plans || ProcessInfo.processInfo.arguments.contains("--progress-blocked") {
             progress["blocked"] = "Waiting for the corrected artwork."
         }
-        let message: [String: Any] = [
+        if plans {
+            progress["plan"] = ["steps": ["Collect artwork", "Package the handoff"],
+                                "current_step": "Collect artwork"]
+        }
+        var message: [String: Any] = [
             "title": title, "message_type": "progress", "progress": progress,
             "sender_kind": process ? "process" : "agent",
             "display_name": process ? "Studio monitor" : "Studio agent",
@@ -96,7 +127,7 @@ struct ProgressRenderedHost: View {
         let hour: UInt64 = 3_600_000
         let updated = index == 0 ? now : now - 3 * hour
         let due = index == 0 ? now + 24 * hour : (index == 1 ? now + hour / 2 : now - hour)
-        let item: [String: Any] = [
+        var item: [String: Any] = [
             "item_id": id, "rev": savedReply ? 2 : 1, "sender": "studio", "request_revision": 1,
             "next_update_due_at_ms": due, "progress_updated_at_ms": updated,
             "message": message, "files": [], "seen": false,
@@ -112,6 +143,14 @@ struct ProgressRenderedHost: View {
             let page = #"{"rev":2,"entries":["# + entry + #"],"older":false}"#
             try projection.apply(APIEntriesPage(json: JSONValue.parse(Data(page.utf8))), of: ExactText(id))
         }
+        guard plans else { return nil }
+        progress["plan"] = ["steps": ["Review corrected artwork", "Export final files", "Package the handoff"],
+                            "current_step": "Export final files"]
+        message["progress"] = progress
+        item["message"] = message
+        item["rev"] = 4
+        item["request_revision"] = 2
+        return try JSONSerialization.data(withJSONObject: item)
     }
 
     private static func message(_ id: String, title: String, progress: Any?,

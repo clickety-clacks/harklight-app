@@ -205,6 +205,56 @@ final class ProgressRenderedUITests: XCTestCase {
         XCTAssertNotEqual(fill, edge)
     }
 
+    func testProgressPlanEditsRefreshTheOpenDetailAndPreserveBlockedProgress() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--progress-rendered", "--progress-chat-projection", "--progress-page",
+                               "--progress-plan", "--harklight-test-inbox-list-light"]
+
+        func openProgress(_ index: Int) -> XCUIElement {
+            app.launch()
+            let entry = app.buttons["inbox-progress"].firstMatch
+            XCTAssertTrue(entry.waitForExistence(timeout: 10))
+            entry.tap()
+            let card = app.descendants(matching: .any)["progress-bar-progress-\(index)"].firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 5))
+            card.tap()
+            let detail = app.scrollViews["progress.detail"]
+            XCTAssertTrue(detail.waitForExistence(timeout: 5))
+            return detail
+        }
+
+        let ordinary = openProgress(0)
+        XCTAssertTrue(ordinary.descendants(matching: .any)["progress-update-bar"].firstMatch.exists)
+        XCTAssertFalse(ordinary.descendants(matching: .any)["progress-plan"].exists)
+        XCTAssertTrue(app.buttons["Chat"].exists)
+        capture("progress-no-plan", app)
+        app.terminate()
+
+        let detail = openProgress(2)
+        let current = detail.staticTexts["progress-current-step"]
+        XCTAssertEqual(current.label, "Collect artwork")
+        XCTAssertTrue(detail.descendants(matching: .any)["progress-plan-step-1"].label.contains("Package the handoff"))
+        let bar = detail.descendants(matching: .any)["progress-update-bar"].firstMatch
+        XCTAssertEqual(bar.value as? String, "45 percent")
+        let before = try barPixels(in: detail, fractions: [0.04, 0.2, 0.49], app: app)
+        XCTAssertTrue(before[0].isGrey)
+        XCTAssertTrue(detail.staticTexts["progress-blocked-reason"].exists)
+        capture("progress-plan-blocked-before", app)
+
+        app.buttons["fixture-apply-plan-revision"].tap()
+        let edited = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Export final files"),
+                                                object: current)
+        XCTAssertEqual(XCTWaiter.wait(for: [edited], timeout: 10), .completed)
+        XCTAssertTrue(detail.descendants(matching: .any)["progress-plan-step-0"].label.contains("Review corrected artwork"))
+        XCTAssertTrue(detail.descendants(matching: .any)["progress-plan-step-2"].label.contains("Package the handoff"))
+        XCTAssertEqual(bar.value as? String, "45 percent")
+        XCTAssertEqual(try barPixels(in: detail, fractions: [0.04, 0.2, 0.49], app: app), before)
+        XCTAssertTrue(detail.staticTexts["progress-blocked-reason"].label.contains("Waiting for the corrected artwork."))
+        XCTAssertTrue(detail.staticTexts["progress-update-note-1"].exists)
+        capture("progress-plan-blocked-after", app)
+    }
+
     private struct RGB: Equatable {
         let red: UInt8
         let green: UInt8

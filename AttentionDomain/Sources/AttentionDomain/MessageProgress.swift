@@ -34,6 +34,8 @@ public struct ProgressSnapshot: Equatable, Sendable {
     public let stage: String
     public let note: String?
     public let blockedReason: String?
+    public let plan: [String]
+    public let currentStep: String?
     public let visits: [ProgressVisit]
 
     public let legend: [String]
@@ -53,6 +55,9 @@ public struct ProgressSnapshot: Equatable, Sendable {
         self.stage = stage
         self.note = raw.uniqueValue(named: "note")?.stringValue?.rawValue
         self.blockedReason = raw.uniqueValue(named: "blocked")?.stringValue?.rawValue
+        let planned = raw.uniqueValue(named: "plan")
+        self.plan = planned?.uniqueValue(named: "steps")?.arrayValues?.compactMap { $0.stringValue?.rawValue } ?? []
+        self.currentStep = planned?.uniqueValue(named: "current_step")?.stringValue?.rawValue
         var seen = Set<ProgressPhase>()
         let phases = visits.compactMap { visit -> ProgressPhase? in
             guard visit.width > 0, let phase = ProgressPhase(rawValue: visit.stage),

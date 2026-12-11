@@ -386,6 +386,9 @@ private struct ProgressDetailUpdates: View {
                 if let reason = snapshot.blockedReason {
                     ProgressBlockedReason(reason: reason)
                 }
+                if !snapshot.plan.isEmpty || snapshot.currentStep != nil {
+                    ProgressDetailPlan(steps: snapshot.plan, currentStep: snapshot.currentStep)
+                }
                 if let note = snapshot.note, !note.isEmpty {
                     ProgressDetailNote(note: note, update: snapshot.visits.indices.last,
                                        saturation: saturation, style: .messageBody)
@@ -398,6 +401,45 @@ private struct ProgressDetailUpdates: View {
                 }
             }
         }
+    }
+}
+
+private struct ProgressDetailPlan: View {
+    let steps: [String]
+    let currentStep: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let currentStep {
+                Text("Current step")
+                    .harklightType(.rowSender)
+                    .foregroundStyle(.hkSecondary)
+                Text(currentStep)
+                    .harklightType(.messageBody, scalesWithMessageText: true)
+                    .foregroundStyle(.hkText)
+                    .accessibilityIdentifier("progress-current-step")
+            }
+            if !steps.isEmpty {
+                Text("Plan")
+                    .harklightType(.rowSender)
+                    .foregroundStyle(.hkSecondary)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(steps.indices, id: \.self) { index in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("\(index + 1).")
+                            .monospacedDigit()
+                            .foregroundStyle(.hkSecondary)
+                        Text(steps[index])
+                            .foregroundStyle(.hkText)
+                    }
+                    .harklightType(.rowBody, scalesWithMessageText: true)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("progress-plan-step-\(index)")
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("progress-plan")
     }
 }
 
