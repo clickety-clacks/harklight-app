@@ -415,7 +415,7 @@ struct NativeSharedSignInView: View {
                         focus = nil
                         step = .standalone
                     } label: {
-                        Label("Sign in to your server", systemImage: "server.rack")
+                        Label("Sign in to a Server", systemImage: "server.rack")
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .buttonStyle(.borderless)
@@ -662,7 +662,7 @@ private struct NativeStandaloneSignInView: View {
     @State private var message: String?
 
     var body: some View {
-        NativeSignInPage(title: origin == nil ? "Sign in to your server" : "Enter your sign-in code") {
+        NativeSignInPage(title: origin == nil ? "Sign in to a Server" : "Enter your sign-in code") {
             Button(action: goBack) { Label(origin == nil ? "Sign-in options" : "Change server",
                                           systemImage: "chevron.left") }
                 .buttonStyle(.borderless)

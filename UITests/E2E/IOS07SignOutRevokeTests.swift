@@ -199,7 +199,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
     private func enterStandaloneAddress(_ origin: String, in phone: E2EApp) {
         let app = phone.app
         XCTAssertTrue(app.textFields["sign-in-email"].waitForExistence(timeout: 15))
-        let standalone = app.buttons["Sign in to your server"]
+        let standalone = app.buttons["Sign in to a Server"]
         XCTAssertTrue(phone.reveal(standalone))
         phone.tapScrolling(standalone)
         let field = app.textFields["sign-in-server"]
