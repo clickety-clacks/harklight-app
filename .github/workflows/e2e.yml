@@ -20,6 +20,10 @@ on:
         description: Server tag or commit to build (empty = the release marked latest)
         type: string
         default: ''
+      require_unseen:
+        description: Require Unseen capability in the person Seen swipe journey
+        type: boolean
+        default: false
       agent_tag:
         description: Agent release tag (empty = the release marked latest)
         type: string
@@ -36,6 +40,7 @@ jobs:
     env:
       HARKLIGHT_E2E_SUITE: ${{ inputs.suite || 'app-lib' }}
       SELECT: ${{ inputs.select || 'all' }}
+      HARKLIGHT_E2E_REQUIRE_UNSEEN: ${{ inputs.require_unseen }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Check out the app

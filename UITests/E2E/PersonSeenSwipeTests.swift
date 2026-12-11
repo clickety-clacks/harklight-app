@@ -14,6 +14,12 @@ final class PersonSeenSwipeTests: XCTestCase {
         try device.join(driver: driver, invitation: try driver.invitation(), deviceName: "Seen swipes \(driver.run)")
         defer { device.app.terminate() }
 
+        let capabilities = try driver.seenCapabilities()
+        XCTAssertTrue(capabilities.seen, "This journey requires advertised features.seen (API \(capabilities.api)).")
+        if ProcessInfo.processInfo.environment["HARKLIGHT_E2E_REQUIRE_UNSEEN"] == "true" {
+            XCTAssertTrue(capabilities.unseen, "The feature-enabled lane requires advertised features.unseen.")
+        }
+
         let agent = try driver.enrollAgent("seen-swipes")
         let message = try agent.send("request", title: "Seen swipe request", extra: ["--choice", "Proceed"])
         let fyi = try agent.send("fyi", title: "Seen swipe FYI")
@@ -21,14 +27,18 @@ final class PersonSeenSwipeTests: XCTestCase {
         let messageRow = try XCTUnwrap(device.row(titled: message.title))
         revealAction("inbox-mark-viewed", label: "Mark Seen", on: messageRow, in: app).tap()
         waitForSeen(messageRow, true, in: app)
-        // A full swipe uses the same action and takes the synced row back to Unseen.
+        // A full swipe uses the same action when the Server supports reversal.
         drag(messageRow, from: 0.12, to: 0.96)
-        waitForSeen(messageRow, false, in: app)
+        waitForSeen(messageRow, !capabilities.unseen, in: app)
+        if !capabilities.unseen {
+            assertNoUnseenAction(on: messageRow, in: app)
+        }
 
         let digest = try XCTUnwrap(device.row(titled: fyi.title))
         XCTAssertTrue(digest.label.contains("1 unseen") || app.staticTexts["1 unseen"].exists, app.debugDescription)
         digest.tap()
-        let fyiRow = app.collectionViews["fyi-list"].descendants(matching: .any)
+        let fyiList = app.collectionViews["fyi-list"]
+        let fyiRow = fyiList.descendants(matching: .any)
             .matching(identifier: "fyi-row-\(fyi.itemID)").firstMatch
         XCTAssertTrue(fyiRow.waitForExistence(timeout: E2EApp.timeout), app.debugDescription)
 
@@ -36,16 +46,42 @@ final class PersonSeenSwipeTests: XCTestCase {
         drag(fyiRow, from: 0.12, to: 0.96)
         let markAll = app.buttons["fyi-mark-all-seen"]
         waitForEnabled(markAll, false, in: app)
-        revealAction("inbox-mark-unviewed", label: "Mark Unseen", on: fyiRow, in: app).tap()
-        waitForEnabled(markAll, true, in: app)
+        if capabilities.unseen {
+            revealAction("inbox-mark-unviewed", label: "Mark Unseen", on: fyiRow, in: app).tap()
+            waitForEnabled(markAll, true, in: app)
+        } else {
+            assertNoUnseenAction(on: fyiRow, in: app)
+            drag(fyiRow, from: 0.12, to: 0.96)
+            // With no leading action, the native back gesture can close the Digest.
+            if fyiList.exists {
+                XCTAssertTrue(fyiRow.exists, "The same FYI must remain in the open Digest.\n\(app.debugDescription)")
+            } else {
+                XCTAssertTrue(digest.waitForExistence(timeout: 5), app.debugDescription)
+                XCTAssertTrue(digest.label.contains("0 unseen") || app.staticTexts["0 unseen"].exists,
+                              app.debugDescription)
+                digest.tap()
+                XCTAssertTrue(fyiRow.waitForExistence(timeout: E2EApp.timeout), app.debugDescription)
+            }
+            waitForEnabled(markAll, false, in: app)
+        }
 
         drag(fyiRow, from: 0.68, to: 0.68 - revealDistance(in: fyiRow))
         XCTAssertTrue(app.buttons["Acknowledge"].waitForExistence(timeout: 5),
                       "Changing person Seen keeps the sender-facing Acknowledge action.\n\(app.debugDescription)")
         device.goBack()
         let returnedDigest = try XCTUnwrap(device.row(titled: fyi.title))
-        XCTAssertTrue(returnedDigest.label.contains("1 unseen") || app.staticTexts["1 unseen"].exists,
+        let unread = capabilities.unseen ? "1 unseen" : "0 unseen"
+        XCTAssertTrue(returnedDigest.label.contains(unread) || app.staticTexts[unread].exists,
                       app.debugDescription)
+        if !capabilities.unseen {
+            print("E2E assertions: does not apply: regular and FYI Mark Unseen reversal; the enrolled app’s GET /v2/me (API \(capabilities.api)) did not advertise features.unseen. Seen and Acknowledge coverage passed.")
+        }
+    }
+
+    private func assertNoUnseenAction(on row: XCUIElement, in app: XCUIApplication) {
+        drag(row, from: 0.34, to: 0.34 + revealDistance(in: row))
+        XCTAssertFalse(app.buttons["inbox-mark-unviewed"].exists, app.debugDescription)
+        XCTAssertFalse(app.buttons["inbox-mark-viewed"].exists, app.debugDescription)
     }
 
     @discardableResult

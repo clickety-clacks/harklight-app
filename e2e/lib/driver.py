@@ -12,11 +12,13 @@ e2e/run. Every request and its outcome are written to the leg's evidence.
   GET  /stack              stack.json as it is now
   POST /verb   {"args": ["owner", "invite"]}            fixture verb (--root added)
   POST /agent  {"identity": "bot", "args": ["send", ...]}  that identity's Agent
+  POST /app-capabilities {"person": "owner"}   Seen features read by the enrolled app
   POST /invite {"person": "owner", "server": "main"}   a one-use invitation; returns its JSON
 """
 import http.server
 import json
 import os
+from pathlib import Path
 import re
 import socketserver
 import subprocess
@@ -26,11 +28,12 @@ import time
 
 
 class Driver:
-    def __init__(self, stack_file, tool, agent, log):
+    def __init__(self, stack_file, tool, agent, log, device):
         self.stack_file = stack_file
         self.tool = tool
         self.agent = agent
         self.log = log
+        self.device = device
         self.lock = threading.Lock()
 
     def stack(self):
@@ -72,6 +75,27 @@ class Driver:
             os.unlink(path)
         return out
 
+    def app_capabilities(self, person):
+        person_id = self.stack()["servers"]["main"]["people"][person]["person_id"]
+        container = subprocess.run(
+            ["xcrun", "simctl", "get_app_container", self.device, "co.clicketyclacks.Harklight", "data"],
+            capture_output=True, text=True, check=True, timeout=15,
+        ).stdout.strip()
+        # Read only the app's saved, authenticated GET /v2/me response. The UI
+        # client negotiated this document itself, on its enrolled identity.
+        for path in Path(container).joinpath("Library", "Application Support", "ClientAPIv2").glob("*/me-v2.json"):
+            me = json.loads(path.read_text())
+            if me.get("principal", {}).get("person_id") != person_id:
+                continue
+            api = me["api"]["version"]
+            features = me["features"]
+            if not isinstance(api, str) or not api or not isinstance(features, dict):
+                raise ValueError("invalid API version or features in the app's saved /v2/me")
+            if any(type(features[name]) is not bool for name in ("seen", "unseen") if name in features):
+                raise ValueError("invalid Seen capability in the app's saved /v2/me")
+            return {"api": api, "seen": features.get("seen", False), "unseen": features.get("unseen", False)}
+        raise ValueError("no saved /v2/me for the enrolled test person")
+
     def identity(self, name):
         for srv in self.stack()["servers"].values():
             for person in srv["people"].values():
@@ -109,10 +133,12 @@ def serve(driver, ready_file):
                     return self.reply(200, driver.verb([str(a) for a in body["args"]]))
                 if self.path == "/agent":
                     return self.reply(200, driver.agent_run(body["identity"], [str(a) for a in body["args"]]))
+                if self.path == "/app-capabilities":
+                    return self.reply(200, driver.app_capabilities(body["person"]))
                 if self.path == "/invite":
                     return self.reply(200, driver.invite(body.get("person"), body.get("server")))
                 self.reply(404, {"error": "not found"})
-            except (KeyError, ValueError, TypeError) as e:
+            except (KeyError, ValueError, TypeError, subprocess.SubprocessError, OSError) as e:
                 self.reply(400, {"error": repr(e)})
 
     class Server(http.server.ThreadingHTTPServer):
@@ -129,7 +155,7 @@ def serve(driver, ready_file):
 
 
 if __name__ == "__main__":
-    stack_file, tool, agent, log, ready = sys.argv[1:6]
-    driver = Driver(stack_file, tool, agent, log)
+    stack_file, tool, agent, log, ready, device = sys.argv[1:7]
+    driver = Driver(stack_file, tool, agent, log, device)
 
     serve(driver, ready)
