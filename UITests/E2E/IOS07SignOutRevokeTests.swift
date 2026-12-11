@@ -133,8 +133,13 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         defer { app.terminate() }
         try await signInToHosted(email: email, mailbox: mail, in: phone)
         openSettings(phone)
-        let hosted = app.buttons[hostedAccount]
-        assertAccount(hosted, isCurrent: true, in: phone)
+        let hostedServer = try XCTUnwrap(URL(string: hostedOrigin)?.host)
+        let currentHosted = app.buttons.matching(NSPredicate(
+            format: "label == %@ OR (label == %@ AND value == %@)",
+            hostedAccount, hostedServer, "Current")).firstMatch
+        assertAccount(currentHosted, isCurrent: true, in: phone)
+        let hostedTitle = currentHosted.label
+        let hosted = app.buttons[hostedTitle]
         phone.tapScrolling(app.buttons["Sign in to another account"])
         try await signInToStandalone(standaloneOrigin, fixture: fixture, in: phone)
 
@@ -165,7 +170,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         assertAccount(standalone, isCurrent: true, in: phone)
         assertAccount(hosted, isCurrent: false, in: phone)
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", standaloneAccount)).count, 1)
-        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", hostedAccount)).count, 1)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", hostedTitle)).count, 1)
         phone.attachScreen("Reauthenticated standalone account still has one Accounts row")
     }
 
