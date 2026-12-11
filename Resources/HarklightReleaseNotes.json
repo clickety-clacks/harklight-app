@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "hosted-sign-out-completes",
+          "symbol": "rectangle.portrait.and.arrow.right",
+          "title": "Finish signing out",
+          "detail": "Harklight leaves your account after the server confirms sign-out."
+        },
+        {
           "id": "email-first-iphone-sign-in",
           "symbol": "envelope",
           "title": "Sign in with your email",
