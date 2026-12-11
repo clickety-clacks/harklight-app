@@ -103,6 +103,79 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         XCTAssertNotNil(phone.row(titled: currentMessage.title))
     }
 
+    func testStandaloneAgentSetupFromSettingsAndSampleReply() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let origin = environment["HARKLIGHT_STANDALONE_FIXTURE_ORIGIN"],
+              let fixture = environment["HARKLIGHT_AGENT_SETUP_FIXTURE_URL"].flatMap(URL.init(string:)) else {
+            throw XCTSkip("Requires the isolated standalone owner-code and named Agent setup fixture.")
+        }
+
+        let phone = E2EApp(extraArguments: ["--harklight-test-no-apns"])
+        let app = phone.app
+        phone.launch()
+        defer { app.terminate() }
+        try await signInToStandalone(origin, fixture: fixture, in: phone)
+        let viewport = app.frame.size
+        print("Native onboarding viewport \(Int(viewport.width))×\(Int(viewport.height)) pt")
+        openSettings(phone)
+        let setup = app.buttons["Connect an agent"]
+        XCTAssertTrue(phone.reveal(setup))
+        XCTAssertTrue(app.staticTexts["This device is registered to this account."].exists)
+        phone.attachScreen("Settings entry for Agent setup")
+        phone.tapScrolling(setup)
+        XCTAssertTrue(app.buttons["Claude Code"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["Codex"].exists)
+        XCTAssertTrue(phone.reveal(app.buttons["Tightbeam"]))
+        XCTAssertFalse(app.buttons["MCP for web-based agents"].exists)
+        phone.attachScreen("Agent setup choices for the selected standalone Server")
+
+        phone.tapScrolling(app.buttons["Claude Code"])
+        XCTAssertTrue(phone.reveal(text("~/.claude/skills/harklight/SKILL.md", in: app)))
+        XCTAssertTrue(text(origin + "/agent-skills/SKILL.md", in: app).exists)
+        XCTAssertTrue(text(origin + "/agent-skills/harklight/SKILL.md", in: app).exists)
+        phone.attachScreen("Claude Code instructions and selected Server links")
+        phone.tapScrolling(app.buttons["Copy instructions"])
+        XCTAssertTrue(app.buttons["Copied"].waitForExistence(timeout: 5))
+
+        app.navigationBars.buttons.firstMatch.tap()
+        phone.tapScrolling(app.buttons["I’m done connecting my agents"])
+        try phone.waitForInbox()
+        openSettings(phone)
+        XCTAssertTrue(phone.reveal(setup), "Agent setup remains available after leaving it")
+        phone.attachScreen("Settings re-entry after leaving Agent setup")
+        phone.tapScrolling(setup)
+        phone.tapScrolling(app.buttons["Codex"])
+        XCTAssertTrue(phone.reveal(text("~/.agents/skills/harklight/SKILL.md", in: app)))
+        phone.attachScreen("Codex instructions retain the selected Server")
+        app.navigationBars.buttons.firstMatch.tap()
+        phone.tapScrolling(app.buttons["I’m done connecting my agents"])
+        try phone.waitForInbox()
+
+        let sample: AgentSetupSample = try await connectionsCall("sample", at: fixture, body: [:])
+        let row = try XCTUnwrap(phone.row(titled: sample.title, timeout: 60))
+        phone.tapScrolling(row)
+        let proceed = app.buttons["Proceed"]
+        XCTAssertTrue(phone.reveal(proceed))
+        phone.attachScreen("First useful Agent sample in native message detail")
+        phone.tapScrolling(proceed)
+        let finish = app.buttons["request-finish"]
+        XCTAssertTrue(phone.reveal(finish))
+        phone.tapScrolling(finish)
+        let receipt: AgentSetupReply = try await connectionsCall("reply", at: fixture, body: ["title": sample.title])
+        XCTAssertEqual(receipt.answer, "Proceed", "The named Agent receives the answer to its sample.")
+        phone.attachScreen("Inbox after sending the answer to the named Agent")
+
+        app.terminate()
+        phone.launch()
+        try phone.waitForInbox()
+        XCTAssertFalse(app.staticTexts["Connect your first agent"].exists)
+        openSettings(phone)
+        XCTAssertTrue(phone.reveal(setup), "Returning accounts still have the manual setup entry")
+    }
+
+    private struct AgentSetupSample: Decodable { let title: String }
+    private struct AgentSetupReply: Decodable { let answer: String }
+
     func testStandaloneOwnerCodeFirstSignInAndAddingToHosted() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let standaloneOrigin = environment["HARKLIGHT_STANDALONE_FIXTURE_ORIGIN"],
@@ -205,6 +278,13 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         try phone.waitForInbox(within: 180)
         openSettings(phone)
         assertAccount(app.buttons[invite.accountName], isCurrent: true, in: phone)
+        let setup = app.buttons["Connect an agent"]
+        XCTAssertTrue(phone.reveal(setup))
+        phone.tapScrolling(setup)
+        let dashboard = app.textFields["agent-setup-dashboard-address"]
+        XCTAssertTrue(dashboard.waitForExistence(timeout: 10))
+        XCTAssertEqual(dashboard.value as? String, dashboard.placeholderValue)
+        XCTAssertFalse(app.buttons["Continue"].isEnabled, "An invitation supplies no dashboard address")
     }
 
     private struct StandaloneCode: Decodable { let code: String }

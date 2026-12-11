@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "connect-an-agent-from-settings",
+          "symbol": "link",
+          "title": "Set up an agent from Settings",
+          "detail": "Open Settings on iPhone or iPad and choose Connect an agent for Claude Code, Codex, or standalone Tightbeam setup. Invitation accounts can enter the Server’s HTTPS dashboard address."
+        },
+        {
           "id": "swipe-mark-seen-or-unseen",
           "symbol": "eye.slash",
           "title": "Swipe right to mark messages Seen or Unseen",

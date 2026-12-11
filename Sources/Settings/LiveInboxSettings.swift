@@ -156,12 +156,24 @@ struct LiveInboxSettings: View {
                     }
                 } else if launch != nil {
                     HarklightFormSection("Connection") {
-                        Text("This phone is registered to this account.")
+                        Text("This device is registered to this account.")
                             .foregroundStyle(.hkSecondary)
                         if let launch {
                             ForEach(launch.unconfirmedAccountDepartures, id: \.archiveID) { departure in
                                 UnconfirmedAccountRemovalNotice(launch: launch, departure: departure)
                                     .font(.footnote)
+                            }
+                        }
+                        if let record, record.isApproved {
+                            let title = record.savedAccountName ?? record.serverDisplayName ?? record.host
+                            NavigationLink("Connect an agent") {
+                                if let origin = record.signedInOrigin {
+                                    NativeAgentSetupView(
+                                        account: NativeAgentSetupAccount(title: title, origin: origin),
+                                        done: { dismiss() })
+                                } else {
+                                    NativeAgentSetupDashboardView(accountTitle: title, done: { dismiss() })
+                                }
                             }
                         }
                         if let launch, launch.hasDeviceSession {
