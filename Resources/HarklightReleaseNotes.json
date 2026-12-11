@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "invitation-add-account-clarity",
+          "symbol": "person.crop.circle.badge.plus",
+          "title": "See which account an invitation will add",
+          "detail": "Check which Server sent an invitation, see how the owner approves your phone, and see connected and disconnected accounts together in Settings. Choose Unsent prompts from the plus menu in Chat to insert a recent prompt for editing. Delete removes an account and its unsent text from this iPhone."
+        },
+        {
           "id": "hosted-sign-out-completes",
           "symbol": "rectangle.portrait.and.arrow.right",
           "title": "Finish signing out",

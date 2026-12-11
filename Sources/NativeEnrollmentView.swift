@@ -43,11 +43,6 @@ struct NativeEnrollmentView: View {
                         .accessibilityIdentifier("enrollment-client-diagnostics-share")
                     }
                     content
-                    let archives = launch.enrollmentRecoveryArchives
-                    if !archives.isEmpty {
-                        NavigationLink("View unsent text") { unsentTextDestination(archives) }
-                            .accessibilityIdentifier("enrollment-unsent-text")
-                    }
                     if launch.canReturnToDisconnectedAccount {
                         Button("Back to saved messages") { launch.cancelReconnect() }
                             .buttonStyle(.bordered)
@@ -72,27 +67,6 @@ struct NativeEnrollmentView: View {
             }
         }
         .tint(HarklightDesignSystem.palette(for: colorScheme).amber)
-    }
-
-    @ViewBuilder private func unsentTextDestination(_ archives: [NativeAccountDeparture]) -> some View {
-        if archives.count == 1, let archive = archives.first {
-            PreviousDeviceUnsentTextView { try launch.recoveredUnsentText(for: archive) }
-        } else {
-            List {
-                ForEach(archives, id: \.archiveID) { archive in
-                    NavigationLink {
-                        PreviousDeviceUnsentTextView { try launch.recoveredUnsentText(for: archive) }
-                    } label: {
-                        VStack(alignment: .leading) {
-                            Text(archive.record.savedAccountName ?? "Saved account")
-                            Text(archive.record.deviceLabel ?? archive.record.serverDisplayName ?? "Previous device")
-                                .foregroundStyle(.hkSecondary)
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Previous devices")
-        }
     }
 
     @ViewBuilder private var content: some View {
@@ -142,7 +116,7 @@ struct NativeEnrollmentView: View {
                     .accessibilityLabel("This device's name")
             }
             primary("Join") { Task { await flow.join() } }
-            Text("The owner still has to approve this device. Joining lets it receive requests; it gets no owner or sender rights.")
+            Text("Join sends a request to this Server. Its owner reviews it in Connections using the approval code shown next.")
                 .font(.footnote).foregroundStyle(.hkSecondary)
         case .joining:
             heading("Joining…", symbol: "person.badge.plus")
@@ -154,6 +128,7 @@ struct NativeEnrollmentView: View {
                 Text("Your cancellation is saved. Harklight will not renew this join while it confirms the outcome.")
             } else {
                 Text("Waiting for \(flow.invitation?.approvingOwnerLabel ?? "the server owner").")
+                Text("On the invited Server, the owner opens Connections and chooses Review and approve under Waiting for your approval. They match this approval code with Code on the device, check the connection name, then choose Approve this connection.")
             }
             requestDetails
             if let code = flow.currentApprovalCode {
@@ -262,13 +237,23 @@ struct NativeEnrollmentView: View {
             heading("Joining could not be confirmed", symbol: "exclamationmark.shield")
             Text("Ask the owner for help or a new invitation. Your current account has been kept.")
         case .existingAccount:
-            heading("This device is already joined", symbol: "person.crop.circle.badge.checkmark")
+            if invitesDifferentServer {
+                heading("Add an account?", symbol: "person.crop.circle.badge.plus")
+            } else {
+                heading("This device is already joined", symbol: "person.crop.circle.badge.checkmark")
+            }
             card {
                 Text("Current account").font(.headline)
-                labeled("Server", flow.currentAccount?.serverDisplayName ?? flow.currentAccount?.host ?? "Harklight")
+                labeled(invitesDifferentServer ? "Current server" : "Server",
+                        flow.currentAccount?.serverDisplayName ?? flow.currentAccount?.host ?? "Harklight")
                 labeled("Joined as", flow.currentAccount?.savedAccountName ?? "Your account")
             }
             destination(serverLabel: "Invited server")
+            if invitesDifferentServer {
+                Text("Add account keeps your current account and adds the account from this invitation.")
+                Text("Next, name this phone and send a request for the invited Server’s owner to approve.")
+                    .foregroundStyle(.hkSecondary)
+            }
             primary("Add account") { flow.considerAddingAccount() }
             Button("Keep current account") { Task { await flow.keepCurrentAccount() } }.buttonStyle(.bordered)
         case .replacementConfirmation:
@@ -277,6 +262,13 @@ struct NativeEnrollmentView: View {
             primary("Remove and replace") { Task { await flow.confirmReplacement() } }
             Button("Keep current account") { Task { await flow.keepCurrentAccount() } }.buttonStyle(.bordered)
         }
+    }
+
+    private var invitesDifferentServer: Bool {
+        guard let current = flow.currentAccount, current.isApproved,
+              let invited = flow.invitation?.deviceURL else { return false }
+        return invited.host?.lowercased() != current.host.lowercased() ||
+            (invited.port ?? 443) != current.relayPort
     }
 
     private var title: String {
@@ -293,10 +285,16 @@ struct NativeEnrollmentView: View {
     private func destination(serverLabel: String) -> some View {
         card {
             labeled(serverLabel, flow.invitation?.serverName ?? "Invited server")
-            labeled("Verified address", flow.invitation?.enrollmentURL.host ?? "")
+            labeled("Verified address", verifiedInvitationAddress)
             Text("This address is the server the invitation expects. The account name is a claim until the server confirms it.")
                 .font(.caption).foregroundStyle(.hkSecondary)
         }
+    }
+
+    private var verifiedInvitationAddress: String {
+        guard let url = flow.invitation?.enrollmentURL, let host = url.host else { return "" }
+        if let port = url.port, port != 443 { return "\(host):\(port)" }
+        return host
     }
 
     private var requestDetails: some View {
@@ -379,9 +377,7 @@ struct NativeSharedSignInView: View {
     @State private var code = ""
     @State private var attempt: NativeHostedEmailCode?
     @State private var pending: NativePendingSignIn?
-    @State private var showingUnsentQueue = false
     @State private var showingAccounts = false
-    @State private var recoveryAccounts: [NativeAccountDeparture] = []
     @State private var canResumeSignIn = false
     @State private var busy = false
     @State private var message: String?
@@ -453,23 +449,7 @@ struct NativeSharedSignInView: View {
                     }
                 }
             case .invitation:
-                NativeSignInInvitationEntry(launch: launch, close: reset)
-            }
-        }
-        .sheet(isPresented: $showingUnsentQueue) {
-            NavigationStack {
-                List {
-                    ForEach(recoveryAccounts.indices, id: \.self) { index in
-                        NavigationLink("Saved account \(index + 1)") {
-                            PreviousDeviceUnsentTextView(title: "Unsent messages",
-                                explanation: "These messages are saved on this device.") {
-                                try launch.signedOutQueueText(for: recoveryAccounts[index])
-                            }
-                        }
-                    }
-                }
-                .navigationTitle("Unsent messages")
-                .toolbar { Button("Done") { showingUnsentQueue = false } }
+                NativeSignInInvitationEntry(launch: launch, addingAccount: addingAccount, close: reset)
             }
         }
         .sheet(isPresented: $showingAccounts) {
@@ -487,11 +467,6 @@ struct NativeSharedSignInView: View {
         .disabled(busy)
         .task {
             updateInterruptedSignIn()
-            guard !addingAccount else { return }
-            let candidates = (try? launch.signedOutRecoveryProfiles()) ?? []
-            recoveryAccounts = candidates.filter {
-                (try? launch.signedOutQueueText(for: $0).isEmpty) == false
-            }
         }
     }
 
@@ -543,9 +518,6 @@ struct NativeSharedSignInView: View {
     }
 
     @ViewBuilder private var recoveryOptions: some View {
-        if !recoveryAccounts.isEmpty {
-            Button("View unsent messages") { showingUnsentQueue = true }
-        }
         if !launch.signedInAccounts.isEmpty {
             Button("Switch account") { showingAccounts = true }
         }
@@ -693,6 +665,7 @@ private struct NativeSignInPage<Content: View>: View {
 /// Resolves the link type before handing it to its existing sign-in or enrollment flow.
 struct NativeSignInInvitationEntry: View {
     let launch: NativeAppLaunch
+    var addingAccount = false
     let close: () -> Void
 
     @Environment(\.openURL) private var openURL
@@ -704,6 +677,10 @@ struct NativeSignInInvitationEntry: View {
         NativeSignInPage(title: "Sign in with an invite") {
             Button(action: close) { Label("Sign-in options", systemImage: "chevron.left") }
                 .buttonStyle(.borderless)
+            if addingAccount {
+                Text("Paste the full phone invitation from the owner of the account you want to add.")
+                    .foregroundStyle(.hkSecondary)
+            }
             VStack(alignment: .leading, spacing: 8) {
                 Text("Invitation link").font(.subheadline.weight(.semibold))
                 SecureField("Paste the full link", text: $invitation)
@@ -715,7 +692,7 @@ struct NativeSignInInvitationEntry: View {
                     .accessibilityLabel("Invitation link")
             }
             Button(action: continueWithInvitation) {
-                Label("Continue", systemImage: "arrow.right")
+                Label("Check invitation", systemImage: "arrow.right")
                     .labelStyle(.titleAndIcon)
                     .frame(maxWidth: .infinity)
             }
