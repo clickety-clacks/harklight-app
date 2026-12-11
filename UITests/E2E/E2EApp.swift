@@ -38,22 +38,29 @@ struct E2EApp {
     /// Returns the device id the owner approved.
     @discardableResult
     func join(driver: E2EDriver, invitation: String, deviceName: String, person: String? = nil,
-              server: String? = nil, allowNotifications: Bool = false) throws -> String? {
-        submitInvitation(invitation)
+              server: String? = nil, allowNotifications: Bool = false, previousBuild: Bool = false) throws -> String? {
+        submitInvitation(invitation, previousBuild: previousBuild)
         return try approveJoin(driver: driver, deviceName: deviceName, person: person,
                                server: server, allowNotifications: allowNotifications)
     }
 
-    func submitInvitation(_ invitation: String) {
-        let invitationEntry = app.buttons["Sign in with an invite"]
+    func submitInvitation(_ invitation: String, previousBuild: Bool = false) {
+        let labels = ["Sign in with an invite", "Use an invitation"]
+        let invitationEntry = app.buttons.matching(NSPredicate(format: "label IN %@", labels)).firstMatch
         XCTAssertTrue(invitationEntry.waitForExistence(timeout: 30), "Sign in offers the invitation route")
-        tapScrolling(invitationEntry)
-        let field = app.secureTextFields["Invitation link"]
+        // UP-03 may start on a release that used the invitation disclosure.
+        let legacy = invitationEntry.label == "Use an invitation"
+        let field = app.secureTextFields[legacy ? "Full invitation" : "Invitation link"]
+        if !field.exists { tapScrolling(invitationEntry) }
         XCTAssertTrue(field.waitForExistence(timeout: 10), "The invitation route shows the full-link field")
         field.tap()
         field.typeText(invitation)
-        let check = app.buttons["sign-in-invitation-continue"]
-        XCTAssertEqual(check.label, "Check invitation")
+        let check = app.buttons[legacy ? "Check invitation" : "sign-in-invitation-continue"]
+        if previousBuild {
+            XCTAssertTrue(["Check invitation", "Continue"].contains(check.label), "the previous build offers the invitation action")
+        } else {
+            XCTAssertEqual(check.label, "Check invitation")
+        }
         tapScrolling(check)
     }
 
@@ -94,6 +101,59 @@ struct E2EApp {
         return (approvalCode, submittedLabel)
     }
 
+    /// Sign in through the real Hosted email flow and read its synthetic mailbox.
+    func signInWithHostedEmail() async throws {
+        struct Mail: Decodable {
+            let id: String
+            let to: [String]
+            let subject: String
+            let text: String
+        }
+        let environment = ProcessInfo.processInfo.environment
+        let origin = try XCTUnwrap(environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"])
+        let address = try XCTUnwrap(environment["HARKLIGHT_HOSTED_FIXTURE_EMAIL"])
+        let mailURL = try XCTUnwrap(environment["HARKLIGHT_HOSTED_FIXTURE_MAIL"].flatMap(URL.init(string:)))
+        func mailbox() async throws -> [Mail] {
+            let (data, response) = try await URLSession.shared.data(from: mailURL.appending(path: "messages"))
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "the synthetic mailbox responds")
+            return try JSONDecoder().decode([Mail].self, from: data)
+        }
+
+        let priorMail = Set(try await mailbox().map(\.id))
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = origin
+        launch()
+        let email = app.textFields["sign-in-email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 30), "the Welcome screen offers email sign-in")
+        email.tap()
+        email.typeText(address)
+        app.buttons["Email me a code"].tap()
+        let field = app.secureTextFields["sign-in-code"]
+        XCTAssertTrue(field.waitForExistence(timeout: Self.timeout), "Hosted asks for the emailed code")
+
+        let deadline = ContinuousClock.now + .seconds(30)
+        var code: String?
+        repeat {
+            let message = try await mailbox().last {
+                !priorMail.contains($0.id) && $0.to.contains(address) && $0.subject == "Your Harklight sign-in code"
+            }
+            code = message?.text.split(whereSeparator: \.isNewline).first.map(String.init)
+            if code == nil { try await Task.sleep(for: .milliseconds(400)) }
+        } while code == nil && ContinuousClock.now < deadline
+        let delivered = try XCTUnwrap(code, "Hosted delivers the code to the fixture mailbox")
+        field.tap()
+        field.typeText(delivered)
+        app.buttons["Sign in"].tap()
+        if let account = environment["HARKLIGHT_HOSTED_FIXTURE_ACCOUNT"] {
+            let picker = app.buttons[account]
+            XCTAssertTrue(picker.waitForExistence(timeout: Self.timeout), "Hosted offers the fixture account")
+            picker.tap()
+        }
+        try waitForInbox(within: 180)
+    }
+
+    /// The signed-out Welcome screen: it offers Sign in and an invitation.
+    var welcome: XCUIElement { app.buttons["Sign in with an invite"] }
+
     /// Steps through first-run screens (Continue, Not now, Check again) until
     /// the Inbox is shown.
     /// With `allowNotifications`, turns notifications on and allows them
@@ -109,8 +169,8 @@ struct E2EApp {
             if app.staticTexts["Waiting for approval"].exists {
                 // The top-bar Not now belongs to the already connected account.
                 // Finish the approved join before considering notification controls.
-                let check = app.buttons["Check again"]
-                if reveal(check, timeout: 5) { tapScrolling(check) }
+                // The approval may arrive while this screen is being queried.
+                tapFirstShown(["Check again"])
             } else {
                 tapFirstShown(labels)
             }
@@ -151,24 +211,95 @@ struct E2EApp {
         return nil
     }
 
+    /// Opens a message by title and waits for its detail.
+    func open(titled title: String, tab: String = "Inbox") throws {
+        guard let row = row(titled: title, tab: tab) else {
+            attachScreen("row-missing")
+            throw E2EUIError("no row titled \(title) in \(tab)")
+        }
+        let throughDigest = ["inbox-fyi", "replied-fyi"].contains(row.identifier)
+        tapScrolling(row)
+        if throughDigest {
+            // The digest lists its FYIs; open the one with this title.
+            // If the digest's list has not opened, tap the digest again while it still shows.
+            // A person whose tap did nothing would tap again too; each extra tap is recorded
+            // in the evidence (`digest-tap-again`) so a recurrence can be seen and looked into.
+            let inner = app.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "fyi-row-", title)).firstMatch
+            let deadline = Date().addingTimeInterval(30)
+            while !inner.waitForExistence(timeout: 5), Date() < deadline, row.exists, row.isHittable {
+                attachScreen("digest-tap-again: the FYI digest did not open on a tap")
+                tapScrolling(row)
+            }
+            if inner.waitForExistence(timeout: 5) { tapScrolling(inner) }
+        }
+        guard app.scrollViews["message-card-scroll"].waitForExistence(timeout: 15) else {
+            attachScreen("detail-missing")
+            throw E2EUIError("the message detail did not open")
+        }
+    }
+
+    /// Back from a message, if one is open. The message's toolbar can be going
+    /// away as this runs (the app closes a message once it is answered), so
+    /// only a Back control that is still there is used.
+    /// Closes an open Chat as a person does: its close button, the sheet's
+    /// grabber on iPhone, or a tap outside the popover on iPad.
+    func closeChat() {
+        let history = app.scrollViews["conversation-history-scroll"]
+        guard history.exists else { return }
+        let close = app.buttons["conversation-close"]
+        let grabber = app.buttons["Sheet Grabber"]
+        let outside = app.descendants(matching: .any)["PopoverDismissRegion"].firstMatch
+        if close.exists, close.isHittable {
+            close.tap()
+        } else if grabber.exists {
+            grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.2, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+        } else if outside.exists {
+            outside.tap()
+        } else {
+            // No dismiss region exposed: tap just left of the popover, over the message list.
+            let frame = history.frame
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: max(20, frame.minX - 40), dy: frame.midY)).tap()
+        }
+        XCTAssertTrue(history.waitForNonExistence(timeout: 10), "the Chat closes")
+    }
+
     func goBack() {
+        // Back sits under an open Chat; close it first.
+        closeChat()
         // A message opened from a list inside the Inbox (the FYI digest, a
         // linked message) is more than one step deep; step back to the top.
         let back = app.buttons.matching(identifier: "BackButton").firstMatch
         var steps = 0
-        // While a sheet is closing, Back can exist with no frame yet; asking whether it
-        // is hittable then fails the test, so ask only once it is on screen.
-        func onScreen() -> Bool {
+        // Use the visible part of Back. XCTest can throw while resolving
+        // the element's activation point after a Chat sheet closes.
+        func visibleFrame() -> CGRect {
             let frame = back.frame
-            return !frame.isEmpty && !frame.isInfinite && app.frame.intersects(frame)
+            guard !frame.isEmpty, !frame.isInfinite else { return .null }
+            return app.frame.intersection(frame)
         }
         while steps < 4, back.waitForExistence(timeout: 1) {
             let deadline = Date().addingTimeInterval(5)
-            while !onScreen(), Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
-            guard onScreen(), back.isHittable else { break }
-            back.tap()
+            var target = visibleFrame()
+            while target.isEmpty, Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+                target = visibleFrame()
+            }
+            guard !target.isEmpty else { break }
+            let origin = app.frame.origin
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: target.midX - origin.x, dy: target.midY - origin.y)).tap()
             steps += 1
         }
+    }
+
+    /// Waits until a sent answer has left the message screen or shows as sent.
+    func settleAfterSending() {
+        let detail = app.scrollViews["message-card-scroll"]
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: detail)
+        _ = XCTWaiter.wait(for: [gone], timeout: 10)
     }
 
     /// Taps the first of these buttons that one snapshot of the screen shows,
@@ -223,5 +354,19 @@ struct E2EApp {
         attachment.name = name
         attachment.lifetime = .keepAlways
         XCTContext.runActivity(named: name) { $0.add(attachment) }
+    }
+}
+
+extension XCTestCase {
+    /// A condition with a deadline, never a fixed sleep.
+    @MainActor
+    func eventually(_ what: String, timeout: TimeInterval = 45, _ probe: () throws -> Bool) throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        var lastError: (any Error)?
+        while Date() < deadline {
+            do { if try probe() { return } } catch { lastError = error }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+        throw E2EUIError("timed out: \(what)" + (lastError.map { " (\($0))" } ?? ""))
     }
 }

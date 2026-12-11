@@ -21,13 +21,16 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 AREAS = ["enroll", "send", "answer", "chat", "feed", "files", "inbox", "fyi-progress", "focus-priority",
          "push", "shared-groups", "mcp", "hosted-account", "hosted-billing", "hosted-onboarding",
          "upgrade", "install", "tightbeam"]
-SUITES = ("app-lib", "ios-iphone", "ios-ipad")
+HOSTED_SUITES = ("hosted-ios-iphone", "hosted-ios-ipad")
+HOSTED_INPUTS = ("ORIGIN", "EMAIL", "MAIL", "AGENT", "REVISION")
+SUITES = ("app-lib", "ios-iphone", "ios-ipad", *HOSTED_SUITES)
 
 
 def now():
@@ -92,6 +95,8 @@ class Report:
                            for j in journeys],
             "passed": False,
         }
+        if a.suite in HOSTED_SUITES and os.environ.get("HARKLIGHT_HOSTED_FIXTURE_REVISION"):
+            self.data["versions"]["hosted"] = os.environ["HARKLIGHT_HOSTED_FIXTURE_REVISION"]
         self.left_out = {}
         self.save()
 
@@ -203,6 +208,32 @@ def run_app_lib(a, journeys, report, env):
 
 # ---------------------------------------------------------------- simulator
 APP_BUNDLE = "co.clicketyclacks.Harklight"
+
+
+def build_previous_app(commit, device, logs):
+    """Builds the app at `commit` for this simulator, unsigned, in a separate
+    worktree. Returns the .app path, or "" if it could not be built (the
+    upgrade journey then reports why)."""
+    tree = pathlib.Path(tempfile.mkdtemp(prefix="previous-app-"))
+    src = tree / "src"
+    # (log name, command, folder, must succeed). The fetch may fail when the
+    # commit is already here; older commits may have no TLS fixture script.
+    steps = [("fetch", ["git", "fetch", "--no-tags", "origin", commit], REPO, False),
+             ("worktree", ["git", "worktree", "add", "--detach", str(src), commit], REPO, True),
+             ("tls", [str(src / "Scripts" / "prepare-test-tls.sh")], src, False),
+             ("xcodegen", ["xcodegen", "generate"], src, True),
+             ("build", ["xcodebuild", "-project", "Harklight.xcodeproj", "-scheme", "Harklight",
+                        "-configuration", "Debug", "-destination", f"id={device}", "-derivedDataPath", str(tree / "dd"),
+                        "CODE_SIGNING_ALLOWED=YES", "CODE_SIGN_IDENTITY=-", "build"], src, True)]
+    for name, argv, cwd, required in steps:
+        if name == "tls" and not pathlib.Path(argv[0]).exists():
+            continue
+        if run_logged(argv, logs / f"previous-app-{name}.log", cwd=str(cwd)) != 0 and required:
+            return ""
+    apps = sorted((tree / "dd" / "Build" / "Products").glob("*-iphonesimulator/*.app"))
+    return str(apps[0]) if apps else ""
+
+
 SCHEME = "HarklightE2E"
 
 
@@ -230,7 +261,7 @@ def run_simulator(a, journeys, report, env):
     out = pathlib.Path(a.out)
     logs = out / "evidence" / "build"
     logs.mkdir(parents=True, exist_ok=True)
-    family = "iPad" if a.suite == "ios-ipad" else "iPhone"
+    family = "iPad" if a.suite.endswith("-ipad") else "iPhone"
     stack = json.loads(pathlib.Path(a.stack).read_text())
     ca_file = stack["servers"]["main"]["ca_file"]
     device = driver = None
@@ -241,14 +272,22 @@ def run_simulator(a, journeys, report, env):
             if report.data["operations"][i]["detail"] == "not reached":
                 report.row(i, status=status, detail=detail, evidence=evidence)
 
+    hosted = a.suite in HOSTED_SUITES
+    if hosted:
+        missing = [f"HARKLIGHT_HOSTED_FIXTURE_{name}" for name in HOSTED_INPUTS
+                   if not env.get(f"HARKLIGHT_HOSTED_FIXTURE_{name}")]
+        if missing:
+            return all_rows("not_run", "missing Hosted fixture inputs: " + ", ".join(missing))
     try:
         runtime, kind = pick_simulator(family)
         device = subprocess.run(["xcrun", "simctl", "create", f"E2E-{a.suite}-{os.getpid()}", kind, runtime],
                                 capture_output=True, text=True, check=True).stdout.strip()
         subprocess.run(["xcrun", "simctl", "boot", device], check=True)
         subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b"], check=True, capture_output=True)
-        # The Server's own CA, from stack.json, trusted by this simulator only.
-        subprocess.run(["xcrun", "simctl", "keychain", device, "add-root-cert", ca_file], check=True)
+        # Trust the fixture CAs only in this disposable simulator.
+        hosted_ca = stack.get("hosted", {}).get("site_ca_file") if hosted else None
+        for certificate in dict.fromkeys(filter(None, (ca_file, hosted_ca))):
+            subprocess.run(["xcrun", "simctl", "keychain", device, "add-root-cert", certificate], check=True)
         # The project lists the app's public test TLS fixtures; they are made
         # locally (never committed), as Scripts/verify.sh does.
         run_logged([str(REPO / "Scripts" / "prepare-test-tls.sh")], logs / "prepare-test-tls.log", cwd=str(REPO))
@@ -260,6 +299,14 @@ def run_simulator(a, journeys, report, env):
                   "CODE_SIGNING_ALLOWED=YES", "CODE_SIGN_IDENTITY=-"]
         if run_logged(common + ["build-for-testing"], logs / "xcodebuild.log", env=env, cwd=str(REPO)) != 0:
             return all_rows("not_run", "build failed: " + first_failure(log_tail(logs / "xcodebuild.log", 400)))
+
+        # Cell C (app upgrade): the previous release's app, built here from its commit.
+        previous = os.environ.get("HARKLIGHT_E2E_PREVIOUS_APP_COMMIT", "")
+        env["HARKLIGHT_E2E_CANDIDATE_APP"] = str(derived / "Build" / "Products" / "Debug-iphonesimulator" / "Harklight.app")
+        if previous and any("upgrade" in j["areas"] for j in journeys):
+            built = build_previous_app(previous, device, logs)
+            if built:
+                env["HARKLIGHT_E2E_PREVIOUS_APP"] = built
 
         ready = out / "evidence" / "driver.url"
         ready.unlink(missing_ok=True)
@@ -287,6 +334,16 @@ def run_simulator(a, journeys, report, env):
             test_env = dict(env, TEST_RUNNER_HARKLIGHT_E2E_DRIVER=url,
                             TEST_RUNNER_HARKLIGHT_E2E_RUN=f"{os.getpid()}-{slug}",
                             TEST_RUNNER_HARKLIGHT_E2E_REQUIRE_UNSEEN=env.get("HARKLIGHT_E2E_REQUIRE_UNSEEN", ""))
+            # What a cell C upgrade journey needs to know (the driver does the work).
+            for name in ("HARKLIGHT_E2E_UPGRADE_SERVER_PACKAGE", "HARKLIGHT_E2E_PREVIOUS_APP_COMMIT",
+                         "HARKLIGHT_E2E_PREVIOUS_APP", "HARKLIGHT_E2E_CELL"):
+                if env.get(name):
+                    test_env["TEST_RUNNER_" + name] = env[name]
+            if hosted:
+                for name in (*HOSTED_INPUTS, "ACCOUNT"):
+                    key = f"HARKLIGHT_HOSTED_FIXTURE_{name}"
+                    if env.get(key):
+                        test_env[f"TEST_RUNNER_{key}"] = env[key]
             start = time.monotonic()
             code = run_logged(common + ["-only-testing:" + j["test"], "-collect-test-diagnostics", "never",
                                         "-resultBundlePath", str(evidence / "result.xcresult"),
@@ -325,7 +382,15 @@ def main(argv):
         return 2
     manifest = json.loads((REPO / "e2e" / "journeys.json").read_text())
     every = manifest["suites"].get(a.suite, [])
-    journeys = [j for j in every if a.areas == "all" or set(j["areas"]) & set(a.areas)]
+    # Upgrade journeys belong to version cell C, which selects `upgrade`; `all` leaves them out.
+    journeys = [j for j in every if (a.areas == "all" and "upgrade" not in j["areas"])
+                or (a.areas != "all" and set(j["areas"]) & set(a.areas))]
+    # A cell C leg is given one input: a Server upgrade or an app update. The other upgrade journey
+    # has nothing to run against, so it is left out rather than reported as not run.
+    needs = {"testServerUpgrade": "HARKLIGHT_E2E_UPGRADE_SERVER_PACKAGE",
+             "testAppUpgrade": "HARKLIGHT_E2E_PREVIOUS_APP_COMMIT"}
+    journeys = [j for j in journeys if not any(
+        key in j["test"] and not os.environ.get(var) for key, var in needs.items())]
     try:
         stack = json.loads(pathlib.Path(a.stack).read_text())
     except (OSError, ValueError) as e:

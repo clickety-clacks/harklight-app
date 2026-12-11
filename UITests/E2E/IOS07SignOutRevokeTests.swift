@@ -1,6 +1,8 @@
 import XCTest
 
-/// IOS-07: disconnecting an invited phone keeps its saved Inbox read-only.
+/// IOS-07: the person disconnects an invited phone or signs out of a
+/// code-signed-in account, and the owner removes a device; each way the app
+/// stops following the account (area: enroll).
 @MainActor
 final class IOS07SignOutRevokeTests: XCTestCase {
     override func setUp() {
@@ -906,6 +908,65 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         XCTAssertTrue(phone.reveal(add))
         add.tap()
         phone.submitInvitation(invitation)
+    }
+
+    /// An account signed in with a one-time code signs out: the app returns to
+    /// sign-in and stays signed out after a relaunch.
+    func testSignOutOfACodeSignedInAccount() async throws {
+        let driver = try E2EDriver.connect(enrollPerson: false)
+        let agent = try driver.hostedAgent("ios07-signout-bot")
+        let message = try agent.send("request", title: "IOS-07 before sign out", extra: ["--choice", "Proceed"])
+
+        let phone = E2EApp()
+        try await phone.signInWithHostedEmail()
+        let app = phone.app
+        XCTAssertNotNil(phone.row(titled: message.title), "the message arrives")
+
+        openSettings(phone)
+        let signOut = app.buttons["Sign out…"]
+        if !phone.reveal(signOut) { phone.attachScreen("settings") }
+        XCTAssertTrue(signOut.exists, "Settings offers Sign out")
+        signOut.tap()
+        let confirm = app.buttons["Sign out"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10), "signing out asks to confirm")
+        confirm.tap()
+        let signedOut = phone.welcome.waitForExistence(timeout: E2EApp.timeout)
+        if !signedOut { phone.attachScreen("sign-out-did-not-return-to-welcome") }
+        XCTAssertTrue(signedOut, "signing out returns to sign-in")
+        XCTAssertFalse(phone.inboxReady.exists, "no Inbox once signed out")
+        phone.attachScreen("signed-out")
+
+        app.terminate()
+        phone.launch()
+        XCTAssertTrue(phone.welcome.waitForExistence(timeout: E2EApp.timeout), "a cold relaunch stays signed out")
+        XCTAssertFalse(phone.inboxReady.exists, "no Inbox after relaunch")
+    }
+
+    func testOwnerRevokesThisDevice() throws {
+        let driver = try E2EDriver.connect()
+        let agent = try driver.enrollAgent("ios07-revoke-bot")
+        let message = try agent.send("request", title: "IOS-07 before revoke", extra: ["--choice", "Proceed"])
+
+        let phone = E2EApp()
+        phone.launch()
+        let device = try XCTUnwrap(
+            try phone.join(driver: driver, invitation: try driver.invitation(), deviceName: "IOS-07 revoke \(driver.run)"),
+            "the owner's approval names the device")
+        let app = phone.app
+        XCTAssertNotNil(phone.row(titled: message.title), "the message arrives")
+
+        // The owner removes this device; the open app notices by itself.
+        try driver.verb(["owner", "--person", driver.person, "revoke-device", "--device", device])
+        XCTAssertTrue(phone.welcome.waitForExistence(timeout: 120), "the app leaves the account once the owner removes it")
+        XCTAssertFalse(phone.inboxReady.exists, "no Inbox once removed")
+        phone.attachScreen("revoked")
+
+        // A message sent afterwards never reaches the removed device.
+        let later = try agent.send("request", title: "IOS-07 after revoke", extra: ["--choice", "Proceed"])
+        app.terminate()
+        phone.launch()
+        XCTAssertTrue(phone.welcome.waitForExistence(timeout: E2EApp.timeout), "a cold relaunch stays out of the account")
+        XCTAssertFalse(text(later.title, in: app).exists, "a later message is not shown")
     }
 
     /// iPhone shows Settings in the Inbox toolbar; the iPad keeps it in the toolbar's More menu.

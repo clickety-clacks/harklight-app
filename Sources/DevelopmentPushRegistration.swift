@@ -18,6 +18,19 @@ final class DevelopmentPushRegistration: NSObject, UIApplicationDelegate, UNUser
         return true
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    /// UI tests on a simulator, which gets no push address from Apple:
+    /// `--harklight-test-apns-token <hex>` is handed to the app as if Apple had
+    /// issued it, so the app registers it with its Server like a phone does.
+    static func registerTestToken() {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "--harklight-test-apns-token"),
+              arguments.indices.contains(index + 1),
+              let token = Data(hexString: arguments[index + 1]) else { return }
+        storePushAddress(token)
+    }
+    #endif
+
     func application(
         _ application: UIApplication,
         didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
@@ -28,7 +41,10 @@ final class DevelopmentPushRegistration: NSObject, UIApplicationDelegate, UNUser
             clearAddressAndSetStatus("refused")
             return
         }
+        Self.storePushAddress(deviceToken)
+    }
 
+    private static func storePushAddress(_ deviceToken: Data) {
         do {
             try NativeEnrollmentStore().storeV2APNsToken(deviceToken)
             UserDefaults.standard.set("registered", forKey: Self.statusKey)
@@ -115,3 +131,20 @@ final class DevelopmentPushRegistration: NSObject, UIApplicationDelegate, UNUser
         }
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+private extension Data {
+    init?(hexString: String) {
+        guard hexString.count.isMultiple(of: 2), !hexString.isEmpty else { return nil }
+        var bytes = [UInt8]()
+        var index = hexString.startIndex
+        while index < hexString.endIndex {
+            let next = hexString.index(index, offsetBy: 2)
+            guard let byte = UInt8(hexString[index..<next], radix: 16) else { return nil }
+            bytes.append(byte)
+            index = next
+        }
+        self.init(bytes)
+    }
+}
+#endif
