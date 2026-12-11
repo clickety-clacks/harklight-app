@@ -1050,6 +1050,12 @@
           "symbol": "chart.bar",
           "title": "See what’s blocking progress",
           "detail": "A blocked Progress bar has a red outline and shows the reason your agent gave."
+        },
+        {
+          "id": "progress-plan-detail",
+          "symbol": "list.bullet",
+          "title": "See the plan behind a Progress bar",
+          "detail": "When an agent shares a plan, open the Progress bar to see its steps and the step the agent is on."
         }
       ]
     }
