@@ -1666,10 +1666,19 @@ final class NativeAppLaunch {
         return candidates.first { !$0.identityLabel.isEmpty && $0.matchesRecoveryOrigin(origin) }
     }
 
-    func retrySharedSignIn(origin: URL, addingAccount: Bool = false) async throws -> Bool {
+    func hasInterruptedSignIn(origin: URL, addingAccount: Bool) -> Bool {
+        (try? interruptedSignIn(origin: origin, addingAccount: addingAccount)) != nil
+    }
+
+    private func interruptedSignIn(origin: URL, addingAccount: Bool) throws -> NativePendingSignIn? {
         guard let pending = try enrollment.pendingSignIn(), pending.origin == origin,
               (pending.addingAccount == true) == addingAccount,
-              pending.redemption != nil else { return false }
+              pending.redemption != nil else { return nil }
+        return pending
+    }
+
+    func retrySharedSignIn(origin: URL, addingAccount: Bool) async throws -> Bool {
+        guard let pending = try interruptedSignIn(origin: origin, addingAccount: addingAccount) else { return false }
         do {
             try await finishSharedSignIn(pending)
             return true

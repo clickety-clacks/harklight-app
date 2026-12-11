@@ -25,12 +25,130 @@ final class HarklightUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Welcome to Harklight"].exists)
     }
 
+    func testNewEmailDoesNotResumeInterruptedSignIn() async throws {
+        let host = try SignInLoopbackHost(personID: UUID().uuidString, interruptFirstRedemption: true)
+        defer { host.close() }
+        let app = try await launchWithInterruptedSignIn(host)
+        defer { app.terminate() }
+
+        let email = app.textFields["sign-in-email"]
+        email.tap()
+        email.typeText("second@example.invalid")
+        app.buttons["Email me a code"].tap()
+        let code = app.secureTextFields["sign-in-code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertEqual(host.requestedEmails, ["reader@example.invalid", "second@example.invalid"])
+        XCTAssertFalse(host.completedSignIn, "The second address must authenticate before opening an account.")
+        code.tap()
+        code.typeText("12345678")
+        app.buttons["Sign in"].tap()
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(host.completedSignIn)
+    }
+
+    func testContinuePreviousSignInReusesSavedRedemption() async throws {
+        let host = try SignInLoopbackHost(personID: UUID().uuidString, interruptFirstRedemption: true)
+        defer { host.close() }
+        let app = try await launchWithInterruptedSignIn(host)
+        defer { app.terminate() }
+
+        app.buttons["Continue previous sign-in"].tap()
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(host.completedSignIn)
+        XCTAssertEqual(host.requestedEmails, ["reader@example.invalid"])
+        let keys = host.redemptionKeys
+        XCTAssertEqual(keys.count, 2)
+        XCTAssertEqual(keys.first, keys.last, "Continuation must redeem with the previously saved device proof.")
+    }
+
+    private func launchWithInterruptedSignIn(_ host: SignInLoopbackHost) async throws -> XCUIApplication {
+        let port = try await host.start()
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-real-sign-in"]
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = "Harklight.interrupted-ui." + UUID().uuidString
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = "https://localhost:\(port)"
+        app.launch()
+        enterSignInCode(in: app)
+        XCTAssertTrue(app.buttons["Try again"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(host.completedSignIn)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["Continue previous sign-in"].waitForExistence(timeout: 10), app.debugDescription)
+        return app
+    }
+
+    func testHostedEmailCodeAndColdRelaunchAgainstIsolatedStack() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let origin = environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"],
+              let emailAddress = environment["HARKLIGHT_HOSTED_FIXTURE_EMAIL"],
+              let mailURL = environment["HARKLIGHT_HOSTED_FIXTURE_MAIL"].flatMap(URL.init(string:)) else {
+            throw XCTSkip("Requires the isolated Hosted stack and synthetic mail sink.")
+        }
+        struct Mail: Decodable {
+            let id: String
+            let to: [String]
+            let subject: String
+            let text: String
+        }
+        func mailbox() async throws -> [Mail] {
+            let (data, response) = try await URLSession.shared.data(from: mailURL.appending(path: "messages"))
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            return try JSONDecoder().decode([Mail].self, from: data)
+        }
+        let priorMail = Set(try await mailbox().map(\.id))
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-real-sign-in", "--harklight-test-no-apns"]
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = "Harklight.hosted-ui." + UUID().uuidString
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = origin
+        app.launch()
+        defer { app.terminate() }
+
+        let email = app.textFields["sign-in-email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.textFields["Server"].exists)
+        email.tap()
+        email.typeText(emailAddress)
+        app.buttons["Email me a code"].tap()
+        let codeField = app.secureTextFields["sign-in-code"]
+        XCTAssertTrue(codeField.waitForExistence(timeout: 15), app.debugDescription)
+
+        let deadline = ContinuousClock.now + .seconds(30)
+        var code: String?
+        repeat {
+            let mail = try await mailbox().last {
+                !priorMail.contains($0.id) && $0.to.contains(emailAddress) &&
+                    $0.subject == "Your Harklight sign-in code"
+            }
+            code = mail?.text.split(whereSeparator: \.isNewline).first.map(String.init)
+            if code == nil { try await Task.sleep(for: .milliseconds(400)) }
+        } while code == nil && ContinuousClock.now < deadline
+        let deliveredCode = try XCTUnwrap(code, "The fixture mail sink must receive the sign-in code.")
+        codeField.tap()
+        codeField.typeText(deliveredCode)
+        app.buttons["Sign in"].tap()
+        if let account = environment["HARKLIGHT_HOSTED_FIXTURE_ACCOUNT"] {
+            let picker = app.buttons[account]
+            XCTAssertTrue(picker.waitForExistence(timeout: 15), app.debugDescription)
+            picker.tap()
+        }
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 25), app.debugDescription)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 25), app.debugDescription)
+        XCTAssertFalse(email.exists)
+    }
+
     func testAccountShowsUpdateFromMinimumAndVersionRefusal() async throws {
         let namespace = "Harklight.update-ui." + UUID().uuidString
         let host = try SignInLoopbackHost(personID: namespace, displayName: "Studio")
         defer { host.close() }
         let port = try await host.start()
-        let app = signInWithCode(namespace: namespace, port: port, additionalArguments: ["--harklight-test-no-apns"])
+        let otherHost = try SignInLoopbackHost(personID: namespace + ".other", displayName: "Home",
+                                               deviceID: "ui-other-device", offersAccountChoice: true)
+        defer { otherHost.close() }
+        let otherPort = try await otherHost.start()
+        let app = signInWithCode(namespace: namespace, port: port, addAccountPort: otherPort,
+                                 additionalArguments: ["--harklight-test-no-apns"])
         let discovery = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in host.advertisedAppBuild != nil }, object: nil)
         let discovered = await XCTWaiter.fulfillment(of: [discovery], timeout: 20)
@@ -38,17 +156,17 @@ final class HarklightUITests: XCTestCase {
         let installedBuild = try XCTUnwrap(host.advertisedAppBuild)
         XCTAssertGreaterThan(installedBuild, 0)
 
-        let otherHost = try SignInLoopbackHost(personID: namespace + ".other", displayName: "Home",
-                                               deviceID: "ui-other-device")
-        defer { otherHost.close() }
-        let otherPort = try await otherHost.start()
         let inboxSettings = app.buttons["inbox-settings"]
         XCTAssertTrue(inboxSettings.waitForExistence(timeout: 10), app.debugDescription)
         inboxSettings.tap()
         let addAccount = app.buttons["Add account"]
         XCTAssertTrue(addAccount.waitForExistence(timeout: 10), app.debugDescription)
         addAccount.tap()
-        enterSignInCode(in: app, port: otherPort)
+        enterSignInCode(in: app)
+        let homeChoice = app.buttons["Home account"]
+        XCTAssertTrue(homeChoice.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["Personal account"].exists)
+        homeChoice.tap()
         let otherSignIn = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in otherHost.advertisedAppBuild == installedBuild }, object: nil)
         let signedIn = await XCTWaiter.fulfillment(of: [otherSignIn], timeout: 20)
@@ -142,63 +260,61 @@ final class HarklightUITests: XCTestCase {
         let inbox = workspaceTab("Inbox", in: app)
         let deadline = Date().addingTimeInterval(60)
         while !inbox.exists, Date() < deadline {
-            XCTAssertFalse(app.textFields["Server"].exists, "A signed-in phone must not be offered sign-in.")
+            XCTAssertFalse(app.textFields["sign-in-email"].exists, "A signed-in phone must not be offered sign-in.")
             try await Task.sleep(for: .milliseconds(200))
         }
         XCTAssertTrue(inbox.exists, app.debugDescription)
-        XCTAssertFalse(app.textFields["Server"].exists)
+        XCTAssertFalse(app.textFields["sign-in-email"].exists)
         let reconnected = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in host.openedFeeds > feedsBeforeRelaunch }, object: nil)
         let outcome = await XCTWaiter.fulfillment(of: [reconnected], timeout: 30)
         XCTAssertEqual(outcome, .completed, "The reopened account must reconnect to its server.")
     }
 
-    /// Signs in through the real form with a one-time code and waits for Inbox.
-    private func signInWithCode(namespace: String, port: UInt16,
+    /// Completes email-code sign-in against the isolated loopback account.
+    private func signInWithCode(namespace: String, port: UInt16, addAccountPort: UInt16? = nil,
                                 additionalArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-real-sign-in"] + additionalArguments
         app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = namespace
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = "https://localhost:\(port)"
+        if let addAccountPort {
+            app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ADD_ORIGIN"] = "https://localhost:\(addAccountPort)"
+        }
         app.launch()
-        enterSignInCode(in: app, port: port)
+        enterSignInCode(in: app)
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
         return app
     }
 
-    private func enterSignInCode(in app: XCUIApplication, port: UInt16) {
-        let server = app.textFields["Server"]
-        XCTAssertTrue(server.waitForExistence(timeout: 10), app.debugDescription)
-        server.tap()
-        server.press(forDuration: 1.2)
-        if app.menuItems["Select All"].waitForExistence(timeout: 2) {
-            app.menuItems["Select All"].tap()
-        } else {
-            let current = server.value as? String ?? ""
-            server.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
-        }
-        server.typeText("https://localhost:\(port)")
-        app.buttons["Continue"].tap()
-        let code = app.secureTextFields["One-time code"]
+    private func enterSignInCode(in app: XCUIApplication) {
+        let email = app.textFields["sign-in-email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 10), app.debugDescription)
+        email.tap()
+        email.typeText("reader@example.invalid")
+        app.buttons["Email me a code"].tap()
+        let code = app.secureTextFields["sign-in-code"]
         XCTAssertTrue(code.waitForExistence(timeout: 15), app.debugDescription)
         code.tap()
-        code.typeText("123456")
-        app.buttons["Sign in with code"].tap()
+        code.typeText("12345678")
+        app.buttons["Sign in"].tap()
     }
 
     func testSignedOutFormStartsNeutral() throws {
         let app = XCUIApplication()
         app.launch()
         XCTAssertTrue(app.staticTexts["Sign in"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.textFields["Server"].exists)
-        XCTAssertTrue(app.buttons["Continue"].exists)
+        XCTAssertTrue(app.textFields["sign-in-email"].exists)
+        XCTAssertTrue(app.buttons["Email me a code"].exists)
+        XCTAssertTrue(app.buttons["Sign in with an invite"].exists)
+        XCTAssertFalse(app.textFields["Server"].exists)
+        XCTAssertFalse(app.buttons["Sign in with Apple"].exists)
         XCTAssertFalse(app.staticTexts["Last used"].exists)
         XCTAssertFalse(app.buttons["View saved messages"].exists)
-        let queue = app.buttons["View unsent messages"]
-        XCTAssertTrue(queue.exists)
-        queue.tap()
-        XCTAssertTrue(app.navigationBars["Unsent messages"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["There is no unsent text on this device."].exists)
-        XCTAssertFalse(app.secureTextFields["Full invitation"].exists)
+        XCTAssertFalse(app.buttons["View unsent messages"].exists)
+        XCTAssertFalse(app.buttons["Switch account"].exists)
+        XCTAssertFalse(app.buttons["welcome-features"].exists)
+        XCTAssertFalse(app.secureTextFields["Invitation link"].exists)
         XCTAssertFalse(app.secureTextFields["Password"].exists)
     }
 
@@ -1285,10 +1401,14 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     private let personID: String
     private let displayName: String?
     private let deviceID: String
+    private let offersAccountChoice: Bool
+    private let interruptFirstRedemption: Bool
     private var connections: [NWConnection] = []
     private let lock = NSLock()
     private var verifiedCode = false
     private var redeemed = false
+    private var emailRequests: [String] = []
+    private var redemptionPublicKeys: [String] = []
     private var feeds = 0
     private var appBuild: Int?
     private var refusalCount = 0
@@ -1308,13 +1428,18 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     }
 
     var completedSignIn: Bool { lock.withLock { verifiedCode && redeemed } }
+    var requestedEmails: [String] { lock.withLock { emailRequests } }
+    var redemptionKeys: [String] { lock.withLock { redemptionPublicKeys } }
     /// How many times a signed-in app has opened its live change feed.
     var openedFeeds: Int { lock.withLock { feeds } }
 
-    init(personID: String, displayName: String? = nil, deviceID: String = "ui-device") throws {
+    init(personID: String, displayName: String? = nil, deviceID: String = "ui-device",
+         offersAccountChoice: Bool = false, interruptFirstRedemption: Bool = false) throws {
         self.personID = personID
         self.displayName = displayName
         self.deviceID = deviceID
+        self.offersAccountChoice = offersAccountChoice
+        self.interruptFirstRedemption = interruptFirstRedemption
         let bundle = Bundle(for: HarklightUITests.self)
         let url = try XCTUnwrap(bundle.url(forResource: "guided-local-tls", withExtension: "p12"))
         var items: CFArray?
@@ -1404,15 +1529,64 @@ private final class SignInLoopbackHost: @unchecked Sendable {
         let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
         var response: [String: Any]
         switch path {
-        case "/v2/auth/methods": response = ["methods": ["owner_code"]]
         case "/v2/auth/transactions": response = ["transaction": "ui-sign-in"]
-        case "/sign-in/code":
-            lock.withLock { verifiedCode = fields["code"] as? String == "123456" && fields["transaction"] as? String == "ui-sign-in" }
-            response = [:]
+        case "/account/sign-in/native/start":
+            replyJSON(connection, status: "200 OK", response: ["csrf_token": "ui-csrf"],
+                      extra: "Set-Cookie: sessionid=ui-session; Path=/account; Secure; HttpOnly\r\n")
+            return
+        case "/account/sign-in/native/request", "/account/sign-in/native/resend",
+             "/account/sign-in/native/verify", "/account/sign-in/native/choose-account":
+            guard header.lowercased().contains("cookie: sessionid=ui-session"),
+                  header.lowercased().contains("x-csrftoken: ui-csrf") else {
+                replyJSON(connection, status: "403 Forbidden", response: ["error": "flow_expired"])
+                return
+            }
+            switch path {
+            case "/account/sign-in/native/verify":
+                guard fields["code"] as? String == "12345678" else {
+                    replyJSON(connection, status: "400 Bad Request", response: ["error": "invalid_code"])
+                    return
+                }
+                lock.withLock { verifiedCode = true }
+                response = offersAccountChoice
+                    ? ["status": "choose_account", "accounts": [
+                        ["id": "personal", "label": "Personal account"], ["id": "home", "label": "Home account"]]]
+                    : ["status": "complete", "transaction": "ui-sign-in"]
+            case "/account/sign-in/native/choose-account":
+                guard lock.withLock({ verifiedCode }), fields["account"] as? String == "home" else {
+                    replyJSON(connection, status: "400 Bad Request", response: ["error": "invalid_account"])
+                    return
+                }
+                response = ["status": "complete", "transaction": "ui-sign-in"]
+            case "/account/sign-in/native/request":
+                if let email = fields["email"] as? String {
+                    lock.withLock {
+                        emailRequests.append(email)
+                        verifiedCode = false
+                    }
+                }
+                response = ["status": "code_requested"]
+            default:
+                response = ["status": "code_requested"]
+            }
         case "/v2/auth/sign-in":
-            lock.withLock { redeemed = fields["transaction"] as? String == "ui-sign-in" && fields["public_key"] != nil }
+            guard lock.withLock({ verifiedCode }),
+                  fields["transaction"] as? String == "ui-sign-in",
+                  let key = fields["public_key"] as? String else {
+                replyJSON(connection, status: "401 Unauthorized", response: ["error": "unauthorized"])
+                return
+            }
+            let shouldInterrupt = lock.withLock {
+                redemptionPublicKeys.append(key)
+                return interruptFirstRedemption && redemptionPublicKeys.count == 1
+            }
+            if shouldInterrupt {
+                replyJSON(connection, status: "503 Service Unavailable", response: ["error": "server_unavailable"])
+                return
+            }
+            lock.withLock { redeemed = true }
             response = ["person_id": personID, "device_id": deviceID, "duplicate": false,
-                        "method": "owner_code", "old_device": "unknown"]
+                        "method": "email_code", "old_device": "unknown"]
             if let displayName { response["display_name"] = displayName }
         case "/v2/me":
             response = ["account": ["state": "active"], "features": [:], "limits": [:],
@@ -1433,9 +1607,9 @@ private final class SignInLoopbackHost: @unchecked Sendable {
         replyJSON(connection, status: "200 OK", response: response)
     }
 
-    private func replyJSON(_ connection: NWConnection, status: String, response: [String: Any]) {
+    private func replyJSON(_ connection: NWConnection, status: String, response: [String: Any], extra: String = "") {
         let bytes = (try? JSONSerialization.data(withJSONObject: response)) ?? Data("{}".utf8)
-        let reply = Data("HTTP/1.1 \(status)\r\nContent-Type: application/json\r\nContent-Length: \(bytes.count)\r\nConnection: close\r\n\r\n".utf8) + bytes
+        let reply = Data("HTTP/1.1 \(status)\r\nContent-Type: application/json\r\nContent-Length: \(bytes.count)\r\n\(extra)Connection: close\r\n\r\n".utf8) + bytes
         connection.send(content: reply, completion: .contentProcessed { _ in connection.cancel() })
     }
 
