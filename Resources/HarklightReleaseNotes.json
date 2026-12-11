@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "hosted-native-passkey",
+          "symbol": "key",
+          "title": "Use a passkey to sign in",
+          "detail": "When passkey sign-in is available for Harklight Hosted, choose Use a passkey below the email button. Sign in in the browser, then return to Harklight."
+        },
+        {
           "id": "invitation-add-account-clarity",
           "symbol": "person.crop.circle.badge.plus",
           "title": "See which account an invitation will add",

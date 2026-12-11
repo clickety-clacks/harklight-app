@@ -1,3 +1,4 @@
+import AuthenticationServices
 import HarklightNativeRelay
 import UIKit
 import SwiftUI
@@ -378,6 +379,7 @@ struct NativeSharedSignInView: View {
     @State private var attempt: NativeHostedEmailCode?
     @State private var pending: NativePendingSignIn?
     @State private var showingAccounts = false
+    @State private var passkeyAvailable = false
     @State private var canResumeSignIn = false
     @State private var busy = false
     @State private var message: String?
@@ -465,6 +467,9 @@ struct NativeSharedSignInView: View {
             }
         }
         .disabled(busy)
+        .task(id: origin) {
+            passkeyAvailable = (try? await launch.hostedPasskeyAvailable(origin: origin)) ?? false
+        }
         .task {
             updateInterruptedSignIn()
         }
@@ -484,6 +489,14 @@ struct NativeSharedSignInView: View {
                 .focused($focus, equals: .email)
             primary("Email me a code") { run(requestCode) }
                 .disabled(email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if passkeyAvailable {
+                Button {
+                    run(signInWithPasskey)
+                } label: {
+                    Text("Use a passkey").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
             status
         }
     }
@@ -559,6 +572,23 @@ struct NativeSharedSignInView: View {
         step = .code
     }
 
+    private func signInWithPasskey() async throws {
+        focus = nil
+        let pending = try await launch.beginSharedSignIn(origin: origin, rememberMethod: false,
+                                                         allowsLegacyRecovery: false,
+                                                         addingAccount: addingAccount)
+        guard let url = pending.transaction.sheetURL(origin: origin, method: .passkey) else {
+            throw URLError(.badURL)
+        }
+        let callback = try await NativeSignInSheet().authenticate(url)
+        guard pending.transaction.matchesCallback(callback) else {
+            throw URLError(.badServerResponse)
+        }
+        self.pending = pending
+        step = .finishing
+        try await finish()
+    }
+
     private func resumeSignIn() async throws {
         focus = nil
         if try await launch.retrySharedSignIn(origin: origin, addingAccount: addingAccount) {
@@ -614,6 +644,7 @@ struct NativeSharedSignInView: View {
             }
             do { try await operation() }
             catch is CancellationError {}
+            catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {}
             catch NativeHostedEmailCode.Failure.expired {
                 reset()
                 message = "This sign-in expired. Request a new code."
@@ -765,5 +796,39 @@ struct NativeSignInInvitationEntry: View {
 
     private func showInvalidLink() {
         message = "Use a complete account or iPhone invitation link."
+    }
+}
+
+@MainActor
+private final class NativeSignInSheet: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private var session: ASWebAuthenticationSession?
+    private var anchor: ASPresentationAnchor?
+
+    func authenticate(_ url: URL) async throws -> URL {
+        guard let anchor = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive })?.keyWindow else {
+            throw URLError(.cannotConnectToHost)
+        }
+        self.anchor = anchor
+        defer { self.anchor = nil; session = nil }
+        return try await withCheckedThrowingContinuation { continuation in
+            let session = ASWebAuthenticationSession(url: url, callback: .customScheme("harklight")) { url, error in
+                if let url {
+                    continuation.resume(returning: url)
+                } else {
+                    continuation.resume(throwing: error ?? URLError(.badServerResponse))
+                }
+            }
+            session.presentationContextProvider = self
+            session.prefersEphemeralWebBrowserSession = true
+            self.session = session
+            if !session.start() {
+                continuation.resume(throwing: URLError(.cannotConnectToHost))
+            }
+        }
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        anchor ?? ASPresentationAnchor()
     }
 }
