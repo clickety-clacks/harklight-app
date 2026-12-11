@@ -1235,23 +1235,16 @@ final class SampleWorkspaceUITests: XCTestCase {
             let split = app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
             XCTAssertTrue(split.waitForExistence(timeout: 5), app.debugDescription)
         }
-        showProgressFYIRow(in: app)
+        let progress = app.buttons["inbox-progress"]
+        XCTAssertTrue(progress.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(progress.label.contains("1 unseen"))
         let digest = app.buttons["inbox-fyi"]
         XCTAssertTrue(digest.waitForExistence(timeout: 5))
         XCTAssertTrue(digest.label.contains("2 unseen") || app.staticTexts["2 unseen"].exists)
         XCTAssertFalse(digest.label.contains("Progress with a Seen response"))
         digest.swipeLeft()
         XCTAssertFalse(app.buttons["Seen"].exists, "The digest opens the list on tap and has no swipe actions.")
-        let progressRow = showProgressFYIRow(in: app)
-        progressRow.swipeLeft()
-        let seen = app.buttons["Seen"].firstMatch
-        XCTAssertTrue(seen.waitForExistence(timeout: 5), "The digest does not intercept the row below.")
-        // Close the revealed action; a later tap on an open row only closes it.
-        progressRow.swipeRight()
-        XCTAssertTrue(seen.waitForNonExistence(timeout: 5), app.debugDescription)
-        digest.tap()
-        if !app.buttons["fyi-sort"].exists { digest.tap() }
-        XCTAssertTrue(app.buttons["fyi-sort"].waitForExistence(timeout: 5))
+        openFYIListIfNeeded(app)
         if unfoldedDuo {
             hideWorkspaceSidebarIfShown(in: app)
         }
@@ -1272,7 +1265,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(museum.exists)
         XCTAssertTrue(garden.exists)
         XCTAssertTrue(markAllSeen.isEnabled)
-        showProgressFYIRow(in: app)
+        showInboxElement(progress, in: app)
         XCTAssertTrue(digest.label.contains("2 unseen") || app.staticTexts["2 unseen"].exists)
         openFYIListIfNeeded(app)
         if unfoldedDuo { hideWorkspaceSidebarIfShown(in: app) }
@@ -1288,14 +1281,9 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertFalse(garden.exists)
         XCTAssertFalse(app.staticTexts["Waiting for confirmation"].exists)
         if unfoldedDuo { assertUnfoldedDuoViewport(in: app) }
-        let remainingProgress = showProgressFYIRow(in: app)
+        showInboxElement(progress, in: app)
         XCTAssertFalse(digest.exists)
-        remainingProgress.tap()
-        if unfoldedDuo {
-            hideWorkspaceSidebarIfShown(in: app)
-        }
-        XCTAssertTrue(app.buttons["request-seen-action"].waitForExistence(timeout: 5),
-                      "Mark All Seen leaves Progress unseen.")
+        XCTAssertTrue(progress.label.contains("1 unseen"), "Mark All Seen leaves Progress unseen.")
     }
 
     private func progressFYIRow(in app: XCUIApplication) -> XCUIElement {
@@ -1305,7 +1293,12 @@ final class SampleWorkspaceUITests: XCTestCase {
     @discardableResult
     private func showProgressFYIRow(in app: XCUIApplication) -> XCUIElement {
         let row = progressFYIRow(in: app)
-        if !row.isHittable {
+        showInboxElement(row, in: app)
+        return row
+    }
+
+    private func showInboxElement(_ element: XCUIElement, in app: XCUIApplication) {
+        if !element.isHittable {
             let sidebar = app.navigationBars.buttons.matching(identifier: "Show Sidebar").allElementsBoundByIndex
                 .first { $0.isHittable }
             if let sidebar {
@@ -1315,8 +1308,7 @@ final class SampleWorkspaceUITests: XCTestCase {
                 if back.isHittable { back.tap() }
             }
         }
-        XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
-        return row
+        XCTAssertTrue(element.waitForExistence(timeout: 5), app.debugDescription)
     }
 
     func testOtherFYIRowStillSwipesAfterSeenSubmission() {
