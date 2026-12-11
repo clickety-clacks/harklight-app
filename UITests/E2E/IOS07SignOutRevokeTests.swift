@@ -120,14 +120,16 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         defer { app.terminate() }
 
         try await signInToHosted(email: email, mailbox: mail, in: phone)
-        let savedServer = try prepareDisconnectedAccount(driver: driver, in: phone)
-
         openSettings(phone)
-        let hosted = app.buttons[hostedAccount]
+        let hostedServer = try XCTUnwrap(URL(string: origin)?.host)
+        let hosted = app.buttons.matching(NSPredicate(
+            format: "label == %@ OR (label == %@ AND value == %@)",
+            hostedAccount, hostedServer, "Current")).firstMatch
         assertAccount(hosted, isCurrent: true, in: phone)
+        let hostedTitle = hosted.label
+        let hostedRow = app.buttons[hostedTitle]
         assertOneAccountsSection(in: app)
-        assertSavedAccount(on: savedServer, in: phone)
-        phone.attachScreen("Hosted connected and a disconnected account")
+        phone.attachScreen("Hosted connected before the standalone invitation")
         closeSettings(phone)
 
         let invite: ConnectionsInvitation = try await connectionsCall("invite", at: connections, body: [:])
@@ -135,14 +137,14 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Add an account?"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["Current server"].exists)
         XCTAssertTrue(app.staticTexts["Invited server"].exists)
-        XCTAssertTrue(app.staticTexts[hostedAccount].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts[hostedTitle].firstMatch.exists)
         XCTAssertTrue(app.staticTexts[invite.serverName].firstMatch.exists)
         XCTAssertTrue(app.staticTexts["Verified address"].exists)
         phone.attachScreen("Verified standalone invitation and current Hosted account")
         phone.tapScrolling(app.buttons["Keep current account"])
         try phone.waitForInbox()
         openSettings(phone)
-        assertAccount(hosted, isCurrent: true, in: phone)
+        assertAccount(hostedRow, isCurrent: true, in: phone)
         closeSettings(phone)
 
         showSecondInvitation(invite.invitation, in: phone)
@@ -173,13 +175,13 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         openSettings(phone)
         let standalone = app.buttons[invite.accountName]
         assertAccount(standalone, isCurrent: true, in: phone)
-        assertAccount(hosted, isCurrent: false, in: phone)
+        assertAccount(hostedRow, isCurrent: false, in: phone)
         assertOneAccountsSection(in: app)
         phone.attachScreen("Both connected accounts with standalone active")
-        hosted.tap()
+        hostedRow.tap()
         try phone.waitForInbox()
         openSettings(phone)
-        assertAccount(hosted, isCurrent: true, in: phone)
+        assertAccount(hostedRow, isCurrent: true, in: phone)
         assertAccount(standalone, isCurrent: false, in: phone)
         assertOneAccountsSection(in: app)
         phone.attachScreen("After switching back to Hosted")
@@ -187,13 +189,19 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         try phone.waitForInbox()
         openSettings(phone)
         assertAccount(standalone, isCurrent: true, in: phone)
-        assertAccount(hosted, isCurrent: false, in: phone)
+        assertAccount(hostedRow, isCurrent: false, in: phone)
         assertOneAccountsSection(in: app)
         phone.attachScreen("After switching back to standalone")
+        closeSettings(phone)
+        let savedServer = try prepareDisconnectedAccount(driver: driver, in: phone)
+        try selectStandaloneAccount(server: invite.serverName, in: phone)
+        openSettings(phone)
+        assertAccount(standalone, isCurrent: true, in: phone)
+        assertAccount(hostedRow, isCurrent: false, in: phone)
         assertSavedAccount(on: savedServer, in: phone)
-        phone.attachScreen("The disconnected account stays read-only after both switches")
+        phone.attachScreen("Two connected accounts and the disconnected fixture in one Accounts list")
         try verifyLocalAccountDeletion(standalone: standalone, standaloneName: invite.accountName,
-                                       standaloneServer: invite.serverName, hosted: hosted,
+                                       standaloneServer: invite.serverName, hosted: hostedRow,
                                        savedServer: savedServer, in: phone)
     }
 
