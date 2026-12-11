@@ -262,13 +262,20 @@ struct NativeEnrollmentView: View {
             heading("Joining could not be confirmed", symbol: "exclamationmark.shield")
             Text("Ask the owner for help or a new invitation. Your current account has been kept.")
         case .existingAccount:
-            heading("This device is already joined", symbol: "person.crop.circle.badge.checkmark")
+            if invitesDifferentServer {
+                heading("Add an account?", symbol: "person.crop.circle.badge.plus")
+            } else {
+                heading("This device is already joined", symbol: "person.crop.circle.badge.checkmark")
+            }
             card {
                 Text("Current account").font(.headline)
                 labeled("Server", flow.currentAccount?.serverDisplayName ?? flow.currentAccount?.host ?? "Harklight")
                 labeled("Joined as", flow.currentAccount?.savedAccountName ?? "Your account")
             }
             destination(serverLabel: "Invited server")
+            if invitesDifferentServer {
+                Text("Add account keeps your current account and adds the account from this invitation.")
+            }
             primary("Add account") { flow.considerAddingAccount() }
             Button("Keep current account") { Task { await flow.keepCurrentAccount() } }.buttonStyle(.bordered)
         case .replacementConfirmation:
@@ -277,6 +284,13 @@ struct NativeEnrollmentView: View {
             primary("Remove and replace") { Task { await flow.confirmReplacement() } }
             Button("Keep current account") { Task { await flow.keepCurrentAccount() } }.buttonStyle(.bordered)
         }
+    }
+
+    private var invitesDifferentServer: Bool {
+        guard let current = flow.currentAccount, current.isApproved,
+              let invited = flow.invitation?.deviceURL else { return false }
+        return invited.host?.lowercased() != current.host.lowercased() ||
+            (invited.port ?? 443) != current.relayPort
     }
 
     private var title: String {

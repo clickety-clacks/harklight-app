@@ -39,6 +39,12 @@ struct E2EApp {
     @discardableResult
     func join(driver: E2EDriver, invitation: String, deviceName: String, person: String? = nil,
               server: String? = nil, allowNotifications: Bool = false) throws -> String? {
+        submitInvitation(invitation)
+        return try approveJoin(driver: driver, deviceName: deviceName, person: person,
+                               server: server, allowNotifications: allowNotifications)
+    }
+
+    func submitInvitation(_ invitation: String) {
         let invitationEntry = app.buttons["Sign in with an invite"]
         XCTAssertTrue(invitationEntry.waitForExistence(timeout: 30), "Sign in offers the invitation route")
         tapScrolling(invitationEntry)
@@ -47,6 +53,11 @@ struct E2EApp {
         field.tap()
         field.typeText(invitation)
         tapScrolling(app.buttons["sign-in-invitation-continue"])
+    }
+
+    @discardableResult
+    func approveJoin(driver: E2EDriver, deviceName: String, person: String? = nil,
+                     server: String? = nil, allowNotifications: Bool = false) throws -> String? {
         let join = app.buttons["Join"]
         XCTAssertTrue(join.waitForExistence(timeout: Self.timeout), "the invitation reaches Join")
         let name = app.textFields["This device's name"]

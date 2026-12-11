@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "invitation-add-account-clarity",
+          "symbol": "person.crop.circle.badge.plus",
+          "title": "See which account an invitation will add",
+          "detail": "When an invitation is for another Server, Harklight shows both Servers and explains that Add account keeps your current account."
+        },
+        {
           "id": "email-first-iphone-sign-in",
           "symbol": "envelope",
           "title": "Sign in with your email",
