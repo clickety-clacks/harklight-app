@@ -103,6 +103,112 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         XCTAssertNotNil(phone.row(titled: currentMessage.title))
     }
 
+    func testStandaloneOwnerCodeFirstSignInAndAddingToHosted() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let standaloneOrigin = environment["HARKLIGHT_STANDALONE_FIXTURE_ORIGIN"],
+              let standaloneAccount = environment["HARKLIGHT_STANDALONE_FIXTURE_ACCOUNT_NAME"],
+              let hostedOrigin = environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"],
+              let hostedAccount = environment["HARKLIGHT_HOSTED_FIXTURE_ACCOUNT_NAME"],
+              let email = environment["HARKLIGHT_HOSTED_FIXTURE_EMAIL"],
+              let mail = environment["HARKLIGHT_HOSTED_FIXTURE_MAIL"].flatMap(URL.init(string:)),
+              let fixture = environment["HARKLIGHT_STANDALONE_FIXTURE_URL"].flatMap(URL.init(string:)) else {
+            throw XCTSkip("Requires isolated S1 owner-code and Hosted email sign-in fixtures.")
+        }
+
+        let first = E2EApp(extraArguments: ["--harklight-test-no-apns"])
+        first.launch()
+        defer { first.app.terminate() }
+        try await signInToStandalone(standaloneOrigin, fixture: fixture, in: first)
+        first.app.terminate()
+        first.launch()
+        try first.waitForInbox()
+        openSettings(first)
+        assertAccount(first.app.buttons[standaloneAccount], isCurrent: true, in: first)
+        first.app.terminate()
+
+        let phone = E2EApp(extraArguments: ["--harklight-test-no-apns"])
+        let app = phone.app
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = hostedOrigin
+        phone.launch()
+        defer { app.terminate() }
+        try await signInToHosted(email: email, mailbox: mail, in: phone)
+        openSettings(phone)
+        let hosted = app.buttons[hostedAccount]
+        assertAccount(hosted, isCurrent: true, in: phone)
+        phone.tapScrolling(app.buttons["Add account"])
+        try await signInToStandalone(standaloneOrigin, fixture: fixture, in: phone)
+
+        app.terminate()
+        phone.launch()
+        try phone.waitForInbox()
+        openSettings(phone)
+        let standalone = app.buttons[standaloneAccount]
+        assertAccount(standalone, isCurrent: true, in: phone)
+        assertAccount(hosted, isCurrent: false, in: phone)
+        assertOneAccountsSection(in: app)
+        phone.attachScreen("Standalone active with Hosted retained")
+        phone.tapScrolling(hosted)
+        try phone.waitForInbox()
+        openSettings(phone)
+        assertAccount(hosted, isCurrent: true, in: phone)
+        assertAccount(standalone, isCurrent: false, in: phone)
+        phone.attachScreen("Hosted active with standalone retained")
+        phone.tapScrolling(standalone)
+        try phone.waitForInbox()
+        openSettings(phone)
+        assertAccount(standalone, isCurrent: true, in: phone)
+        assertAccount(hosted, isCurrent: false, in: phone)
+    }
+
+    func testPreS1StandaloneSignInFallsBackToFullInvitation() throws {
+        guard let origin = ProcessInfo.processInfo.environment["HARKLIGHT_PRE_S1_FIXTURE_ORIGIN"] else {
+            throw XCTSkip("Requires an isolated pre-S1 Server as the stack’s main Server.")
+        }
+        let driver = try E2EDriver.connect()
+        let phone = E2EApp(extraArguments: ["--harklight-test-no-apns"])
+        let app = phone.app
+        phone.launch()
+        defer { app.terminate() }
+        enterStandaloneAddress(origin, in: phone)
+        XCTAssertTrue(app.staticTexts[
+            "This server doesn’t offer sign-in with a code. Ask its owner for a full invitation."
+        ].waitForExistence(timeout: 25))
+        XCTAssertFalse(app.secureTextFields["sign-in-code"].exists)
+        phone.attachScreen("Pre-S1 full invitation fallback")
+        try phone.join(driver: driver, invitation: try driver.invitation(), deviceName: "Pre-S1 fallback phone")
+    }
+
+    private struct StandaloneCode: Decodable { let code: String }
+
+    private func signInToStandalone(_ origin: String, fixture: URL, in phone: E2EApp) async throws {
+        enterStandaloneAddress(origin, in: phone)
+        let app = phone.app
+        let destination = app.staticTexts["sign-in-server-destination"]
+        XCTAssertTrue(destination.waitForExistence(timeout: 25))
+        XCTAssertEqual(destination.label, origin)
+        phone.attachScreen("Selected standalone dashboard and owner-code entry")
+        let issued: StandaloneCode = try await connectionsCall("owner-code", at: fixture, body: [:])
+        let field = app.secureTextFields["sign-in-code"]
+        XCTAssertTrue(field.exists)
+        field.tap()
+        field.typeText(issued.code)
+        phone.tapScrolling(app.buttons["Sign in"])
+        try phone.waitForInbox(within: 120)
+    }
+
+    private func enterStandaloneAddress(_ origin: String, in phone: E2EApp) {
+        let app = phone.app
+        XCTAssertTrue(app.textFields["sign-in-email"].waitForExistence(timeout: 15))
+        let standalone = app.buttons["Sign in to your server"]
+        XCTAssertTrue(phone.reveal(standalone))
+        phone.tapScrolling(standalone)
+        let field = app.textFields["sign-in-server"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText(origin)
+        phone.tapScrolling(app.buttons["Continue"])
+    }
+
     func testHostedAndStandaloneAccountSwitching() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let origin = environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"],

@@ -366,6 +366,7 @@ struct NativeSharedSignInView: View {
         case code
         case account([NativeHostedEmailCode.Account])
         case finishing
+        case standalone
         case invitation
     }
 
@@ -412,6 +413,14 @@ struct NativeSharedSignInView: View {
                     Divider()
                     Button {
                         focus = nil
+                        step = .standalone
+                    } label: {
+                        Label("Sign in to your server", systemImage: "server.rack")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.borderless)
+                    Button {
+                        focus = nil
                         step = .invitation
                     } label: {
                         Label("Sign in with an invite", systemImage: "ticket")
@@ -448,6 +457,13 @@ struct NativeSharedSignInView: View {
                         status
                     }
                 }
+            case .standalone:
+                NativeStandaloneSignInView(launch: launch, addingAccount: addingAccount,
+                                           close: reset, openInvitation: { step = .invitation },
+                                           onSignIn: {
+                                               reset()
+                                               onSignIn?()
+                                           })
             case .invitation:
                 NativeSignInInvitationEntry(launch: launch, addingAccount: addingAccount, close: reset)
             }
@@ -626,6 +642,147 @@ struct NativeSharedSignInView: View {
                 launch.diagnostics.record(area: .connection, phase: .approvedConnection,
                                           transition: .failed, error: error)
                 message = "Sign-in couldn’t be completed. Try again."
+            }
+        }
+    }
+}
+
+@MainActor
+private struct NativeStandaloneSignInView: View {
+    let launch: NativeAppLaunch
+    let addingAccount: Bool
+    let close: () -> Void
+    let openInvitation: () -> Void
+    let onSignIn: () -> Void
+
+    @State private var server = ""
+    @State private var origin: URL?
+    @State private var code = ""
+    @State private var busy = false
+    @State private var message: String?
+
+    var body: some View {
+        NativeSignInPage(title: origin == nil ? "Sign in to your server" : "Enter your sign-in code") {
+            Button(action: goBack) { Label(origin == nil ? "Sign-in options" : "Change server",
+                                          systemImage: "chevron.left") }
+                .buttonStyle(.borderless)
+            if let origin {
+                codeForm(for: origin)
+            } else {
+                serverForm
+            }
+            if let message {
+                Text(message).font(.footnote)
+            }
+            Spacer(minLength: 20)
+            Divider()
+            Button(action: openInvitation) {
+                Label("Sign in with an invite", systemImage: "ticket")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.borderless)
+        }
+        .disabled(busy)
+    }
+
+    private var serverForm: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Enter the HTTPS address you use to open your server’s dashboard.")
+                .foregroundStyle(.hkSecondary)
+            Text("Server address").font(.subheadline.weight(.semibold))
+            TextField("https://harklight.example.com", text: $server)
+                .accessibilityLabel("Server address")
+                .accessibilityIdentifier("sign-in-server")
+                .keyboardType(.URL)
+                .textContentType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .textFieldStyle(.roundedBorder)
+            primary("Continue") { run(discover) }
+                .disabled(server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    private func codeForm(for origin: URL) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(origin.absoluteString)
+                .foregroundStyle(.hkSecondary)
+                .accessibilityIdentifier("sign-in-server-destination")
+            Text("Enter the one-time sign-in code issued by the owner of this server.")
+                .foregroundStyle(.hkSecondary)
+            Text("Sign-in code").font(.subheadline.weight(.semibold))
+            SecureField("Sign-in code", text: $code)
+                .accessibilityIdentifier("sign-in-code")
+                .textContentType(.oneTimeCode)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .textFieldStyle(.roundedBorder)
+            primary("Sign in") { run { try await signIn(to: origin) } }
+                .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    private func primary(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(title).frame(maxWidth: .infinity) }
+            .buttonStyle(.borderedProminent)
+    }
+
+    private func goBack() {
+        guard origin != nil else { close(); return }
+        origin = nil
+        code = ""
+        message = nil
+    }
+
+    private func discover() async throws {
+        let address = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var components = URLComponents(string: address) else { throw URLError(.badURL) }
+        components.host = components.host?.lowercased()
+        if components.port == 443 { components.port = nil }
+        if components.path == "/" { components.path = "" }
+        guard let destination = components.url else { throw URLError(.badURL) }
+        let transport = try HTTPSClientAPITransport(origin: destination)
+        defer { transport.close() }
+        let methods = try await NativeSignInAPI(transport: transport).methods()
+        guard methods.contains(.ownerCode) else {
+            message = "This server doesn’t offer sign-in with a code. Ask its owner for a full invitation."
+            return
+        }
+        if try await launch.retrySharedSignIn(origin: destination, addingAccount: addingAccount) {
+            onSignIn()
+            return
+        }
+        origin = destination
+    }
+
+    private func signIn(to origin: URL) async throws {
+        if try await launch.retrySharedSignIn(origin: origin, addingAccount: addingAccount) {
+            onSignIn()
+            return
+        }
+        let attempt = try await launch.beginSharedSignIn(origin: origin, rememberMethod: false,
+                                                         allowsLegacyRecovery: !addingAccount,
+                                                         addingAccount: addingAccount)
+        try await launch.finishSharedSignIn(attempt, code: code.trimmingCharacters(in: .whitespacesAndNewlines))
+        onSignIn()
+    }
+
+    private func run(_ operation: @escaping @MainActor () async throws -> Void) {
+        guard !busy else { return }
+        busy = true
+        message = nil
+        Task { @MainActor in
+            defer { busy = false }
+            do { try await operation() }
+            catch is CancellationError {}
+            catch {
+                launch.diagnostics.record(area: .connection, phase: .approvedConnection,
+                                          transition: .failed, error: error)
+                if origin == nil {
+                    message = "Couldn’t open that HTTPS dashboard. Check its address or use a full invitation."
+                } else {
+                    message = "Sign-in couldn’t be completed. Check your code or ask the server owner for a fresh one."
+                }
             }
         }
     }

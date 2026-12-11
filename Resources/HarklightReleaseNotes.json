@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "standalone-owner-code-sign-in",
+          "symbol": "server.rack",
+          "title": "Sign in to your own server",
+          "detail": "Enter your server’s HTTPS dashboard address and an owner-issued sign-in code. Full invitations still work."
+        },
+        {
           "id": "invitation-add-account-clarity",
           "symbol": "person.crop.circle.badge.plus",
           "title": "See which account an invitation will add",
