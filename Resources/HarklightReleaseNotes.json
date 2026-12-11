@@ -842,6 +842,12 @@
           "detail": "Choose Sign in to a Server, then enter its HTTPS dashboard address and a code from the owner. Sign in from Accounts to add another account and keep your existing ones."
         },
         {
+          "id": "hosted-native-passkey",
+          "symbol": "key",
+          "title": "Use a passkey to sign in",
+          "detail": "When Harklight Hosted offers passkey sign-in, choose Use a passkey below the email button. The browser returns you to Harklight after sign-in. To keep your current account and add another, start from Add account in Settings."
+        },
+        {
           "id": "invitation-add-account-clarity",
           "symbol": "person.crop.circle.badge.plus",
           "title": "See which account an invitation will add",
@@ -1008,6 +1014,12 @@
           "symbol": "chart.bar",
           "title": "See your agents’ progress in one place",
           "detail": "Open Progress for status bars and their latest updates. The bars fade as the next update comes due. Open a bar for details or clear it when you’re done."
+        },
+        {
+          "id": "fyi-digest-mark-all-seen-confirmation",
+          "symbol": "eye",
+          "title": "Confirm Mark All Seen in the FYI Digest",
+          "detail": "The FYI Digest asks for confirmation before marking all FYIs Seen."
         }
       ]
     }
