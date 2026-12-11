@@ -1044,6 +1044,12 @@
           "symbol": "chart.bar",
           "title": "Match Progress notes to the bar",
           "detail": "Open a Progress bar to see its update segments in the header and matching color markers beside the notes. Both fade together as the next update comes due."
+        },
+        {
+          "id": "progress-blocked-reasons",
+          "symbol": "chart.bar",
+          "title": "See what’s blocking progress",
+          "detail": "A blocked Progress bar has a red outline and shows the reason your agent gave."
         }
       ]
     }

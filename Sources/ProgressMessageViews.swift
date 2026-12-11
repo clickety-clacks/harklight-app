@@ -55,6 +55,7 @@ struct ProgressSegmentedBar: View {
             .clipShape(RoundedRectangle(cornerRadius: height > 7 ? 7 : 6))
         }
         .frame(height: height)
+        .progressBlockedOutline(snapshot.blockedReason != nil)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Progress")
         .accessibilityValue(ProgressStageStyle.summary(percent: snapshot.percent, stage: snapshot.stage))
@@ -105,6 +106,9 @@ struct ProgressMessageRow: View {
             }
             if let snapshot = progress.snapshot {
                 ProgressSegmentedBar(snapshot: snapshot)
+                if let reason = snapshot.blockedReason {
+                    ProgressBlockedReason(reason: reason)
+                }
                 HStack(alignment: .firstTextBaseline) {
                     Text(ProgressStageStyle.hasLabel(snapshot.stage)
                          ? "\(ProgressStageStyle.number(snapshot.percent))% · \(ProgressStageStyle.label(snapshot.stage))"
@@ -379,6 +383,9 @@ private struct ProgressDetailUpdates: View {
             let saturation = timing.saturation(at: timeline.date)
             VStack(alignment: .leading, spacing: 18) {
                 ProgressUpdateBar(snapshot: snapshot, saturation: saturation, height: 22)
+                if let reason = snapshot.blockedReason {
+                    ProgressBlockedReason(reason: reason)
+                }
                 if let note = snapshot.note, !note.isEmpty {
                     ProgressDetailNote(note: note, update: snapshot.visits.indices.last,
                                        saturation: saturation, style: .messageBody)

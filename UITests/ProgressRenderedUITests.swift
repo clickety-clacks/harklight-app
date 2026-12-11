@@ -162,6 +162,48 @@ final class ProgressRenderedUITests: XCTestCase {
         }
     }
 
+    func testBlockedProgressShowsAReasonAndRedOutlineAfterTheTimeout() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--progress-rendered", "--progress-chat-projection", "--progress-page",
+                               "--progress-blocked", "--harklight-test-inbox-list-light"]
+        app.launch()
+        let entry = app.buttons["inbox-progress"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        entry.tap()
+
+        let ordinary = app.descendants(matching: .any)["progress-bar-progress-0"].firstMatch
+        let blocked = app.descendants(matching: .any)["progress-bar-progress-2"].firstMatch
+        XCTAssertTrue(blocked.waitForExistence(timeout: 5))
+        XCTAssertFalse(ordinary.staticTexts["progress-blocked-reason"].exists)
+        try verifyBlockedBar(in: blocked, app: app)
+        capture("progress-blocked-list-with-timeout", app)
+
+        blocked.tap()
+        let detail = app.scrollViews["progress.detail"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        try verifyBlockedBar(in: detail, app: app)
+        XCTAssertTrue(detail.staticTexts["progress-update-note-1"].exists)
+        capture("progress-blocked-detail-with-timeout", app)
+    }
+
+    private func verifyBlockedBar(in container: XCUIElement, app: XCUIApplication) throws {
+        let reason = container.staticTexts["progress-blocked-reason"]
+        XCTAssertTrue(reason.waitForExistence(timeout: 5))
+        XCTAssertTrue(reason.label.contains("Waiting for the corrected artwork."))
+        let bar = container.descendants(matching: .any)["progress-update-bar"].firstMatch
+        let frame = bar.frame
+        let screenshot = XCUIScreen.main.screenshot().image
+        let edge = try XCTUnwrap(pixel(at: CGPoint(x: frame.midX, y: frame.minY + 0.5),
+                                       screenshot: screenshot, app: app))
+        XCTAssertGreaterThan(Int(edge.red) - Int(edge.green), 25, "The outline stays red after the timeout.")
+        XCTAssertGreaterThan(Int(edge.red) - Int(edge.blue), 25)
+        let fill = try XCTUnwrap(pixel(at: CGPoint(x: frame.minX + frame.width * 0.2, y: frame.midY),
+                                       screenshot: screenshot, app: app))
+        XCTAssertTrue(fill.isGrey, "The independent timeout still fades the filled segment.")
+        XCTAssertNotEqual(fill, edge)
+    }
+
     private struct RGB: Equatable {
         let red: UInt8
         let green: UInt8

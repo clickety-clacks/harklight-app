@@ -81,6 +81,10 @@ struct ProgressRenderedHost: View {
         let id = "progress-\(index)"
         let process = index != 0
         let savedReply = index != 1
+        var progress = progress
+        if index == 2, ProcessInfo.processInfo.arguments.contains("--progress-blocked") {
+            progress["blocked"] = "Waiting for the corrected artwork."
+        }
         let message: [String: Any] = [
             "title": title, "message_type": "progress", "progress": progress,
             "sender_kind": process ? "process" : "agent",

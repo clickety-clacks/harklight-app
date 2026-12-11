@@ -90,6 +90,7 @@ struct ProgressUpdateBar: View {
     var body: some View {
         bar.saturation(saturation)
             .frame(height: height)
+            .progressBlockedOutline(snapshot.blockedReason != nil)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Progress")
             .accessibilityValue("\(ProgressPageText.percent(snapshot.percent)) percent")
@@ -112,6 +113,31 @@ struct ProgressUpdateBar: View {
             .background(.hkLine)
             .clipShape(Capsule())
         }
+    }
+}
+
+extension View {
+    /// The outline stays red while the underlying segments follow their due time.
+    func progressBlockedOutline(_ blocked: Bool) -> some View {
+        overlay {
+            if blocked {
+                Capsule()
+                    .strokeBorder(.hkCoral, lineWidth: HarklightDesignSystem.shape(.lineWidth))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+struct ProgressBlockedReason: View {
+    let reason: String
+
+    var body: some View {
+        Text("Blocked · \(reason)")
+            .harklightType(.rowBody, scalesWithMessageText: true)
+            .foregroundStyle(.hkCoral)
+            .accessibilityIdentifier("progress-blocked-reason")
     }
 }
 
@@ -176,6 +202,7 @@ struct ProgressInboxRow: View {
     var body: some View {
         let latest = ProgressPageProjection.mostRecentlyUpdated(bars)
         let unseen = bars.filter(\.isUnseenProgress).count
+        let label: Text = unseen > 0 ? Text("Progress, \(unseen) unseen") : Text("Progress")
         Button(action: open) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
@@ -207,6 +234,9 @@ struct ProgressInboxRow: View {
                     }
                     TimedProgressUpdateBar(snapshot: snapshot, updatedAt: latest.progressUpdatedAt,
                                            dueAt: latest.progressNextUpdateDueAt, height: 5)
+                    if let reason = snapshot.blockedReason {
+                        ProgressBlockedReason(reason: reason)
+                    }
                 }
             }
             .padding(HarklightDesignSystem.shape(.fyiDigestPadding))
@@ -217,7 +247,9 @@ struct ProgressInboxRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(unseen > 0 ? "Progress, \(unseen) unseen" : "Progress"))
+        .accessibilityLabel(latest?.progress?.snapshot?.blockedReason.map {
+            Text("\(label), blocked, \($0)")
+        } ?? label)
         .accessibilityIdentifier("inbox-progress")
     }
 }
@@ -310,6 +342,9 @@ struct ProgressPageBar: View {
             if let snapshot {
                 TimedProgressUpdateBar(snapshot: snapshot, updatedAt: row.progressUpdatedAt,
                                        dueAt: row.progressNextUpdateDueAt, height: 10)
+                if let reason = snapshot.blockedReason {
+                    ProgressBlockedReason(reason: reason)
+                }
                 HStack(alignment: .firstTextBaseline) {
                     Text([ "\(ProgressPageText.percent(snapshot.percent))%", ProgressPageText.stage(snapshot.stage)]
                         .compactMap { $0 }.joined(separator: " · "))
