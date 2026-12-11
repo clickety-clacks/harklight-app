@@ -839,7 +839,7 @@
           "id": "standalone-owner-code-sign-in",
           "symbol": "server.rack",
           "title": "Sign in to your own server",
-          "detail": "Enter your server’s HTTPS dashboard address and an owner-issued sign-in code. Full invitations still work."
+          "detail": "Choose Sign in to a Server, enter its HTTPS dashboard address, then use a code from the owner. You can still use a full invitation from the sign-in screen."
         },
         {
           "id": "invitation-add-account-clarity",
