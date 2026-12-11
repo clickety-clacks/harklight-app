@@ -151,6 +151,11 @@ final class LivePresentationStore {
             counter.withLock { generations[key] == generation }
         }
 
+        func invalidateAllAndDrain() {
+            counter.withLock { generations.removeAll() }
+            writing.withLock {}
+        }
+
         /// An immediate write. Every earlier reservation becomes stale at
         /// once; a background write already in progress finishes first, so
         /// this write lands after it.
@@ -3124,7 +3129,7 @@ final class LivePresentationStore {
     /// a whole-Inbox projection. The edit stays buffered until that adoption
     /// shows it. Without a live observer this keeps the immediate save.
     private func persistPendingDraftAfterTypingPause(for bufferKey: DraftBufferKey) async {
-        guard let draft = pendingDrafts[bufferKey] else { return }
+        guard !isReadOnly, let draft = pendingDrafts[bufferKey] else { return }
         guard observation != nil else {
             do { try persistPendingDraft(for: bufferKey) }
             catch { recordDraftSaveFailure(error, for: bufferKey.request) }
@@ -3270,6 +3275,14 @@ final class LivePresentationStore {
         isReadOnly = true
         observation?.cancel()
         observation = nil
+    }
+
+    func prepareForLocalAccountDeletion() {
+        enterReadOnlyMode()
+        pendingDraftSaveTasks.values.forEach { $0.cancel() }
+        pendingDraftSaveTasks.removeAll()
+        replyDraftWrites.invalidateAllAndDrain()
+        conversationDraftWrites.invalidateAllAndDrain()
     }
 
     private func inspectedRequest(_ key: RequestKey, revision: UInt64? = nil) throws -> PresentedRequest {

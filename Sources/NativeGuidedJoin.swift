@@ -538,6 +538,26 @@ final class NativeGuidedJoinStore {
         }
     }
 
+    func removeLocalAccountHistory(_ record: NativeEnrollmentRecord) throws {
+        let archive = NativeAccountDeparture(record: record, replacement: nil, removed: true)
+        if let current = try departure(), current.archiveID == archive.archiveID,
+           sameInstallation(current.record, record) {
+            try deleteData(account: "guided-departure")
+        }
+        if try priorDepartures().contains(where: {
+            $0.archiveID == archive.archiveID && sameInstallation($0.record, record)
+        }) {
+            try removePriorDeparture(archive.archiveID)
+        }
+        if let attempt = try loadAttempt(), record.deviceID == attempt.deviceID,
+           NativeAuthorityBinding.samePerson(record.personID, attempt.invitation.personID),
+           record.trustedRootDER == attempt.invitation.trustedRootDER,
+           record.deviceURL?.host?.lowercased() == attempt.invitation.deviceURL.host?.lowercased(),
+           record.relayPort == (attempt.invitation.deviceURL.port ?? 443) {
+            try deleteData(account: "guided-request")
+        }
+    }
+
     private func retainConfirmedDeparture(_ departure: NativeAccountDeparture) throws {
         guard departure.removed else { throw NativeJoinError.superseded }
         try savePriorDeparture(NativeAccountDeparture(record: departure.record.removalArchiveRecord(),

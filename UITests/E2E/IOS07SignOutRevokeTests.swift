@@ -192,6 +192,59 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         phone.attachScreen("After switching back to standalone")
         assertSavedAccounts(in: phone)
         phone.attachScreen("The disconnected account stays read-only after both switches")
+        try verifyLocalAccountDeletion(standalone: standalone, standaloneName: invite.accountName,
+                                       standaloneServer: invite.serverName, hosted: hosted, in: phone)
+    }
+
+    private func verifyLocalAccountDeletion(standalone: XCUIElement, standaloneName: String,
+                                            standaloneServer: String, hosted: XCUIElement,
+                                            in phone: E2EApp) throws {
+        let app = phone.app
+        let namedAccount = standaloneName == standaloneServer ? standaloneName : "\(standaloneName) on \(standaloneServer)"
+        let actions = app.buttons["Actions for \(namedAccount)"]
+        let confirm = app.dialogs["Delete account from this iPhone?"]
+        XCTAssertTrue(phone.reveal(actions))
+        actions.tap()
+        app.buttons["Delete"].firstMatch.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        XCTAssertTrue(confirm.staticTexts.matching(NSPredicate(
+            format: "label CONTAINS %@ AND label CONTAINS %@", namedAccount, "unsent text")).firstMatch.exists)
+        confirm.buttons["Cancel"].tap()
+        assertAccount(standalone, isCurrent: true, in: phone)
+        assertAccount(hosted, isCurrent: false, in: phone)
+        assertSavedAccounts(in: phone)
+
+        let disconnected = app.buttons.matching(NSPredicate(
+            format: "value CONTAINS %@", "Disconnected · Read-only")).firstMatch
+        XCTAssertTrue(phone.reveal(disconnected))
+        disconnected.swipeLeft()
+        let swipeDelete = app.buttons["Delete"].firstMatch
+        XCTAssertTrue(swipeDelete.waitForExistence(timeout: 5))
+        swipeDelete.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.buttons["Delete"].tap()
+        XCTAssertTrue(disconnected.waitForNonExistence(timeout: 10))
+        assertAccount(standalone, isCurrent: true, in: phone)
+        assertAccount(hosted, isCurrent: false, in: phone)
+
+        XCTAssertTrue(phone.reveal(actions))
+        actions.tap()
+        app.buttons["Delete"].firstMatch.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.buttons["Delete"].tap()
+        XCTAssertTrue(standalone.waitForNonExistence(timeout: 15))
+        closeSettings(phone)
+        try phone.waitForInbox()
+        openSettings(phone)
+        assertAccount(hosted, isCurrent: true, in: phone)
+        let hostedActions = app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Actions for " + hosted.label)).firstMatch
+        XCTAssertTrue(phone.reveal(hostedActions))
+        hostedActions.tap()
+        app.buttons["Delete"].firstMatch.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.buttons["Delete"].tap()
+        XCTAssertTrue(app.textFields["sign-in-email"].waitForExistence(timeout: 15))
     }
 
     private struct ConnectionsInvitation: Decodable {

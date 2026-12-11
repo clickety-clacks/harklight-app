@@ -27,6 +27,22 @@ struct LiveInboxSettings: View {
     @State private var accountSwitchFailed = false
     @State private var unsentAvailability: [String: NativeAppLaunch.ArchivedUnsentAvailability] = [:]
 
+    private struct AccountDeletion {
+        let title: String
+        let server: String?
+        let connected: NativeEnrollmentRecord?
+        let archives: [NativeAccountDeparture]
+
+        var name: String {
+            if let server, server != title { return "\(title) on \(server)" }
+            return title
+        }
+    }
+
+    @State private var pendingAccountDeletion: AccountDeletion?
+    @State private var isDeletingAccount = false
+    @State private var accountDeletionFailed = false
+
     private var record: NativeEnrollmentRecord? {
         if store.isReadOnly { return archiveDeparture?.record ?? launch?.disconnectedAccount?.record }
         return launch?.activeEnrollmentRecord
@@ -223,6 +239,15 @@ struct LiveInboxSettings: View {
             }
         }
         .harklightSheetSurface()
+        .confirmationDialog("Delete account from this iPhone?", isPresented: Binding(
+            get: { pendingAccountDeletion != nil },
+            set: { if !$0 { pendingAccountDeletion = nil } }),
+            titleVisibility: .visible, presenting: pendingAccountDeletion) { target in
+                Button("Delete", role: .destructive) { deleteAccount(target) }
+                Button("Cancel", role: .cancel) {}
+            } message: { target in
+                Text("This removes \(target.name) and its unsent text from this iPhone. The account on the Server and your other accounts stay available.")
+            }
         .task(id: launch?.availableDisconnectedAccounts.map(\.archiveID)) {
             guard let launch else { return }
             var checks: [String: NativeAppLaunch.ArchivedUnsentAvailability] = [:]
@@ -301,11 +326,23 @@ struct LiveInboxSettings: View {
             ForEach(accounts, id: \.accountIdentity) { account in
                 accountRow(account, among: accounts, saved: linked[account.accountIdentity] ?? [], launch: launch)
             }
-            ForEach(linked[nil] ?? [], id: \.archiveID) { archive in
+            ForEach(Array((linked[nil] ?? []).enumerated()), id: \.element.archiveID) { index, archive in
+                let title = archive.record.savedAccountName ?? "Disconnected account \(index + 1)"
+                let target = AccountDeletion(title: title,
+                    server: savedServer(archive), connected: nil, archives: [archive])
                 VStack(alignment: .leading, spacing: 8) {
-                    savedAccountButton(archive, launch: launch, linked: false)
+                    HStack {
+                        savedAccountButton(archive, launch: launch, title: title, linked: false)
+                        Spacer(minLength: 8)
+                        accountMenu(target)
+                    }
                     recoveryLink(archive, launch: launch)
                 }
+                .swipeActions(allowsFullSwipe: false) { accountDeleteButton(target) }
+            }
+            if accountDeletionFailed {
+                Text("The account could not be removed from this iPhone. Try again.")
+                    .foregroundStyle(.hkSecondary)
             }
             if accountSwitchFailed {
                 Text("This account could not be opened.")
@@ -314,7 +351,7 @@ struct LiveInboxSettings: View {
             NavigationLink("Add account") {
                 NativeSharedSignInView(launch: launch, addingAccount: true)
             }
-            .disabled(switchingAccount)
+            .disabled(switchingAccount || isDeletingAccount)
         }
     }
 
@@ -324,40 +361,83 @@ struct LiveInboxSettings: View {
         let server = account.serverDisplayName ?? account.host
         let isCurrent = account.accountIdentity == launch.activeEnrollmentRecord?.accountIdentity
         let status = isCurrent ? "Current" : "Connected"
+        let target = AccountDeletion(title: title, server: server, connected: account, archives: saved)
         return VStack(alignment: .leading, spacing: 8) {
-            Button {
-                switchingAccount = true
-                accountSwitchFailed = false
-                Task {
-                    defer { switchingAccount = false }
-                    do {
-                        try await launch.switchAccount(to: account)
-                        dismiss()
-                    } catch {
-                        accountSwitchFailed = true
+            HStack {
+                Button {
+                    switchingAccount = true
+                    accountSwitchFailed = false
+                    Task {
+                        defer { switchingAccount = false }
+                        do {
+                            try await launch.switchAccount(to: account)
+                            dismiss()
+                        } catch {
+                            accountSwitchFailed = true
+                        }
                     }
+                } label: {
+                    accountLabel(title: title, server: server, status: status,
+                                 symbol: isCurrent ? "checkmark" : "person")
                 }
-            } label: {
-                accountLabel(title: title, server: server, status: status,
-                             symbol: isCurrent ? "checkmark" : "person")
+                .buttonStyle(.borderless)
+                .accessibilityLabel(title)
+                .accessibilityValue(title == server ? status : "\(server), \(status)")
+                .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                .disabled(switchingAccount || isDeletingAccount || isCurrent)
+                Spacer(minLength: 8)
+                accountMenu(target)
             }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(title)
-            .accessibilityValue(title == server ? status : "\(server), \(status)")
-            .accessibilityAddTraits(isCurrent ? .isSelected : [])
-            .disabled(switchingAccount || isCurrent)
 
             ForEach(saved, id: \.archiveID) { archive in
                 savedAccountButton(archive, launch: launch, linked: true)
                 recoveryLink(archive, launch: launch)
             }
         }
+        .swipeActions(allowsFullSwipe: false) { accountDeleteButton(target) }
+    }
+
+    private func accountMenu(_ target: AccountDeletion) -> some View {
+        Menu {
+            accountDeleteButton(target)
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Actions for \(target.name)")
+        .disabled(isDeletingAccount || switchingAccount)
+    }
+
+    private func accountDeleteButton(_ target: AccountDeletion) -> some View {
+        Button(role: .destructive) {
+            pendingAccountDeletion = target
+        } label: {
+            Label("Delete", systemImage: "trash")
+        }
+        .disabled(isDeletingAccount || switchingAccount)
+    }
+
+    private func deleteAccount(_ target: AccountDeletion) {
+        guard let launch, !isDeletingAccount else { return }
+        accountDeletionFailed = false
+        isDeletingAccount = true
+        Task {
+            defer { isDeletingAccount = false }
+            do {
+                try await launch.deleteLocalAccount(target.connected, archives: target.archives)
+            } catch {
+                accountDeletionFailed = true
+            }
+        }
+    }
+
+    private func savedServer(_ archive: NativeAccountDeparture) -> String? {
+        archive.record.serverDisplayName ?? archive.record.signedInOrigin?.host
     }
 
     private func savedAccountButton(_ archive: NativeAccountDeparture, launch: NativeAppLaunch,
-                                    linked: Bool) -> some View {
-        let title = archive.record.savedAccountName ?? "Disconnected account"
-        let server = archive.record.serverDisplayName ?? archive.record.signedInOrigin?.host
+                                    title: String = "Saved messages", linked: Bool) -> some View {
+        let server = savedServer(archive)
         return Button {
             launch.showArchivedAccount(archive)
             dismiss()

@@ -8,6 +8,7 @@ import Darwin
 public protocol PendingActionPersistence: AnyObject, Sendable {
     func load(identity: ProfileIdentity) throws -> Data?
     func commit(_ data: Data, identity: ProfileIdentity) throws
+    func remove(identity: ProfileIdentity) throws
     /// What the last load had to drop or salvage, if anything, so the
     /// repository can record it. Reading it clears it.
     func takeLoadRecoveries(identity: ProfileIdentity) -> [PendingActionsRecovery]
@@ -15,6 +16,9 @@ public protocol PendingActionPersistence: AnyObject, Sendable {
 
 extension PendingActionPersistence {
     public func takeLoadRecoveries(identity: ProfileIdentity) -> [PendingActionsRecovery] { [] }
+    public func remove(identity: ProfileIdentity) throws {
+        throw AttentionStoreError.persistence("This storage does not support removing an account.")
+    }
 }
 
 /// What launch had to salvage or drop from the saved queue. Counts and
@@ -72,6 +76,10 @@ public final class MemoryPendingActionPersistence: PendingActionPersistence, @un
             throw AttentionStoreError.persistence("Injected durable-write failure.")
         }
         files[identity.storageKey] = data
+    }
+
+    public func remove(identity: ProfileIdentity) {
+        lock.withLock { files[identity.storageKey] = nil }
     }
 }
 
@@ -203,6 +211,15 @@ public final class FilePendingActionPersistence: PendingActionPersistence, @unch
             try? fileManager.removeItem(at: temporary)
             throw AttentionStoreError.persistence(error.localizedDescription)
         }
+    }
+
+    public func remove(identity: ProfileIdentity) throws {
+        let retired = directoryURL.appendingPathComponent("\(identity.storageKey).plist")
+        for url in [retired, fileURL(for: identity)] {
+            do { try fileManager.removeItem(at: url) }
+            catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {}
+        }
+        _ = takeLoadRecoveries(identity: identity)
     }
 
     private func fileURL(for identity: ProfileIdentity) -> URL {
