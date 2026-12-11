@@ -839,7 +839,7 @@
           "id": "invitation-add-account-clarity",
           "symbol": "person.crop.circle.badge.plus",
           "title": "See which account an invitation will add",
-          "detail": "When an invitation is for another Server, Harklight shows both Servers and explains that Add account keeps your current account."
+          "detail": "Check which Server sent an invitation, see how the owner approves your phone, and switch between connected accounts in Settings."
         },
         {
           "id": "email-first-iphone-sign-in",

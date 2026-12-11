@@ -93,6 +93,8 @@ struct LiveInboxSettings: View {
                         let accounts = launch.signedInAccounts
                         HarklightFormSection("Accounts") {
                             ForEach(accounts, id: \.accountIdentity) { account in
+                                let accountTitle = account.accountTitle(among: accounts)
+                                let server = account.serverDisplayName ?? account.host
                                 let isCurrent = account.accountIdentity == launch.activeEnrollmentRecord?.accountIdentity
                                 Button {
                                     switchingAccount = true
@@ -107,9 +109,20 @@ struct LiveInboxSettings: View {
                                         }
                                     }
                                 } label: {
-                                    Label(account.accountTitle(among: accounts),
-                                          systemImage: isCurrent ? "checkmark" : "person")
+                                    Label {
+                                        VStack(alignment: .leading) {
+                                            Text(accountTitle)
+                                            if accountTitle != server {
+                                                Text(server).font(.caption).foregroundStyle(.hkSecondary)
+                                            }
+                                        }
+                                    } icon: {
+                                        Image(systemName: isCurrent ? "checkmark" : "person")
+                                    }
                                 }
+                                .accessibilityLabel(accountTitle)
+                                .accessibilityValue(accountTitle == server ? "" : server)
+                                .accessibilityAddTraits(isCurrent ? .isSelected : [])
                                 .disabled(switchingAccount || isCurrent)
                             }
                             NavigationLink("Add account") {
@@ -126,6 +139,8 @@ struct LiveInboxSettings: View {
                         .filter { $0.archiveID != archiveDeparture?.archiveID }
                     if !otherArchives.isEmpty {
                         HarklightFormSection("Saved accounts") {
+                            Text("Open saved messages from disconnected accounts in read-only mode.")
+                                .font(.footnote).foregroundStyle(.hkSecondary)
                             ForEach(otherArchives, id: \.archiveID) { departure in
                                 Button {
                                     launch.showArchivedAccount(departure)
