@@ -1002,6 +1002,12 @@
           "symbol": "chart.bar",
           "title": "See your agents’ progress in one place",
           "detail": "Open Progress for status bars and their latest updates. The bars fade as the next update comes due. Open a bar for details or clear it when you’re done."
+        },
+        {
+          "id": "fyi-digest-mark-all-seen-confirmation",
+          "symbol": "eye",
+          "title": "Confirm Mark All Seen in the FYI Digest",
+          "detail": "The FYI Digest asks for confirmation before marking all FYIs Seen."
         }
       ]
     }
