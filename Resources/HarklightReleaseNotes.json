@@ -839,7 +839,7 @@
           "id": "email-first-iphone-sign-in",
           "symbol": "envelope",
           "title": "Sign in with your email",
-          "detail": "Enter your email to get a sign-in code. To join with an invitation, choose Sign in with an invite and paste the full link."
+          "detail": "Enter your email to get a sign-in code. To join with an invitation, choose Sign in with an invite and paste the full link. If sign-in was interrupted, you can continue that attempt or request a new code."
         },
         {
           "id": "digest-five-line-toggle",
