@@ -29,12 +29,12 @@ public enum ClientAPIWrites {
         return write(itemID, "mark_seen", .post, seenAcknowledgedSplit ? "acknowledge" : "seen", body: .object(fields))
     }
 
-    /// Seen (viewed), once Seen is split: `POST /v2/items/{item_id}/seen`
-    /// with the request revision the person viewed. Sent directly, with no
-    /// Idempotency-Key: a repeat converges.
-    public static func viewed(itemID: ExactText, requestRevision: UInt64) -> APIRequest {
+    /// Set person Seen for an exact request revision with a direct, convergent
+    /// `POST /v2/items/{item_id}/seen` or `/unseen`.
+    public static func viewed(itemID: ExactText, requestRevision: UInt64, seen: Bool = true) -> APIRequest {
         let body = JSONValue.object([JSONMember("request_revision", number(requestRevision))])
-        return APIRequest(method: .post, path: "/v2/items/\(component(itemID))/seen", body: Data(body.jsonString.utf8))
+        let action = seen ? "seen" : "unseen"
+        return APIRequest(method: .post, path: "/v2/items/\(component(itemID))/\(action)", body: Data(body.jsonString.utf8))
     }
 
     /// Seen (viewed) for a displayed snapshot, once Seen is split:
@@ -234,6 +234,8 @@ public enum ViewedOutcome: String, Equatable, Sendable {
     case seen
     /// That revision was already Seen.
     case alreadySeen = "already_seen"
+    /// The Server holds this revision as Unseen.
+    case unseen
     /// The item has another current revision; nothing was written.
     case stale
     /// Not an ordinary item this person can read, including shared items.

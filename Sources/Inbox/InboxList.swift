@@ -362,7 +362,26 @@ struct InboxMessageActions {
     let dismissProgress: (RequestKey, UInt64) -> Void
     let markSeen: (InboxSelection) -> Void
     let markNoComment: (InboxSelection) -> Void
-    var markViewed: (InboxRequestRow) -> Void = { _ in }
+    var markViewed: ((InboxRequestRow) -> Void)?
+    var markUnviewed: ((InboxRequestRow) -> Void)?
+}
+
+/// The person's Seen state is separate from the sender-facing trailing action.
+@MainActor
+struct PersonSeenSwipeAction: View {
+    let seen: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            if seen {
+                Label("Mark Unseen", systemImage: "eye.slash")
+            } else {
+                Label("Mark Seen", systemImage: "eye")
+            }
+        }
+        .accessibilityIdentifier(seen ? "inbox-mark-unviewed" : "inbox-mark-viewed")
+    }
 }
 
 struct InboxMessageRow: View {
@@ -387,11 +406,12 @@ struct InboxMessageRow: View {
             }
             .swipeActions(edge: .leading, allowsFullSwipe: allowsFullSwipe) {
                 if case let .request(request) = row, request.viewed != nil {
-                    if request.canMarkViewed && !request.isProgress {
-                        Button { actions.markViewed(request) } label: {
-                            Label("Seen", systemImage: "eye")
+                    if !request.isProgress && !request.isRetracted {
+                        if request.viewed == true, let markUnviewed = actions.markUnviewed {
+                            PersonSeenSwipeAction(seen: true) { markUnviewed(request) }
+                        } else if request.canMarkViewed, let markViewed = actions.markViewed {
+                            PersonSeenSwipeAction(seen: false) { markViewed(request) }
                         }
-                        .accessibilityIdentifier("inbox-mark-viewed")
                     }
                 } else {
                     swipeActions
@@ -1236,11 +1256,16 @@ struct InboxList: View {
                 dismissProgress: { [store = conversationStore] key, revision in
                     store?.dismissProgressFromUser(key, revision: revision)
                 }, markSeen: markSeen,
-                markNoComment: markNoComment, markViewed: markViewed))
+                markNoComment: markNoComment, markViewed: markViewed, markUnviewed: markUnviewed))
     }
 
     private func markViewed(_ row: InboxRequestRow) {
-        conversationStore?.markViewed(row.key, requestRevision: row.requestRevision)
+        conversationStore?.setRowSeen(row, seen: true)
+    }
+
+    private var markUnviewed: ((InboxRequestRow) -> Void)? {
+        guard let store = conversationStore, store.supportsMarkUnseen else { return nil }
+        return { store.setRowSeen($0, seen: false) }
     }
 
     private func threadExpansionBinding(for id: InboxListEntryID) -> Binding<Bool> {
@@ -1295,7 +1320,8 @@ struct InboxList: View {
                     actions: InboxMessageActions(
                         dismissProgress: { [store = conversationStore] key, revision in
                             store?.dismissProgressFromUser(key, revision: revision)
-                        }, markSeen: markSeen, markNoComment: markNoComment, markViewed: markViewed),
+                        }, markSeen: markSeen, markNoComment: markNoComment, markViewed: markViewed,
+                        markUnviewed: markUnviewed),
                     isExpanded: threadExpansionBinding(for: messageEntry.id)) { memberSelection, isVisible in
                     guard memberSelection == members[0].id else { return }
                     if isVisible { visibleThreadGroups.insert(group) }

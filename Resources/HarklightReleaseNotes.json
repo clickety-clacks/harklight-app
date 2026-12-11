@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "swipe-mark-seen-or-unseen",
+          "symbol": "eye.slash",
+          "title": "Swipe right to mark messages Seen or Unseen",
+          "detail": "On supported servers, swipe right on a message in your Inbox or FYI Digest to change its Seen status across your devices."
+        },
+        {
           "id": "standalone-owner-code-sign-in",
           "symbol": "server.rack",
           "title": "Sign in to your own server",

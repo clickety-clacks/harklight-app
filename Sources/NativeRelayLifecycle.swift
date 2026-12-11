@@ -1032,11 +1032,16 @@ final class NativeRelayLifecycle {
         context == expected && v2Connection?.seenAcknowledgedSplit == true
     }
 
-    /// Seen (viewed) for one message revision. Nil when nothing was sent.
-    func markViewed(_ key: RequestKey, revision: UInt64, expected: ProfileContext) async throws -> ViewedOutcome? {
+    func supportsMarkUnseen(expected: ProfileContext) -> Bool {
+        context == expected && v2Connection?.supportsMarkUnseen == true
+    }
+
+    /// Person Seen state for one message revision. Nil when nothing was sent.
+    func markViewed(_ key: RequestKey, revision: UInt64, seen: Bool = true,
+                    expected: ProfileContext) async throws -> ViewedOutcome? {
         guard context == expected, let connection = v2Connection,
               key.accountScope == expected.identity.personID else { return nil }
-        return try await connection.markViewed(itemID: key.messageID, requestRevision: revision)
+        return try await connection.markViewed(itemID: key.messageID, requestRevision: revision, seen: seen)
     }
 
     /// Seen (viewed) for a displayed snapshot, one result per row sent.
