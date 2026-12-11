@@ -53,6 +53,9 @@ final class ConversationDomainTests: XCTestCase {
             fact: .request(sessionHandle: ExactText("original-session"), payload: .string(ExactText("First wording")))), context: context)
         let draft = ConversationDraft(binding: first, text: ExactText("Question about the first wording"))
         try store.saveConversationDraft(draft, context: context)
+        let savedThread = try XCTUnwrap(store.conversationSnapshot(context: context).threads[first.request])
+        var expectedDraft = draft
+        expectedDraft.lastEditedAt = try XCTUnwrap(savedThread.drafts[first.revision]?.lastEditedAt)
         let person = ConversationTurn(id: ExactText("turn-1"), binding: first, author: .person,
             sessionHandle: ExactText("original-session"), text: ExactText("Which environment?"))
         try store.applyConversation(ConversationEvent(sequence: 2, binding: first, fact: .turn(person)), context: context)
@@ -78,7 +81,7 @@ final class ConversationDomainTests: XCTestCase {
         XCTAssertEqual(thread.turns.last?.inReplyTo, person.id)
         XCTAssertEqual(thread.facts[person.id]?.delivered, true)
         XCTAssertEqual(thread.facts[person.id]?.actedBy, reply.id)
-        XCTAssertEqual(thread.drafts[1], draft)
+        XCTAssertEqual(thread.drafts[first.revision], expectedDraft)
     }
 
     func testDeliveryAckFactsPersistWithoutBecomingExistingReceiptFacts() async throws {
