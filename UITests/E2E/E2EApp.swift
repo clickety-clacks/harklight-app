@@ -39,15 +39,14 @@ struct E2EApp {
     @discardableResult
     func join(driver: E2EDriver, invitation: String, deviceName: String, person: String? = nil,
               server: String? = nil, allowNotifications: Bool = false) throws -> String? {
-        // The Welcome screen opens on Sign in; the invitation is under "Use an invitation".
-        let disclosure = app.buttons["Use an invitation"]
-        XCTAssertTrue(disclosure.waitForExistence(timeout: 30), "the Welcome screen offers an invitation")
-        let field = app.secureTextFields["Full invitation"]
-        if !field.exists { tapScrolling(disclosure) }
-        XCTAssertTrue(field.waitForExistence(timeout: 10), "Use an invitation shows the invitation field")
+        let invitationEntry = app.buttons["Sign in with an invite"]
+        XCTAssertTrue(invitationEntry.waitForExistence(timeout: 30), "Sign in offers the invitation route")
+        tapScrolling(invitationEntry)
+        let field = app.secureTextFields["Invitation link"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "The invitation route shows the full-link field")
         field.tap()
         field.typeText(invitation)
-        tapScrolling(app.buttons["Check invitation"])
+        tapScrolling(app.buttons["sign-in-invitation-continue"])
         let join = app.buttons["Join"]
         XCTAssertTrue(join.waitForExistence(timeout: Self.timeout), "the invitation reaches Join")
         let name = app.textFields["This device's name"]
