@@ -66,6 +66,34 @@ conditions with deadlines, never fixed sleeps.
 | AL-05 push registration; focus and show; inbox order and priority; Progress dismissal | `push`, `focus-priority`, `inbox`, `fyi-progress` |
 | AL-06 a message type or answer format from a newer Server is shown as the update placeholder (the message type through a stand-in, since a real Server refuses one it does not know) | `inbox` |
 
+The simulator legs (`ios-iphone`, `ios-ipad`) run the XCUITests in
+`UITests/E2E` (target `HarklightE2EUITests`, scheme `HarklightE2E`). The runner
+builds once for a simulator it creates for the leg, then runs each journey in
+its own `xcodebuild test-without-building` and keeps its `.xcresult`. A small
+local driver (`lib/driver.py`) does what a test on the simulator cannot: it
+starts Agents and sends, answers and enrolls second devices for them, takes
+every address, port and certificate from `stack.json`, and delivers the
+Server's push to the simulator as Apple would (`xcrun simctl push`), from a
+local stand-in for Apple (`lib/apns_sink.mjs`) the Server sends to. They need
+`xcodegen` and `node` on `PATH`.
+
+| Journey | Areas |
+|---|---|
+| IOS-01 join by invitation, owner approves, inbox, cold relaunch; a signed-in phone and an invited device reopen their account after an unreadable store | `enroll` |
+| IOS-02 answer: choice with note, Other, Seen, No comment; each in Replied | `answer` |
+| IOS-03 chat with a picture and delivery status | `chat`, `files` |
+| IOS-04 progress to dismissal; supersede and retract | `fyi-progress` |
+| IOS-05 inbox order, badge, history paging, search | `inbox` |
+| IOS-06 a second device stays in step; Seen from either swipe and the toolbar; a replacement keeps the earlier chat read-only | `feed` |
+| IOS-07 disconnect, sign out, the owner revokes this device | `enroll` |
+| IOS-08 a notification opens the right message | `push` |
+| UP-03 a Server upgrade keeps messages, answers and chat; an app update keeps the account and messages | `upgrade` |
+
+`upgrade` belongs to version cell C and is never part of `all`. A cell C leg
+gets one input: `HARKLIGHT_E2E_UPGRADE_SERVER_PACKAGE` runs the Server upgrade,
+`HARKLIGHT_E2E_CELL=C` with `HARKLIGHT_E2E_PREVIOUS_APP_COMMIT` runs the app
+update; the other upgrade journey is left out.
+
 ## Areas
 
 [`areas.toml`](areas.toml) maps this repository's paths to the C3 areas, so
@@ -77,6 +105,24 @@ a change selects the tests of every suite that cover what it touched.
 runner. It builds the Server on the runner from a tag or commit
 ([`lib/build-server.sh`](lib/build-server.sh), the same layout as a release
 package), fetches a released Agent and checks its digest, starts a stack, runs
-the leg and keeps `result.json` and the evidence. The stack folder holds keys
+the leg and keeps `result.json` and the evidence. `upgrade_server_ref` and
+`previous_app_commit` run the upgrade journeys. The stack folder holds keys
 and is never uploaded. The full run starts the same legs from `harklight-e2e`.
 e2e runs are never a required check.
+
+### Hosted simulator journeys
+
+The private Hosted fixture runs `hosted-ios-iphone` and `hosted-ios-ipad`
+through the same `e2e/run` entry point, with its real released Server in
+`--stack`. Each leg reports IOS-01(a) unreadable-store recovery and IOS-07
+session sign-out. The public simulator legs cover invitation enrollment,
+invited-device recovery, disconnect and revocation.
+
+Supply `HARKLIGHT_HOSTED_FIXTURE_ORIGIN`, `HARKLIGHT_HOSTED_FIXTURE_EMAIL`,
+`HARKLIGHT_HOSTED_FIXTURE_MAIL`, `HARKLIGHT_HOSTED_FIXTURE_AGENT` (the name
+recorded by `hosted-stack connect-agent` for the same account), and
+`HARKLIGHT_HOSTED_FIXTURE_REVISION`.
+Set `HARKLIGHT_HOSTED_FIXTURE_ACCOUNT` when the email flow offers an account
+picker. Run each device with an isolated mailbox and account fixture. Each
+leg writes its own result with the app, Hosted and Server revisions for
+the Hosted result merge.

@@ -24,6 +24,8 @@ struct NativeNotificationPermission {
                  if Bundle.main.bundleIdentifier == "co.clicketyclacks.Harklight" {
                      UIApplication.shared.registerForRemoteNotifications()
                  }
+                 #elseif DEBUG
+                 DevelopmentPushRegistration.registerTestToken()
                  #endif
              })
     }

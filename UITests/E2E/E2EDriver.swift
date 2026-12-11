@@ -13,7 +13,7 @@ struct E2EDriver {
     /// messages reach its devices.
     var person: String = ""
 
-    static func connect() throws -> E2EDriver {
+    static func connect(enrollPerson: Bool = true) throws -> E2EDriver {
         let env = ProcessInfo.processInfo.environment
         guard let url = env["HARKLIGHT_E2E_DRIVER"].flatMap(URL.init(string:)) else {
             throw XCTSkip("No e2e driver: run the simulator journeys through e2e/run")
@@ -21,9 +21,11 @@ struct E2EDriver {
         let run = (env["HARKLIGHT_E2E_RUN"] ?? UUID().uuidString)
             .replacingOccurrences(of: " ", with: "-").lowercased()
         var driver = E2EDriver(base: url, run: run + "-" + String(UUID().uuidString.prefix(6)).lowercased())
-        let person = "p-" + driver.run
-        try driver.verb(["enroll", "person", person])
-        driver.person = person
+        if enrollPerson {
+            let person = "p-" + driver.run
+            try driver.verb(["enroll", "person", person])
+            driver.person = person
+        }
         return driver
     }
 
@@ -145,6 +147,80 @@ struct E2EDriver {
         return E2EUIAgent(driver: self, identity: name, senderID: grant + name)
     }
 
+    /// The fixture connects this Agent through the same Hosted account the app signs into.
+    func hostedAgent(_ prefix: String) throws -> E2EUIAgent {
+        let env = ProcessInfo.processInfo.environment
+        let name = try XCTUnwrap(env["HARKLIGHT_HOSTED_FIXTURE_AGENT"])
+        let hosted = try XCTUnwrap(try stack()["hosted"] as? [String: Any])
+        let identities = try XCTUnwrap(hosted["identities"] as? [String: [String: Any]])
+        let identity = try XCTUnwrap(identities[name], "the Hosted stack records its connected Agent")
+        guard let email = env["HARKLIGHT_HOSTED_FIXTURE_EMAIL"], identity["email"] as? String == email else {
+            throw E2EUIError("the connected Agent must belong to the Hosted sign-in account")
+        }
+        return E2EUIAgent(driver: self, identity: name, senderID: "\(prefix)-\(run)")
+    }
+
+    /// Another Server in this stack started with `env` start-up settings.
+    /// With `trustCA`, this simulator trusts the Server's certificate
+    /// authority, as a person does for a self-hosted Server they type in.
+    func addServer(_ name: String, env: [String] = [], trustCA: Bool = false) throws -> String {
+        let body = try call("POST", "server", ["name": name, "env": env, "trust": trustCA])
+        if let error = body["error"] as? String { throw E2EUIError(error) }
+        return try XCTUnwrap(body["server"] as? String)
+    }
+
+    /// The address a person types to sign in to `server`.
+    func address(of server: String) throws -> String {
+        let servers = try XCTUnwrap(try stack()["servers"] as? [String: Any])
+        let entry = try XCTUnwrap(servers[server] as? [String: Any], "no Server \(server) in stack.json")
+        let ports = try XCTUnwrap(entry["ports"] as? [String: Any])
+        let port = try XCTUnwrap(ports["dashboard"] as? Int, "no dashboard port for \(server)")
+        return "https://\(entry["name"] as? String ?? "localhost"):\(port)"
+    }
+
+    /// A one-time sign-in code from the person on `server`.
+    func signInCode(server: String, person: String? = nil) throws -> String {
+        var request: [String: Any] = ["server": server]
+        if let person { request["person"] = person }
+        let body = try call("POST", "sign-in-code", request)
+        return try XCTUnwrap(body["code"] as? String, "owner sign-in-code failed: \(body["stderr"] ?? "")")
+    }
+
+    /// Another Server in this stack whose pushes to Apple are captured by a
+    /// local stand-in instead of being sent. Returns the Server's name.
+    func pushServer(_ name: String = "push") throws -> String {
+        let body = try call("POST", "push-server", ["name": name])
+        if let error = body["error"] as? String { throw E2EUIError(error) }
+        return try XCTUnwrap(body["server"] as? String)
+    }
+
+    /// Every push that Server has sent, as Apple would have received it.
+    func pushCaptures(_ server: String = "push") throws -> [[String: Any]] {
+        try call("POST", "push-captures", ["server": server])["captures"] as? [[String: Any]] ?? []
+    }
+
+    /// Push event names the Server logged, with counts (no values), for a failure report.
+    func pushEvents(_ server: String = "push") throws -> [String: Any] {
+        try call("POST", "push-captures", ["server": server])["push_events"] as? [String: Any] ?? [:]
+    }
+
+    /// Installs the previous release's app, or the candidate, over the installed app.
+    func installApp(_ which: String) throws {
+        let out = output(try call("POST", "install-app", ["which": which]))
+        if out.status != 0 { throw E2EUIError("installing the \(which) app failed: \(out.stderr.suffix(300))") }
+    }
+
+    /// Upgrades `server` (default main) to the Server package at `package`, keeping its state.
+    func upgradeServer(to package: String, server: String? = nil) throws {
+        try verb(["upgrade"] + (server.map { ["--server", $0] } ?? []) + ["--server-package", package])
+    }
+
+    /// Delivers a push payload to the app on this simulator, as Apple would.
+    func deliverToSimulator(_ payload: [String: Any]) throws {
+        let out = output(try call("POST", "simulator-push", ["payload": payload]))
+        if out.status != 0 { throw E2EUIError("simctl push exited \(out.status): \(out.stderr.suffix(300))") }
+    }
+
     func findIdentity(_ name: String) throws -> [String: Any] {
         let servers = try XCTUnwrap(try stack()["servers"] as? [String: Any])
         for case let server as [String: Any] in servers.values {
@@ -156,6 +232,9 @@ struct E2EDriver {
         }
         throw E2EUIError("no identity \(name) in stack.json")
     }
+
+    func stopServer() throws { try verb(["stop"]) }
+    func startServer() throws { try verb(["start"]) }
 }
 
 struct E2EUIError: Error, CustomStringConvertible {

@@ -118,11 +118,103 @@
     ],
     "ios-iphone": [
       {
+        "name": "IOS-01 join by invitation, owner approves, inbox, cold relaunch",
+        "areas": [
+          "enroll"
+        ],
+        "test": "HarklightE2EUITests/IOS01JoinTests/testJoinByInvitationApproveInboxAndColdRelaunch"
+      },
+      {
+        "name": "IOS-02 answer: choice with note, Other, Seen, No comment; each in Replied",
+        "areas": [
+          "answer"
+        ],
+        "test": "HarklightE2EUITests/IOS02AnswerTests/testEachAnswerShowsInRepliedAndReachesTheAgent"
+      },
+      {
+        "name": "IOS-03 chat with a picture and delivery status",
+        "areas": [
+          "chat",
+          "files"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testChatWithAPictureAndDeliveryStatus"
+      },
+      {
+        "name": "IOS-04 progress to dismissal; supersede and retract",
+        "areas": [
+          "fyi-progress"
+        ],
+        "test": "HarklightE2EUITests/IOS04FYIProgressTests/testProgressSupersedeAndRetract"
+      },
+      {
+        "name": "IOS-05 inbox order, badge, history paging, search",
+        "areas": [
+          "inbox"
+        ],
+        "test": "HarklightE2EUITests/IOS05InboxTests/testOrderBadgeHistoryPagingAndSearch"
+      },
+      {
+        "name": "IOS-06 a second device stays in step",
+        "areas": [
+          "feed"
+        ],
+        "test": "HarklightE2EUITests/IOS06SecondDeviceTests/testSecondDeviceStaysInStep"
+      },
+      {
+        "name": "IOS-06 Seen from either swipe and the toolbar",
+        "areas": [
+          "feed"
+        ],
+        "test": "HarklightE2EUITests/IOS06SecondDeviceTests/testSeenFromEitherSwipeAndTheToolbar"
+      },
+      {
+        "name": "IOS-06 a replacement keeps the earlier chat read-only; chat survives relaunch",
+        "areas": [
+          "feed"
+        ],
+        "test": "HarklightE2EUITests/IOS06SecondDeviceTests/testReplacementKeepsTheEarlierChatReadOnlyAndChatSurvivesRelaunch"
+      },
+      {
         "name": "IOS-07 disconnecting an invited phone keeps its messages read-only and stays disconnected",
         "areas": [
           "enroll"
         ],
         "test": "HarklightE2EUITests/IOS07SignOutRevokeTests/testDisconnectKeepsMessagesReadOnlyAndStaysDisconnected"
+      },
+      {
+        "name": "IOS-07 the owner revokes this device",
+        "areas": [
+          "enroll"
+        ],
+        "test": "HarklightE2EUITests/IOS07SignOutRevokeTests/testOwnerRevokesThisDevice"
+      },
+      {
+        "name": "IOS-08 a notification opens the right message",
+        "areas": [
+          "push"
+        ],
+        "test": "HarklightE2EUITests/IOS08PushTests/testANotificationOpensTheRightMessage"
+      },
+      {
+        "name": "IOS-01 (b) an invited device reopens its account after an unreadable store",
+        "areas": [
+          "enroll"
+        ],
+        "test": "HarklightE2EUITests/IOS01UnreadableStoreTests/testInvitedDeviceReopensItsAccountAfterAnUnreadableStore"
+      },
+      {
+        "name": "UP-03 a Server upgrade keeps messages, answers and chat",
+        "areas": [
+          "upgrade"
+        ],
+        "test": "HarklightE2EUITests/IOSUpgradeTests/testServerUpgradeKeepsMessagesAnswersAndChat"
+      },
+      {
+        "name": "UP-03 an app update keeps the account and messages",
+        "areas": [
+          "upgrade"
+        ],
+        "test": "HarklightE2EUITests/IOSUpgradeTests/testAppUpgradeKeepsTheAccountAndMessages"
       },
       {
         "name": "IOS-08 right swipe changes synced person Seen in the Inbox and FYI Digest",
@@ -135,11 +227,103 @@
     ],
     "ios-ipad": [
       {
+        "name": "IOS-01 join by invitation, owner approves, inbox, cold relaunch",
+        "areas": [
+          "enroll"
+        ],
+        "test": "HarklightE2EUITests/IOS01JoinTests/testJoinByInvitationApproveInboxAndColdRelaunch"
+      },
+      {
+        "name": "IOS-02 answer: choice with note, Other, Seen, No comment; each in Replied",
+        "areas": [
+          "answer"
+        ],
+        "test": "HarklightE2EUITests/IOS02AnswerTests/testEachAnswerShowsInRepliedAndReachesTheAgent"
+      },
+      {
+        "name": "IOS-03 chat with a picture and delivery status",
+        "areas": [
+          "chat",
+          "files"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testChatWithAPictureAndDeliveryStatus"
+      },
+      {
+        "name": "IOS-04 progress to dismissal; supersede and retract",
+        "areas": [
+          "fyi-progress"
+        ],
+        "test": "HarklightE2EUITests/IOS04FYIProgressTests/testProgressSupersedeAndRetract"
+      },
+      {
+        "name": "IOS-05 inbox order, badge, history paging, search",
+        "areas": [
+          "inbox"
+        ],
+        "test": "HarklightE2EUITests/IOS05InboxTests/testOrderBadgeHistoryPagingAndSearch"
+      },
+      {
+        "name": "IOS-06 a second device stays in step",
+        "areas": [
+          "feed"
+        ],
+        "test": "HarklightE2EUITests/IOS06SecondDeviceTests/testSecondDeviceStaysInStep"
+      },
+      {
+        "name": "IOS-06 Seen from either swipe and the toolbar",
+        "areas": [
+          "feed"
+        ],
+        "test": "HarklightE2EUITests/IOS06SecondDeviceTests/testSeenFromEitherSwipeAndTheToolbar"
+      },
+      {
+        "name": "IOS-06 a replacement keeps the earlier chat read-only; chat survives relaunch",
+        "areas": [
+          "feed"
+        ],
+        "test": "HarklightE2EUITests/IOS06SecondDeviceTests/testReplacementKeepsTheEarlierChatReadOnlyAndChatSurvivesRelaunch"
+      },
+      {
         "name": "IOS-07 disconnecting an invited phone keeps its messages read-only and stays disconnected",
         "areas": [
           "enroll"
         ],
         "test": "HarklightE2EUITests/IOS07SignOutRevokeTests/testDisconnectKeepsMessagesReadOnlyAndStaysDisconnected"
+      },
+      {
+        "name": "IOS-07 the owner revokes this device",
+        "areas": [
+          "enroll"
+        ],
+        "test": "HarklightE2EUITests/IOS07SignOutRevokeTests/testOwnerRevokesThisDevice"
+      },
+      {
+        "name": "IOS-08 a notification opens the right message",
+        "areas": [
+          "push"
+        ],
+        "test": "HarklightE2EUITests/IOS08PushTests/testANotificationOpensTheRightMessage"
+      },
+      {
+        "name": "IOS-01 (b) an invited device reopens its account after an unreadable store",
+        "areas": [
+          "enroll"
+        ],
+        "test": "HarklightE2EUITests/IOS01UnreadableStoreTests/testInvitedDeviceReopensItsAccountAfterAnUnreadableStore"
+      },
+      {
+        "name": "UP-03 a Server upgrade keeps messages, answers and chat",
+        "areas": [
+          "upgrade"
+        ],
+        "test": "HarklightE2EUITests/IOSUpgradeTests/testServerUpgradeKeepsMessagesAnswersAndChat"
+      },
+      {
+        "name": "UP-03 an app update keeps the account and messages",
+        "areas": [
+          "upgrade"
+        ],
+        "test": "HarklightE2EUITests/IOSUpgradeTests/testAppUpgradeKeepsTheAccountAndMessages"
       },
       {
         "name": "IOS-08 right swipe changes synced person Seen in the Inbox and FYI Digest",
@@ -148,6 +332,38 @@
           "fyi-progress"
         ],
         "test": "HarklightE2EUITests/PersonSeenSwipeTests/testRightSwipeChangesPersonSeenOnMessagesAndFYIs"
+      }
+    ],
+    "hosted-ios-iphone": [
+      {
+        "name": "IOS-07 sign out of a code-signed-in account",
+        "areas": [
+          "enroll"
+        ],
+        "test": "HarklightE2EUITests/IOS07SignOutRevokeTests/testSignOutOfACodeSignedInAccount"
+      },
+      {
+        "name": "IOS-01 (a) a signed-in phone reopens its account after an unreadable store",
+        "areas": [
+          "enroll"
+        ],
+        "test": "HarklightE2EUITests/IOS01UnreadableStoreTests/testSignedInPhoneReopensItsAccountAfterAnUnreadableStore"
+      }
+    ],
+    "hosted-ios-ipad": [
+      {
+        "name": "IOS-07 sign out of a code-signed-in account",
+        "areas": [
+          "enroll"
+        ],
+        "test": "HarklightE2EUITests/IOS07SignOutRevokeTests/testSignOutOfACodeSignedInAccount"
+      },
+      {
+        "name": "IOS-01 (a) a signed-in phone reopens its account after an unreadable store",
+        "areas": [
+          "enroll"
+        ],
+        "test": "HarklightE2EUITests/IOS01UnreadableStoreTests/testSignedInPhoneReopensItsAccountAfterAnUnreadableStore"
       }
     ]
   }

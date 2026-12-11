@@ -1,0 +1,102 @@
+import XCTest
+
+/// IOS-04: progress from arrival to dismissal, a message replaced by a newer
+/// one, and a message the agent withdraws (area: fyi-progress).
+@MainActor
+final class IOS04FYIProgressTests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    func testProgressSupersedeAndRetract() throws {
+        let driver = try E2EDriver.connect()
+        let agent = try driver.enrollAgent("ios04-bot")
+        let progress = try agent.send("progress", title: "IOS-04 progress",
+                                      extra: ["--progress", "30", "--progress-stage", "Build"])
+        let original = try agent.send("request", title: "IOS-04 original", extra: ["--choice", "Proceed"])
+        let withdrawn = try agent.send("request", title: "IOS-04 withdrawn", extra: ["--choice", "Proceed"])
+
+        let phone = E2EApp()
+        phone.launch()
+        try phone.join(driver: driver, invitation: try driver.invitation(), deviceName: "IOS-04 \(driver.run)")
+        let app = phone.app
+
+        let entry = app.buttons["inbox-progress"].firstMatch
+        let progressPage = entry.waitForExistence(timeout: 10)
+        if progressPage { phone.tapScrolling(entry) }
+        let bar = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "progress-bar-")).firstMatch
+        if progressPage {
+            XCTAssertTrue(bar.waitForExistence(timeout: E2EApp.timeout), "the Progress page shows the bar")
+            XCTAssertTrue(bar.staticTexts[progress.title].exists, "the Progress page shows the sent message")
+        } else {
+            XCTAssertNotNil(phone.row(titled: progress.title), "the progress message arrives")
+        }
+
+        let session = try XCTUnwrap(E2EUIAgent.find(progress.raw, "session") ?? E2EUIAgent.find(progress.raw, "session_id"),
+                                    "the progress send returned its session")
+        try agent.run(["progress", "--session", session, "--request", progress.itemID, "--percent", "70", "--stage", "Verify"])
+
+        if progressPage {
+            XCTAssertTrue(bar.staticTexts["70% · Verify"].waitForExistence(timeout: E2EApp.timeout),
+                          "the Progress page shows the new stage")
+            let clear = bar.buttons["Clear \(progress.title)"]
+            XCTAssertTrue(clear.waitForExistence(timeout: 10), "the Progress bar can be cleared")
+            clear.tap()
+            XCTAssertTrue(app.staticTexts["No Progress"].waitForExistence(timeout: E2EApp.timeout),
+                          "the cleared progress leaves the page")
+            phone.goBack()
+        } else {
+            let updated = app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier BEGINSWITH %@ AND label CONTAINS %@ AND label CONTAINS %@",
+                "progress-row-", progress.title, "Verify")).firstMatch
+            XCTAssertTrue(updated.waitForExistence(timeout: E2EApp.timeout), "the progress row shows the new stage")
+            let row = try XCTUnwrap(phone.row(titled: progress.title))
+            row.swipeLeft()
+            let dismiss = app.buttons["progress-dismiss"].firstMatch
+            XCTAssertTrue(dismiss.waitForExistence(timeout: 10), "a progress row offers Dismiss")
+            dismiss.tap()
+            let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: row)
+            XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: E2EApp.timeout), .completed,
+                           "the dismissed progress leaves the Inbox")
+        }
+
+        // A newer message replaces the original: the new one links back to it.
+        XCTAssertNotNil(phone.row(titled: original.title), "the original arrives")
+        let replacement = try agent.send("request", title: "IOS-04 replacement",
+                                         extra: ["--choice", "Proceed", "--supersedes", original.itemID])
+        try phone.open(titled: replacement.title)
+        // The link is named by the original's message id; following it opens the original.
+        let link = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "request-supersedes-")).firstMatch
+        try eventually("the replacement links to what it replaces") {
+            if link.exists { return true }
+            app.scrollViews["message-card-scroll"].swipeUp()
+            return link.exists
+        }
+        phone.attachScreen("supersedes-link")
+        phone.tapScrolling(link)
+        let originalTitle = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", original.title)).firstMatch
+        XCTAssertTrue(originalTitle.waitForExistence(timeout: E2EApp.timeout), "the link opens the message it replaces")
+        phone.goBack()
+
+        // The agent withdraws a message: the app marks it retracted.
+        XCTAssertNotNil(phone.row(titled: withdrawn.title), "the message to be withdrawn arrives")
+        try agent.run(["retract", "--item-id", withdrawn.itemID])
+        // Retracted messages are gathered under a Retracted heading; the row says Retracted.
+        let section = app.buttons["inbox-retracted-section"]
+        let anyRow = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "request-row-", withdrawn.title)).firstMatch
+        let marked = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@ AND label CONTAINS %@",
+            "request-row-", withdrawn.title, "Retracted")).firstMatch
+        try eventually("the withdrawn message is shown as retracted", timeout: 90) {
+            if marked.exists { return true }
+            if section.exists, !anyRow.exists {
+                if !section.isHittable { app.swipeUp() }
+                if section.isHittable { section.tap() }  // expands the Retracted heading
+            }
+            return marked.waitForExistence(timeout: 3)
+        }
+        phone.attachScreen("retracted")
+    }
+}

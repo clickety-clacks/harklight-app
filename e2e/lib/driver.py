@@ -13,7 +13,20 @@ e2e/run. Every request and its outcome are written to the leg's evidence.
   POST /verb   {"args": ["owner", "invite"]}            fixture verb (--root added)
   POST /agent  {"identity": "bot", "args": ["send", ...]}  that identity's Agent
   POST /app-capabilities {"person": "owner"}   Seen features read by the enrolled app
+  POST /tool   {"argv": ["harklight-agent", "--version"]}  only the Agent under test
   POST /invite {"person": "owner", "server": "main"}   a one-use invitation; returns its JSON
+  POST /server {"name": "s", "env": ["K=V"], "trust": true}   another Server in
+       the same root started with those settings; with trust, this simulator
+       trusts its CA
+  POST /sign-in-code {"server": "s", "person": "owner"}   a one-time sign-in code; returns {"code": ...}
+  POST /push-server {"name": "push"}   another Server in the same root whose
+       pushes to Apple go to a local stand-in (e2e/lib/apns_sink.mjs); returns
+       {"server": name, "captures": path}
+  POST /push-captures {"server": "push"}   what that Server sent to "Apple", one JSON per line
+  POST /install-app {"which": "previous" | "candidate"}   installs that app build over
+       the installed one (cell C app upgrade; built by e2e/run)
+  POST /simulator-push {"payload": {...}}   delivers that payload to the app on
+       this leg's simulator (xcrun simctl push), as Apple would
 """
 import http.server
 import json
@@ -30,6 +43,8 @@ import time
 class Driver:
     def __init__(self, stack_file, tool, agent, log, device):
         self.stack_file = stack_file
+        self.push_sinks = {}
+        self.servers = {}
         self.tool = tool
         self.agent = agent
         self.log = log
@@ -96,8 +111,106 @@ class Driver:
             return {"api": api, "seen": features.get("seen", False), "unseen": features.get("unseen", False)}
         raise ValueError("no saved /v2/me for the enrolled test person")
 
+    def add_server(self, name, env=(), trust=False):
+        """Another Server named `name` in this stack, started with `env`
+        start-up settings. With `trust`, this simulator trusts its CA, as a
+        person adds a self-hosted Server's certificate to their phone."""
+        if name in self.servers:
+            return self.servers[name]
+        package = os.environ.get("HARKLIGHT_E2E_SERVER_PACKAGE", "")
+        args = ["up", "--server", name, "--server-package", package]
+        for setting in env:
+            args += ["--env", setting]
+        out = self.verb(args)
+        if out["status"] != 0:
+            return {"error": f"stack up --server {name} failed: {out['stderr'][-500:]}"}
+        if trust:
+            ca = self.stack()["servers"][name]["ca_file"]
+            out = self.run(["xcrun", "simctl", "keychain", self.device, "add-root-cert", ca])
+            if out["status"] != 0:
+                return {"error": f"simctl keychain add-root-cert failed: {out['stderr'][-300:]}"}
+        self.servers[name] = {"server": name}
+        return self.servers[name]
+
+    def push_server(self, name):
+        """Starts the Apple stand-in and a Server named `name` that pushes to it."""
+        import tempfile
+        if name in self.push_sinks:
+            return self.push_sinks[name]["result"]
+        folder = tempfile.mkdtemp(prefix=f"apns-{name}-")
+        cert, key, apns_key = (os.path.join(folder, f) for f in ("cert.pem", "key.pem", "apns.p8"))
+        ca, ca_key, csr, ext = (os.path.join(folder, f) for f in ("ca.pem", "ca-key.pem", "req.csr", "leaf.ext"))
+        openssl = next((p for p in ("/opt/homebrew/opt/openssl@3/bin/openssl", "/usr/local/opt/openssl@3/bin/openssl")
+                        if os.path.exists(p)), "openssl")
+        # A test authority and a localhost certificate it signs: the Server's TLS
+        # client rejects a self-signed certificate presented as the peer itself.
+        with open(ext, "w") as f:
+            f.write("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n"
+                    "extendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n")
+        ec = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"]
+        for argv in ([openssl, "req", "-x509", *ec, "-keyout", ca_key, "-out", ca, "-days", "2",
+                      "-subj", "/CN=Harklight e2e test authority",
+                      "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign"],
+                     [openssl, "req", "-new", *ec, "-keyout", key, "-out", csr, "-subj", "/CN=localhost"],
+                     [openssl, "x509", "-req", "-in", csr, "-CA", ca, "-CAkey", ca_key, "-CAcreateserial",
+                      "-out", cert, "-days", "2", "-extfile", ext],
+                     [openssl, "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", apns_key]):
+            out = self.run(argv)
+            if out["status"] != 0:
+                return {"error": f"{argv[1]} failed: {out['stderr'][-300:]}"}
+        captures, ready = os.path.join(folder, "captures.jsonl"), os.path.join(folder, "ready")
+        sink = subprocess.Popen(["node", os.path.join(os.path.dirname(__file__), "apns_sink.mjs"), cert, key, captures, ready],
+                                stdout=subprocess.DEVNULL, stderr=open(os.path.join(folder, "sink.log"), "w"))
+        deadline = time.monotonic() + 30
+        while not os.path.exists(ready) and sink.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.2)
+        if not os.path.exists(ready):
+            return {"error": "the Apple stand-in did not start"}
+        url = open(ready).read().strip()
+        started = self.add_server(name, [f"ATTENTION_SERVER_TEST_APNS_URL={url}",
+                                         f"ATTENTION_SERVER_TEST_APNS_CA_FILE={ca}",
+                                         f"ATTENTION_SERVER_APNS_KEY_PATH={apns_key}",
+                                         "ATTENTION_SERVER_APNS_KEY_ID=E2ETESTKEY",
+                                         "ATTENTION_SERVER_APNS_TEAM_ID=E2ETESTTEA"])
+        if "error" in started:
+            sink.terminate()
+            return started
+        result = {"server": name, "captures": captures}
+        self.push_sinks[name] = {"process": sink, "result": result}
+        return result
+
+    def sign_in_code(self, server=None, person=None):
+        """A one-time sign-in code from `person` on `server`."""
+        import tempfile
+        path = os.path.join(tempfile.mkdtemp(prefix="code-"), "code")
+        out = self.verb(["owner"] + (["--server", server] if server else []) + (["--person", person] if person else [])
+                        + ["sign-in-code", "--output", path])
+        if out["status"] == 0 and os.path.exists(path):
+            with open(path) as f:
+                out["code"] = f.read().strip()
+            os.unlink(path)
+        return out
+
+    def simulator_push(self, payload):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(payload, f)
+        bundle = os.environ.get("HARKLIGHT_E2E_APP_BUNDLE_ID", "co.clicketyclacks.Harklight")
+        return self.run(["xcrun", "simctl", "push", self.device, bundle, f.name])
+
+    def install_app(self, which):
+        """Installs the previous release's app or the candidate over whatever is installed."""
+        path = os.environ.get({"previous": "HARKLIGHT_E2E_PREVIOUS_APP",
+                               "candidate": "HARKLIGHT_E2E_CANDIDATE_APP"}[which], "")
+        if not path or not os.path.isdir(path):
+            return {"status": 1, "stdout": "", "stderr": f"no {which} app was built (see logs/previous-app-*.log)"}
+        return self.run(["xcrun", "simctl", "install", self.device, path])
+
     def identity(self, name):
-        for srv in self.stack()["servers"].values():
+        stack = self.stack()
+        if name == os.environ.get("HARKLIGHT_HOSTED_FIXTURE_AGENT"):
+            return stack["hosted"]["identities"][name]
+        for srv in stack["servers"].values():
             for person in srv["people"].values():
                 if name in person["identities"]:
                     return person["identities"][name]
@@ -137,6 +250,46 @@ def serve(driver, ready_file):
                     return self.reply(200, driver.app_capabilities(body["person"]))
                 if self.path == "/invite":
                     return self.reply(200, driver.invite(body.get("person"), body.get("server")))
+                if self.path == "/server":
+                    return self.reply(200, driver.add_server(str(body["name"]), [str(e) for e in body.get("env", [])],
+                                                             bool(body.get("trust", False))))
+                if self.path == "/sign-in-code":
+                    return self.reply(200, driver.sign_in_code(body.get("server"), body.get("person")))
+                if self.path == "/push-server":
+                    return self.reply(200, driver.push_server(str(body.get("name", "push"))))
+                if self.path == "/push-captures":
+                    sink = driver.push_sinks.get(str(body.get("server", "push")))
+                    lines = []
+                    if sink and os.path.exists(sink["result"]["captures"]):
+                        with open(sink["result"]["captures"]) as f:
+                            lines = [json.loads(line) for line in f if line.strip()]
+                    # For a journey's failure report: which push events the Server
+                    # logged (event names and counts only, never values).
+                    events = {}
+                    server = driver.stack()["servers"].get(str(body.get("server", "push")), {})
+                    log = server.get("log", "")
+                    if log and os.path.exists(log):
+                        with open(log, errors="replace") as f:
+                            for line in f:
+                                if "push" in line or "apns" in line:
+                                    for event in re.findall(r"event=([A-Za-z0-9_.:-]+)", line):
+                                        # Codes only (operation, phase, cause, outcome), never values.
+                                        codes = " ".join(f"{k}={v}" for k, v in re.findall(
+                                            r"\b(operation|phase|cause|outcome|reason|status)=([A-Za-z0-9_.:-]+)", line))
+                                        key = f"{event} {codes}".strip()
+                                        events[key] = events.get(key, 0) + 1
+                    if sink:
+                        sink_log = os.path.join(os.path.dirname(sink["result"]["captures"]), "sink.log")
+                        if os.path.exists(sink_log):
+                            with open(sink_log, errors="replace") as f:
+                                events["stand-in log"] = f.read()[-600:]
+                    return self.reply(200, {"captures": lines, "push_events": events})
+                if self.path == "/install-app":
+                    return self.reply(200, driver.install_app(str(body["which"])))
+                if self.path == "/simulator-push":
+                    return self.reply(200, driver.simulator_push(body["payload"]))
+                if self.path == "/tool" and body["argv"][:1] == ["harklight-agent"]:
+                    return self.reply(200, driver.run([driver.agent, *map(str, body["argv"][1:])]))
                 self.reply(404, {"error": "not found"})
             except (KeyError, ValueError, TypeError, subprocess.SubprocessError, OSError) as e:
                 self.reply(400, {"error": repr(e)})
@@ -155,7 +308,15 @@ def serve(driver, ready_file):
 
 
 if __name__ == "__main__":
+    import signal
     stack_file, tool, agent, log, ready, device = sys.argv[1:7]
     driver = Driver(stack_file, tool, agent, log, device)
 
+    def stop(*_):
+        # Servers a journey added stop with the stack; the Apple stand-ins stop with the driver.
+        for sink in driver.push_sinks.values():
+            sink["process"].terminate()
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, stop)
     serve(driver, ready)

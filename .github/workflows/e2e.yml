@@ -28,6 +28,14 @@ on:
         description: Agent release tag (empty = the release marked latest)
         type: string
         default: ''
+      upgrade_server_ref:
+        description: Server tag or commit to upgrade to in the upgrade area (empty = none)
+        type: string
+        default: ''
+      previous_app_commit:
+        description: App commit, branch or tag to update from in the upgrade area (empty = none)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -106,6 +114,41 @@ jobs:
         if: steps.server-cache.outputs.cache-hit != 'true'
         run: e2e/lib/build-server.sh "${{ steps.tuple.outputs.work }}/server-src" "${{ steps.tuple.outputs.work }}/server-package"
 
+      - name: Resolve the upgrade Server
+        id: upgrade
+        if: inputs.upgrade_server_ref != ''
+        env:
+          UPGRADE_REF: ${{ inputs.upgrade_server_ref }}
+        run: |
+          work="${{ steps.tuple.outputs.work }}"
+          git init --quiet "$work/upgrade-src"
+          git -C "$work/upgrade-src" remote add origin https://github.com/clickety-clacks/harklight-server.git
+          git -C "$work/upgrade-src" fetch --quiet --depth 1 origin "$UPGRADE_REF"
+          git -C "$work/upgrade-src" checkout --quiet --detach FETCH_HEAD
+          echo "commit=$(git -C "$work/upgrade-src" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the upgrade Server build
+        id: upgrade-cache
+        if: inputs.upgrade_server_ref != ''
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.tuple.outputs.work }}/upgrade-package
+          key: e2e-server-macos-arm64-${{ steps.upgrade.outputs.commit }}
+
+      - name: Install the Server build toolchain for the upgrade Server
+        if: inputs.upgrade_server_ref != '' && steps.upgrade-cache.outputs.cache-hit != 'true' && steps.server-cache.outputs.cache-hit == 'true'
+        uses: erlef/setup-beam@v1
+        env:
+          ImageOS: macos26
+        with:
+          otp-version: ${{ steps.tuple.outputs.otp }}
+          elixir-version: ${{ steps.tuple.outputs.elixir }}
+          version-type: strict
+
+      - name: Build the upgrade Server
+        if: inputs.upgrade_server_ref != '' && steps.upgrade-cache.outputs.cache-hit != 'true'
+        run: e2e/lib/build-server.sh "${{ steps.tuple.outputs.work }}/upgrade-src" "${{ steps.tuple.outputs.work }}/upgrade-package"
+
       - name: Fetch the Agent and the stack fixture
         id: inputs
         run: |
@@ -128,14 +171,30 @@ jobs:
 
       - name: Start the stack
         run: |
-          "${{ steps.inputs.outputs.tool }}" up --root "${{ steps.tuple.outputs.work }}/stack" \
-            --server-package "${{ steps.tuple.outputs.work }}/server-package" --push-sink
+          stack="${{ steps.tuple.outputs.work }}/stack"
+          if ! "${{ steps.inputs.outputs.tool }}" up --root "$stack" \
+            --server-package "${{ steps.tuple.outputs.work }}/server-package" --push-sink; then
+            # The sink's own log holds no keys; print it so a start-up failure can be read.
+            cat "$stack"/*/logs/push-sink.log 2>/dev/null || true
+            exit 1
+          fi
 
       - name: Run the leg
         env:
           HARKLIGHT_E2E_STACK_TOOL: ${{ steps.inputs.outputs.tool }}
           HARKLIGHT_E2E_AGENT: ${{ steps.inputs.outputs.agent }}
+          HARKLIGHT_E2E_SERVER_PACKAGE: ${{ steps.tuple.outputs.work }}/server-package
+          UPGRADE_SERVER_REF: ${{ inputs.upgrade_server_ref }}
+          PREVIOUS_APP_COMMIT: ${{ inputs.previous_app_commit }}
         run: |
+          if [[ -n "$UPGRADE_SERVER_REF" ]]; then
+            export HARKLIGHT_E2E_UPGRADE_SERVER_PACKAGE="${{ steps.tuple.outputs.work }}/upgrade-package"
+          fi
+          if [[ -n "$PREVIOUS_APP_COMMIT" ]]; then
+            # git fetches a commit by its full id; accept a short id, branch or tag too.
+            full=$(gh api "repos/${{ github.repository }}/commits/$PREVIOUS_APP_COMMIT" -q .sha)
+            export HARKLIGHT_E2E_CELL=C HARKLIGHT_E2E_PREVIOUS_APP_COMMIT="$full"
+          fi
           e2e/run --stack "${{ steps.tuple.outputs.work }}/stack/stack.json" --select "$SELECT" \
             --out "${{ steps.tuple.outputs.work }}/out"
 
@@ -157,7 +216,8 @@ jobs:
           python3 - "$result" >> "$GITHUB_STEP_SUMMARY" <<'PY'
           import json, sys
           r = json.load(open(sys.argv[1]))
-          print(f"## e2e {r['suite']}: {'passed' if r['passed'] else 'failed'}\n")
+          status = "not_run" if not r["operations"] else "passed" if r["passed"] else "failed"
+          print(f"## e2e {r['suite']}: {status}\n")
           print(f"Versions: {', '.join(f'{k} {v}' for k, v in r['versions'].items())}\n")
           print("| Journey | Status | Detail |\n|---|---|---|")
           for o in r["operations"]:
