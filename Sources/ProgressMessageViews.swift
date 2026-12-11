@@ -139,6 +139,8 @@ struct ProgressMessageDetail: View {
     var onSeen: (() -> Void)? = nil
     var onRetrySeen: (() -> Void)? = nil
     var onDismiss: (() -> Void)? = nil
+    var progressUpdatedAt: Date? = nil
+    var progressNextUpdateDueAt: Date? = nil
 
     @State private var chatPresented = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -181,7 +183,8 @@ struct ProgressMessageDetail: View {
                     }
                 }
                 if let snapshot = progress.snapshot {
-                    snapshotContent(snapshot)
+                    ProgressDetailUpdates(snapshot: snapshot, updatedAt: progressUpdatedAt,
+                                          dueAt: progressNextUpdateDueAt)
                 } else {
                     Text("Progress unavailable")
                         .harklightType(.messageBody, scalesWithMessageText: true)
@@ -350,8 +353,16 @@ struct ProgressMessageDetail: View {
             .foregroundStyle(.hkSecondary)
     }
 
-    @ViewBuilder
-    private func snapshotContent(_ snapshot: ProgressSnapshot) -> some View {
+}
+
+/// Progress updates are drawn from their segment positions. Reverse only the
+/// display order so a note keeps the same color as its part of the bar.
+private struct ProgressDetailUpdates: View {
+    let snapshot: ProgressSnapshot
+    let updatedAt: Date?
+    let dueAt: Date?
+
+    var body: some View {
         HStack(alignment: .firstTextBaseline) {
             Text("\(ProgressStageStyle.number(snapshot.percent))%")
                 .font(.largeTitle.bold())
@@ -363,58 +374,80 @@ struct ProgressMessageDetail: View {
                     .foregroundStyle(.hkSecondary)
             }
         }
-        ProgressSegmentedBar(snapshot: snapshot, height: 22)
-        if !snapshot.legend.isEmpty {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), alignment: .leading)], alignment: .leading) {
-                ForEach(snapshot.legend, id: \.self) { stage in
-                    HStack(spacing: 5) {
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(ProgressStageStyle.color(stage))
-                            .frame(width: 9, height: 9)
-                        Text(ProgressStageStyle.label(stage))
-                            .harklightType(.rowSender)
-                            .foregroundStyle(.hkSecondary)
-                    }
+        let timing = ProgressUpdateTiming(updatedAt: updatedAt ?? snapshot.updatedAt, dueAt: dueAt)
+        TimelineView(ProgressUpdateTiming.schedule) { timeline in
+            let saturation = timing.saturation(at: timeline.date)
+            VStack(alignment: .leading, spacing: 18) {
+                ProgressUpdateBar(snapshot: snapshot, saturation: saturation, height: 22)
+                if let note = snapshot.note, !note.isEmpty {
+                    ProgressDetailNote(note: note, update: snapshot.visits.indices.last,
+                                       saturation: saturation, style: .messageBody)
+                }
+                Text("Agent update time: \(snapshot.updatedAt.formatted(date: .abbreviated, time: .shortened))")
+                    .harklightType(.rowTime)
+                    .foregroundStyle(.hkLabel)
+                ForEach(snapshot.visits.indices.reversed(), id: \.self) { index in
+                    ProgressDetailVisit(visit: snapshot.visits[index], update: index, saturation: saturation)
                 }
             }
         }
-        if let note = snapshot.note, !note.isEmpty {
-            Text(note)
-                .harklightType(.messageBody, scalesWithMessageText: true)
-                .foregroundStyle(.hkText)
-                .textSelection(.enabled)
-        }
-        Text("Agent update time: \(snapshot.updatedAt.formatted(date: .abbreviated, time: .shortened))")
-            .harklightType(.rowTime)
-            .foregroundStyle(.hkLabel)
-        ForEach(Array(snapshot.visits.enumerated().reversed()), id: \.offset) { _, visit in
-            VStack(alignment: .leading, spacing: 6) {
-                Divider().overlay(.hkLine)
-                HStack(alignment: .firstTextBaseline) {
-                    if ProgressStageStyle.hasLabel(visit.stage) {
-                        Text(ProgressStageStyle.label(visit.stage))
-                    }
-                    if let percent = visit.reportedPercent {
-                        Text("\(ProgressStageStyle.number(percent))%")
-                    }
-                    if let delta = visit.delta {
-                        Text("\(delta >= 0 ? "+" : "")\(ProgressStageStyle.number(delta))%")
-                    }
+    }
+}
+
+private struct ProgressDetailVisit: View {
+    let visit: ProgressVisit
+    let update: Int
+    let saturation: Double
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Divider().overlay(.hkLine)
+            HStack(alignment: .firstTextBaseline) {
+                if ProgressStageStyle.hasLabel(visit.stage) {
+                    Text(ProgressStageStyle.label(visit.stage))
                 }
-                .harklightType(.rowSender)
-                .foregroundStyle(.hkSecondary)
-                if let time = visit.visitAt {
-                    Text("Agent time: \(time.formatted(date: .abbreviated, time: .shortened))")
-                        .harklightType(.rowTime)
-                        .foregroundStyle(.hkLabel)
+                if let percent = visit.reportedPercent {
+                    Text("\(ProgressStageStyle.number(percent))%")
                 }
-                if let note = visit.note {
-                    Text(note)
-                        .harklightType(.rowBody, scalesWithMessageText: true)
-                        .foregroundStyle(.hkText)
-                        .textSelection(.enabled)
+                if let delta = visit.delta {
+                    Text("\(delta >= 0 ? "+" : "")\(ProgressStageStyle.number(delta))%")
                 }
             }
+            .harklightType(.rowSender)
+            .foregroundStyle(.hkSecondary)
+            if let time = visit.visitAt {
+                Text("Agent time: \(time.formatted(date: .abbreviated, time: .shortened))")
+                    .harklightType(.rowTime)
+                    .foregroundStyle(.hkLabel)
+            }
+            if let note = visit.note, !note.isEmpty {
+                ProgressDetailNote(note: note, update: update, saturation: saturation, style: .rowBody)
+                    .accessibilityIdentifier("progress-update-note-\(update)")
+            }
         }
+    }
+}
+
+private struct ProgressDetailNote: View {
+    let note: String
+    let update: Int?
+    let saturation: Double
+    let style: HarklightTextStyle
+
+    var body: some View {
+        Text(note)
+            .harklightType(style, scalesWithMessageText: true)
+            .foregroundStyle(.hkText)
+            .textSelection(.enabled)
+            .padding(.leading, update == nil ? 0 : 11)
+            .overlay(alignment: .leading) {
+                if let update {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(ProgressDrawnSegments.color(forUpdate: update))
+                        .saturation(saturation)
+                        .frame(width: 3)
+                        .accessibilityHidden(true)
+                }
+            }
     }
 }

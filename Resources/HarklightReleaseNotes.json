@@ -1026,6 +1026,12 @@
           "symbol": "eye",
           "title": "Confirm Mark All Seen in the FYI Digest",
           "detail": "The FYI Digest asks for confirmation before marking all FYIs Seen."
+        },
+        {
+          "id": "progress-detail-update-colors",
+          "symbol": "chart.bar",
+          "title": "Match Progress notes to the bar",
+          "detail": "Open a Progress bar to see its update segments in the header and matching color markers beside the notes. Both fade together as the next update comes due."
         }
       ]
     }

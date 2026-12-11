@@ -134,7 +134,9 @@ struct LiveContentView: View {
                                         ? { _ = store.retrySeen(key, requestRevision: request.requestRevision) }
                                         : nil,
                                     onDismiss: row?.canDismissProgress == true
-                                        ? { store.dismissProgressFromUser(key, revision: request.requestRevision) } : nil)
+                                        ? { store.dismissProgressFromUser(key, revision: request.requestRevision) } : nil,
+                                    progressUpdatedAt: row?.progressUpdatedAt,
+                                    progressNextUpdateDueAt: row?.progressNextUpdateDueAt)
                             } else {
                                 LiveRequestDetail(request: request, store: store, context: context,
                                     fixtureStore: fixtureStore)

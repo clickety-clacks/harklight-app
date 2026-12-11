@@ -55,24 +55,45 @@ enum ProgressDrawnSegments {
     }
 }
 
+/// Server timing shared by the list bars and the detail.
+struct ProgressUpdateTiming {
+    let updatedAt: Date
+    let dueAt: Date?
+
+    static var schedule: PeriodicTimelineSchedule { .periodic(from: .now, by: 60) }
+
+    func saturation(at date: Date) -> Double {
+        ProgressDrawnSegments.saturation(updatedAt: updatedAt, dueAt: dueAt, now: date)
+    }
+}
+
+private struct TimedProgressUpdateBar: View {
+    let snapshot: ProgressSnapshot
+    let updatedAt: Date?
+    let dueAt: Date?
+    let height: CGFloat
+
+    var body: some View {
+        let timing = ProgressUpdateTiming(updatedAt: updatedAt ?? snapshot.updatedAt, dueAt: dueAt)
+        TimelineView(ProgressUpdateTiming.schedule) { timeline in
+            ProgressUpdateBar(snapshot: snapshot, saturation: timing.saturation(at: timeline.date), height: height)
+        }
+    }
+}
+
 /// A Progress bar drawn as one segment per update message.
 struct ProgressUpdateBar: View {
     let snapshot: ProgressSnapshot
-    /// The Server's acceptance time and due time, when it sends them.
-    var updatedAt: Date? = nil
-    var dueAt: Date? = nil
+    let saturation: Double
     var height: CGFloat = 8
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { timeline in
-            bar.saturation(ProgressDrawnSegments.saturation(updatedAt: updatedAt ?? snapshot.updatedAt,
-                                                            dueAt: dueAt, now: timeline.date))
-        }
-        .frame(height: height)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Progress")
-        .accessibilityValue("\(ProgressPageText.percent(snapshot.percent)) percent")
-        .accessibilityIdentifier("progress-update-bar")
+        bar.saturation(saturation)
+            .frame(height: height)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Progress")
+            .accessibilityValue("\(ProgressPageText.percent(snapshot.percent)) percent")
+            .accessibilityIdentifier("progress-update-bar")
     }
 
     private var bar: some View {
@@ -184,8 +205,8 @@ struct ProgressInboxRow: View {
                             .monospacedDigit()
                             .foregroundStyle(.hkLabel)
                     }
-                    ProgressUpdateBar(snapshot: snapshot, updatedAt: latest.progressUpdatedAt,
-                                      dueAt: latest.progressNextUpdateDueAt, height: 5)
+                    TimedProgressUpdateBar(snapshot: snapshot, updatedAt: latest.progressUpdatedAt,
+                                           dueAt: latest.progressNextUpdateDueAt, height: 5)
                 }
             }
             .padding(HarklightDesignSystem.shape(.fyiDigestPadding))
@@ -287,8 +308,8 @@ struct ProgressPageBar: View {
                 .foregroundStyle(.hkSecondary)
                 .lineLimit(1)
             if let snapshot {
-                ProgressUpdateBar(snapshot: snapshot, updatedAt: row.progressUpdatedAt,
-                                      dueAt: row.progressNextUpdateDueAt, height: 10)
+                TimedProgressUpdateBar(snapshot: snapshot, updatedAt: row.progressUpdatedAt,
+                                       dueAt: row.progressNextUpdateDueAt, height: 10)
                 HStack(alignment: .firstTextBaseline) {
                     Text([ "\(ProgressPageText.percent(snapshot.percent))%", ProgressPageText.stage(snapshot.stage)]
                         .compactMap { $0 }.joined(separator: " · "))
