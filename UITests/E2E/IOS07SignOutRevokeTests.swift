@@ -115,9 +115,12 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         phone.launch()
         defer { app.terminate() }
         try await signInToStandalone(origin, fixture: fixture, in: phone)
+        let viewport = app.frame.size
+        print("Native onboarding viewport \(Int(viewport.width))×\(Int(viewport.height)) pt")
         openSettings(phone)
         let setup = app.buttons["Connect an agent"]
         XCTAssertTrue(phone.reveal(setup))
+        phone.attachScreen("Settings entry for Agent setup")
         phone.tapScrolling(setup)
         XCTAssertTrue(app.buttons["Claude Code"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["Codex"].exists)
@@ -138,6 +141,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         try phone.waitForInbox()
         openSettings(phone)
         XCTAssertTrue(phone.reveal(setup), "Agent setup remains available after leaving it")
+        phone.attachScreen("Settings re-entry after leaving Agent setup")
         phone.tapScrolling(setup)
         phone.tapScrolling(app.buttons["Codex"])
         XCTAssertTrue(phone.reveal(text("~/.agents/skills/harklight/SKILL.md", in: app)))
@@ -151,6 +155,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         phone.tapScrolling(row)
         let proceed = app.buttons["Proceed"]
         XCTAssertTrue(phone.reveal(proceed))
+        phone.attachScreen("First useful Agent sample in native message detail")
         phone.tapScrolling(proceed)
         let finish = app.buttons["request-finish"]
         XCTAssertTrue(phone.reveal(finish))
