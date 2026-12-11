@@ -25,7 +25,6 @@ struct LiveInboxSettings: View {
     @State private var showingDevices = false
     @State private var switchingAccount = false
     @State private var accountSwitchFailed = false
-    @State private var unsentAvailability: [String: NativeAppLaunch.ArchivedUnsentAvailability] = [:]
 
     private struct AccountDeletion {
         let title: String
@@ -87,16 +86,6 @@ struct LiveInboxSettings: View {
                 if let connectionStatus {
                     HarklightFormSection("Connection status") {
                         Text(connectionStatus).foregroundStyle(.hkSecondary)
-                    }
-                }
-                if !store.isReadOnly, (try? store.recoveredPreviousProtocolText().isEmpty) == false {
-                    HarklightFormSection("Saved text") {
-                        NavigationLink("Unsent from the previous version") {
-                            PreviousDeviceUnsentTextView(title: "Unsent from the previous version",
-                                explanation: "You can copy this saved text and use it in a new message. Some earlier sends may already have reached the server.") {
-                                    try store.recoveredPreviousProtocolText()
-                                }
-                        }
                     }
                 }
                 if let launch {
@@ -248,16 +237,6 @@ struct LiveInboxSettings: View {
             } message: { target in
                 Text("This removes \(target.name) and its unsent text from this iPhone. The account on the Server and your other accounts stay available.")
             }
-        .task(id: launch?.availableDisconnectedAccounts.map(\.archiveID)) {
-            guard let launch else { return }
-            var checks: [String: NativeAppLaunch.ArchivedUnsentAvailability] = [:]
-            for archive in launch.availableDisconnectedAccounts {
-                await Task.yield()
-                guard !Task.isCancelled else { return }
-                checks[archive.archiveID] = launch.archivedUnsentAvailability(for: archive)
-            }
-            unsentAvailability = checks
-        }
         .task(id: alertsSaveRequest) {
             guard let request = alertsSaveRequest else { return }
             let context = request.context
@@ -336,7 +315,6 @@ struct LiveInboxSettings: View {
                         Spacer(minLength: 8)
                         accountMenu(target)
                     }
-                    recoveryLink(archive, launch: launch)
                 }
                 .swipeActions(allowsFullSwipe: false) { accountDeleteButton(target) }
             }
@@ -391,7 +369,6 @@ struct LiveInboxSettings: View {
 
             ForEach(saved, id: \.archiveID) { archive in
                 savedAccountButton(archive, launch: launch, linked: true)
-                recoveryLink(archive, launch: launch)
             }
         }
         .swipeActions(allowsFullSwipe: false) { accountDeleteButton(target) }
@@ -452,27 +429,6 @@ struct LiveInboxSettings: View {
         .accessibilityLabel(linked ? "Saved messages" : title)
         .accessibilityValue(server.map { "\($0), Disconnected · Read-only" } ?? "Disconnected · Read-only")
         .accessibilityHint("Open this account’s saved messages and discussion read-only")
-    }
-
-    @ViewBuilder
-    private func recoveryLink(_ archive: NativeAccountDeparture, launch: NativeAppLaunch) -> some View {
-        switch unsentAvailability[archive.archiveID] {
-        case .available:
-            NavigationLink("View unsent items") {
-                PreviousDeviceUnsentTextView(title: "Unsent items",
-                    explanation: "This unsent text is saved on this phone.") {
-                    try launch.recoveredUnsentText(for: archive)
-                }
-            }
-        case .unavailable:
-            Button("Retry checking unsent items") {
-                unsentAvailability[archive.archiveID] = launch.archivedUnsentAvailability(for: archive)
-            }
-            .buttonStyle(.borderless)
-            .accessibilityHint("The saved text could not be checked.")
-        case .empty, nil:
-            EmptyView()
-        }
     }
 
     private func accountLabel(title: String, server: String?, status: String, symbol: String) -> some View {

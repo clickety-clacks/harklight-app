@@ -986,15 +986,6 @@ final class NativeAppLaunch {
         return Set(saved + (archive.stagedRevokedText ?? [])).sorted { $0.rawValue < $1.rawValue }
     }
 
-    enum ArchivedUnsentAvailability: Equatable {
-        case empty, available, unavailable
-    }
-
-    func archivedUnsentAvailability(for archive: NativeAccountDeparture) -> ArchivedUnsentAvailability {
-        do { return try recoveredUnsentText(for: archive).isEmpty ? .empty : .available }
-        catch { return .unavailable }
-    }
-
     func signedOutRecoveryProfiles() throws -> [NativeAccountDeparture] {
         if case let .reenrolmentRequired(record) = state {
             let current = NativeAccountDeparture(record: record, replacement: nil, removed: true)

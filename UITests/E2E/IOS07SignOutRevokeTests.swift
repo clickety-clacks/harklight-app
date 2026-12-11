@@ -245,6 +245,8 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.buttons["Delete"].tap()
         XCTAssertTrue(app.textFields["sign-in-email"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["Unsent prompts"].exists)
+        XCTAssertFalse(app.buttons["View unsent messages"].exists)
     }
 
     private struct ConnectionsInvitation: Decodable {
@@ -278,6 +280,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         let servers = try XCTUnwrap(stack["servers"] as? [String: [String: Any]])
         let server = try XCTUnwrap(servers["invited"]?["name"] as? String)
         try selectStandaloneAccount(server: server, in: phone)
+        try verifyUnsentPromptInsertion(driver: driver, in: phone)
         openSettings(phone)
         let disconnect = phone.app.buttons["Disconnect this phone…"]
         XCTAssertTrue(phone.reveal(disconnect))
@@ -289,6 +292,53 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         phone.app.terminate()
         phone.launch()
         try phone.waitForInbox()
+    }
+
+    private func verifyUnsentPromptInsertion(driver: E2EDriver, in phone: E2EApp) throws {
+        let agent = try driver.enrollAgent("composer", server: "invited")
+        let first = try agent.send("request", title: "Prompt source " + driver.run, extra: ["--choice", "Proceed"])
+        let second = try agent.send("request", title: "Prompt destination " + driver.run, extra: ["--choice", "Proceed"])
+        let app = phone.app
+        let add = app.buttons["sample-chat-add-attachment"]
+        let composer = app.textViews["sample-chat-composer"]
+
+        func openChat(_ title: String) throws {
+            let row = try XCTUnwrap(phone.row(titled: title))
+            phone.tapScrolling(row)
+            let chat = app.buttons["Chat"].firstMatch
+            XCTAssertTrue(phone.reveal(chat))
+            phone.tapScrolling(chat)
+            XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        }
+
+        try openChat(first.title)
+        add.tap()
+        XCTAssertTrue(app.buttons["Photos"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Unsent prompts"].exists)
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        let savedText = "Synthetic prompt for the matching account"
+        composer.tap()
+        composer.typeText(savedText)
+        let close = app.buttons["conversation-close"]
+        XCTAssertTrue(close.exists)
+        close.tap()
+
+        try openChat(second.title)
+        add.tap()
+        let entry = app.buttons.matching(identifier: "chat-unsent-prompts")
+        XCTAssertTrue(entry.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(entry.count, 1)
+        entry.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Unsent prompts"].waitForExistence(timeout: 10))
+        let prompt = app.buttons["unsent-prompt-row"]
+        XCTAssertTrue(prompt.exists)
+        XCTAssertFalse(app.buttons["Copy"].exists)
+        prompt.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        XCTAssertEqual(composer.value as? String, savedText)
+        XCTAssertFalse(app.navigationBars["Unsent prompts"].exists)
+        close.tap()
+        phone.goBack()
     }
 
     private func selectStandaloneAccount(server: String, in phone: E2EApp) throws {
@@ -318,7 +368,8 @@ final class IOS07SignOutRevokeTests: XCTestCase {
             format: "value CONTAINS %@", "Disconnected · Read-only")).firstMatch
         XCTAssertTrue(phone.reveal(disconnected))
         XCTAssertFalse(disconnected.isSelected)
-        XCTAssertFalse(phone.app.buttons["View unsent items"].exists, "The archive setup contains no unsent text.")
+        XCTAssertFalse(phone.app.buttons["View unsent items"].exists)
+        XCTAssertFalse(phone.app.buttons["Unsent prompts"].exists)
         XCTAssertFalse(phone.app.staticTexts.matching(NSPredicate(
             format: "label ==[c] %@", "Saved accounts")).firstMatch.exists)
     }

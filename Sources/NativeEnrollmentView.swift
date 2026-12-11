@@ -43,11 +43,6 @@ struct NativeEnrollmentView: View {
                         .accessibilityIdentifier("enrollment-client-diagnostics-share")
                     }
                     content
-                    let archives = launch.enrollmentRecoveryArchives
-                    if !archives.isEmpty {
-                        NavigationLink("View unsent text") { unsentTextDestination(archives) }
-                            .accessibilityIdentifier("enrollment-unsent-text")
-                    }
                     if launch.canReturnToDisconnectedAccount {
                         Button("Back to saved messages") { launch.cancelReconnect() }
                             .buttonStyle(.bordered)
@@ -72,27 +67,6 @@ struct NativeEnrollmentView: View {
             }
         }
         .tint(HarklightDesignSystem.palette(for: colorScheme).amber)
-    }
-
-    @ViewBuilder private func unsentTextDestination(_ archives: [NativeAccountDeparture]) -> some View {
-        if archives.count == 1, let archive = archives.first {
-            PreviousDeviceUnsentTextView { try launch.recoveredUnsentText(for: archive) }
-        } else {
-            List {
-                ForEach(archives, id: \.archiveID) { archive in
-                    NavigationLink {
-                        PreviousDeviceUnsentTextView { try launch.recoveredUnsentText(for: archive) }
-                    } label: {
-                        VStack(alignment: .leading) {
-                            Text(archive.record.savedAccountName ?? "Saved account")
-                            Text(archive.record.deviceLabel ?? archive.record.serverDisplayName ?? "Previous device")
-                                .foregroundStyle(.hkSecondary)
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Previous devices")
-        }
     }
 
     @ViewBuilder private var content: some View {
@@ -403,9 +377,7 @@ struct NativeSharedSignInView: View {
     @State private var code = ""
     @State private var attempt: NativeHostedEmailCode?
     @State private var pending: NativePendingSignIn?
-    @State private var showingUnsentQueue = false
     @State private var showingAccounts = false
-    @State private var recoveryAccounts: [NativeAccountDeparture] = []
     @State private var canResumeSignIn = false
     @State private var busy = false
     @State private var message: String?
@@ -480,22 +452,6 @@ struct NativeSharedSignInView: View {
                 NativeSignInInvitationEntry(launch: launch, addingAccount: addingAccount, close: reset)
             }
         }
-        .sheet(isPresented: $showingUnsentQueue) {
-            NavigationStack {
-                List {
-                    ForEach(recoveryAccounts.indices, id: \.self) { index in
-                        NavigationLink("Saved account \(index + 1)") {
-                            PreviousDeviceUnsentTextView(title: "Unsent messages",
-                                explanation: "These messages are saved on this device.") {
-                                try launch.signedOutQueueText(for: recoveryAccounts[index])
-                            }
-                        }
-                    }
-                }
-                .navigationTitle("Unsent messages")
-                .toolbar { Button("Done") { showingUnsentQueue = false } }
-            }
-        }
         .sheet(isPresented: $showingAccounts) {
             NavigationStack {
                 List(launch.signedInAccounts, id: \.accountIdentity) { account in
@@ -511,11 +467,6 @@ struct NativeSharedSignInView: View {
         .disabled(busy)
         .task {
             updateInterruptedSignIn()
-            guard !addingAccount else { return }
-            let candidates = (try? launch.signedOutRecoveryProfiles()) ?? []
-            recoveryAccounts = candidates.filter {
-                (try? launch.signedOutQueueText(for: $0).isEmpty) == false
-            }
         }
     }
 
@@ -567,9 +518,6 @@ struct NativeSharedSignInView: View {
     }
 
     @ViewBuilder private var recoveryOptions: some View {
-        if !recoveryAccounts.isEmpty {
-            Button("View unsent messages") { showingUnsentQueue = true }
-        }
         if !launch.signedInAccounts.isEmpty {
             Button("Switch account") { showingAccounts = true }
         }

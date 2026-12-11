@@ -1015,19 +1015,6 @@ final class V2RevocationRecoveryTests: XCTestCase {
         let recovered = try XCTUnwrap(relaunched.enrollmentRecoveryArchives.first)
         XCTAssertEqual(recovered.archiveID, archive.archiveID)
         XCTAssertEqual(try relaunched.recoveredUnsentText(for: recovered), text)
-        XCTAssertEqual(relaunched.archivedUnsentAvailability(for: recovered), .available)
-
-        var emptyRecord = record
-        emptyRecord.personID = "empty-archive-person"
-        let emptyArchive = NativeAccountDeparture(record: emptyRecord, replacement: nil, removed: true,
-                                                   v2SignOut: true)
-        XCTAssertEqual(relaunched.archivedUnsentAvailability(for: emptyArchive), .empty)
-        XCTAssertEqual(try relaunched.recoveredUnsentText(for: emptyArchive), [])
-
-        let unavailable = NativeAppLaunch(arguments: [], enrollmentStore: enrollment, joinStore: join,
-            archivedPersistence: { throw NativeEnrollmentError.identityStorage })
-        XCTAssertEqual(unavailable.archivedUnsentAvailability(for: recovered), .unavailable)
-        XCTAssertEqual(try relaunched.recoveredUnsentText(for: recovered), text)
 
         var other = record
         other.personID = "other-person"

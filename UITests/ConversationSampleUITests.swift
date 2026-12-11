@@ -1376,39 +1376,6 @@ final class ConversationSampleUITests: XCTestCase {
         capture("chat-panel-multiline-prompt", app)
     }
 
-    func testChatPlusOpensUnsentPromptsOnlyWhenThereIsSavedText() {
-        XCUIDevice.shared.orientation = .portrait
-        let app = XCUIApplication()
-        app.launchArguments = ["--reset-attention-fixture"]
-        app.launch()
-        enterSearch("Thursday", in: app)
-        let row = app.descendants(matching: .any)["request-row-sample-information-0"]
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
-        row.tap()
-        let chat = app.buttons["Chat"]
-        XCTAssertTrue(chat.waitForExistence(timeout: 5))
-        chat.tap()
-
-        let add = app.buttons["sample-chat-add-attachment"]
-        XCTAssertTrue(add.waitForExistence(timeout: 5))
-        add.tap()
-        XCTAssertTrue(app.buttons["Photos"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Unsent prompts"].exists)
-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
-
-        let composer = app.textViews["sample-chat-composer"]
-        composer.tap()
-        composer.typeText("A saved prompt for Thursday")
-        add.tap()
-        let prompts = app.buttons.matching(identifier: "chat-unsent-prompts")
-        XCTAssertTrue(prompts.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertEqual(prompts.count, 1)
-        prompts.firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["Unsent prompts"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["A saved prompt for Thursday"].exists)
-        app.buttons["Done"].tap()
-    }
-
     func testAttachmentMenuOffersPhotosCameraAndFilesAndPastedImageBecomesAttachment() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()

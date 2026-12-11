@@ -136,19 +136,6 @@ struct ConversationPanel: View {
 
     private var thread: ConversationThread? { store.conversation(for: key) }
     private var revision: UInt64 { thread?.currentRevision ?? 1 }
-    private var draft: ConversationDraft { store.conversationDraft(for: key, revision: revision) }
-    /// Discussion that was never sent. Closure marks a saved draft rejected
-    /// without an operation; a draft that was sent shows as a pending submission.
-    private var closedChatUnsentDraft: ConversationDraft? {
-        let draft = draft
-        guard draft.operationID == nil,
-              !draft.text.rawValue.isEmpty || !draft.files.isEmpty else { return nil }
-        switch draft.disposition {
-        case .saved, .rejected: return draft
-        case .submitting, .outcomeUnknown, .acceptedPendingReplay: return nil
-        }
-    }
-
     private func dismissChat() {
         guard !showsSavedHistoryOnly else { return }
         if let onDismissChat {
@@ -238,22 +225,6 @@ struct ConversationPanel: View {
                 if let error = store.conversationError(for: key, revision: revision) {
                     Text(error).font(.caption).foregroundStyle(.hkSecondary).padding(.horizontal)
                 }
-                if !showsSavedHistoryOnly && !thread.isComposerOpen {
-                    ConversationRetainedTextRecovery(store: store, key: key)
-                    // A closed chat offers no composer, so its never-sent discussion
-                    // stays readable here instead (chat messaging spec R4).
-                    if let unsent = closedChatUnsentDraft {
-                        ReadOnlyConversationDraftView(
-                            draft: unsent,
-                            note: "This chat is closed. Its saved discussion cannot be edited or sent."
-                        ) { file in
-                            fileError = nil
-                            inspectedFile = file
-                            inspectedFileRevision = revision
-                        }
-                            .padding(verticalSizeClass == .compact ? 4 : 12)
-                    }
-                }
                 if !showsSavedHistoryOnly && thread.isComposerOpen {
                     if let message = store.conversationUnavailableMessage {
                         Text(message)
@@ -267,16 +238,7 @@ struct ConversationPanel: View {
                             .foregroundStyle(.hkSecondary)
                             .padding(.horizontal)
                             .accessibilityIdentifier("conversation-read-only-reason")
-                    } else if store.isReadOnly {
-                        if case .saved = draft.disposition {
-                            ReadOnlyConversationDraftView(draft: draft) { file in
-                                fileError = nil
-                                inspectedFile = file
-                                inspectedFileRevision = revision
-                            }
-                                .padding(verticalSizeClass == .compact ? 4 : 12)
-                        }
-                    } else {
+                    } else if !store.isReadOnly {
                         ConversationComposer(store: store, key: key, revision: revision,
                             inspect: { file, fileRevision in
                                 fileError = nil
@@ -936,65 +898,6 @@ private struct ConversationHistoryContent: View, Equatable {
     }
 }
 
-@MainActor
-private struct ConversationRetainedTextRecovery: View {
-    let store: LivePresentationStore
-    let key: RequestKey
-
-    var body: some View {
-        let retained = store.retainedConversationText(for: key)
-        ForEach(retained.keys.sorted(), id: \.self) { revision in
-            if let text = retained[revision] {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label("Unsent text · Revision \(revision)", systemImage: "doc.text")
-                        .font(.caption).foregroundStyle(.hkSecondary)
-                    Text(text.rawValue)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                    HStack {
-                        Button("Copy") { store.copyRetainedConversationText(for: key, revision: revision) }
-                            .accessibilityIdentifier("conversation-retained-copy-\(revision)")
-                        Button("Dismiss") { store.dismissRetainedConversationText(for: key, revision: revision) }
-                            .accessibilityIdentifier("conversation-retained-dismiss-\(revision)")
-                    }
-                }
-                .padding()
-                .accessibilityIdentifier("conversation-retained-text-\(revision)")
-            }
-        }
-    }
-}
-
-@MainActor
-private struct ReadOnlyConversationDraftView: View {
-    let draft: ConversationDraft
-    var note: LocalizedStringResource = "This account is disconnected. Its saved discussion cannot be edited or sent."
-    let inspect: (ConversationFile) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(ConversationDraftPresentationText.readOnlyHeading, systemImage: "lock")
-                .font(.caption).foregroundStyle(.hkSecondary)
-            if !draft.text.rawValue.isEmpty {
-                Text(draft.text.rawValue)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-            }
-            ForEach(draft.files) { file in
-                Button { inspect(file) } label: {
-                    Label(file.name.rawValue, systemImage: "paperclip")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(.plain)
-            }
-            Text(note)
-                .font(.caption2).foregroundStyle(.hkSecondary)
-        }
-        .padding(.horizontal)
-        .accessibilityIdentifier("read-only-conversation-draft")
-    }
-}
-
 /// Local accepted work is visible in the transcript without pretending it is
 /// a Server turn. Its operation identity joins it to exactly one replayed turn.
 struct ConversationPendingSubmission: Identifiable, Equatable {
@@ -1101,7 +1004,6 @@ private struct ConversationPendingSubmissionView: View {
 }
 
 enum ConversationDraftPresentationText {
-    static let readOnlyHeading: LocalizedStringResource = "Saved discussion draft"
 
     enum Status: Equatable {
         case submitting
@@ -1329,43 +1231,6 @@ private struct ConversationComposerSendButton: View {
     }
 }
 
-private struct ConversationUnsentPromptsView: View {
-    let store: LivePresentationStore
-    let prompts: [UnsentConversationPrompt]
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        let recent = prompts.filter { $0.timestamp != nil }.prefix(5)
-        let other = prompts.dropFirst(recent.count)
-        NavigationStack {
-            List {
-                ForEach(Array(recent), id: \.self, content: promptRow)
-                if !other.isEmpty {
-                    Section("Other unsent prompts") {
-                        ForEach(Array(other), id: \.self, content: promptRow)
-                    }
-                }
-            }
-            .navigationTitle("Unsent prompts")
-            .toolbar { Button("Done") { dismiss() } }
-        }
-    }
-
-    private func promptRow(_ prompt: UnsentConversationPrompt) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(store.request(for: prompt.binding.request)?.title?.rawValue ?? "Chat")
-                .font(.headline)
-            if let timestamp = prompt.timestamp {
-                Text(timestamp, format: .dateTime.month().day().hour().minute())
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Text(prompt.text.rawValue).textSelection(.enabled)
-            Button("Copy") { UIPasteboard.general.string = prompt.text.rawValue }
-                .buttonStyle(.borderless)
-        }
-    }
-}
-
 @MainActor
 private struct ConversationComposer: View {
     let store: LivePresentationStore
@@ -1431,7 +1296,7 @@ private struct ConversationComposer: View {
         // Each regular glass button adds 7 points around its label, for a 44-point target.
         HStack(alignment: .bottom, spacing: 10) {
             Menu {
-                if !unsentPrompts.isEmpty {
+                if canRecoverPrompts && !unsentPrompts.isEmpty {
                     Button("Unsent prompts", systemImage: "text.bubble") {
                         refreshUnsentPrompts()
                         showsUnsentPrompts = !unsentPrompts.isEmpty
@@ -1477,7 +1342,7 @@ private struct ConversationComposer: View {
                 .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.regular)
                 .accessibilityLabel(store.isLocalExample ? "Add sample attachment" : "Add attachment")
                 .accessibilityIdentifier("sample-chat-add-attachment")
-                .disabled((frozen || !allowsDraftEditing) && unsentPrompts.isEmpty)
+                .disabled(frozen || !allowsDraftEditing)
             VStack(alignment: .leading, spacing: 8) {
                 ConversationComposerTextInput(session: textSession,
                     isEnabled: !frozen && allowsDraftEditing,
@@ -1510,7 +1375,9 @@ private struct ConversationComposer: View {
         }
         }
         .sheet(isPresented: $showsUnsentPrompts) {
-            ConversationUnsentPromptsView(store: store, prompts: unsentPrompts)
+            ConversationUnsentPromptsView(prompts: unsentPrompts,
+                titleForRequest: { store.request(for: $0)?.title?.rawValue ?? "Chat" },
+                select: insertUnsentPrompt)
                 .harklightSheetSurface()
         }
         .onChange(of: store.notificationContext.identity) {
@@ -1616,8 +1483,24 @@ private struct ConversationComposer: View {
         return true
     }
 
+    private var canRecoverPrompts: Bool {
+        !store.isLocalExample && allowsDraftEditing && !frozen &&
+            ConversationSendButtonState.state(connectionWarning: store.connectionWarning,
+                availability: store.discussionAvailability(for: key)) != .unavailable
+    }
+
     private func refreshUnsentPrompts() {
-        unsentPrompts = store.unsentConversationPrompts()
+        unsentPrompts = Array(store.unsentConversationPrompts().lazy.filter { $0.timestamp != nil }.prefix(5))
+    }
+
+    private func insertUnsentPrompt(_ prompt: UnsentConversationPrompt) {
+        showsUnsentPrompts = false
+        guard canRecoverPrompts, unsentPrompts.contains(prompt),
+              textSession.stagedBinding == ConversationBinding(request: key, revision: revision),
+              textSession.stagedText != prompt.text.rawValue else { return }
+        let text = textSession.stagedText
+        textSession.stagedText = text.isEmpty ? prompt.text.rawValue : text + "\n" + prompt.text.rawValue
+        scheduleTextSave()
     }
 
     /// Re-checks the connection, then sends the draft once if someone can now
