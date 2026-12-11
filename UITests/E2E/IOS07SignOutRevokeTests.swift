@@ -89,6 +89,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         XCTAssertTrue(add.waitForExistence(timeout: 15))
         phone.tapScrolling(add)
         try phone.approveJoin(driver: driver, deviceName: "Second account phone", server: "invited")
+        try selectStandaloneAccount(server: invitedServer, in: phone)
         XCTAssertNotNil(phone.row(titled: invitedMessage.title))
 
         app.terminate()
@@ -164,6 +165,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
             "approve", at: connections, body: ["code": code, "deviceName": deviceName])
         XCTAssertTrue(approval.approved)
         try phone.waitForInbox(within: 180)
+        try selectStandaloneAccount(server: invite.serverName, in: phone)
 
         app.terminate()
         phone.launch()
@@ -219,6 +221,10 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         showSecondInvitation(try driver.invitation(server: "invited"), in: phone)
         phone.tapScrolling(phone.app.buttons["Add account"])
         try phone.approveJoin(driver: driver, deviceName: "Archive fixture phone", server: "invited")
+        let stack = try driver.stack()
+        let servers = try XCTUnwrap(stack["servers"] as? [String: [String: Any]])
+        let server = try XCTUnwrap(servers["invited"]?["name"] as? String)
+        try selectStandaloneAccount(server: server, in: phone)
         openSettings(phone)
         let disconnect = phone.app.buttons["Disconnect this phone…"]
         XCTAssertTrue(phone.reveal(disconnect))
@@ -232,6 +238,22 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         try phone.waitForInbox()
     }
 
+    private func selectStandaloneAccount(server: String, in phone: E2EApp) throws {
+        openSettings(phone)
+        let row = phone.app.buttons.matching(NSPredicate(
+            format: "label == %@ OR value BEGINSWITH[c] %@", server, server + ",")).firstMatch
+        XCTAssertTrue(phone.reveal(row))
+        if row.isSelected {
+            closeSettings(phone)
+        } else {
+            row.tap()
+            try phone.waitForInbox()
+            openSettings(phone)
+            assertAccount(row, isCurrent: true, in: phone)
+            closeSettings(phone)
+        }
+    }
+
     private func assertAccount(_ row: XCUIElement, isCurrent: Bool, in phone: E2EApp) {
         XCTAssertTrue(phone.reveal(row))
         XCTAssertEqual(row.isSelected, isCurrent)
@@ -243,6 +265,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
             format: "value CONTAINS %@", "Disconnected · Read-only")).firstMatch
         XCTAssertTrue(phone.reveal(disconnected))
         XCTAssertFalse(disconnected.isSelected)
+        XCTAssertFalse(phone.app.buttons["View unsent items"].exists, "The archive setup contains no unsent text.")
         XCTAssertFalse(phone.app.staticTexts.matching(NSPredicate(
             format: "label ==[c] %@", "Saved accounts")).firstMatch.exists)
     }

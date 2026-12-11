@@ -25,6 +25,7 @@ struct LiveInboxSettings: View {
     @State private var showingDevices = false
     @State private var switchingAccount = false
     @State private var accountSwitchFailed = false
+    @State private var unsentAvailability: [String: NativeAppLaunch.ArchivedUnsentAvailability] = [:]
 
     private var record: NativeEnrollmentRecord? {
         if store.isReadOnly { return archiveDeparture?.record ?? launch?.disconnectedAccount?.record }
@@ -222,6 +223,16 @@ struct LiveInboxSettings: View {
             }
         }
         .harklightSheetSurface()
+        .task(id: launch?.availableDisconnectedAccounts.map(\.archiveID)) {
+            guard let launch else { return }
+            var checks: [String: NativeAppLaunch.ArchivedUnsentAvailability] = [:]
+            for archive in launch.availableDisconnectedAccounts {
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                checks[archive.archiveID] = launch.archivedUnsentAvailability(for: archive)
+            }
+            unsentAvailability = checks
+        }
         .task(id: alertsSaveRequest) {
             guard let request = alertsSaveRequest else { return }
             let context = request.context
@@ -365,11 +376,22 @@ struct LiveInboxSettings: View {
 
     @ViewBuilder
     private func recoveryLink(_ archive: NativeAccountDeparture, launch: NativeAppLaunch) -> some View {
-        if archive.hasV2TextRecovery {
-            NavigationLink(archive.archiveID == archiveDeparture?.archiveID
-                           ? "View unsent text" : "Unsent from your previous device") {
-                PreviousDeviceUnsentTextView { try launch.recoveredUnsentText(for: archive) }
+        switch unsentAvailability[archive.archiveID] {
+        case .available:
+            NavigationLink("View unsent items") {
+                PreviousDeviceUnsentTextView(title: "Unsent items",
+                    explanation: "This unsent text is saved on this phone.") {
+                    try launch.recoveredUnsentText(for: archive)
+                }
             }
+        case .unavailable:
+            Button("Retry checking unsent items") {
+                unsentAvailability[archive.archiveID] = launch.archivedUnsentAvailability(for: archive)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityHint("The saved text could not be checked.")
+        case .empty, nil:
+            EmptyView()
         }
     }
 
