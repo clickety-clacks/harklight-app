@@ -367,6 +367,7 @@ struct NativeSharedSignInView: View {
         case code
         case account([NativeHostedEmailCode.Account])
         case finishing
+        case standalone
         case invitation
     }
 
@@ -405,7 +406,7 @@ struct NativeSharedSignInView: View {
         ZStack {
             switch step {
             case .email:
-                NativeSignInPage(title: addingAccount ? "Add account" : "Sign in") {
+                NativeSignInPage(title: "Sign in") {
                     emailForm
                     if canResumeSignIn {
                         Button("Continue previous sign-in") { run(resumeSignIn) }
@@ -413,6 +414,14 @@ struct NativeSharedSignInView: View {
                     if !addingAccount { recoveryOptions }
                     Spacer(minLength: 20)
                     Divider()
+                    Button {
+                        focus = nil
+                        step = .standalone
+                    } label: {
+                        Label("Sign in to a Server", systemImage: "server.rack")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.borderless)
                     Button {
                         focus = nil
                         step = .invitation
@@ -451,6 +460,13 @@ struct NativeSharedSignInView: View {
                         status
                     }
                 }
+            case .standalone:
+                NativeStandaloneSignInView(launch: launch, addingAccount: addingAccount,
+                                           close: reset,
+                                           onSignIn: {
+                                               reset()
+                                               onSignIn?()
+                                           })
             case .invitation:
                 NativeSignInInvitationEntry(launch: launch, addingAccount: addingAccount, close: reset)
             }
@@ -665,6 +681,158 @@ struct NativeSharedSignInView: View {
                 launch.diagnostics.record(area: .connection, phase: .approvedConnection,
                                           transition: .failed, error: error)
                 message = "Sign-in couldn’t be completed. Try again."
+            }
+        }
+    }
+}
+
+@MainActor
+private struct NativeStandaloneSignInView: View {
+    let launch: NativeAppLaunch
+    let addingAccount: Bool
+    let close: () -> Void
+    let onSignIn: () -> Void
+
+    @State private var server = ""
+    @State private var origin: URL?
+    @State private var code = ""
+    @State private var operation: Task<Void, Never>?
+    @State private var canResumeSignIn = false
+    @State private var message: String?
+
+    var body: some View {
+        NativeSignInPage(title: origin == nil ? "Sign in to a Server" : "Enter your sign-in code") {
+            Button(action: goBack) { Label(origin == nil ? "Sign-in options" : "Change server",
+                                          systemImage: "chevron.left") }
+                .buttonStyle(.borderless)
+            if let origin {
+                codeForm(for: origin)
+            } else {
+                serverForm
+            }
+            if let message {
+                Text(message).font(.footnote)
+            }
+        }
+        .disabled(operation != nil)
+        .onDisappear { operation?.cancel() }
+    }
+
+    private var serverForm: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Enter the HTTPS address you use to open your server’s dashboard.")
+                .foregroundStyle(.hkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("HTTPS dashboard address").font(.subheadline.weight(.semibold))
+            TextField("https://harklight.example.com", text: $server)
+                .accessibilityLabel("HTTPS dashboard address")
+                .accessibilityIdentifier("sign-in-server")
+                .keyboardType(.URL)
+                .textContentType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .textFieldStyle(.roundedBorder)
+            primary("Continue") { run(discover) }
+                .disabled(server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    private func codeForm(for origin: URL) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(origin.absoluteString)
+                .foregroundStyle(.hkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("sign-in-server-destination")
+            Text("Enter the one-time sign-in code issued by the owner of this server.")
+                .foregroundStyle(.hkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("One-time sign-in code").font(.subheadline.weight(.semibold))
+            SecureField("One-time sign-in code", text: $code)
+                .accessibilityIdentifier("sign-in-code")
+                .textContentType(.oneTimeCode)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .textFieldStyle(.roundedBorder)
+            primary("Sign in") { run { try await signIn(to: origin) } }
+                .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if canResumeSignIn {
+                Button("Continue previous sign-in") { run { try await resumeSignIn(at: origin) } }
+            }
+        }
+    }
+
+    private func primary(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(title).frame(maxWidth: .infinity) }
+            .buttonStyle(.borderedProminent)
+    }
+
+    private func goBack() {
+        guard origin != nil else { close(); return }
+        origin = nil
+        canResumeSignIn = false
+        code = ""
+        message = nil
+    }
+
+    private func discover() async throws {
+        let address = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var components = URLComponents(string: address) else { throw URLError(.badURL) }
+        components.host = components.host?.lowercased()
+        if components.port == 443 { components.port = nil }
+        if components.path == "/" { components.path = "" }
+        guard let destination = components.url else { throw URLError(.badURL) }
+        let transport = try HTTPSClientAPITransport(origin: destination)
+        defer { transport.close() }
+        let methods = try await NativeSignInAPI(transport: transport).methods()
+        try Task.checkCancellation()
+        guard methods.contains(.ownerCode) else {
+            message = "This server doesn’t offer sign-in with a code. Return to sign-in options to use a full invitation."
+            return
+        }
+        origin = destination
+    }
+
+    private func resumeSignIn(at origin: URL) async throws {
+        let resumed = try await launch.retrySharedSignIn(origin: origin, addingAccount: addingAccount)
+        try Task.checkCancellation()
+        if resumed {
+            onSignIn()
+        } else {
+            message = "This sign-in expired. Ask the server owner for a new code."
+        }
+    }
+
+    private func signIn(to origin: URL) async throws {
+        let attempt = try await launch.beginSharedSignIn(origin: origin, rememberMethod: false,
+                                                         allowsLegacyRecovery: !addingAccount,
+                                                         addingAccount: addingAccount)
+        try Task.checkCancellation()
+        try await launch.finishSharedSignIn(attempt, code: code.trimmingCharacters(in: .whitespacesAndNewlines))
+        try Task.checkCancellation()
+        onSignIn()
+    }
+
+    private func run(_ action: @escaping @MainActor () async throws -> Void) {
+        guard operation == nil else { return }
+        message = nil
+        operation = Task { @MainActor in
+            defer {
+                operation = nil
+                if !Task.isCancelled, let origin {
+                    canResumeSignIn = launch.hasInterruptedSignIn(origin: origin, addingAccount: addingAccount)
+                }
+            }
+            do { try await action() }
+            catch where Task.isCancelled {}
+            catch is CancellationError {}
+            catch {
+                launch.diagnostics.record(area: .connection, phase: .approvedConnection,
+                                          transition: .failed, error: error)
+                if origin == nil {
+                    message = "Couldn’t open that HTTPS dashboard. Check its address, or return to sign-in options to use a full invitation."
+                } else {
+                    message = "Sign-in couldn’t be completed. Check your code or ask the server owner for a fresh one."
+                }
             }
         }
     }

@@ -836,10 +836,16 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "standalone-owner-code-sign-in",
+          "symbol": "server.rack",
+          "title": "Sign in to your own server",
+          "detail": "Choose Sign in to a Server, then enter its HTTPS dashboard address and a code from the owner. Sign in from Accounts to add another account and keep your existing ones."
+        },
+        {
           "id": "hosted-native-passkey",
           "symbol": "key",
           "title": "Use a passkey to sign in",
-          "detail": "When Harklight Hosted offers passkey sign-in, choose Use a passkey below the email button. The browser returns you to Harklight after sign-in. To keep your current account and add another, start from Add account in Settings."
+          "detail": "When Harklight Hosted offers passkey sign-in, choose Use a passkey below the email button. The browser returns you to Harklight after sign-in. To keep your current account and add another, start from Sign in to another account in Settings."
         },
         {
           "id": "invitation-add-account-clarity",
