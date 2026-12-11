@@ -402,7 +402,7 @@ struct NativeSharedSignInView: View {
     }
 
     var body: some View {
-        Group {
+        ZStack {
             switch step {
             case .email:
                 NativeSignInPage(title: addingAccount ? "Add account" : "Sign in") {

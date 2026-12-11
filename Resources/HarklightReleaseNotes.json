@@ -839,7 +839,7 @@
           "id": "hosted-native-passkey",
           "symbol": "key",
           "title": "Use a passkey to sign in",
-          "detail": "When passkey sign-in is available for Harklight Hosted, choose Use a passkey below the email button. Sign in in the browser, then return to Harklight."
+          "detail": "When Harklight Hosted offers passkey sign-in, choose Use a passkey below the email button. The browser returns you to Harklight after sign-in. To keep your current account and add another, start from Add account in Settings."
         },
         {
           "id": "invitation-add-account-clarity",
