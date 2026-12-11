@@ -68,7 +68,7 @@ struct NativeAgentSetupView: View {
                 }
                 Text("Where does your agent run?")
             }
-            HarklightFormSection("CLI or desktop") {
+            HarklightFormSection("CLI-based or desktop harnesses") {
                 ForEach([NativeAgentHarness.claudeCode, .codex]) { harness in
                     NavigationLink(harness.rawValue) {
                         NativeAgentInstructionsView(account: account, harness: harness)
@@ -107,8 +107,8 @@ private struct NativeAgentInstructionsView: View {
     var body: some View {
         List {
             HarklightFormSection {
-                Text(harness == .tightbeam ? "Paste these instructions into a Tightbeam agent."
-                                            : "Paste these instructions into your agent.")
+                Text(harness == .tightbeam ? "Paste this into a Tightbeam agent."
+                                            : "Paste this into your agent.")
                 Text(account.instructions(for: harness))
                     .font(.callout)
                     .textSelection(.enabled)
@@ -116,6 +116,7 @@ private struct NativeAgentInstructionsView: View {
                 Button {
                     UIPasteboard.general.string = account.instructions(for: harness)
                     copied = true
+                    UIAccessibility.post(notification: .announcement, argument: String(localized: "Instructions copied"))
                 } label: {
                     Label(copied ? "Copied" : "Copy instructions", systemImage: copied ? "checkmark" : "document.on.document")
                 }
