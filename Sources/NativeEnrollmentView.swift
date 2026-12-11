@@ -142,7 +142,7 @@ struct NativeEnrollmentView: View {
                     .accessibilityLabel("This device's name")
             }
             primary("Join") { Task { await flow.join() } }
-            Text("Join sends a request to this Server. Its owner approves the phone in Connections by matching the approval code and device name shown here next.")
+            Text("Join sends a request to this Server. Its owner reviews it in Connections using the approval code shown next.")
                 .font(.footnote).foregroundStyle(.hkSecondary)
         case .joining:
             heading("Joining…", symbol: "person.badge.plus")
@@ -154,7 +154,7 @@ struct NativeEnrollmentView: View {
                 Text("Your cancellation is saved. Harklight will not renew this join while it confirms the outcome.")
             } else {
                 Text("Waiting for \(flow.invitation?.approvingOwnerLabel ?? "the server owner").")
-                Text("Ask the owner to open Connections on the invited Server, find this phone under Waiting for your approval, and match the approval code and device name before approving.")
+                Text("On the invited Server, the owner opens Connections and chooses Review and approve under Waiting for your approval. They match this approval code with Code on the device, check the connection name, then choose Approve this connection.")
             }
             requestDetails
             if let code = flow.currentApprovalCode {

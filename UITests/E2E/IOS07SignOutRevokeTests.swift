@@ -127,6 +127,8 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         let hosted = app.buttons[hostedAccount]
         XCTAssertTrue(phone.reveal(hosted))
         XCTAssertFalse(hosted.isEnabled)
+        XCTAssertTrue(hosted.isSelected)
+        assertOneAccountsSection(in: app)
         XCTAssertFalse(app.staticTexts["Saved accounts"].exists)
         phone.attachScreen("Hosted account before adding the standalone account")
 
@@ -154,7 +156,10 @@ final class IOS07SignOutRevokeTests: XCTestCase {
             format: "label == %@ OR label == %@", standaloneServer, driver.person)).firstMatch
         XCTAssertTrue(phone.reveal(standalone))
         XCTAssertFalse(standalone.isEnabled)
+        XCTAssertTrue(standalone.isSelected)
         XCTAssertTrue(hosted.isEnabled)
+        XCTAssertFalse(hosted.isSelected)
+        assertOneAccountsSection(in: app)
         XCTAssertFalse(app.staticTexts["Saved accounts"].exists)
         phone.attachScreen("Both connected accounts with standalone active")
         hosted.tap()
@@ -162,14 +167,26 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         openSettings(phone)
         XCTAssertTrue(phone.reveal(hosted))
         XCTAssertFalse(hosted.isEnabled)
+        XCTAssertTrue(hosted.isSelected)
         XCTAssertTrue(standalone.isEnabled)
+        XCTAssertFalse(standalone.isSelected)
+        assertOneAccountsSection(in: app)
         phone.attachScreen("After switching back to Hosted")
         standalone.tap()
         XCTAssertNotNil(phone.row(titled: message.title))
         openSettings(phone)
         XCTAssertTrue(phone.reveal(standalone))
         XCTAssertFalse(standalone.isEnabled)
+        XCTAssertTrue(standalone.isSelected)
+        XCTAssertTrue(hosted.isEnabled)
+        XCTAssertFalse(hosted.isSelected)
+        assertOneAccountsSection(in: app)
         phone.attachScreen("After switching back to standalone")
+    }
+
+    private func assertOneAccountsSection(in app: XCUIApplication) {
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Accounts")).count, 1)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Account")).firstMatch.exists)
     }
 
     private func signInToHosted(email: String, mailbox: URL, in phone: E2EApp) async throws {

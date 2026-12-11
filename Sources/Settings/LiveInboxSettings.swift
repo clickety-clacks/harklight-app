@@ -72,12 +72,6 @@ struct LiveInboxSettings: View {
                         Text(connectionStatus).foregroundStyle(.hkSecondary)
                     }
                 }
-                if let record {
-                    HarklightFormSection("Account") {
-                        LabeledContent("Account", value: record.savedAccountName ?? "Current account")
-                        LabeledContent("Server", value: record.serverDisplayName ?? record.host)
-                    }
-                }
                 if !store.isReadOnly, (try? store.recoveredPreviousProtocolText().isEmpty) == false {
                     HarklightFormSection("Saved text") {
                         NavigationLink("Unsent from the previous version") {
