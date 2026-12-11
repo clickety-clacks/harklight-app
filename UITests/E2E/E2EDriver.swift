@@ -84,6 +84,14 @@ struct E2EDriver {
 
     func stack() throws -> [String: Any] { try call("GET", "stack") }
 
+    func seenCapabilities() throws -> (api: String, seen: Bool, unseen: Bool) {
+        let body = try call("POST", "app-capabilities", ["person": person])
+        if let error = body["error"] as? String { throw E2EUIError(error) }
+        return (try XCTUnwrap(body["api"] as? String),
+                try XCTUnwrap(body["seen"] as? Bool),
+                try XCTUnwrap(body["unseen"] as? Bool))
+    }
+
     @discardableResult
     func verb(_ args: [String], check: Bool = true) throws -> Output {
         let out = output(try call("POST", "verb", ["args": args]))

@@ -267,7 +267,7 @@ def run_simulator(a, journeys, report, env):
         with open(driver_out, "w") as f:
             driver = subprocess.Popen([sys.executable, str(REPO / "e2e" / "lib" / "driver.py"), a.stack,
                                        env["HARKLIGHT_E2E_STACK_TOOL"], env["HARKLIGHT_E2E_AGENT"],
-                                       str(out / "evidence" / "driver.log"), str(ready)], env=env,
+                                       str(out / "evidence" / "driver.log"), str(ready), device], env=env,
                                       stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         deadline = time.monotonic() + 30
         while not ready.exists() and driver.poll() is None and time.monotonic() < deadline:
@@ -285,7 +285,8 @@ def run_simulator(a, journeys, report, env):
             # Each journey starts from a fresh install, as a new phone would.
             subprocess.run(["xcrun", "simctl", "uninstall", device, APP_BUNDLE], capture_output=True)
             test_env = dict(env, TEST_RUNNER_HARKLIGHT_E2E_DRIVER=url,
-                            TEST_RUNNER_HARKLIGHT_E2E_RUN=f"{os.getpid()}-{slug}")
+                            TEST_RUNNER_HARKLIGHT_E2E_RUN=f"{os.getpid()}-{slug}",
+                            TEST_RUNNER_HARKLIGHT_E2E_REQUIRE_UNSEEN=env.get("HARKLIGHT_E2E_REQUIRE_UNSEEN", ""))
             start = time.monotonic()
             code = run_logged(common + ["-only-testing:" + j["test"], "-collect-test-diagnostics", "never",
                                         "-resultBundlePath", str(evidence / "result.xcresult"),
@@ -301,7 +302,9 @@ def run_simulator(a, journeys, report, env):
                 report.row(i, status="not_run", detail="skipped: " + (reason.group(1)[:300] if reason else "see the log"),
                            duration_ms=ms, evidence=f"evidence/{slug}/")
             elif code == 0 and passed:
-                report.row(i, status="pass", detail="", duration_ms=ms, evidence=f"evidence/{slug}/")
+                partial = re.search(r"^E2E assertions: (does not apply: .+)$", text, re.MULTILINE)
+                report.row(i, status="pass", detail=partial.group(1) if partial else "",
+                           duration_ms=ms, evidence=f"evidence/{slug}/")
             else:
                 report.row(i, status="fail", detail=first_failure(text), duration_ms=ms, evidence=f"evidence/{slug}/")
     except (RuntimeError, subprocess.CalledProcessError, OSError) as e:
