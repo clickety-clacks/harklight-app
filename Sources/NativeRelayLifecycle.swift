@@ -637,6 +637,7 @@ final class NativeConversationAvailability {
 private final class NativeRelaySnapshotState {
     var confirmedContext: ProfileContext?
     var appUpdateContext: ProfileContext?
+    var transportAttemptID: UUID?
     var failure: (context: ProfileContext, result: NativeRelayRefreshResult)?
 }
 
@@ -689,7 +690,10 @@ final class NativeRelayLifecycle {
         get { snapshotState.confirmedContext }
         set { snapshotState.confirmedContext = newValue }
     }
-    private var activeTransportAttemptID: UUID?
+    private var activeTransportAttemptID: UUID? {
+        get { snapshotState.transportAttemptID }
+        set { snapshotState.transportAttemptID = newValue }
+    }
     private let foregroundProgress: ForegroundConnectProgressTracker
     private var diagnosticJournal: NativeClientDiagnosticJournal?
     /// The app's Error Log, which the relay components report failures to.
@@ -1716,6 +1720,20 @@ final class NativeRelayLifecycle {
     func refreshAlerts(expected: ProfileContext) async {
         guard context == expected, sceneIsActive else { return }
         await v2Connection?.refreshSettings(userInitiated: true)
+    }
+
+    func firstAgentTransportAttempt(for expected: ProfileContext) -> UUID? {
+        guard context == expected, v2AccountAccess == .available else { return nil }
+        return activeTransportAttemptID
+    }
+
+    func sendFirstAgentRequest(_ request: APIRequest, expected: ProfileContext,
+                               attempt: UUID) async -> APIResponse? {
+        guard !Task.isCancelled, firstAgentTransportAttempt(for: expected) == attempt,
+              let access = v2Connection?.access else { return nil }
+        let response = try? await access.send(request)
+        guard !Task.isCancelled, firstAgentTransportAttempt(for: expected) == attempt else { return nil }
+        return response
     }
 
     func saveAlerts(_ choice: APIAlerts, expected: ProfileContext) async throws {

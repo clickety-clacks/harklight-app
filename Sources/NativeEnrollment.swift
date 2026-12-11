@@ -51,6 +51,24 @@ enum NativeSessionMigration: Codable, Equatable {
     case active(origin: URL, proof: NativeSessionProof)
 }
 
+enum NativeHostedOrigin {
+    static let production = URL(string: "https://app.harklight.net")!
+
+    static func matches(_ origin: URL) -> Bool {
+        #if DEBUG
+        let process = ProcessInfo.processInfo
+        if process.arguments.contains("--harklight-test-real-sign-in"),
+           let fixture = process.environment["HARKLIGHT_FIRST_AGENT_FIXTURE_ORIGIN"],
+           origin == URL(string: fixture) { return true }
+        #endif
+        return origin == production
+    }
+}
+
+enum NativeFirstAgentAction: String, Codable {
+    case opened, dismissed
+}
+
 struct NativeEnrollmentRecord: Codable, Equatable {
     var host: String
     var enrollmentPort: Int
@@ -78,6 +96,7 @@ struct NativeEnrollmentRecord: Codable, Equatable {
     var sessionMigration: NativeSessionMigration? = nil
     var legacyReceiptCutoff: Date? = nil
     var signedInOrigin: URL? = nil
+    var pendingFirstAgentAction: NativeFirstAgentAction? = nil
 
     var isApproved: Bool { personID != nil }
     /// The invitation's person label, when it supplied one. Earlier builds saved
@@ -257,6 +276,9 @@ struct NativeEnrollmentStore {
             record.v2Revoked = nil
         }
         record.signedInOrigin = origin
+        if signingInAgain, current?.deviceID == record.deviceID {
+            record.pendingFirstAgentAction = current?.pendingFirstAgentAction
+        }
         if let name = result.displayName, !name.isEmpty { record.accountDisplayName = name }
         record.sessionMigration = .active(origin: origin, proof: proof)
         if addingAccount || signingInAgain {
@@ -558,6 +580,16 @@ struct NativeEnrollmentStore {
         guard accounts.records[index].v2Revoked != true else { return }
         accounts.records[index].v2Revoked = true
         try saveAccounts(accounts)
+    }
+
+    @MainActor func updatePendingFirstAgentAction(for identity: ProfileIdentity,
+                                                 from prior: NativeFirstAgentAction?,
+                                                 to next: NativeFirstAgentAction?) throws {
+        guard var record = try load(), record.matchesNotificationIdentity(identity),
+              record.v2Revoked != true, case .active = record.sessionMigration,
+              record.pendingFirstAgentAction == prior else { return }
+        record.pendingFirstAgentAction = next
+        try save(record)
     }
 
     private func identity(label: String) -> SecIdentity? {

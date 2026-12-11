@@ -181,7 +181,8 @@ struct LiveContentView: View {
                     }
                 },
                 userOpenedMessage: { launch?.userOpenedMessage() },
-                testNotificationRouter: testNotificationRouter)
+                testNotificationRouter: testNotificationRouter,
+                firstAgentLaunch: store.isReadOnly || store.isLocalExample ? nil : launch)
             .environment(\.errorLogModel, launch?.errorLogModel)
             .alert("Connection needs attention", isPresented: failureAlertPresented,
                    presenting: diagnostic) { diagnostic in

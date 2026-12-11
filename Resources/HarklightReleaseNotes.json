@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "hosted-first-agent-prompt",
+          "symbol": "link",
+          "title": "Connect your first agent from the Inbox",
+          "detail": "Eligible new Hosted accounts can start agent setup from the Inbox on iPhone and iPad, or choose Not now and return to setup from Settings."
+        },
+        {
           "id": "connect-an-agent-from-settings",
           "symbol": "link",
           "title": "Set up an agent from Settings",

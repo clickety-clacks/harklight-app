@@ -6,7 +6,7 @@ struct NativeAgentSetupAccount {
     let title: String
     let origin: URL
 
-    var isHosted: Bool { origin == URL(string: "https://app.harklight.net") }
+    var isHosted: Bool { NativeHostedOrigin.matches(origin) }
     var connections: URL { origin.appending(path: "connections") }
     var webSetup: URL { origin.appending(path: isHosted ? "account/agents" : "connections") }
 
@@ -42,6 +42,39 @@ struct NativeAgentSetupAccount {
                 Once the connection is working, send me a sample message and wait for my reply.
                 """
         }
+    }
+}
+
+@MainActor
+struct NativeFirstAgentPrompt: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let connect: () -> Void
+    let deferSetup: () -> Void
+
+    var body: some View {
+        let palette = HarklightDesignSystem.palette(for: colorScheme)
+        List {
+            HarklightFormSection {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Get a question from your agent and answer it here.")
+                        .foregroundStyle(.hkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(action: connect) {
+                        Text("Connect an agent")
+                            .foregroundStyle(palette.onInverse)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .tint(palette.inverse)
+                    Button("Not now", role: .cancel, action: deferSetup)
+                        .buttonStyle(.borderless)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .harklightListSurface(.sheet)
+        .harklightSheetTitle("Connect your first agent")
     }
 }
 

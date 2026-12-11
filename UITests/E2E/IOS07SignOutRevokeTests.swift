@@ -176,6 +176,168 @@ final class IOS07SignOutRevokeTests: XCTestCase {
     private struct AgentSetupSample: Decodable { let title: String }
     private struct AgentSetupReply: Decodable { let answer: String }
 
+    func testHostedFirstAgentPromptDefersAndFollowsSelectedAccount() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let origin = environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"],
+              let mail = environment["HARKLIGHT_HOSTED_FIXTURE_MAIL"].flatMap(URL.init(string:)),
+              let firstEmail = environment["HARKLIGHT_FIRST_AGENT_FIXTURE_EMAIL"],
+              let firstAccount = environment["HARKLIGHT_FIRST_AGENT_FIXTURE_ACCOUNT"],
+              let secondEmail = environment["HARKLIGHT_FIRST_AGENT_FIXTURE_SECOND_EMAIL"],
+              let secondAccount = environment["HARKLIGHT_FIRST_AGENT_FIXTURE_SECOND_ACCOUNT"] else {
+            throw XCTSkip("Requires two eligible synthetic Hosted accounts and their isolated mailbox.")
+        }
+        let host = try XCTUnwrap(URL(string: origin)?.host)
+        let unnamedFirst = "\(host) · Account 1"
+        let unnamedSecond = "\(host) · Account 2"
+
+        let phone = E2EApp(extraArguments: ["--harklight-test-no-apns"])
+        let app = phone.app
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = origin
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ADD_ORIGIN"] = origin
+        app.launchEnvironment["HARKLIGHT_FIRST_AGENT_FIXTURE_ORIGIN"] = origin
+        phone.launch()
+        defer { app.terminate() }
+
+        let prompt = app.staticTexts["Connect your first agent"]
+        try await signInToHosted(email: firstEmail, mailbox: mail, in: phone, waitForInbox: false)
+        XCTAssertTrue(prompt.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["Get a question from your agent and answer it here."].exists)
+        phone.attachScreen("Hosted first agent offer over Inbox")
+        let outageControl = phone.isPad ? nil :
+            environment["HARKLIGHT_FIRST_AGENT_FIXTURE_OUTAGE_ORIGIN"].flatMap(URL.init(string:))
+        if let outageControl {
+            let paused = try await firstAgentOutageCheckpoint("pause", at: outageControl)
+            XCTAssertFalse(paused.opened)
+            XCTAssertFalse(paused.dismissed)
+        }
+        app.buttons["Not now"].tap()
+        try phone.waitForInbox()
+
+        if let outageControl {
+            let deadline = ContinuousClock.now + .seconds(20)
+            var observed: FirstAgentOutageCheckpoint
+            repeat {
+                observed = try await firstAgentOutageCheckpoint("observe", at: outageControl, method: "GET")
+                if (observed.post503 ?? 0) >= 1 { break }
+                try await Task.sleep(for: .milliseconds(300))
+            } while ContinuousClock.now < deadline
+            XCTAssertGreaterThanOrEqual(observed.post503 ?? 0, 1)
+            XCTAssertFalse(observed.opened)
+            XCTAssertFalse(observed.dismissed)
+        }
+        app.terminate()
+        if let outageControl {
+            let recovered = try await firstAgentOutageCheckpoint("recover", at: outageControl)
+            XCTAssertGreaterThanOrEqual(recovered.post503 ?? 0, 1)
+            XCTAssertFalse(recovered.opened)
+            XCTAssertFalse(recovered.dismissed)
+        }
+        phone.launch()
+        XCTAssertTrue(phone.inboxReady.waitForExistence(timeout: E2EApp.timeout))
+        XCTAssertFalse(prompt.waitForExistence(timeout: 5))
+        openSettings(phone)
+        let setup = app.buttons["Connect an agent"]
+        XCTAssertTrue(phone.reveal(setup))
+        phone.attachScreen("Settings return after deferring Hosted setup")
+
+        phone.tapScrolling(app.buttons["Sign in to another account"])
+        try await signInToHosted(email: secondEmail, mailbox: mail, in: phone, waitForInbox: false)
+        XCTAssertTrue(prompt.waitForExistence(timeout: 30), "The first account's dismissal does not suppress the second.")
+        app.buttons["Connect an agent"].tap()
+        XCTAssertTrue(app.staticTexts["Connect your agents"].firstMatch.waitForExistence(timeout: 10))
+        let secondTitle = app.staticTexts[secondAccount].exists ? secondAccount : unnamedSecond
+        XCTAssertTrue(app.staticTexts[secondTitle].exists)
+        XCTAssertTrue(app.staticTexts[origin].exists)
+        XCTAssertTrue(app.buttons["Codex"].exists)
+        phone.attachScreen("Hosted setup for the selected second account")
+        phone.tapScrolling(app.buttons["I’m done connecting my agents"])
+        try phone.waitForInbox()
+
+        openSettings(phone)
+        assertAccount(app.buttons[secondTitle], isCurrent: true, in: phone)
+        let firstTitle = app.buttons[firstAccount].exists ? firstAccount : unnamedFirst
+        phone.tapScrolling(app.buttons[firstTitle])
+        XCTAssertTrue(phone.inboxReady.waitForExistence(timeout: E2EApp.timeout))
+        XCTAssertFalse(prompt.waitForExistence(timeout: 5))
+        openSettings(phone)
+        assertAccount(app.buttons[firstTitle], isCurrent: true, in: phone)
+
+        app.terminate()
+        phone.launch()
+        XCTAssertTrue(phone.inboxReady.waitForExistence(timeout: E2EApp.timeout))
+        XCTAssertFalse(prompt.waitForExistence(timeout: 5))
+        openSettings(phone)
+        XCTAssertTrue(phone.reveal(setup), "Manual setup remains available after relaunch.")
+    }
+
+    private struct FirstAgentOutageCheckpoint: Decodable {
+        let opened: Bool
+        let dismissed: Bool
+        let post503: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case opened, dismissed
+            case post503 = "post_503"
+        }
+    }
+
+    private func firstAgentOutageCheckpoint(_ checkpoint: String, at origin: URL,
+                                            method: String = "POST") async throws -> FirstAgentOutageCheckpoint {
+        var request = URLRequest(url: origin.appending(path: "fixture-control/iphone-a/\(checkpoint)"),
+                                 timeoutInterval: 20)
+        request.httpMethod = method
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw E2EUIError("The isolated first-agent fixture refused the \(checkpoint) checkpoint.")
+        }
+        return try JSONDecoder().decode(FirstAgentOutageCheckpoint.self, from: data)
+    }
+
+    func testHostedFirstAgentPromptRespectsWebDismissal() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let origin = environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"],
+              let mail = environment["HARKLIGHT_HOSTED_FIXTURE_MAIL"].flatMap(URL.init(string:)),
+              let email = environment["HARKLIGHT_FIRST_AGENT_FIXTURE_WEB_DISMISSED_EMAIL"] else {
+            throw XCTSkip("Requires an isolated Hosted account dismissed through the Web prompt.")
+        }
+
+        let phone = E2EApp(extraArguments: ["--harklight-test-no-apns"])
+        let app = phone.app
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = origin
+        app.launchEnvironment["HARKLIGHT_FIRST_AGENT_FIXTURE_ORIGIN"] = origin
+        phone.launch()
+        defer { app.terminate() }
+
+        try await signInToHosted(email: email, mailbox: mail, in: phone, waitForInbox: false)
+        XCTAssertTrue(phone.inboxReady.waitForExistence(timeout: E2EApp.timeout))
+        XCTAssertFalse(app.staticTexts["Connect your first agent"].waitForExistence(timeout: 5))
+        openSettings(phone)
+        XCTAssertTrue(phone.reveal(app.buttons["Connect an agent"]))
+    }
+
+    func testHostedFirstAgentOfferPurposeAndActions() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let origin = environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"],
+              let mailbox = environment["HARKLIGHT_HOSTED_FIXTURE_MAIL"].flatMap(URL.init(string:)),
+              let email = environment["HARKLIGHT_FIRST_AGENT_FIXTURE_VISUAL_EMAIL"] else {
+            throw XCTSkip("Requires one eligible synthetic Hosted account and its isolated mailbox.")
+        }
+
+        let phone = E2EApp(extraArguments: ["--harklight-test-no-apns"])
+        let app = phone.app
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = origin
+        app.launchEnvironment["HARKLIGHT_FIRST_AGENT_FIXTURE_ORIGIN"] = origin
+        phone.launch()
+        defer { app.terminate() }
+
+        try await signInToHosted(email: email, mailbox: mailbox, in: phone, waitForInbox: false)
+        XCTAssertTrue(app.staticTexts["Connect your first agent"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["Get a question from your agent and answer it here."].exists)
+        XCTAssertTrue(app.buttons["Connect an agent"].exists)
+        XCTAssertTrue(app.buttons["Not now"].exists)
+        phone.attachScreen("Hosted first agent offer with purpose and actions")
+    }
+
     func testStandaloneOwnerCodeFirstSignInAndAddingToHosted() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let standaloneOrigin = environment["HARKLIGHT_STANDALONE_FIXTURE_ORIGIN"],
@@ -700,7 +862,8 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Account")).firstMatch.exists)
     }
 
-    private func signInToHosted(email: String, mailbox: URL, in phone: E2EApp) async throws {
+    private func signInToHosted(email: String, mailbox: URL, in phone: E2EApp,
+                                waitForInbox: Bool = true) async throws {
         struct Mail: Decodable {
             let id: String
             let to: [String]
@@ -734,7 +897,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         codeField.tap()
         codeField.typeText(try XCTUnwrap(code, "The isolated mailbox received no code."))
         app.buttons["Sign in"].tap()
-        try phone.waitForInbox()
+        if waitForInbox { try phone.waitForInbox() }
     }
 
     private func showSecondInvitation(_ invitation: String, in phone: E2EApp) {

@@ -399,7 +399,7 @@ struct NativeSharedSignInView: View {
             return url
         }
 #endif
-        return URL(string: "https://app.harklight.net")!
+        return NativeHostedOrigin.production
     }
 
     var body: some View {
