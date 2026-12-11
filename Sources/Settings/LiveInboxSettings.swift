@@ -164,6 +164,15 @@ struct LiveInboxSettings: View {
                                     .font(.footnote)
                             }
                         }
+                        if let record, let origin = record.signedInOrigin {
+                            NavigationLink("Connect an agent") {
+                                NativeAgentSetupView(
+                                    account: NativeAgentSetupAccount(
+                                        title: record.savedAccountName ?? record.serverDisplayName ?? record.host,
+                                        origin: origin),
+                                    done: { dismiss() })
+                            }
+                        }
                         if let launch, launch.hasDeviceSession {
                             Button("Connections") { showingDevices = true }
                                 .sheet(isPresented: $showingDevices) {

@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "connect-an-agent-from-settings",
+          "symbol": "link",
+          "title": "Set up an agent from Settings",
+          "detail": "Choose Connect an agent to copy Claude Code or Codex setup instructions for the Server you’re signed in to."
+        },
+        {
           "id": "swipe-mark-seen-or-unseen",
           "symbol": "eye.slash",
           "title": "Swipe right to mark messages Seen or Unseen",
