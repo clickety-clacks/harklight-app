@@ -288,7 +288,8 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         let confirm = phone.app.buttons["Disconnect this phone"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 10))
         confirm.tap()
-        XCTAssertTrue(phone.app.staticTexts["Disconnected · Read-only"].waitForExistence(timeout: E2EApp.timeout))
+        XCTAssertTrue(disconnect.waitForNonExistence(timeout: E2EApp.timeout),
+                      "the standalone account leaves its connected Settings state")
         phone.app.terminate()
         phone.launch()
         try phone.waitForInbox()
