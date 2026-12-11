@@ -842,6 +842,12 @@
           "detail": "Check which Server sent an invitation, see how the owner approves your phone, and see connected and disconnected accounts together in Settings. Choose Unsent prompts from the plus menu in Chat to insert a recent prompt for editing. Delete removes an account and its unsent text from this iPhone."
         },
         {
+          "id": "hosted-sign-out-completes",
+          "symbol": "rectangle.portrait.and.arrow.right",
+          "title": "Finish signing out",
+          "detail": "Harklight leaves your account after the server confirms sign-out."
+        },
+        {
           "id": "email-first-iphone-sign-in",
           "symbol": "envelope",
           "title": "Sign in with your email",
