@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 @MainActor
@@ -104,7 +105,94 @@ final class ProgressRenderedUITests: XCTestCase {
         let history = app.scrollViews["conversation-history-scroll"].firstMatch
         XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(history.staticTexts["Studio agent conversation"].waitForExistence(timeout: 5))
+        XCTAssertFalse(history.descendants(matching: .any)["progress-update-note-0"].exists)
         capture("progress-page-bar-chat", app)
+    }
+
+    func testProgressDetailMatchesListAfterBackwardUpdateInFreshAndStaleColors() throws {
+        XCUIDevice.shared.orientation = .portrait
+        for (index, appearance) in [(0, "fresh"), (2, "stale")] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--progress-rendered", "--progress-chat-projection", "--progress-page",
+                                   "--harklight-test-inbox-list-light"]
+            app.launch()
+            let entry = app.buttons["inbox-progress"].firstMatch
+            XCTAssertTrue(entry.waitForExistence(timeout: 10))
+            entry.tap()
+            let card = app.descendants(matching: .any)["progress-bar-progress-\(index)"].firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 5))
+            // The fixture goes 10 → 60 → 45. The retained segments occupy
+            // 7.5% and 37.5%, followed by the unfilled track.
+            let fractions: [CGFloat] = [0.04, 0.09, 0.42, 0.49]
+            let listPixels = try barPixels(in: card, fractions: fractions, app: app)
+            XCTAssertNotEqual(listPixels[0], listPixels[1])
+            XCTAssertEqual(listPixels[1], listPixels[2])
+            XCTAssertNotEqual(listPixels[2], listPixels[3])
+            for color in listPixels.prefix(2) {
+                XCTAssertEqual(color.isGrey, appearance == "stale")
+            }
+            capture("progress-list-\(appearance)-backwards", app)
+            card.tap()
+            let detail = app.scrollViews["progress.detail"]
+            XCTAssertTrue(detail.waitForExistence(timeout: 5))
+            let detailPixels = try barPixels(in: detail, fractions: fractions, app: app)
+            XCTAssertEqual(detailPixels, listPixels, "The same compressed segments appear in the detail header.")
+            capture("progress-detail-\(appearance)-backwards", app)
+
+            for update in [1, 0] {
+                let note = detail.staticTexts["progress-update-note-\(update)"]
+                XCTAssertTrue(note.exists)
+                for _ in 0..<3 where !note.isHittable { detail.swipeUp() }
+                XCTAssertTrue(note.isHittable)
+                let screenshot = XCUIScreen.main.screenshot().image
+                let row = note.frame
+                let markerPixels = (-13...4).compactMap { offset in
+                    pixel(at: CGPoint(x: row.minX + CGFloat(offset), y: row.midY),
+                          screenshot: screenshot, app: app)
+                }
+                XCTAssertTrue(markerPixels.contains(detailPixels[update]),
+                              "Update \(update) has a left marker matching its retained segment.")
+            }
+            capture("progress-note-markers-\(appearance)", app)
+            app.terminate()
+        }
+    }
+
+    private struct RGB: Equatable {
+        let red: UInt8
+        let green: UInt8
+        let blue: UInt8
+
+        var isGrey: Bool {
+            let components = [red, green, blue].map(Int.init)
+            return (components.max() ?? 0) - (components.min() ?? 0) <= 3
+        }
+    }
+
+    private func barPixels(in container: XCUIElement, fractions: [CGFloat], app: XCUIApplication) throws -> [RGB] {
+        let bar = container.descendants(matching: .any)["progress-update-bar"].firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        let frame = bar.frame
+        let screenshot = XCUIScreen.main.screenshot().image
+        return try fractions.map { fraction in
+            try XCTUnwrap(pixel(at: CGPoint(x: frame.minX + frame.width * fraction, y: frame.midY),
+                                screenshot: screenshot, app: app))
+        }
+    }
+
+    private func pixel(at point: CGPoint, screenshot: UIImage, app: XCUIApplication) -> RGB? {
+        guard let image = screenshot.cgImage else { return nil }
+        let scale = CGFloat(image.width) / app.frame.width
+        let sample = CGRect(x: floor(point.x * scale), y: floor(point.y * scale), width: 1, height: 1)
+        guard let crop = image.cropping(to: sample) else { return nil }
+        var rgba = [UInt8](repeating: 0, count: 4)
+        return rgba.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(data: buffer.baseAddress, width: 1, height: 1,
+                    bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+            context.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return RGB(red: buffer[0], green: buffer[1], blue: buffer[2])
+        }
     }
 
     func testProgressMoreExpandsWithoutANewSection() {
