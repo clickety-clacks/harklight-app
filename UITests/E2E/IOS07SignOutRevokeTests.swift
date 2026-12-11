@@ -126,7 +126,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         assertAccount(hosted, isCurrent: true, in: phone)
         assertOneAccountsSection(in: app)
         assertSavedAccounts(in: phone)
-        phone.attachScreen("Hosted connected and disconnected Saved accounts")
+        phone.attachScreen("Hosted connected and a disconnected account")
         closeSettings(phone)
 
         let invite: ConnectionsInvitation = try await connectionsCall("invite", at: connections, body: [:])
@@ -189,7 +189,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         assertOneAccountsSection(in: app)
         phone.attachScreen("After switching back to standalone")
         assertSavedAccounts(in: phone)
-        phone.attachScreen("Saved accounts remain separate after both switches")
+        phone.attachScreen("The disconnected account stays read-only after both switches")
     }
 
     private struct ConnectionsInvitation: Decodable {
@@ -239,9 +239,11 @@ final class IOS07SignOutRevokeTests: XCTestCase {
     }
 
     private func assertSavedAccounts(in phone: E2EApp) {
-        let explanation = phone.app.staticTexts["Open saved messages from disconnected accounts in read-only mode."]
-        XCTAssertTrue(phone.reveal(explanation))
-        XCTAssertTrue(phone.app.staticTexts.matching(NSPredicate(
+        let disconnected = phone.app.buttons.matching(NSPredicate(
+            format: "value CONTAINS %@", "Disconnected · Read-only")).firstMatch
+        XCTAssertTrue(phone.reveal(disconnected))
+        XCTAssertFalse(disconnected.isSelected)
+        XCTAssertFalse(phone.app.staticTexts.matching(NSPredicate(
             format: "label ==[c] %@", "Saved accounts")).firstMatch.exists)
     }
 
