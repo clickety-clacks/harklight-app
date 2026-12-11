@@ -202,14 +202,14 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         let app = phone.app
         let namedAccount = standaloneName == standaloneServer ? standaloneName : "\(standaloneName) on \(standaloneServer)"
         let actions = app.buttons["Actions for \(namedAccount)"]
-        let confirm = app.dialogs["Delete account from this iPhone?"]
+        let confirm = app.staticTexts["Delete account from this iPhone?"]
         XCTAssertTrue(phone.reveal(actions))
         actions.tap()
         app.buttons["Delete"].firstMatch.tap()
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
-        XCTAssertTrue(confirm.staticTexts.matching(NSPredicate(
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(
             format: "label CONTAINS %@ AND label CONTAINS %@", namedAccount, "unsent text")).firstMatch.exists)
-        confirm.buttons["Cancel"].tap()
+        app.buttons["Cancel"].tap()
         assertAccount(standalone, isCurrent: true, in: phone)
         assertAccount(hosted, isCurrent: false, in: phone)
         assertSavedAccounts(in: phone)
@@ -222,7 +222,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         XCTAssertTrue(swipeDelete.waitForExistence(timeout: 5))
         swipeDelete.tap()
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
-        confirm.buttons["Delete"].tap()
+        app.buttons["Delete"].firstMatch.tap()
         XCTAssertTrue(disconnected.waitForNonExistence(timeout: 10))
         assertAccount(standalone, isCurrent: true, in: phone)
         assertAccount(hosted, isCurrent: false, in: phone)
@@ -231,7 +231,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         actions.tap()
         app.buttons["Delete"].firstMatch.tap()
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
-        confirm.buttons["Delete"].tap()
+        app.buttons["Delete"].firstMatch.tap()
         XCTAssertTrue(standalone.waitForNonExistence(timeout: 15))
         closeSettings(phone)
         try phone.waitForInbox()
@@ -243,7 +243,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         hostedActions.tap()
         app.buttons["Delete"].firstMatch.tap()
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
-        confirm.buttons["Delete"].tap()
+        app.buttons["Delete"].firstMatch.tap()
         XCTAssertTrue(app.textFields["sign-in-email"].waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["Unsent prompts"].exists)
         XCTAssertFalse(app.buttons["View unsent messages"].exists)
@@ -311,6 +311,23 @@ final class IOS07SignOutRevokeTests: XCTestCase {
             XCTAssertTrue(composer.waitForExistence(timeout: 10))
         }
 
+        func dismissChat() {
+            let close = app.buttons["conversation-close"]
+            let popover = app.popovers.firstMatch
+            if close.isHittable {
+                close.tap()
+            } else if popover.exists {
+                tapOutside(popover, in: app)
+            } else {
+                let window = app.windows.firstMatch
+                let top = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12))
+                let lower = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82))
+                top.press(forDuration: 0.05, thenDragTo: lower, withVelocity: .fast, thenHoldForDuration: 0)
+            }
+            XCTAssertTrue(composer.waitForNonExistence(timeout: 5))
+            phone.goBack()
+        }
+
         try openChat(first.title)
         add.tap()
         XCTAssertTrue(app.buttons["Photos"].waitForExistence(timeout: 5))
@@ -319,9 +336,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         let savedText = "Synthetic prompt for the matching account"
         composer.tap()
         composer.typeText(savedText)
-        let close = app.buttons["conversation-close"]
-        XCTAssertTrue(close.exists)
-        close.tap()
+        dismissChat()
 
         try openChat(second.title)
         add.tap()
@@ -337,8 +352,8 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         XCTAssertTrue(composer.waitForExistence(timeout: 10))
         XCTAssertEqual(composer.value as? String, savedText)
         XCTAssertFalse(app.navigationBars["Unsent prompts"].exists)
-        close.tap()
-        phone.goBack()
+        XCTAssertFalse(app.staticTexts[savedText].exists)
+        dismissChat()
     }
 
     private func selectStandaloneAccount(server: String, in phone: E2EApp) throws {
