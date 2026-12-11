@@ -382,6 +382,7 @@ struct NativeSharedSignInView: View {
     @State private var showingUnsentQueue = false
     @State private var showingAccounts = false
     @State private var recoveryAccounts: [NativeAccountDeparture] = []
+    @State private var canResumeSignIn = false
     @State private var busy = false
     @State private var message: String?
     @FocusState private var focus: Field?
@@ -407,6 +408,9 @@ struct NativeSharedSignInView: View {
             case .email:
                 NativeSignInPage(title: addingAccount ? "Add account" : "Sign in") {
                     emailForm
+                    if canResumeSignIn {
+                        Button("Continue previous sign-in") { run(resumeSignIn) }
+                    }
                     if !addingAccount { recoveryOptions }
                     Spacer(minLength: 20)
                     Divider()
@@ -482,6 +486,7 @@ struct NativeSharedSignInView: View {
         }
         .disabled(busy)
         .task {
+            updateInterruptedSignIn()
             guard !addingAccount else { return }
             let candidates = (try? launch.signedOutRecoveryProfiles()) ?? []
             recoveryAccounts = candidates.filter {
@@ -572,10 +577,6 @@ struct NativeSharedSignInView: View {
 
     private func requestCode() async throws {
         focus = nil
-        if try await launch.retrySharedSignIn(origin: origin, addingAccount: addingAccount) {
-            onSignIn?()
-            return
-        }
         let pending = try await launch.beginSharedSignIn(origin: origin, rememberMethod: false,
                                                           allowsLegacyRecovery: false,
                                                           addingAccount: addingAccount)
@@ -584,6 +585,20 @@ struct NativeSharedSignInView: View {
         self.pending = pending
         self.attempt = attempt
         step = .code
+    }
+
+    private func resumeSignIn() async throws {
+        focus = nil
+        if try await launch.retrySharedSignIn(origin: origin, addingAccount: addingAccount) {
+            reset()
+            onSignIn?()
+        } else {
+            message = "This sign-in expired. Request a new code."
+        }
+    }
+
+    private func updateInterruptedSignIn() {
+        canResumeSignIn = launch.hasInterruptedSignIn(origin: origin, addingAccount: addingAccount)
     }
 
     private func advance(_ result: NativeHostedEmailCode.Verification) async throws {
@@ -621,7 +636,10 @@ struct NativeSharedSignInView: View {
         busy = true
         message = nil
         Task { @MainActor in
-            defer { busy = false }
+            defer {
+                busy = false
+                updateInterruptedSignIn()
+            }
             do { try await operation() }
             catch is CancellationError {}
             catch NativeHostedEmailCode.Failure.expired {

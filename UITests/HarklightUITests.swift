@@ -25,6 +25,58 @@ final class HarklightUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Welcome to Harklight"].exists)
     }
 
+    func testNewEmailDoesNotResumeInterruptedSignIn() async throws {
+        let host = try SignInLoopbackHost(personID: UUID().uuidString, interruptFirstRedemption: true)
+        defer { host.close() }
+        let app = try await launchWithInterruptedSignIn(host)
+        defer { app.terminate() }
+
+        let email = app.textFields["sign-in-email"]
+        email.tap()
+        email.typeText("second@example.invalid")
+        app.buttons["Email me a code"].tap()
+        let code = app.secureTextFields["sign-in-code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertEqual(host.requestedEmails, ["reader@example.invalid", "second@example.invalid"])
+        XCTAssertFalse(host.completedSignIn, "The second address must authenticate before opening an account.")
+        code.tap()
+        code.typeText("12345678")
+        app.buttons["Sign in"].tap()
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(host.completedSignIn)
+    }
+
+    func testContinuePreviousSignInReusesSavedRedemption() async throws {
+        let host = try SignInLoopbackHost(personID: UUID().uuidString, interruptFirstRedemption: true)
+        defer { host.close() }
+        let app = try await launchWithInterruptedSignIn(host)
+        defer { app.terminate() }
+
+        app.buttons["Continue previous sign-in"].tap()
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(host.completedSignIn)
+        XCTAssertEqual(host.requestedEmails, ["reader@example.invalid"])
+        let keys = host.redemptionKeys
+        XCTAssertEqual(keys.count, 2)
+        XCTAssertEqual(keys.first, keys.last, "Continuation must redeem with the previously saved device proof.")
+    }
+
+    private func launchWithInterruptedSignIn(_ host: SignInLoopbackHost) async throws -> XCUIApplication {
+        let port = try await host.start()
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-real-sign-in"]
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = "Harklight.interrupted-ui." + UUID().uuidString
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = "https://localhost:\(port)"
+        app.launch()
+        enterSignInCode(in: app)
+        XCTAssertTrue(app.buttons["Try again"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(host.completedSignIn)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["Continue previous sign-in"].waitForExistence(timeout: 10), app.debugDescription)
+        return app
+    }
+
     func testHostedEmailCodeAndColdRelaunchAgainstIsolatedStack() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let origin = environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"],
@@ -1350,10 +1402,13 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     private let displayName: String?
     private let deviceID: String
     private let offersAccountChoice: Bool
+    private let interruptFirstRedemption: Bool
     private var connections: [NWConnection] = []
     private let lock = NSLock()
     private var verifiedCode = false
     private var redeemed = false
+    private var emailRequests: [String] = []
+    private var redemptionPublicKeys: [String] = []
     private var feeds = 0
     private var appBuild: Int?
     private var refusalCount = 0
@@ -1373,15 +1428,18 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     }
 
     var completedSignIn: Bool { lock.withLock { verifiedCode && redeemed } }
+    var requestedEmails: [String] { lock.withLock { emailRequests } }
+    var redemptionKeys: [String] { lock.withLock { redemptionPublicKeys } }
     /// How many times a signed-in app has opened its live change feed.
     var openedFeeds: Int { lock.withLock { feeds } }
 
     init(personID: String, displayName: String? = nil, deviceID: String = "ui-device",
-         offersAccountChoice: Bool = false) throws {
+         offersAccountChoice: Bool = false, interruptFirstRedemption: Bool = false) throws {
         self.personID = personID
         self.displayName = displayName
         self.deviceID = deviceID
         self.offersAccountChoice = offersAccountChoice
+        self.interruptFirstRedemption = interruptFirstRedemption
         let bundle = Bundle(for: HarklightUITests.self)
         let url = try XCTUnwrap(bundle.url(forResource: "guided-local-tls", withExtension: "p12"))
         var items: CFArray?
@@ -1500,13 +1558,30 @@ private final class SignInLoopbackHost: @unchecked Sendable {
                     return
                 }
                 response = ["status": "complete", "transaction": "ui-sign-in"]
+            case "/account/sign-in/native/request":
+                if let email = fields["email"] as? String {
+                    lock.withLock {
+                        emailRequests.append(email)
+                        verifiedCode = false
+                    }
+                }
+                response = ["status": "code_requested"]
             default:
                 response = ["status": "code_requested"]
             }
         case "/v2/auth/sign-in":
             guard lock.withLock({ verifiedCode }),
-                  fields["transaction"] as? String == "ui-sign-in", fields["public_key"] != nil else {
+                  fields["transaction"] as? String == "ui-sign-in",
+                  let key = fields["public_key"] as? String else {
                 replyJSON(connection, status: "401 Unauthorized", response: ["error": "unauthorized"])
+                return
+            }
+            let shouldInterrupt = lock.withLock {
+                redemptionPublicKeys.append(key)
+                return interruptFirstRedemption && redemptionPublicKeys.count == 1
+            }
+            if shouldInterrupt {
+                replyJSON(connection, status: "503 Service Unavailable", response: ["error": "server_unavailable"])
                 return
             }
             lock.withLock { redeemed = true }
