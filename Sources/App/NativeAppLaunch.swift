@@ -286,6 +286,9 @@ final class NativeAppLaunch {
                 includeInboxSortRows: arguments.contains("--harklight-test-inbox-sort"),
                 typingLoad: arguments.contains("--harklight-test-typing-load"),
                 digestCompression: arguments.contains("--harklight-test-digest-compression")) {
+                if arguments.contains("--harklight-test-reset-digest-compression") {
+                    UserDefaults.standard.removeObject(forKey: FYIList.compressionPreferenceKey)
+                }
                 seeded.rejectFYIOpenInUITest = arguments.contains("--harklight-test-fyi-seen-refusal")
                 state = .live(seeded)
                 isIsolatedRelayTestSeed = true
@@ -2299,7 +2302,7 @@ extension NativeAppLaunch {
         let gardenKind = messageKindFixture == nil ? "" : #""message_kind":"success","#
         let museumKind = messageKindFixture == nil ? "" : #""message_kind":"blocker","#
         let gardenBody = "The community garden reopened after repairs." + (digestCompression
-            ? String(repeating: " Volunteers will help visitors find the new beds and share tips for the growing season.", count: 7)
+            ? " [Garden guide](https://example.org)." + String(repeating: " Volunteers will help visitors find the new beds and share tips for the growing season.", count: 7)
             : "")
         let museumBody = digestCompression
             ? #"Five reference lines Second Third Fourth Fifth"#

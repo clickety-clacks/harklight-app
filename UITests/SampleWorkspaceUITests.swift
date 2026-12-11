@@ -680,37 +680,105 @@ final class SampleWorkspaceUITests: XCTestCase {
     }
 
     func testFYIDigestCompressesWrappedMessageToFiveLinesAndRestoresIt() {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-digest-compression"]
+        let fixture = ["--harklight-test-fyi-list", "--harklight-test-digest-compression",
+                       "--harklight-test-fyi-running-progress"]
+        app.launchArguments = fixture + ["--harklight-test-reset-digest-compression"]
         app.launch()
         defer { app.terminate() }
+        openFYIListIfNeeded(app)
 
-        let digest = app.buttons["inbox-fyi"]
-        XCTAssertTrue(digest.waitForExistence(timeout: 5), app.debugDescription)
-        digest.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.2)).tap()
         let toggle = app.buttons["fyi-compress-messages"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(toggle.label, "Compress Messages, Off")
-
         let body = fyiGardenBody(in: app)
-        XCTAssertTrue(body.exists)
-        let fullHeight = body.frame.height
-        capture("Full FYI body by default", app)
-
-        toggle.tap()
-        XCTAssertEqual(toggle.label, "Compress Messages, On")
-        let compressedHeight = body.frame.height
-        let reference = app.collectionViews["fyi-list"].textViews.matching(NSPredicate(
+        let list = app.collectionViews["fyi-list"]
+        let reference = list.textViews.matching(NSPredicate(
             format: "label BEGINSWITH %@", "Five reference lines")).firstMatch
-        XCTAssertTrue(reference.exists)
-        XCTAssertEqual(compressedHeight, reference.frame.height, accuracy: 1)
-        XCTAssertGreaterThan(fullHeight, compressedHeight)
-        capture("FYI body compressed to five lines", app)
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+
+        func assertCompression(_ compressed: Bool, height: CGFloat? = nil,
+                               file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(toggle.waitForExistence(timeout: 10), file: file, line: line)
+            XCTAssertEqual(toggle.label, compressed ? "Compress Messages, On" : "Compress Messages, Off",
+                           file: file, line: line)
+            XCTAssertEqual(toggle.isSelected, compressed, file: file, line: line)
+            XCTAssertTrue(body.waitForExistence(timeout: 5), file: file, line: line)
+            if let height {
+                XCTAssertEqual(body.frame.height, height, accuracy: 1, file: file, line: line)
+            }
+        }
+
+        func reopenDigest() {
+            if isPad {
+                let progress = app.buttons["inbox-progress"]
+                showInboxElement(progress, in: app)
+                progress.tap()
+            } else {
+                workspaceBackButton(in: app).tap()
+            }
+            XCTAssertTrue(toggle.waitForNonExistence(timeout: 5), "Leaving the Digest closes its toolbar.")
+            openFYIListIfNeeded(app)
+        }
+
+        func relaunchIntoDigest() {
+            app.terminate()
+            app.launchArguments = fixture
+            app.launch()
+            openFYIListIfNeeded(app)
+        }
+
+        func openGardenLink() {
+            let link = list.links.matching(NSPredicate(format: "label CONTAINS %@", "Garden guide")).firstMatch
+            XCTAssertTrue(link.waitForExistence(timeout: 5))
+            link.tap()
+            XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 10))
+            app.activate()
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5), "The link opens without replacing the Digest.")
+        }
+
+        func captureIcon(_ name: String) -> Data {
+            let screenshot = toggle.screenshot()
+            let icon = XCTAttachment(screenshot: screenshot)
+            icon.name = name
+            icon.lifetime = .keepAlways
+            add(icon)
+            capture(name + " in the FYI Digest", app)
+            return screenshot.pngRepresentation
+        }
+
+        assertCompression(false)
+        let fullHeight = body.frame.height
+        let fullIcon = captureIcon("Full text icon, five horizontal lines")
 
         toggle.tap()
-        XCTAssertEqual(toggle.label, "Compress Messages, Off")
-        XCTAssertEqual(body.frame.height, fullHeight, accuracy: 1)
-        capture("Full FYI body restored", app)
+        assertCompression(true)
+        XCTAssertTrue(reference.waitForExistence(timeout: 5))
+        let compressedHeight = reference.frame.height
+        XCTAssertEqual(body.frame.height, compressedHeight, accuracy: 1)
+        XCTAssertGreaterThan(fullHeight, compressedHeight)
+        XCTAssertNotEqual(captureIcon("Five-line limit icon, three horizontal lines"), fullIcon)
+        reopenDigest()
+        assertCompression(true, height: compressedHeight)
+        relaunchIntoDigest()
+        assertCompression(true, height: compressedHeight)
+        openGardenLink()
+
+        fyiHeading("Community garden", in: list).tap()
+        XCTAssertTrue(app.buttons["request-heading"].waitForExistence(timeout: 5))
+        let detailBody = app.textViews.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "The community garden reopened")).firstMatch
+        XCTAssertTrue(detailBody.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(detailBody.frame.height, compressedHeight, "The regular detail displays the full body.")
+        app.navigationBars.buttons["FYIs"].firstMatch.tap()
+
+        toggle.tap()
+        assertCompression(false, height: fullHeight)
+        reopenDigest()
+        assertCompression(false, height: fullHeight)
+        relaunchIntoDigest()
+        assertCompression(false, height: fullHeight)
+        openGardenLink()
     }
 
     func testFYISeenCanBeRevealedFromEitherEdgeOnTheBodyWithoutFullSwipe() {

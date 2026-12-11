@@ -381,7 +381,25 @@ struct InboxSortMenu: View {
     }
 }
 
+private struct FYIDigestDensityIcon: Shape {
+    let lineCount: Int
+
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            let spacing: CGFloat = 3.5
+            let top = rect.midY - CGFloat(lineCount - 1) * spacing / 2
+            for line in 0..<lineCount {
+                let y = top + CGFloat(line) * spacing
+                path.move(to: CGPoint(x: rect.minX + 3, y: y))
+                path.addLine(to: CGPoint(x: rect.maxX - 3, y: y))
+            }
+        }
+    }
+}
+
 struct FYIList: View {
+    static let compressionPreferenceKey = "harklight.fyi-compress-messages"
+
     let projection: FYIListProjected
     private var items: [InboxRequestRow] { projection.items }
     let activeFYIsOnly: Bool
@@ -396,7 +414,7 @@ struct FYIList: View {
     var acknowledges = false
     let open: (RequestKey) -> Void
     @State private var order = InboxOrder.priority
-    @State private var compressMessages = false
+    @AppStorage(FYIList.compressionPreferenceKey) private var compressMessages = false
     @State private var confirmsMarkAllSeen = false
     @Environment(\.colorScheme) private var colorScheme
 
@@ -450,10 +468,14 @@ struct FYIList: View {
                     Button {
                         compressMessages.toggle()
                     } label: {
-                        Label(compressMessages ? "Compress Messages, On" : "Compress Messages, Off",
-                              systemImage: compressMessages
-                              ? "arrow.up.and.down.text.horizontal"
-                              : "text.alignleft")
+                        Label {
+                            Text(compressMessages ? "Compress Messages, On" : "Compress Messages, Off")
+                        } icon: {
+                            FYIDigestDensityIcon(lineCount: compressMessages ? 3 : 5)
+                                .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                                .frame(width: 22, height: 22)
+                        }
+                        .labelStyle(.iconOnly)
                     }
                     .accessibilityAddTraits(compressMessages ? .isSelected : [])
                     .accessibilityIdentifier("fyi-compress-messages")
@@ -517,7 +539,7 @@ struct FYIList: View {
             if let body = item.bodyText {
                 SystemDetectedMessageBody(text: body, foregroundColor: foregroundColor,
                                           onPlainTap: { open(item.key) },
-                                          lineLimit: compressMessages ? 5 : nil)
+                                          lineLimit: !isReplied && compressMessages ? 5 : nil)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let mark = item.seenSubmissionMark {
