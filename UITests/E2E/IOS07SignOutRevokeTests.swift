@@ -201,6 +201,11 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         phone.attachScreen("Hosted first agent offer over Inbox")
         app.buttons["Not now"].tap()
         try phone.waitForInbox()
+
+        app.terminate()
+        phone.launch()
+        XCTAssertTrue(phone.inboxReady.waitForExistence(timeout: E2EApp.timeout))
+        XCTAssertFalse(prompt.waitForExistence(timeout: 5))
         openSettings(phone)
         let setup = app.buttons["Connect an agent"]
         XCTAssertTrue(phone.reveal(setup))
