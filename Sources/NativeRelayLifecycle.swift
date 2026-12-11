@@ -1310,6 +1310,7 @@ final class NativeRelayLifecycle {
             if let removal {
                 do {
                     let response = try await connection.push.remove(idempotencyKey: removal)
+                    guard !Task.isCancelled, v2Connection === connection else { return false }
                     try enrollment.updateV2PushRegistration(for: record) {
                         $0.confirmPermissionRemoval(removal, serverRevision: response.revision)
                     }
@@ -1571,7 +1572,6 @@ final class NativeRelayLifecycle {
 
     func deactivate() async {
         let v2Task = v2ForegroundTask
-        let pushRegistration = v2PushRegistrationTask
         let priorV2 = v2Connection
         let inactivePush = inactivePushRegistrationTask
         inactivePushRegistrationRequested = false
@@ -1579,10 +1579,12 @@ final class NativeRelayLifecycle {
         priorV2?.access.close()
         priorV2?.model.seal()
         cancelV2PushRetry()
+        // The notification settings read can outlive cancellation. The
+        // registration task checks its connection before applying a result.
+        v2PushRegistrationTask?.cancel()
         v2PushRegistrationTask = nil
         v2PushRegistrationRequested = false
         v2DepartureTask = nil
-        pushRegistration?.cancel()
         let focus = v2FocusChannel
         v2FocusChannel = nil
         v2PushWaitsForInternalError = false
@@ -1616,7 +1618,6 @@ final class NativeRelayLifecycle {
         diagnosticJournal = nil
         await priorV2?.outbox.close()
         await v2Task?.value
-        _ = await pushRegistration?.value
     }
 
     /// APNs data is a wake hint only. The payload cannot choose account,
