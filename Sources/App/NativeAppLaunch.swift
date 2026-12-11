@@ -1624,10 +1624,12 @@ final class NativeAppLaunch {
 
     func beginSharedSignIn(origin: URL, rememberMethod: Bool, allowsLegacyRecovery: Bool,
                            addingAccount: Bool = false) async throws -> NativePendingSignIn {
+        try Task.checkCancellation()
         guard !deletingLocalAccount else { throw NativeJoinError.superseded }
         let transport = try signInTransport(origin, nil)
         defer { transport.close() }
         let transaction = try await NativeSignInAPI(transport: transport).begin()
+        try Task.checkCancellation()
         let pending = NativePendingSignIn(origin: origin, transaction: transaction,
                                           rememberMethod: rememberMethod, allowsLegacyRecovery: allowsLegacyRecovery,
                                           redemption: nil, addingAccount: addingAccount)
@@ -1636,6 +1638,7 @@ final class NativeAppLaunch {
     }
 
     func finishSharedSignIn(_ expected: NativePendingSignIn, code: String? = nil) async throws {
+        try Task.checkCancellation()
         guard !deletingLocalAccount, var pending = try enrollment.pendingSignIn(), pending.origin == expected.origin,
               pending.transaction.reference == expected.transaction.reference,
               pending.transaction.verifier == expected.transaction.verifier else {
@@ -1646,6 +1649,7 @@ final class NativeAppLaunch {
         let api = NativeSignInAPI(transport: transport)
         if let code {
             try await api.verifyOwnerCode(code, transaction: pending.transaction.reference)
+            try Task.checkCancellation()
         }
         let label = UIDevice.current.name
         let legacy = pending.allowsLegacyRecovery ? try recoveryRecord(origin: pending.origin) : nil
@@ -1661,6 +1665,7 @@ final class NativeAppLaunch {
         }
         guard let redemption = pending.redemption else { throw NativeEnrollmentError.invalidIdentity }
         let result = try await api.redeem(redemption)
+        try Task.checkCancellation()
         if pending.addingAccount == true { try persistDraftsBeforeChangingAccounts() }
         try await replaceEarlierEntries(origin: pending.origin, result: result, proof: redemption.proof,
                                         provedDeviceID: legacy?.deviceID)

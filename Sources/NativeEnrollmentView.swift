@@ -658,7 +658,7 @@ private struct NativeStandaloneSignInView: View {
     @State private var server = ""
     @State private var origin: URL?
     @State private var code = ""
-    @State private var busy = false
+    @State private var operation: Task<Void, Never>?
     @State private var message: String?
 
     var body: some View {
@@ -682,7 +682,8 @@ private struct NativeStandaloneSignInView: View {
             }
             .buttonStyle(.borderless)
         }
-        .disabled(busy)
+        .disabled(operation != nil)
+        .onDisappear { operation?.cancel() }
     }
 
     private var serverForm: some View {
@@ -719,6 +720,9 @@ private struct NativeStandaloneSignInView: View {
                 .textFieldStyle(.roundedBorder)
             primary("Sign in") { run { try await signIn(to: origin) } }
                 .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if launch.hasInterruptedSignIn(origin: origin, addingAccount: addingAccount) {
+                Button("Continue previous sign-in") { run { try await resumeSignIn(at: origin) } }
+            }
         }
     }
 
@@ -744,36 +748,41 @@ private struct NativeStandaloneSignInView: View {
         let transport = try HTTPSClientAPITransport(origin: destination)
         defer { transport.close() }
         let methods = try await NativeSignInAPI(transport: transport).methods()
+        try Task.checkCancellation()
         guard methods.contains(.ownerCode) else {
             message = "This server doesn’t offer sign-in with a code. Ask its owner for a full invitation."
-            return
-        }
-        if try await launch.retrySharedSignIn(origin: destination, addingAccount: addingAccount) {
-            onSignIn()
             return
         }
         origin = destination
     }
 
-    private func signIn(to origin: URL) async throws {
-        if try await launch.retrySharedSignIn(origin: origin, addingAccount: addingAccount) {
+    private func resumeSignIn(at origin: URL) async throws {
+        let resumed = try await launch.retrySharedSignIn(origin: origin, addingAccount: addingAccount)
+        try Task.checkCancellation()
+        if resumed {
             onSignIn()
-            return
+        } else {
+            message = "This sign-in expired. Ask the server owner for a new code."
         }
+    }
+
+    private func signIn(to origin: URL) async throws {
         let attempt = try await launch.beginSharedSignIn(origin: origin, rememberMethod: false,
                                                          allowsLegacyRecovery: !addingAccount,
                                                          addingAccount: addingAccount)
+        try Task.checkCancellation()
         try await launch.finishSharedSignIn(attempt, code: code.trimmingCharacters(in: .whitespacesAndNewlines))
+        try Task.checkCancellation()
         onSignIn()
     }
 
-    private func run(_ operation: @escaping @MainActor () async throws -> Void) {
-        guard !busy else { return }
-        busy = true
+    private func run(_ action: @escaping @MainActor () async throws -> Void) {
+        guard operation == nil else { return }
         message = nil
-        Task { @MainActor in
-            defer { busy = false }
-            do { try await operation() }
+        operation = Task { @MainActor in
+            defer { operation = nil }
+            do { try await action() }
+            catch where Task.isCancelled {}
             catch is CancellationError {}
             catch {
                 launch.diagnostics.record(area: .connection, phase: .approvedConnection,
