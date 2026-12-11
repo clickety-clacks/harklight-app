@@ -1257,16 +1257,40 @@ final class SampleWorkspaceUITests: XCTestCase {
         }
 
         let list = app.collectionViews["fyi-list"]
-        XCTAssertTrue(fyiHeading("Museum hours", in: list).waitForExistence(timeout: 5))
+        let museum = fyiHeading("Museum hours", in: list)
+        let garden = fyiHeading("Community garden", in: list)
+        XCTAssertTrue(museum.waitForExistence(timeout: 5))
+        XCTAssertTrue(garden.exists)
         XCTAssertFalse(fyiHeading("Progress with a Seen response", in: list).exists)
-        let markAllSeen = app.buttons["Mark All Seen"]
+        let markAllSeen = app.navigationBars["FYIs"].buttons["Mark All Seen"]
+        let confirmation = app.alerts["Mark all FYIs as seen?"]
         markAllSeen.tap()
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        capture("Mark All Seen confirmation", app)
+        confirmation.buttons["Cancel"].tap()
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(museum.exists)
+        XCTAssertTrue(garden.exists)
+        XCTAssertTrue(markAllSeen.isEnabled)
+        showProgressFYIRow(in: app)
+        XCTAssertTrue(digest.label.contains("2 unseen") || app.staticTexts["2 unseen"].exists)
+        openFYIListIfNeeded(app)
+        if unfoldedDuo { hideWorkspaceSidebarIfShown(in: app) }
+
+        markAllSeen.tap()
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        confirmation.buttons["Mark All Seen"].tap()
         let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"),
                                                   object: markAllSeen)
         XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed)
+        XCTAssertTrue(app.staticTexts["All FYIs are seen"].waitForExistence(timeout: 5))
+        XCTAssertFalse(museum.exists)
+        XCTAssertFalse(garden.exists)
         XCTAssertFalse(app.staticTexts["Waiting for confirmation"].exists)
         if unfoldedDuo { assertUnfoldedDuoViewport(in: app) }
-        showProgressFYIRow(in: app).tap()
+        let remainingProgress = showProgressFYIRow(in: app)
+        XCTAssertFalse(digest.exists)
+        remainingProgress.tap()
         if unfoldedDuo {
             hideWorkspaceSidebarIfShown(in: app)
         }
@@ -1309,6 +1333,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         let seen = app.buttons["Seen"].firstMatch
         XCTAssertTrue(seen.waitForExistence(timeout: 5))
         seen.tap()
+        XCTAssertFalse(app.alerts["Mark all FYIs as seen?"].exists)
 
         let museum = fyiHeading("Museum hours", in: list)
         XCTAssertTrue(museum.waitForExistence(timeout: 5))
