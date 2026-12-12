@@ -111,6 +111,8 @@ final class NativeAppLaunch {
     @ObservationIgnored private var signingOutSession = false
     @ObservationIgnored private var deletingLocalAccount = false
     private(set) var activeEnrollmentRecord: NativeEnrollmentRecord? { didSet { updateRoute() } }
+    /// Changes when an account is named, so views reading saved accounts refresh.
+    private(set) var accountNamesRevision = 0
     private(set) var disconnectedAccount: NativeAccountDeparture? { didSet { updateRoute() } }
     private(set) var disconnectedArchive: LivePresentationStore? { didSet { updateRoute() } }
 #if DEBUG
@@ -1530,7 +1532,25 @@ final class NativeAppLaunch {
     }
 
     var signedInAccounts: [NativeEnrollmentRecord] {
-        (try? enrollment.accounts().filter { $0.isApproved && $0.v2Revoked != true }) ?? []
+        _ = accountNamesRevision
+        return (try? enrollment.accounts().filter { $0.isApproved && $0.v2Revoked != true }) ?? []
+    }
+
+    /// The open account, while its name waits for the person to confirm it.
+    var accountAwaitingName: NativeEnrollmentRecord? {
+        guard case let .live(presentation) = state, !presentation.isReadOnly, !presentation.isLocalExample,
+              let record = activeEnrollmentRecord, record.accountNamePending == true else { return nil }
+        return record
+    }
+
+    func nameAccount(_ record: NativeEnrollmentRecord, _ name: String) throws {
+        guard let identity = record.accountIdentity else { throw NativeEnrollmentError.invalidIdentity }
+        try enrollment.setAccountName(name, for: identity)
+        accountNamesRevision += 1
+        if activeEnrollmentRecord?.accountIdentity == identity,
+           let named = try enrollment.accounts().first(where: { $0.accountIdentity == identity }) {
+            activeEnrollmentRecord = named
+        }
     }
 
     private func canOpenStoredCredential(_ record: NativeEnrollmentRecord) throws -> Bool {
@@ -1694,6 +1714,7 @@ final class NativeAppLaunch {
     func acceptHostedSignIn(origin: URL, session: NativeSignInAPI.HostedSession) async throws {
         guard !deletingLocalAccount, !signingOutSession, disconnectRemovalBusyIDs.isEmpty else { throw NativeJoinError.superseded }
         try persistDraftsBeforeChangingAccounts()
+        let earlierEntry = signedInAccounts.first { $0.isSameAccount(origin: origin, personID: session.result.personID) }
         try await replaceEarlierEntries(origin: origin, result: session.result, proof: session.proof,
                                         provedDeviceID: nil)
         if session.result.oldDevice != .attached {
@@ -1701,7 +1722,8 @@ final class NativeAppLaunch {
                 proof: session.proof, provedDeviceID: nil)
         }
         let record = try enrollment.retainSignedInSession(origin: origin, proof: session.proof,
-            result: session.result, label: UIDevice.current.name, attachedLegacy: nil, addingAccount: true)
+            result: session.result, label: UIDevice.current.name, attachedLegacy: nil, addingAccount: true,
+            earlierEntry: earlierEntry)
         try enrollment.clearPendingSignIn()
         selectedArchivedAccount = nil
         selectedArchivedPresentation = nil
@@ -1759,6 +1781,7 @@ final class NativeAppLaunch {
         let result = try await api.redeem(redemption)
         try Task.checkCancellation()
         if pending.addingAccount == true { try persistDraftsBeforeChangingAccounts() }
+        let earlierEntry = signedInAccounts.first { $0.isSameAccount(origin: pending.origin, personID: result.personID) }
         try await replaceEarlierEntries(origin: pending.origin, result: result, proof: redemption.proof,
                                         provedDeviceID: legacy?.deviceID)
         if result.oldDevice != .attached {
@@ -1767,7 +1790,8 @@ final class NativeAppLaunch {
         }
         let record = try enrollment.retainSignedInSession(origin: pending.origin, proof: redemption.proof,
                                                            result: result, label: label, attachedLegacy: legacy,
-                                                           addingAccount: pending.addingAccount == true)
+                                                           addingAccount: pending.addingAccount == true,
+                                                           earlierEntry: earlierEntry)
         if let prior = archivedAccountDepartures.last(where: { $0.record.signedInOrigin == pending.origin }),
            !NativeAuthorityBinding.samePerson(prior.record.personID, result.personID) {
             UserDefaults.standard.removeObject(forKey: Self.methodPreferenceKey(pending.origin))

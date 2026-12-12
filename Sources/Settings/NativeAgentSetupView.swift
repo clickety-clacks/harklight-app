@@ -239,3 +239,61 @@ private struct NativeAgentInstructionsView: View {
         .harklightSheetTitle(harness == .tightbeam ? "Connect Tightbeam" : "Connect your agent")
     }
 }
+
+/// Names an account on this device: offered with a default when an account
+/// is added, and from Settings › Accounts to rename it.
+@MainActor
+struct NativeAccountNameForm: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let title: LocalizedStringResource
+    let save: (String) -> Void
+    let cancel: (() -> Void)?
+    @State private var name: String
+
+    init(title: LocalizedStringResource, name: String, save: @escaping (String) -> Void,
+         cancel: (() -> Void)? = nil) {
+        self.title = title
+        self.save = save
+        self.cancel = cancel
+        _name = State(initialValue: name)
+    }
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        let palette = HarklightDesignSystem.palette(for: colorScheme)
+        List {
+            HarklightFormSection {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Account name").font(.subheadline.weight(.semibold))
+                    TextField("Account name", text: $name)
+                        .accessibilityIdentifier("account-name")
+                        .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .onSubmit { if !trimmed.isEmpty { save(trimmed) } }
+                    Text("This name is shown in your account list on this device.")
+                        .font(.footnote)
+                        .foregroundStyle(.hkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button { save(trimmed) } label: {
+                        Text("Save")
+                            .foregroundStyle(palette.onInverse)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .tint(palette.inverse)
+                    .disabled(trimmed.isEmpty)
+                    .accessibilityIdentifier("account-name-save")
+                }
+            }
+        }
+        .harklightListSurface(.sheet)
+        .harklightSheetTitle(title)
+        .toolbar {
+            if let cancel {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }
+            }
+        }
+    }
+}

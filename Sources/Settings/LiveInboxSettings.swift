@@ -39,6 +39,8 @@ struct LiveInboxSettings: View {
     }
 
     @State private var pendingAccountDeletion: AccountDeletion?
+    @State private var renamingAccount: NativeEnrollmentRecord?
+    @State private var accountRenameFailed = false
     @State private var isDeletingAccount = false
     @State private var accountDeletionFailed = false
 
@@ -240,6 +242,25 @@ struct LiveInboxSettings: View {
             }
         }
         .harklightSheetSurface()
+        .sheet(isPresented: Binding(get: { renamingAccount != nil }, set: { if !$0 { renamingAccount = nil } })) {
+            if let account = renamingAccount {
+                NavigationStack {
+                    NativeAccountNameForm(title: "Rename account",
+                                          name: account.savedAccountName ?? account.serverDisplayName ?? account.host,
+                                          save: { name in
+                                              do {
+                                                  try launch?.nameAccount(account, name)
+                                                  accountRenameFailed = false
+                                              } catch {
+                                                  accountRenameFailed = true
+                                              }
+                                              renamingAccount = nil
+                                          },
+                                          cancel: { renamingAccount = nil })
+                }
+                .harklightSheetSurface()
+            }
+        }
         .confirmationDialog("Delete account from this iPhone?", isPresented: Binding(
             get: { pendingAccountDeletion != nil },
             set: { if !$0 { pendingAccountDeletion = nil } }),
@@ -338,6 +359,10 @@ struct LiveInboxSettings: View {
                 Text("This account could not be opened.")
                     .foregroundStyle(.hkSecondary)
             }
+            if accountRenameFailed {
+                Text("The account name could not be saved. Try again.")
+                    .foregroundStyle(.hkSecondary)
+            }
             NavigationLink("Sign in to another account") {
                 NativeSharedSignInView(launch: launch, addingAccount: true)
             }
@@ -388,6 +413,14 @@ struct LiveInboxSettings: View {
 
     private func accountMenu(_ target: AccountDeletion) -> some View {
         Menu {
+            if let account = target.connected {
+                Button {
+                    renamingAccount = account
+                } label: {
+                    Label("Rename", systemImage: "pencil")
+                }
+                .disabled(isDeletingAccount || switchingAccount)
+            }
             accountDeleteButton(target)
         } label: {
             Image(systemName: "ellipsis.circle")

@@ -78,7 +78,18 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     private var canShowFirstAgentPrompt: Bool {
         firstAgentSheet == nil && firstAgentOffer != nil && firstAgentOffer == firstAgentLaunch?.firstAgentScope &&
             scenePhase == .active && workspaceTab == .inbox && selection == nil &&
-            !settings && !searchPresented && activeNotificationNavigation == nil
+            !settings && !searchPresented && activeNotificationNavigation == nil &&
+            firstAgentLaunch?.accountAwaitingName == nil
+    }
+
+    /// An added account opens with its default name offered for the person to keep or change.
+    private var accountNamePresented: Binding<Bool> {
+        Binding(get: {
+            firstAgentLaunch?.accountAwaitingName != nil && firstAgentSheet == nil && !settings
+        }, set: { presented in
+            guard !presented, let launch = firstAgentLaunch, let record = launch.accountAwaitingName else { return }
+            try? launch.nameAccount(record, record.savedAccountName ?? NativeAccountName.fallback)
+        })
     }
 
     private func dismissFirstAgentSheet() {
@@ -1142,6 +1153,17 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
         .sheet(isPresented: firstAgentSheetPresented) {
             firstAgentSheetContent
+        }
+        .sheet(isPresented: accountNamePresented) {
+            if let launch = firstAgentLaunch, let record = launch.accountAwaitingName {
+                NavigationStack {
+                    NativeAccountNameForm(title: "Name this account",
+                                          name: record.savedAccountName ?? NativeAccountName.fallback) { name in
+                        try? launch.nameAccount(record, name)
+                    }
+                }
+                .harklightSheetSurface()
+            }
         }
         .alert("The message changed", isPresented: staleAnswerPresentation,
                presenting: conversationStore?.staleAnswerDialog) { dialog in

@@ -97,11 +97,20 @@ struct NativeEnrollmentRecord: Codable, Equatable {
     var legacyReceiptCutoff: Date? = nil
     var signedInOrigin: URL? = nil
     var pendingFirstAgentAction: NativeFirstAgentAction? = nil
+    /// The sign-in email the server reported, kept for the default account name.
+    var email: String? = nil
+    /// The name the person gave this account. It is a label on this device
+    /// only: it is never sent and has no part in identity or sign-in.
+    var accountName: String? = nil
+    /// Set when an account is added, until the person confirms its name.
+    var accountNamePending: Bool? = nil
 
     var isApproved: Bool { personID != nil }
-    /// The invitation's person label, when it supplied one. Earlier builds saved
-    /// the join screen's placeholder when the label was absent; that is not a name.
+    /// The name the person chose, else the invitation's person label when it
+    /// supplied one. Earlier builds saved the join screen's placeholder when
+    /// the label was absent; that is not a name.
     var savedAccountName: String? {
+        if let accountName, !accountName.isEmpty { return accountName }
         guard let accountDisplayName,
               !accountDisplayName.isEmpty,
               accountDisplayName != NativeJoinInvitation.unnamedAccountPlaceholder else { return nil }
@@ -171,7 +180,51 @@ struct NativeEnrollmentRecord: Codable, Equatable {
              deviceLabel: deviceLabel, deviceID: deviceID, approvalCode: "", statusSecret: "",
              expiresAt: nil, statusExpiresAt: nil, personID: personID, v2Revoked: v2Revoked,
              serverDisplayName: serverDisplayName, accountDisplayName: accountDisplayName,
-             localProfileAuthority: localProfileAuthority, signedInOrigin: signedInOrigin)
+             localProfileAuthority: localProfileAuthority, signedInOrigin: signedInOrigin,
+             email: email, accountName: accountName)
+    }
+}
+
+/// The default name offered when an account is added.
+enum NativeAccountName {
+    static let personalMailDomains: Set<String> = [
+        "gmail.com", "googlemail.com", "icloud.com", "me.com", "mac.com", "outlook.com", "hotmail.com",
+        "live.com", "msn.com", "yahoo.com", "aol.com", "proton.me", "protonmail.com", "fastmail.com",
+        "gmx.com", "hey.com"
+    ]
+    static let fallback = "Harklight account"
+    private static let secondLevelLabels: Set<String> = ["co", "com", "org", "net", "ac", "gov", "edu", "or", "ne"]
+
+    /// A personal mailbox gives its mailbox name; any other email gives the
+    /// organisation from its domain; otherwise the server's name, else its
+    /// host. A default that another saved account already uses becomes the
+    /// full email, or the host.
+    static func suggested(email: String?, serverName: String?, host: String?,
+                          otherNames: [String]) -> String {
+        let email = email?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let host = host?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = fromEmail(email) ?? nonEmpty(serverName) ?? nonEmpty(host) ?? fallback
+        let taken = Set(otherNames.map { $0.lowercased() })
+        guard taken.contains(name.lowercased()) else { return name }
+        return nonEmpty(email.flatMap { fromEmail($0) == nil ? nil : $0 }) ?? nonEmpty(host) ?? name
+    }
+
+    private static func fromEmail(_ email: String?) -> String? {
+        guard let email, let at = email.lastIndex(of: "@") else { return nil }
+        let mailbox = String(email[..<at])
+        let domain = email[email.index(after: at)...].lowercased()
+        guard !mailbox.isEmpty, !domain.isEmpty else { return nil }
+        if personalMailDomains.contains(domain) { return mailbox }
+        var labels = domain.split(separator: ".").map(String.init)
+        if labels.count > 1 { labels.removeLast() }
+        if labels.count > 1, let last = labels.last, secondLevelLabels.contains(last) { labels.removeLast() }
+        guard let organisation = labels.last, let first = organisation.first else { return nil }
+        return first.uppercased() + organisation.dropFirst()
+    }
+
+    private static func nonEmpty(_ text: String?) -> String? {
+        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text
     }
 }
 
@@ -251,7 +304,8 @@ struct NativeEnrollmentStore {
 
     func retainSignedInSession(origin: URL, proof: NativeSessionProof, result: NativeSignInAPI.Result,
                                label: String, attachedLegacy: NativeEnrollmentRecord?,
-                               addingAccount: Bool = false) throws -> NativeEnrollmentRecord {
+                               addingAccount: Bool = false,
+                               earlierEntry: NativeEnrollmentRecord? = nil) throws -> NativeEnrollmentRecord {
         guard let host = origin.host, !result.personID.isEmpty, !result.deviceID.isEmpty else {
             throw NativeEnrollmentError.invalidIdentity
         }
@@ -280,6 +334,17 @@ struct NativeEnrollmentStore {
             record.pendingFirstAgentAction = current?.pendingFirstAgentAction
         }
         if let name = result.displayName, !name.isEmpty { record.accountDisplayName = name }
+        if let email = result.email, !email.isEmpty { record.email = email }
+        let saved = try accounts()
+        // Signing in again keeps the account's name; only an added account is named.
+        if let earlier = earlierEntry ?? saved.first(where: { $0.accountIdentity == record.accountIdentity }) {
+            record.accountName = earlier.accountName ?? record.accountName
+        } else if record.accountName == nil {
+            record.accountName = NativeAccountName.suggested(email: record.email, serverName: record.serverDisplayName,
+                host: host, otherNames: saved.filter { $0.accountIdentity != record.accountIdentity }
+                    .map { $0.savedAccountName ?? $0.serverDisplayName ?? $0.host })
+            record.accountNamePending = true
+        }
         record.sessionMigration = .active(origin: origin, proof: proof)
         if addingAccount || signingInAgain {
             try retainAccount(record)
@@ -303,6 +368,17 @@ struct NativeEnrollmentStore {
             throw NativeJoinError.superseded
         }
         accounts.selected = identity
+        try saveAccounts(accounts)
+    }
+
+    /// Names a saved account on this device and confirms its name.
+    func setAccountName(_ name: String, for identity: ProfileIdentity) throws {
+        var accounts = try loadAccounts()
+        guard let index = accounts.records.firstIndex(where: { $0.accountIdentity == identity }) else {
+            throw NativeJoinError.superseded
+        }
+        accounts.records[index].accountName = name
+        accounts.records[index].accountNamePending = nil
         try saveAccounts(accounts)
     }
 
