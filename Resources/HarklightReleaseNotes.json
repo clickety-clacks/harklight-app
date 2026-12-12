@@ -1086,6 +1086,12 @@
           "symbol": "link",
           "title": "Connect agents with a sign-in link",
           "detail": "The instructions you copy for Claude Code, Codex or Tightbeam now have your agent give you a sign-in link. Sign in, check the connection name and choose Connect."
+        },
+        {
+          "id": "fyi-row-unseen-dot",
+          "symbol": "circle.fill",
+          "title": "A cleaner FYI Digest",
+          "detail": "Each FYI you haven’t seen now has its dot at the top right, where the … button was. Swipe an FYI to mark it Seen."
         }
       ]
     }
