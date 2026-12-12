@@ -713,9 +713,12 @@ struct InformationalSeenControl: View {
         if hidden {
             EmptyView()
         } else if locallyCompleted || seenActionPresentation.isCompleted {
-            AnswerConfirmationCard(title: acknowledges ? "Acknowledged" : "Seen", answer: nil,
-                identifier: "request-seen-confirmation",
-                accessibilityValue: "Completed", symbolName: acknowledges ? "checkmark" : nil, showsSentMark: true)
+            // A seen item carries no mark: the Seen control simply goes away.
+            if acknowledges {
+                AnswerConfirmationCard(title: "Acknowledged", answer: nil,
+                    identifier: "request-seen-confirmation",
+                    accessibilityValue: "Completed", symbolName: "checkmark", showsSentMark: true)
+            }
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 switch status {
@@ -760,9 +763,11 @@ struct InformationalSeenControl: View {
                 case .pending:
                     sendingSeenButton
                 case .confirmed:
-                    AnswerConfirmationCard(title: acknowledges ? "Acknowledged" : "Seen", answer: nil,
-                        identifier: "request-seen-confirmation",
-                        accessibilityValue: "Completed", symbolName: acknowledges ? "checkmark" : nil, showsSentMark: true)
+                    if acknowledges {
+                        AnswerConfirmationCard(title: "Acknowledged", answer: nil,
+                            identifier: "request-seen-confirmation",
+                            accessibilityValue: "Completed", symbolName: "checkmark", showsSentMark: true)
+                    }
                 case .resolvedWithoutSeen:
                     Image(systemName: "checkmark.circle")
                         .accessibilityLabel("Resolved without Seen confirmation")
@@ -1009,9 +1014,8 @@ struct LiveCompatibilityActions: View {
                 }
             }
         } else if seenActionIsComplete {
-            AnswerConfirmationCard(title: "Seen", answer: nil,
-                identifier: "request-seen-confirmation",
-                accessibilityValue: "Completed", symbolName: "checkmark", showsSentMark: true)
+            // A seen item carries no mark.
+            EmptyView()
         } else {
             VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.choiceListSpacing)) {
                 ForEach(actions, id: \.id) { action in

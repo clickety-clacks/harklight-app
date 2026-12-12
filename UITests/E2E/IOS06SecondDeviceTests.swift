@@ -121,8 +121,7 @@ final class IOS06SecondDeviceTests: XCTestCase {
             try other.fyiAnswerRecorded(byToolbar, kind: answer)
         }
         try phone.open(titled: byToolbar.title, tab: "Replied")
-        XCTAssertTrue(app.descendants(matching: .any)["request-seen-confirmation"].firstMatch
-            .waitForExistence(timeout: E2EApp.timeout), "Replied shows Seen as confirmed")
+        try eventually("Replied shows Seen as confirmed", timeout: E2EApp.timeout) { phone.showsCompletedSeen() }
     }
 
     func testReplacementKeepsTheEarlierChatReadOnlyAndChatSurvivesRelaunch() throws {

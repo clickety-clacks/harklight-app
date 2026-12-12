@@ -33,8 +33,7 @@ final class TwoDeviceServerCacheUITests: XCTestCase {
         try openMessage(message, in: app)
         try tap(app.buttons["request-seen-action"], stage: "seen-submit", in: app)
         try openRepliedMessage(message, in: app)
-        guard app.descendants(matching: .any)["request-seen-confirmation"].firstMatch
-                .waitForExistence(timeout: observationTimeout) else {
+        guard waitForCompletedSeen(in: app, timeout: observationTimeout) else {
             snapshot("seen-unconfirmed", app)
             throw Failure.missing("server-confirmed Seen")
         }
@@ -101,6 +100,18 @@ final class TwoDeviceServerCacheUITests: XCTestCase {
                    named: "matched-pre-upgrade-items")
             app.terminate()
         }
+    }
+
+    /// The open detail shows a completed Seen: an Acknowledged card, or, for
+    /// Seen, no Seen control at all (a seen item carries no mark). A pending
+    /// Seen keeps its disabled sending control, so it does not count.
+    private func waitForCompletedSeen(in app: XCUIApplication, timeout: TimeInterval) -> Bool {
+        let completed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            app.descendants(matching: .any)["request-seen-confirmation"].firstMatch.exists ||
+                (app.scrollViews["message-card-scroll"].exists &&
+                 !app.buttons["request-seen-action"].exists && !app.buttons["request-finish-seen"].exists)
+        }, object: nil)
+        return XCTWaiter.wait(for: [completed], timeout: timeout) == .completed
     }
 
     private struct Message {

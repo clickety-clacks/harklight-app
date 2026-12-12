@@ -160,7 +160,10 @@ final class SubmissionStateUITests: XCTestCase {
 
         let confirmed = launchSeeded("--harklight-test-relay-seen-confirmed", reduceMotion: true)
         openInformation(confirmed)
-        XCTAssertTrue(element("request-seen-confirmation", in: confirmed).waitForExistence(timeout: 5))
+        // A seen item carries no mark: the Seen control goes away.
+        XCTAssertFalse(element("request-seen-confirmation", in: confirmed).exists)
+        XCTAssertFalse(confirmed.buttons["request-seen-action"].exists)
+        XCTAssertFalse(confirmed.buttons["request-finish-seen"].exists)
         XCTAssertNoStatusText(confirmed)
         capture("13-seen-sent-reduced-motion", confirmed)
         confirmed.terminate()

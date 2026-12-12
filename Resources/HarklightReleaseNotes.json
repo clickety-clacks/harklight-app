@@ -1068,6 +1068,12 @@
           "symbol": "circle.fill",
           "title": "A dot marks what you haven’t seen",
           "detail": "Messages, FYIs, Progress and Chat replies you haven’t seen yet show a small dot, which goes away once you’ve seen them. Seen items no longer show an eye."
+        },
+        {
+          "id": "seen-detail-no-mark",
+          "symbol": "eye.slash",
+          "title": "No Seen mark on opened items",
+          "detail": "After you tap Seen, the message no longer shows a Seen card or check. The Seen button simply goes away. Acknowledged still shows its check."
         }
       ]
     }

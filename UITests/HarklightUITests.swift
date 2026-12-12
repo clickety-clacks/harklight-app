@@ -1033,21 +1033,13 @@ final class HarklightUITests: XCTestCase {
                           "In a single-pane presentation, confirmed Seen returns to the list.")
             return
         }
-        let seenConfirmation = app.descendants(matching: .any)["request-seen-confirmation"]
-        XCTAssertTrue(seenConfirmation.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(seenConfirmation.value as? String, "Completed")
-        XCTAssertFalse(app.staticTexts["Seen selected locally · nothing sent"].exists,
-                       "The card is the single Seen confirmation.")
-        XCTAssertTrue(finishSeen.exists,
-                      "Ghost, don't hide: the toolbar Seen action stays visible after Seen is confirmed.")
-        XCTAssertFalse(finishSeen.isEnabled,
-                       "The confirmed toolbar Seen action is unavailable.")
-        XCTAssertFalse(seenAction.exists,
-                       "The available Seen button is replaced by its confirmation card.")
-        XCTAssertEqual(app.buttons.matching(identifier: "request-seen-action").count, 0)
-        XCTAssertEqual(app.buttons.matching(identifier: "request-finish-seen").count, 1,
-                       "The confirmed toolbar Seen action is kept, greyed out.")
-        attachScreenshot("Notice detail Seen confirmation card", from: app)
+        // A seen item carries no mark: both Seen controls go away.
+        XCTAssertTrue(finishSeen.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(seenAction.exists, "The Seen button goes away once Seen is confirmed.")
+        XCTAssertFalse(app.descendants(matching: .any)["request-seen-confirmation"].exists,
+                       "A seen item shows no Seen confirmation.")
+        XCTAssertFalse(app.staticTexts["Seen selected locally · nothing sent"].exists)
+        attachScreenshot("Notice detail after Seen", from: app)
     }
 
     func testTextChoiceCardMatchesReferenceCapture() throws {

@@ -66,10 +66,14 @@ final class IOS02AnswerTests: XCTestCase {
 
         // Each shows in Replied, confirmed by the Server.
         for (sent, mark) in [(choice, "request-answered"), (other, "request-answered"),
-                             (fyi, "request-seen-confirmation"), (noComment, "request-no-comment-status")] {
+                             (fyi, nil), (noComment, "request-no-comment-status")] {
             try phone.open(titled: sent.title, tab: "Replied")
-            XCTAssertTrue(app.descendants(matching: .any)[mark].firstMatch.waitForExistence(timeout: E2EApp.timeout),
-                          "\(sent.title) shows as answered in Replied")
+            if let mark {
+                XCTAssertTrue(app.descendants(matching: .any)[mark].firstMatch.waitForExistence(timeout: E2EApp.timeout),
+                              "\(sent.title) shows as answered in Replied")
+            } else {
+                try eventually("\(sent.title) shows as answered in Replied") { phone.showsCompletedSeen() }
+            }
             if sent.title == other.title {
                 XCTAssertTrue(app.descendants(matching: .any).matching(
                     NSPredicate(format: "label CONTAINS %@", otherText)).firstMatch.exists,

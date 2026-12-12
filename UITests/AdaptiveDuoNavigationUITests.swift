@@ -235,12 +235,9 @@ final class AdaptiveDuoNavigationUITests: XCTestCase {
         if listVisibleAlongsideDetail {
             XCTAssertTrue(card.waitForExistence(timeout: 5),
                           "When the list and detail are both visible, confirmed Seen keeps the detail selected.")
-            let confirmation = app.descendants(matching: .any)["request-seen-confirmation"]
-            XCTAssertTrue(confirmation.waitForExistence(timeout: 5), app.debugDescription)
-            XCTAssertEqual(confirmation.value as? String, "Completed")
-            XCTAssertTrue(check.exists, "The toolbar keeps the completed Seen status visible.")
-            XCTAssertEqual(check.label, "Seen")
-            XCTAssertFalse(check.isEnabled, "Confirmed Seen cannot be submitted again.")
+            XCTAssertTrue(check.waitForNonExistence(timeout: 5),
+                          "A seen item carries no mark: the toolbar Seen action goes away.")
+            XCTAssertFalse(app.descendants(matching: .any)["request-seen-confirmation"].exists)
             XCTAssertEqual(counter.label, initialPosition,
                            "Moving a Seen message to Replied must not reset its card position.")
             attachScreenshot("native-toolbar-check-after-seen")
@@ -311,8 +308,7 @@ final class AdaptiveDuoNavigationUITests: XCTestCase {
         let seen = app.buttons["request-finish-seen"]
         XCTAssertTrue(seen.waitForExistence(timeout: 5))
         seen.tap()
-        let confirmation = app.descendants(matching: .any)["request-seen-confirmation"]
-        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        XCTAssertTrue(seen.waitForNonExistence(timeout: 5), "Confirmed Seen removes the Seen action.")
         XCTAssertEqual(try selectedCard(), middle)
         XCTAssertEqual(counter.label, initial)
 

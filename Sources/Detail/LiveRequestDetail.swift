@@ -402,6 +402,12 @@ struct LiveRequestDetail: View {
         return HarklightDesignSystem.palette(for: colorScheme).teal
     }
 
+    /// A seen item carries no mark, so its Seen button goes away once seen.
+    /// Acknowledged keeps its check.
+    private var hidesCompletedSeenButton: Bool {
+        seenActionIsComplete && !store.usesAcknowledgement
+    }
+
     private var finishSeenButton: some View {
         Button(action: finishSeenAction) {
             if seenActionIsComplete {
@@ -1141,12 +1147,12 @@ struct LiveRequestDetail: View {
                     EmptyView()
                 } else if isSupersedesReadOnly {
                     if request.informationalSeenStatus != nil {
-                        if !progressSeenAlreadySet { finishSeenButton.disabled(true) }
+                        if !progressSeenAlreadySet && !hidesCompletedSeenButton { finishSeenButton.disabled(true) }
                     } else {
                         submitReplyButton.disabled(true)
                     }
                 } else if request.informationalSeenStatus != nil {
-                    if !progressSeenAlreadySet { finishSeenButton }
+                    if !progressSeenAlreadySet && !hidesCompletedSeenButton { finishSeenButton }
                 } else if let localExample {
                     Button {
                         closeReplyEditor()
