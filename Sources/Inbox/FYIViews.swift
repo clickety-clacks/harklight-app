@@ -523,7 +523,8 @@ struct FYIList: View {
                 MessageHeading(sender: item.senderLine, initials: item.displayInitials,
                                title: item.title, createdAt: item.postedAt,
                                messageType: item.resolvedMessageType,
-                               metadata: item.messageMetadata, inFYIList: true)
+                               metadata: item.messageMetadata, inFYIList: true,
+                               unseen: item.showsUnseenMark)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture { open(item.key) }
@@ -544,7 +545,8 @@ struct FYIList: View {
                                           lineLimit: !isReplied && compressMessages ? 5 : nil)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if let mark = item.seenSubmissionMark {
+            // A confirmed Seen leaves no mark; sending, failed and Acknowledged stay.
+            if let mark = item.seenSubmissionMark, mark != .sent || acknowledges {
                 HStack {
                     SubmissionStatusMark(state: mark, tint: foregroundColor)
                     if item.canRetrySeen {

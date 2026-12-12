@@ -715,7 +715,7 @@ struct InformationalSeenControl: View {
         } else if locallyCompleted || seenActionPresentation.isCompleted {
             AnswerConfirmationCard(title: acknowledges ? "Acknowledged" : "Seen", answer: nil,
                 identifier: "request-seen-confirmation",
-                accessibilityValue: "Completed", symbolName: acknowledges ? "checkmark" : "eye", showsSentMark: true)
+                accessibilityValue: "Completed", symbolName: acknowledges ? "checkmark" : nil, showsSentMark: true)
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 switch status {
@@ -762,7 +762,7 @@ struct InformationalSeenControl: View {
                 case .confirmed:
                     AnswerConfirmationCard(title: acknowledges ? "Acknowledged" : "Seen", answer: nil,
                         identifier: "request-seen-confirmation",
-                        accessibilityValue: "Completed", symbolName: acknowledges ? "checkmark" : "eye", showsSentMark: true)
+                        accessibilityValue: "Completed", symbolName: acknowledges ? "checkmark" : nil, showsSentMark: true)
                 case .resolvedWithoutSeen:
                     Image(systemName: "checkmark.circle")
                         .accessibilityLabel("Resolved without Seen confirmation")

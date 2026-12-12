@@ -106,9 +106,10 @@ final class PersonSeenSwipeTests: XCTestCase {
 
     private func waitForSeen(_ row: XCUIElement, _ seen: Bool, in app: XCUIApplication) {
         let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            // An unseen row carries the unseen dot, read as "Unseen"; a Seen row has no mark.
             row.exists && row.label.split(separator: ",").contains {
-                $0.trimmingCharacters(in: .whitespaces) == "Seen"
-            } == seen
+                $0.trimmingCharacters(in: .whitespaces) == "Unseen"
+            } != seen
         }, object: row)
         XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: E2EApp.timeout), .completed, app.debugDescription)
     }

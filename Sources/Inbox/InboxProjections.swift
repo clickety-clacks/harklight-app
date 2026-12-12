@@ -32,6 +32,8 @@ struct ReplyItemNormalRowContent: View {
         HarklightDesignSystem.palette(for: colorScheme)
     }
 
+    private var unseen: Bool { (reference.unseenCount ?? 0) > 0 }
+
     private var priority: InboxPriorityDisplay? {
         localPriority ?? ReplyItemPriorityProjection.display(for: reference, perReplyPriorities: perReplyPriorities)
     }
@@ -57,6 +59,10 @@ struct ReplyItemNormalRowContent: View {
                     prefixedBy: String(localized: "Reply · \(senderLabel) · ")))
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                     .truncationMode(.tail)
+                if unseen {
+                    Spacer(minLength: 4)
+                    UnseenDot()
+                }
             }
             .harklightType(.rowSender, scalesWithMessageText: true)
             .foregroundStyle(palette.secondary)
