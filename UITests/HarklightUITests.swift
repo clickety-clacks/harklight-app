@@ -324,6 +324,33 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(renamed.exists)
         XCTAssertFalse(renamed.isSelected)
         attachScreenshot("Account switcher after relaunch", from: app)
+
+        // Signing out and back in as the same person keeps the chosen name.
+        renamed.tap()
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
+        inboxSettings.tap()
+        let signOut = app.buttons["Sign out…"]
+        for _ in 0..<8 where !(signOut.exists && signOut.isHittable) { app.swipeUp() }
+        XCTAssertTrue(signOut.exists, app.debugDescription)
+        signOut.tap()
+        let confirm = app.buttons["Sign out"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10), app.debugDescription)
+        confirm.tap()
+        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 20), app.debugDescription)
+        inboxSettings.tap()
+        XCTAssertTrue(personalRow.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(renamed.exists, "the signed-out account leaves the account list")
+        let addAgain = app.buttons["Sign in to another account"]
+        XCTAssertTrue(addAgain.waitForExistence(timeout: 10), app.debugDescription)
+        addAgain.tap()
+        enterSignInCode(in: app)
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(field.waitForExistence(timeout: 3), "signing back in keeps the name")
+        inboxSettings.tap()
+        XCTAssertTrue(renamed.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(renamed.isSelected)
+        XCTAssertFalse(app.buttons["Acme"].exists)
+        attachScreenshot("Name kept after signing out and back in", from: app)
     }
 
     func testUnreadableStoreAtLaunchKeepsSignedInPhoneOutOfSignInAndReconnects() async throws {

@@ -116,14 +116,17 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         let secondAgent = try driver.enrollAgent("names-second", server: "named")
         let firstMessage = try firstAgent.send("fyi", title: "First named account message")
         let secondMessage = try secondAgent.send("fyi", title: "Second named account message")
+        let servers = try XCTUnwrap(try driver.stack()["servers"] as? [String: [String: Any]])
+        let mainServer = try XCTUnwrap(servers["main"]?["name"] as? String)
+        let namedServer = try XCTUnwrap(servers["named"]?["name"] as? String)
 
         let phone = E2EApp()
         let app = phone.app
         phone.launch()
         try phone.join(driver: driver, invitation: try driver.invitation(), deviceName: "Account names phone",
                        keepsAccountNameOpen: true)
-        let firstDefault = phone.nameAccount(renameTo: "studio-mac", screenshot: "Server account name default")
-        XCTAssertNotEqual(firstDefault, "studio-mac")
+        // An invitation carries no email, so the default is the Server's name.
+        phone.nameAccount(expecting: mainServer, renameTo: "studio-mac", screenshot: "Server account name default")
         XCTAssertNotNil(phone.row(titled: firstMessage.title))
 
         showSecondInvitation(try driver.invitation(server: "named"), in: phone)
@@ -132,8 +135,8 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         phone.tapScrolling(add)
         try phone.approveJoin(driver: driver, deviceName: "Account names phone", server: "named",
                               keepsAccountNameOpen: true)
-        let secondDefault = phone.nameAccount(screenshot: "Second Server account name default")
-        XCTAssertNotEqual(secondDefault, "studio-mac")
+        let secondDefault = phone.nameAccount(expecting: namedServer,
+                                              screenshot: "Second Server account name default")
         XCTAssertNotNil(phone.row(titled: secondMessage.title))
 
         openSettings(phone)
@@ -154,8 +157,8 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         XCTAssertNotNil(phone.row(titled: firstMessage.title))
         app.terminate()
         phone.launch()
-        try phone.waitForInbox()
-        XCTAssertFalse(phone.accountNameField.waitForExistence(timeout: 2), "a saved name is not asked again")
+        try phone.waitForInbox(keepsAccountNameOpen: true)
+        XCTAssertFalse(phone.accountNameField.waitForExistence(timeout: 3), "a saved name is not asked again")
         openSettings(phone)
         assertAccount(app.buttons["studio-mac"], isCurrent: true, in: phone)
         assertAccount(app.buttons["Example Server"], isCurrent: false, in: phone)
@@ -430,8 +433,9 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         let first = E2EApp(extraArguments: ["--harklight-test-no-apns"])
         first.launch()
         defer { first.app.terminate() }
-        let firstName = try await signInToStandalone(standaloneOrigin, fixture: fixture, in: first,
-                                                     screenshot: "Server sign-in account name default")
+        let firstAdded = try await signInToStandalone(standaloneOrigin, fixture: fixture, in: first,
+                                                      screenshot: "Server sign-in account name default")
+        let firstName = try XCTUnwrap(firstAdded)
         first.app.terminate()
         first.launch()
         try first.waitForInbox()
@@ -451,8 +455,9 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         let hosted = app.buttons[hostedTitle]
         assertAccount(hosted, isCurrent: true, in: phone)
         phone.tapScrolling(app.buttons["Sign in to another account"])
-        let standaloneAccount = try await signInToStandalone(standaloneOrigin, fixture: fixture, in: phone,
-                                                             renameTo: "studio-mac")
+        let standaloneAdded = try await signInToStandalone(standaloneOrigin, fixture: fixture, in: phone,
+                                                           renameTo: "studio-mac")
+        let standaloneAccount = try XCTUnwrap(standaloneAdded)
         XCTAssertEqual(standaloneAccount, "studio-mac")
 
         app.terminate()

@@ -90,8 +90,9 @@ struct E2EApp {
         let domain = parts.last.map { $0.lowercased() } ?? ""
         if personal.contains(domain) { return parts.dropLast().joined(separator: "@") }
         var labels = domain.split(separator: ".").map(String.init)
+        let countryDomain = labels.count > 2 && labels.last?.count == 2
         if labels.count > 1 { labels.removeLast() }
-        if labels.count > 1, ["co", "com", "org", "net", "ac", "gov", "edu", "or", "ne"].contains(labels.last!) {
+        if countryDomain, ["co", "com", "org", "net", "ac", "gov", "edu", "or", "ne"].contains(labels.last!) {
             labels.removeLast()
         }
         let organisation = labels.last ?? ""

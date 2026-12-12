@@ -10,7 +10,7 @@ import UIKit
 @Observable
 final class ErrorLogModel {
     @ObservationIgnored let store: ErrorLogStore
-    let accountLabel: String
+    var accountLabel: String
     private(set) var records: [ErrorLogRecord]
     @ObservationIgnored private var lifecycleObservers: [NSObjectProtocol] = []
 

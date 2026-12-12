@@ -216,8 +216,10 @@ enum NativeAccountName {
         guard !mailbox.isEmpty, !domain.isEmpty else { return nil }
         if personalMailDomains.contains(domain) { return mailbox }
         var labels = domain.split(separator: ".").map(String.init)
+        // A country domain can carry a second level (acme.co.uk), so drop that too.
+        let countryDomain = labels.count > 2 && labels.last?.count == 2
         if labels.count > 1 { labels.removeLast() }
-        if labels.count > 1, let last = labels.last, secondLevelLabels.contains(last) { labels.removeLast() }
+        if countryDomain, let last = labels.last, secondLevelLabels.contains(last) { labels.removeLast() }
         guard let organisation = labels.last, let first = organisation.first else { return nil }
         return first.uppercased() + organisation.dropFirst()
     }

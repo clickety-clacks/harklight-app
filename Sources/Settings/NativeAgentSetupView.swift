@@ -270,7 +270,7 @@ struct NativeAccountNameForm: View {
                         .accessibilityIdentifier("account-name")
                         .autocorrectionDisabled()
                         .submitLabel(.done)
-                        .onSubmit { if !trimmed.isEmpty { save(trimmed) } }
+                        .onSubmit { save(trimmed) }
                     Text("This name is shown in your account list on this device.")
                         .font(.footnote)
                         .foregroundStyle(.hkSecondary)
@@ -283,7 +283,6 @@ struct NativeAccountNameForm: View {
                     .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.capsule)
                     .tint(palette.inverse)
-                    .disabled(trimmed.isEmpty)
                     .accessibilityIdentifier("account-name-save")
                 }
             }

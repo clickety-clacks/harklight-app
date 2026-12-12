@@ -1550,6 +1550,7 @@ final class NativeAppLaunch {
         if activeEnrollmentRecord?.accountIdentity == identity,
            let named = try enrollment.accounts().first(where: { $0.accountIdentity == identity }) {
             activeEnrollmentRecord = named
+            v2ErrorLog?.model.accountLabel = named.errorLogAccountLabel(among: signedInAccounts)
         }
     }
 
@@ -1711,10 +1712,20 @@ final class NativeAppLaunch {
         }
     }
 
+    /// The saved entry for the person signing in at this server: a connected
+    /// account, else one they signed out of that still carries their name for it.
+    private func earlierEntry(origin: URL, personID: String) -> NativeEnrollmentRecord? {
+        if let connected = signedInAccounts.first(where: { $0.isSameAccount(origin: origin, personID: personID) }) {
+            return connected
+        }
+        let departed = [disconnectedAccount].compactMap { $0 } + unconfirmedAccountDepartures + archivedAccountDepartures
+        return departed.map(\.record).last { $0.accountName != nil && $0.isSameAccount(origin: origin, personID: personID) }
+    }
+
     func acceptHostedSignIn(origin: URL, session: NativeSignInAPI.HostedSession) async throws {
         guard !deletingLocalAccount, !signingOutSession, disconnectRemovalBusyIDs.isEmpty else { throw NativeJoinError.superseded }
         try persistDraftsBeforeChangingAccounts()
-        let earlierEntry = signedInAccounts.first { $0.isSameAccount(origin: origin, personID: session.result.personID) }
+        let earlierEntry = earlierEntry(origin: origin, personID: session.result.personID)
         try await replaceEarlierEntries(origin: origin, result: session.result, proof: session.proof,
                                         provedDeviceID: nil)
         if session.result.oldDevice != .attached {
@@ -1781,7 +1792,7 @@ final class NativeAppLaunch {
         let result = try await api.redeem(redemption)
         try Task.checkCancellation()
         if pending.addingAccount == true { try persistDraftsBeforeChangingAccounts() }
-        let earlierEntry = signedInAccounts.first { $0.isSameAccount(origin: pending.origin, personID: result.personID) }
+        let earlierEntry = earlierEntry(origin: pending.origin, personID: result.personID)
         try await replaceEarlierEntries(origin: pending.origin, result: result, proof: redemption.proof,
                                         provedDeviceID: legacy?.deviceID)
         if result.oldDevice != .attached {
