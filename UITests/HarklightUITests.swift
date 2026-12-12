@@ -339,7 +339,8 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(inboxSettings.waitForExistence(timeout: 20), app.debugDescription)
         inboxSettings.tap()
         XCTAssertTrue(personalRow.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertFalse(renamed.exists, "the signed-out account leaves the account list")
+        XCTAssertTrue(personalRow.isSelected, "signing out opens the remaining account")
+        attachScreenshot("Signed out of the renamed account", from: app)
         let addAgain = app.buttons["Sign in to another account"]
         XCTAssertTrue(addAgain.waitForExistence(timeout: 10), app.debugDescription)
         addAgain.tap()
@@ -347,8 +348,9 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertFalse(field.waitForExistence(timeout: 3), "signing back in keeps the name")
         inboxSettings.tap()
-        XCTAssertTrue(renamed.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(renamed.isSelected)
+        let current = app.buttons.matching(NSPredicate(format: "label == %@ AND selected == true", "Acme work")).firstMatch
+        XCTAssertTrue(current.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(personalRow.isSelected)
         XCTAssertFalse(app.buttons["Acme"].exists)
         attachScreenshot("Name kept after signing out and back in", from: app)
     }
