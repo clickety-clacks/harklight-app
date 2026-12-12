@@ -1084,8 +1084,8 @@
         {
           "id": "dark-mode-type-colors",
           "symbol": "paintpalette",
-          "title": "Each message type has its own color again in dark mode",
-          "detail": "In dark mode, an open request, FYI, success, warning or blocker again fills with its own soft color instead of plain plum."
+          "title": "Each message type has its own color again",
+          "detail": "An open request, FYI, success, warning or blocker again has its own soft background color: near-black in dark mode and near-white in light mode, instead of plain plum."
         }
       ]
     }
