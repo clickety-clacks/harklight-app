@@ -4,6 +4,7 @@ Status: implemented in the app from the revision 7 build contract (draft `art_80
 Scope: the Harklight iPhone and iPad app only, light and dark.
 Work item: `wi_773084da-3133-4d10-b91e-d54b770c06a9`.
 Supersedes: `docs/design-system.md` (the Clawline-based design system, work item `wi_44f29e86`) and the Clawline values in `Design/tokens.json`.
+Palette update: the brand neutrals, primary action and links now follow the owner-approved "Go for a walk" homepage (work item `wi_16327e21`, page `art_6c74b400`, color roles from Marketing's homepage colors note). Message type colors, FYI digest colors, type, shapes, icons and native controls are unchanged. Section 4 holds the current values.
 
 This is the Phase 0 contract. It turns the accepted drawings into tokens, a component list and one acceptance check per component. It adds no design. Where this contract and the page differ, the page wins, except where section 8 records a resolved conflict.
 
@@ -45,49 +46,50 @@ Citation keys: [WI] work item body; [PO-V] the PO's intent verdict; [BRIEF] the 
 - **R6. One live design.** When UI implementation begins, the app SHALL keep one token source holding section 4's values. Clawline-restyle tokens, code and `docs/design-system.md` that this design replaces SHALL be removed or replaced, so no second live design remains. Serves: "No legacy or leftovers" [WI].
 - **R8. Undrawn surfaces.** Surfaces the page does not draw SHALL take section 4's color and type tokens, with today's layout, wording and behavior unchanged, and none SHALL keep the Clawline look. These are the Progress section, enrollment, release notes, alerts and confirmations, loading, empty and unavailable states and recovery screens. Serves: [PO-V] "take the new color and type tokens while preserving today's layout, wording and behavior. No surface keeps the old Clawline look; no extra drawings are required."
 
-*Example*: in dark mode the inbox time "9:41 AM" is #9aa4b8 on #070b14 (7.9:1). The Settings Done button is a stock tinted button in amber, not a custom shape. The release notes sheet keeps its layout and words in the new colors and Fraunces headings.
+*Example*: in dark mode the inbox time "9:41 AM" is #dee4d9 on #341e37 (11.7:1). The Settings Done button is a stock tinted button in `accent-fill`, not a custom shape. The release notes sheet keeps its layout and words in the new colors and Fraunces headings.
 
 ## 4. Tokens
 
-Points equal the page's CSS pixels. A percentage means that color mixed at that share over the named surface. The values come from [CSS], [SITE] and [LIGHT].
+Points equal the page's CSS pixels. A percentage means that color mixed at that share over the named surface. The layout values come from [CSS], [SITE] and [LIGHT]. The neutral, panel, primary-action and link colors come from the "Go for a walk" homepage palette: paper #faf6e9, plum ink #351f37, pine #354b41 and berry #763450 in light; dusk #341e37, paper, mist #dee4d9 and apricot #ffb980 in dark, with the homepage's card shades #40243f and #4a3048 for dark panels.
 
 ### 4.1 Color
 
 | Token | Dark | Light | Used for |
 |---|---|---|---|
-| `background` | #070b14 | #e9edf5 | Page behind lists; iPad Chat column in light mode |
-| `text` | #e9edf5 | #070b14 | Main text, row titles, glass symbols |
-| `secondary` | #9aa4b8 | #3b444d | Senders, row bodies, choice descriptions, placeholders |
-| `label` | #9aa4b8 | #4f5a6e | Small labels: times, status lines, section and form headings, "Delivered" |
-| `line` | white 10% | #070b14 14% | 1 pt dividers and borders |
+| `background` | #341e37 dusk | #faf6e9 paper | Page behind lists; iPad Chat column in light mode |
+| `text` | #faf6e9 paper | #351f37 plum ink | Main text, row titles, glass symbols |
+| `secondary` | #dee4d9 mist | #354b41 pine | Senders, row bodies, choice descriptions, placeholders |
+| `label` | #dee4d9 mist | #354b41 pine | Small labels: times, status lines, section and form headings, "Delivered" |
+| `line` | white 10% | #351f37 14% | 1 pt dividers and borders |
 | `raised` | white 2.5% | white 55% | Choices, the unpicked reply card, your chat turns |
 | `field` | white 4% | white 85% | Initials circles, attachment thumbnail fill |
-| `panel` | #101725 | #ffffff | Settings sheets |
-| `chatBackground` | #1b2434 | #ffffff | Chat (inline column and Chat sheet/popover) |
+| `panel` | #40243f | #ffffff | Settings sheets |
+| `chatBackground` | #4a3048 | #ffffff | Chat (inline column and Chat sheet/popover) |
 | `group` | white 4.5% | #ffffff | Settings form groups |
-| `amber` | #ffc857 | #7d5100 | Warning type; selected tab; unread chat flag; High urgency |
+| `amber` | #ffc857 | #7d5100 | Warning type; unread chat flag; High urgency |
 | `teal` | #5fd3bc | #0f6657 | Done type; Seen; the check on a Seen row |
 | `sky` | #62b6ff | #125aa8 | Information type |
 | `violet` | #9d8cff | #5240cc | Request type |
 | `coral` | #ff8a5c | #a13811 | Error type; Urgent; "Disconnect this phone…" |
-| `on-beam` | #070b14 | #ffffff | Text and symbols on a filled beam color |
-| `inverse` / `on-inverse` | #e9edf5 / #0b1020 | #070b14 / #e9edf5 | The send-answer button |
-| `accent-fill` / `on-accent` | #ffc857 / #070b14 | #ffc857 / #070b14 | Send in chat, Settings Done |
+| `on-beam` | #341e37 | #ffffff | Text and symbols on a filled beam color |
+| `inverse` / `on-inverse` | #faf6e9 / #351f37 | #351f37 / #faf6e9 | The send-answer button |
+| `accent-fill` / `on-accent` | #ffb980 apricot / #351f37 | #763450 berry / #ffffff | Primary action: Send in chat, Settings Done |
+| `link` | #ffb980 apricot | #763450 berry | App tint: links, selected tab, sign-in and enrollment controls |
 
-`amber` in light (#7d5100) is the darker beam used for symbols, text and lines. The two filled amber buttons keep #ffc857 in both modes [CSS].
+`amber` in light (#7d5100) is the darker beam used for symbols, text and lines. `amber` stays the warning and High color only; links and the selected tab use `link`, so they no longer share the warning color.
 
 ### 4.2 Derived colors
 
 | Token | Dark | Light |
 |---|---|---|
-| Type tint, open message background | type color 8% over `background`: request #131527, info #0e1927, done #0e1b21, warning #1b1a19, error #1b151a | bright (dark-mode) type color 16% over `background`: request #ddddf7, info #d3e4f7, done #d3e9ec, warning #ede7dc, error #eddddd |
-| Urgent row wash | coral 16%: #2f1f20 | bright coral 24%: #eed5d0 |
-| High row wash | amber 12%: #25221c | bright amber 26%: #efe3cc |
+| Type tint, open message background | type color 8% over `background`: request #3c2747, info #382a47, done #372c42, warning #442c3a, error #44273a | bright (dark-mode) type color 16% over `background`: request #ebe5ed, info #e2eced, done #e1f0e2, warning #fbefd2, error #fbe5d2 |
+| Urgent row wash | coral 16%: #542f3d | bright coral 24%: #fbdcc7 |
+| High row wash | amber 12%: #4c323b | bright amber 26%: #fbeac3 |
 | Urgent and high row edge | 2 pt line in `coral` or `amber` on the leading edge | same, light values |
 | Picked choice, picked reply card, answered card | 1 pt border in the type color; fill type color 9% over what is behind | same, light values |
 | Reply text pane | black 24% over the card | white 48% over the card |
 | iPad open row | fill type color 15%; 8 pt leading bar of type color 55% over `background` | same, light values |
-| Sheet dimming | #02050b at 91% | #070b14 at 32% |
+| Sheet dimming | #160d18 at 91% | #351f37 at 32% |
 
 ### 4.3 Type
 
@@ -128,9 +130,9 @@ Each entry names the page section that draws it, what today's code calls it (a p
 
 Today: the root tab bar, with `.searchable(text:placement: .sidebar, prompt: "Search messages")` on each tab's list.
 
-WHEN the inbox is showing on iPhone, THE app SHALL show a stock tab bar with the Inbox and Replied tabs grouped at the bottom leading end and a search-role tab that the system shows as a separate round button at the trailing end. The selected tab SHALL take `amber` and the other `text`. Search SHALL be one `.searchable` on the tab view with the prompt "Search messages". One tap on search SHALL focus the field above the keyboard on iPhone, and leaving search SHALL return to the previous tab. The search field that floats above the tab bar today SHALL be removed. On iPad the system SHALL place the tab bar, with its search tab, near the top, and the list panel SHALL have no search field. WHILE a message is open on iPhone, the tab bar SHALL be hidden. Serves: [WI] "bottom-left ordinary tabs with separate round bottom-right search per the page's Apple-checked coder notes"; [A1]; [A6].
+WHEN the inbox is showing on iPhone, THE app SHALL show a stock tab bar with the Inbox and Replied tabs grouped at the bottom leading end and a search-role tab that the system shows as a separate round button at the trailing end. The selected tab SHALL take `link` and the other `text`. Search SHALL be one `.searchable` on the tab view with the prompt "Search messages". One tap on search SHALL focus the field above the keyboard on iPhone, and leaving search SHALL return to the previous tab. The search field that floats above the tab bar today SHALL be removed. On iPad the system SHALL place the tab bar, with its search tab, near the top, and the list panel SHALL have no search field. WHILE a message is open on iPhone, the tab bar SHALL be hidden. Serves: [WI] "bottom-left ordinary tabs with separate round bottom-right search per the page's Apple-checked coder notes"; [A1]; [A6].
 
-*Check*: on iPhone, Inbox and Replied sit together at the bottom left and a round magnifier sits at the bottom right, with no field above them. One tap on the magnifier raises the keyboard with "Search messages" focused just above it. Dismissing it returns to Inbox. In dark the selected tab label is #ffc857, in light #7d5100. On iPad the search tab is in the top bar and the list panel has no search field.
+*Check*: on iPhone, Inbox and Replied sit together at the bottom left and a round magnifier sits at the bottom right, with no field above them. One tap on the magnifier raises the keyboard with "Search messages" focused just above it. Dismissing it returns to Inbox. In dark the selected tab label is #ffb980, in light #763450. On iPad the search tab is in the top bar and the list panel has no search field.
 
 ### C2. Inbox row [A1], [INV]
 
@@ -138,7 +140,7 @@ Today: `InboxRowContent`.
 
 THE prioritized list row SHALL show, top to bottom: the initials circle, sender and time; the title in the row title type with the 17 pt type symbol in its type color centered on the title's first line, and a trailing 16 pt flag (filled `amber` while the chat has an unread turn) or check (`teal` once Seen); for an urgent or high row, a plain priority line ("Urgent", "High priority") under the title, aligned with the title text; and at most two lines of body. An urgent row SHALL take the urgent wash with a 2 pt `coral` leading edge, and a high row the high wash with a 2 pt `amber` edge. Serves: [A1] "the priority is plain text under the title, lined up with the title text, and the type symbol is centered on the title's first line"; [INV] "Urgent and high rows".
 
-*Check*: "Production deploy failed" shows a coral wash, a 2 pt coral left edge and "Urgent" under the title. The Lisbon row shows a filled amber flag. "Your week ahead" after Seen shows a teal check. Each row's body stops at two lines, and in dark each time reads #9aa4b8.
+*Check*: "Production deploy failed" shows a coral wash, a 2 pt coral left edge and "Urgent" under the title. The Lisbon row shows a filled amber flag. "Your week ahead" after Seen shows a teal check. Each row's body stops at two lines, and in dark each time reads #dee4d9.
 
 ### C4. Open message [A2], [A3]
 
@@ -146,7 +148,7 @@ Today: `MessageCardSurface`, `LiveRequestDetail`, `MessageHeading`, `MessageChoi
 
 WHEN a message is open, THE screen SHALL fill to every edge, behind the bars, with its type tint. It SHALL show the sender initials, "*Sender* · *day*, *time*", the title in the open message title type with its 24 pt type symbol, and the body. The top bar SHALL hold stock glass Back, the position pill ("2 of 6") and the send-answer button, a stock tinted button in `inverse` / `on-inverse` that is disabled until something is picked. A glass chat button SHALL sit at the bottom trailing corner with Apple's red badge counting unread turns. Choices SHALL be `raised` cards with a 1 pt `line` border and a round mark. A picked choice SHALL take the picked treatment (4.2) with its mark as a 6 pt ring in the type color. The "Choose one" label and the line and colored mark above the sender SHALL NOT appear. Serves: [A2]; [A3] "Pick a choice and the checkmark at the top right turns solid."
 
-*Check*: opening the Lisbon request in light shows #ddddf7 behind the status bar and under the top bar, a disabled send button, two choices and a Reply card, and a chat button badged "1". Picking Hotel Avenida gives it a violet border and fill and enables the send button. Nothing reads "Choose one".
+*Check*: opening the Lisbon request in light shows #ebe5ed behind the status bar and under the top bar, a disabled send button, two choices and a Reply card, and a chat button badged "1". Picking Hotel Avenida gives it a violet border and fill and enables the send button. Nothing reads "Choose one".
 
 ### C5. One-card reply [A3], [INV]
 
@@ -170,7 +172,7 @@ Today: the Seen control.
 
 WHEN an open message asks for nothing, THE screen SHALL show a normal-size stock glass button tinted `teal` with `on-beam` content, holding a check and "Seen", left aligned under the message text, and a `teal` tinted check button at the top right. Serves: [WI] "Seen beneath text"; [A3] "The Seen button under the text is a normal-size glass button, left aligned."
 
-*Check*: "Your week ahead" shows a teal "Seen" button directly under its last paragraph at the leading edge, and a teal check at the top right. In light the teal is #0f6657 with white content, in dark #5fd3bc with #070b14.
+*Check*: "Your week ahead" shows a teal "Seen" button directly under its last paragraph at the leading edge, and a teal check at the top right. In light the teal is #0f6657 with white content, in dark #5fd3bc with #341e37.
 
 ### C8. Chat sheet [A4], [A6]
 
@@ -178,7 +180,7 @@ Today: `ConversationPanel`.
 
 WHEN the chat button is tapped on iPhone, THE chat SHALL open in a stock sheet in `chatBackground` with a grabber, the message dimmed behind it, no heading and no close button, closing when pulled down. The agent's turns SHALL have no fill and show the speaker name. Your turns SHALL sit on a `raised` card with a 1 pt `line` border and show "Delivered" with a small check under the text, kept after the agent replies. The composer SHALL be stock glass: the plus button, the message field with the placeholder "Write a message…" and Send tinted `accent-fill`, with the buttons no taller than a one-line field. An attached file SHALL show as a thumbnail with a remove control until sent. On iPad in landscape the chat SHALL be its own column on the right on `chatBackground` in dark mode and `background` in light mode, with a 1 pt `line` at its leading edge and no heading. Serves: [A4]; [A6].
 
-*Check*: tapping the chat button opens a sheet in #1b2434 (dark) or white (light) with a grabber and no title. "Does the Avenida have a desk in the room?" sits in a bordered card with "Delivered" under it in #9aa4b8 (dark) or #4f5a6e (light). Send is amber, and attaching a PDF shows a thumbnail with ×.
+*Check*: tapping the chat button opens a sheet in #4a3048 (dark) or white (light) with a grabber and no title. "Does the Avenida have a desk in the room?" sits in a bordered card with "Delivered" under it in #dee4d9 (dark) or #354b41 (light). Send is apricot (dark) or berry (light), and attaching a PDF shows a thumbnail with ×.
 
 ### C9. Settings [A5]
 
@@ -186,7 +188,7 @@ Today: `LiveInboxSettings`.
 
 WHEN Settings opens, THE app SHALL show it as a stock sheet titled "Settings" with a Done check tinted `accent-fill` at the top right and a stock grouped form whose groups are `group` with a 1 pt `line`. Group headings SHALL be in ordinary capitals, never all capitals, in `label`. "Disconnect this phone…" SHALL be `coral`. The groups and rows SHALL stay as today: connection status, account and server, the disconnect control, diagnostics and release notes. Serves: [A5].
 
-*Check*: Settings in light shows white rounded groups on a white sheet, headings such as "Account" and "Diagnostics" in #4f5a6e and not in all capitals, "Disconnect this phone…" in #a13811, and an amber Done check that closes the sheet.
+*Check*: Settings in light shows white rounded groups on a white sheet, headings such as "Account" and "Diagnostics" in #354b41 and not in all capitals, "Disconnect this phone…" in #a13811, and a berry Done check that closes the sheet.
 
 ### C10. iPad split [A6], [APPLE]
 
@@ -230,7 +232,7 @@ None is open. Both questions raised in the draft were decided by the Client PO i
 
 ## 9. Where it lives in the code
 
-- `Design/tokens.json` is the one token source: section 4's colors, derived tints, type roles and shapes.
+- `Design/tokens.json` is the one token source (the web client generates its tokens from a pinned copy): section 4's colors, derived tints, type roles and shapes.
 - `Sources/HarklightDesignTokens.swift` decodes it and derives the picked fill, the iPad open row and type colors. `HarklightColor` resolves a token for the current appearance wherever a shape style is accepted.
 - `Sources/HarklightTypography.swift` resolves type roles, including the bundled Fraunces (`Resources/Fraunces.ttf`, SIL Open Font License in `Resources/Fraunces-OFL.txt`) with its optical size following the point size.
 - `Sources/HarklightSurfaces.swift` holds the shared form section, sheet surface and Done button used by Settings and other sheets.

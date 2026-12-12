@@ -1056,6 +1056,12 @@
           "symbol": "list.bullet",
           "title": "See the plan behind a Progress bar",
           "detail": "When an agent shares a plan, open the Progress bar to see its steps and the step the agent is on."
+        },
+        {
+          "id": "go-for-a-walk-colors",
+          "symbol": "paintpalette",
+          "title": "New Harklight colors",
+          "detail": "Harklight takes on the colors of the new harklight.net: paper and plum in light mode, dusk plum in dark mode, and berry or apricot for links and main buttons."
         }
       ]
     }

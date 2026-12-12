@@ -137,6 +137,7 @@ struct HarklightDesignSource: Decodable, Sendable {
         let onInverse: String
         let accentFill: String
         let onAccent: String
+        let link: String
     }
 
     struct Derived: Decodable, Sendable {
@@ -191,6 +192,7 @@ struct HarklightDesignSource: Decodable, Sendable {
         var onInverse: Color { Color(harklightToken: color.onInverse) }
         var accentFill: Color { Color(harklightToken: color.accentFill) }
         var onAccent: Color { Color(harklightToken: color.onAccent) }
+        var link: Color { Color(harklightToken: color.link) }
         var urgentWash: Color { Color(harklightToken: derived.urgentWash) }
         var highWash: Color { Color(harklightToken: derived.highWash) }
         var replyPane: Color { Color(harklightToken: derived.replyPane) }
@@ -396,7 +398,7 @@ extension HarklightDesignSource.Appearance {
 struct HarklightColor: ShapeStyle {
     enum Token: Sendable {
         case background, text, secondary, label, line, raised, field, panel, chatBackground, group
-        case amber, teal, sky, violet, coral, onBeam, inverse, onInverse, accentFill, onAccent
+        case amber, teal, sky, violet, coral, onBeam, inverse, onInverse, accentFill, onAccent, link
     }
 
     let token: Token
@@ -424,6 +426,7 @@ struct HarklightColor: ShapeStyle {
         case .onInverse: palette.onInverse
         case .accentFill: palette.accentFill
         case .onAccent: palette.onAccent
+        case .link: palette.link
         }
     }
 }
@@ -445,4 +448,5 @@ extension ShapeStyle where Self == HarklightColor {
     static var hkOnBeam: HarklightColor { HarklightColor(token: .onBeam) }
     static var hkAccentFill: HarklightColor { HarklightColor(token: .accentFill) }
     static var hkOnAccent: HarklightColor { HarklightColor(token: .onAccent) }
+    static var hkLink: HarklightColor { HarklightColor(token: .link) }
 }
