@@ -1062,6 +1062,12 @@
           "symbol": "paintpalette",
           "title": "New Harklight colors",
           "detail": "Harklight takes on the colors of the new harklight.net: paper and plum in light mode, dusk plum in dark mode, and berry or apricot for links and main buttons. Replies, Retry and Edit stay easy to read in both modes."
+        },
+        {
+          "id": "unseen-dot-everywhere",
+          "symbol": "circle.fill",
+          "title": "A dot marks what you haven’t seen",
+          "detail": "Messages, FYIs, Progress and Chat replies you haven’t seen yet show a small dot, which goes away once you’ve seen them. Seen items no longer show an eye."
         }
       ]
     }

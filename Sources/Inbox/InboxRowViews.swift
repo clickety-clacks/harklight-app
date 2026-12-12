@@ -168,6 +168,20 @@ private struct InboxRowMark: View {
     }
 }
 
+/// The one mark for an unseen item: a small dot in the link color that goes
+/// away once the item is seen. VoiceOver reads it as "Unseen" in the row.
+struct UnseenDot: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Circle()
+            .fill(HarklightDesignSystem.palette(for: colorScheme).link)
+            .frame(width: 7, height: 7)
+            .accessibilityLabel("Unseen")
+            .accessibilityIdentifier("unseen-dot")
+    }
+}
+
 struct InboxRowContent: View {
     let row: InboxRequestRow
     var selected = false
@@ -228,28 +242,17 @@ struct InboxRowContent: View {
         if let progress = row.submissionProgress {
             InboxSubmissionProgressMark(progress: progress)
         }
-        // Only a chat with an unread turn is marked; a read chat shows nothing.
-        if row.chatUnread == true {
-            Image(systemName: "bubble.left.fill")
-                .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowStatusSymbolSize), weight: .semibold, relativeTo: .caption)
-                .frame(width: statusSize, height: statusSize)
-                .foregroundStyle(palette.amber)
-                .accessibilityLabel("Unread conversation")
+        if row.showsUnseenMark {
+            UnseenDot()
         }
-        if row.viewed == true {
-            Image(systemName: "eye")
-                .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowStatusSymbolSize), weight: .semibold, relativeTo: .caption)
-                .frame(width: statusSize, height: statusSize)
-                .foregroundStyle(palette.teal)
-                .accessibilityLabel("Seen")
-        }
-        if !(row.isProgress && row.usesAcknowledgement) &&
+        // Acknowledging is an answer, so it keeps its checkmark; Seen itself has no mark.
+        if row.usesAcknowledgement && !row.isProgress &&
             (row.localSeenSelected || row.informationalSeenStatus == .confirmed || row.serverSeen == true) {
-            Image(systemName: row.usesAcknowledgement ? "checkmark" : "eye")
+            Image(systemName: "checkmark")
                 .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowStatusSymbolSize), weight: .semibold, relativeTo: .caption)
                 .frame(width: statusSize, height: statusSize)
                 .foregroundStyle(palette.teal)
-                .accessibilityLabel(row.usesAcknowledgement ? "Acknowledged" : "Seen")
+                .accessibilityLabel("Acknowledged")
         }
     }
 

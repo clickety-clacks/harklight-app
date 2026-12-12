@@ -317,8 +317,7 @@ struct ProgressPageBar: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if row.isUnseenProgress {
-                    Circle().fill(.hkAmber).frame(width: 7, height: 7)
-                        .accessibilityLabel("Unseen")
+                    UnseenDot()
                 }
                 Text(row.title)
                     .harklightType(.rowTitle, scalesWithMessageText: true)
