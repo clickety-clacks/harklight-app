@@ -17,7 +17,7 @@ struct NativeAgentSetupAccount {
     var skill: URL { origin.appending(path: "agent-skills/harklight/SKILL.md") }
 
     func instructions(for harness: NativeAgentHarness) -> String {
-        let approval = "Use the Agent invitation I create at \(webSetup.absoluteString). Set up a separate named connection and tell me the name and code so I can match and approve it in Connections."
+        let signIn = "send me the sign-in link it gives you, or open it for me. I’ll sign in, check the connection name and choose Connect."
         switch harness {
         case .claudeCode, .codex:
             let installPath = harness == .claudeCode ? "~/.claude/skills/harklight/SKILL.md" : "~/.agents/skills/harklight/SKILL.md"
@@ -27,7 +27,7 @@ struct NativeAgentSetupAccount {
                 Use the setup guide: \(guide.absoluteString)
                 Install the Harklight skill at \(installPath): \(skill.absoluteString)
 
-                \(approval)
+                Install the Harklight Agent if it isn’t installed, run its setup for my Server at \(origin.absoluteString), and \(signIn)
 
                 Read the installed skill, send me a sample message, and wait for my reply in \(harness.rawValue).
                 """
@@ -36,7 +36,7 @@ struct NativeAgentSetupAccount {
                 Connect this Tightbeam installation to my Harklight account on \(origin.absoluteString).
 
                 Use the setup guide: \(guide.absoluteString)
-                Use your bundled Agent and the Harklight in Tightbeam guidance. Reuse the existing connection if this installation is already connected to this account. Otherwise, use the Agent invitation I create at \(webSetup.absoluteString), and tell me the connection name and code so I can match and approve it in Connections.
+                Use your bundled Agent and the Harklight in Tightbeam guidance. Reuse the existing connection if this installation is already connected to this account. Otherwise, run the Agent’s setup for my Server at \(origin.absoluteString), and \(signIn)
                 If the gateway needs activation, ask its operator to complete that step.
 
                 Once the connection is working, send me a sample message and wait for my reply.
