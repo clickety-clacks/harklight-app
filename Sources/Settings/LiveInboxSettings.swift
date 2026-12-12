@@ -39,6 +39,8 @@ struct LiveInboxSettings: View {
     }
 
     @State private var pendingAccountDeletion: AccountDeletion?
+    @State private var renamingAccount: NativeEnrollmentRecord?
+    @State private var accountRenameFailed = false
     @State private var isDeletingAccount = false
     @State private var accountDeletionFailed = false
 
@@ -240,6 +242,25 @@ struct LiveInboxSettings: View {
             }
         }
         .harklightSheetSurface()
+        .sheet(isPresented: Binding(get: { renamingAccount != nil }, set: { if !$0 { renamingAccount = nil } })) {
+            if let account = renamingAccount {
+                NavigationStack {
+                    NativeAccountNameForm(title: "Rename account",
+                                          name: account.savedAccountName ?? account.serverDisplayName ?? account.host,
+                                          save: { name in
+                                              do {
+                                                  try launch?.nameAccount(account, name)
+                                                  accountRenameFailed = false
+                                              } catch {
+                                                  accountRenameFailed = true
+                                              }
+                                              renamingAccount = nil
+                                          },
+                                          cancel: { renamingAccount = nil })
+                }
+                .harklightSheetSurface()
+            }
+        }
         .confirmationDialog("Delete account from this iPhone?", isPresented: Binding(
             get: { pendingAccountDeletion != nil },
             set: { if !$0 { pendingAccountDeletion = nil } }),
@@ -311,7 +332,7 @@ struct LiveInboxSettings: View {
         let accounts = launch.signedInAccounts
         let archives = launch.availableDisconnectedAccounts
         let linked = Dictionary(grouping: archives) { archive in
-            matchingAccount(for: archive.record, among: accounts)?.accountIdentity
+            archive.record.connectedAccount(among: accounts)?.accountIdentity
         }
         HarklightFormSection("Accounts") {
             ForEach(accounts, id: \.accountIdentity) { account in
@@ -336,6 +357,10 @@ struct LiveInboxSettings: View {
             }
             if accountSwitchFailed {
                 Text("This account could not be opened.")
+                    .foregroundStyle(.hkSecondary)
+            }
+            if accountRenameFailed {
+                Text("The account name could not be saved. Try again.")
                     .foregroundStyle(.hkSecondary)
             }
             NavigationLink("Sign in to another account") {
@@ -388,6 +413,14 @@ struct LiveInboxSettings: View {
 
     private func accountMenu(_ target: AccountDeletion) -> some View {
         Menu {
+            if let account = target.connected {
+                Button {
+                    renamingAccount = account
+                } label: {
+                    Label("Rename", systemImage: "pencil")
+                }
+                .disabled(isDeletingAccount || switchingAccount)
+            }
             accountDeleteButton(target)
         } label: {
             Image(systemName: "ellipsis.circle")
@@ -455,20 +488,6 @@ struct LiveInboxSettings: View {
         } icon: {
             Image(systemName: symbol)
         }
-    }
-
-    private func matchingAccount(for saved: NativeEnrollmentRecord,
-                                 among accounts: [NativeEnrollmentRecord]) -> NativeEnrollmentRecord? {
-        guard let person = saved.personID, !person.isEmpty else { return nil }
-        let matches = accounts.filter { account in
-            guard NativeAuthorityBinding.samePerson(account.personID, person) else { return false }
-            if let origin = saved.signedInOrigin {
-                return account.signedInOrigin == origin
-            }
-            return account.signedInOrigin == nil && !saved.trustedRootDER.isEmpty &&
-                saved.trustedRootDER == account.trustedRootDER && saved.deviceURL == account.deviceURL
-        }
-        return matches.count == 1 ? matches.first : nil
     }
 }
 

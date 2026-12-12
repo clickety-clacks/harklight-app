@@ -823,6 +823,16 @@ final class NativeGuidedJoinStore {
                                                 personID: response.personID)
             record.serverDisplayName = attempt.invitation.serverName
             record.accountDisplayName = attempt.invitation.personName
+            let saved = try enrollment.accounts()
+            if let earlier = saved.first(where: { $0.accountIdentity == record.accountIdentity }) {
+                record.accountName = earlier.accountName
+            } else {
+                var departed = try archivedDepartures().map(\.record)
+                if let current = try departure(), current.removed { departed.append(current.record) }
+                record.accountName = NativeAccountName.suggested(email: nil, serverName: record.serverDisplayName,
+                    host: record.host, otherNames: NativeAccountName.listedNames(accounts: saved, departed: departed))
+                record.accountNamePending = true
+            }
             record.foregroundRelayConfirmed = false
             record.notificationExplanationSeen = false
             if attempt.addingAccount == true {

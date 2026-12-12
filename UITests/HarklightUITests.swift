@@ -42,6 +42,7 @@ final class HarklightUITests: XCTestCase {
         code.tap()
         code.typeText("12345678")
         app.buttons["Sign in"].tap()
+        saveAccountName(in: app)
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertTrue(host.completedSignIn)
     }
@@ -53,6 +54,7 @@ final class HarklightUITests: XCTestCase {
         defer { app.terminate() }
 
         app.buttons["Continue previous sign-in"].tap()
+        saveAccountName(in: app)
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertTrue(host.completedSignIn)
         XCTAssertEqual(host.requestedEmails, ["reader@example.invalid"])
@@ -131,6 +133,7 @@ final class HarklightUITests: XCTestCase {
             XCTAssertTrue(picker.waitForExistence(timeout: 15), app.debugDescription)
             picker.tap()
         }
+        saveAccountName(in: app)
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 25), app.debugDescription)
         app.terminate()
         app.launch()
@@ -148,7 +151,7 @@ final class HarklightUITests: XCTestCase {
         defer { otherHost.close() }
         let otherPort = try await otherHost.start()
         let app = signInWithCode(namespace: namespace, port: port, addAccountPort: otherPort,
-                                 additionalArguments: ["--harklight-test-no-apns"])
+                                 additionalArguments: ["--harklight-test-no-apns"], accountName: "Studio")
         let discovery = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in host.advertisedAppBuild != nil }, object: nil)
         let discovered = await XCTWaiter.fulfillment(of: [discovery], timeout: 20)
@@ -171,6 +174,7 @@ final class HarklightUITests: XCTestCase {
             predicate: NSPredicate { _, _ in otherHost.advertisedAppBuild == installedBuild }, object: nil)
         let signedIn = await XCTWaiter.fulfillment(of: [otherSignIn], timeout: 20)
         XCTAssertEqual(signedIn, .completed, app.debugDescription)
+        saveAccountName(in: app, renameTo: "Home")
         app.terminate()
         app.launch()
         XCTAssertTrue(inboxSettings.waitForExistence(timeout: 20), app.debugDescription)
@@ -221,7 +225,7 @@ final class HarklightUITests: XCTestCase {
         let host = try SignInLoopbackHost(personID: namespace, displayName: "Studio")
         defer { host.close() }
         let port = try await host.start()
-        let app = signInWithCode(namespace: namespace, port: port)
+        let app = signInWithCode(namespace: namespace, port: port, accountName: "Studio")
         let liveFeed = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in host.openedFeeds > 0 }, object: nil)
         let connected = await XCTWaiter.fulfillment(of: [liveFeed], timeout: 20)
@@ -239,6 +243,148 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertEqual(title.label, "Update Harklight to keep using Studio")
         XCTAssertEqual(host.versionRefusals, 0)
+    }
+
+    /// Each added account opens with a name taken from its email; the person
+    /// keeps or changes it, renames it in Settings › Accounts, and switches
+    /// accounts by those names.
+    func testAddedAccountsAreNamedFromEmailAndCanBeRenamed() async throws {
+        let namespace = "Harklight.account-names-ui." + UUID().uuidString
+        let personal = try SignInLoopbackHost(personID: namespace, displayName: "Jane Doe",
+                                              email: "jane.doe@gmail.com")
+        defer { personal.close() }
+        let port = try await personal.start()
+        let work = try SignInLoopbackHost(personID: namespace + ".work", displayName: "Jane Doe",
+                                          email: "jane@acme.co.uk", deviceID: "ui-work-device")
+        defer { work.close() }
+        let workPort = try await work.start()
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-real-sign-in", "--harklight-test-no-apns"]
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = namespace
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = "https://localhost:\(port)"
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ADD_ORIGIN"] = "https://localhost:\(workPort)"
+        app.launch()
+        defer { app.terminate() }
+
+        // A personal mail provider gives the mailbox name.
+        enterSignInCode(in: app)
+        saveAccountName(in: app, expecting: "jane.doe", screenshot: "Name field default from a personal email")
+        let inboxSettings = app.buttons["inbox-settings"]
+        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 20), app.debugDescription)
+
+        // Any other email gives the organisation from its domain.
+        inboxSettings.tap()
+        let addAccount = app.buttons["Sign in to another account"]
+        XCTAssertTrue(addAccount.waitForExistence(timeout: 10), app.debugDescription)
+        addAccount.tap()
+        enterSignInCode(in: app)
+        saveAccountName(in: app, expecting: "Acme", screenshot: "Name field default from a work email")
+        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 20), app.debugDescription)
+
+        inboxSettings.tap()
+        let acme = app.buttons["Acme"]
+        XCTAssertTrue(acme.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(acme.isSelected)
+        let personalRow = app.buttons["jane.doe"]
+        XCTAssertTrue(personalRow.exists, app.debugDescription)
+        XCTAssertFalse(personalRow.isSelected)
+        attachScreenshot("Accounts named from their emails", from: app)
+
+        // Rename from Settings › Accounts.
+        let actions = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Actions for Acme")).firstMatch
+        XCTAssertTrue(actions.waitForExistence(timeout: 10), app.debugDescription)
+        actions.tap()
+        let rename = app.buttons["Rename"]
+        XCTAssertTrue(rename.waitForExistence(timeout: 10), app.debugDescription)
+        rename.tap()
+        let field = app.textFields["account-name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Rename account"].exists)
+        XCTAssertEqual(field.value as? String, "Acme")
+        replaceText(in: field, with: "Acme work")
+        attachScreenshot("Rename account", from: app)
+        app.buttons["account-name-save"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 10), app.debugDescription)
+        let renamed = app.buttons["Acme work"]
+        XCTAssertTrue(renamed.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(renamed.isSelected)
+        XCTAssertFalse(app.buttons["Acme"].exists)
+        attachScreenshot("Renamed account in Settings", from: app)
+
+        // The account list switches by name, and the names survive a relaunch.
+        personalRow.tap()
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(field.waitForExistence(timeout: 2), "a saved name is not asked again")
+        inboxSettings.tap()
+        XCTAssertTrue(personalRow.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(personalRow.isSelected)
+        XCTAssertTrue(renamed.exists)
+        XCTAssertFalse(renamed.isSelected)
+        attachScreenshot("Account switcher after relaunch", from: app)
+
+        // Signing out and back in as the same person keeps the chosen name.
+        renamed.tap()
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
+        inboxSettings.tap()
+        let signOut = app.buttons["Sign out…"]
+        for _ in 0..<8 where !(signOut.exists && signOut.isHittable) { app.swipeUp() }
+        XCTAssertTrue(signOut.exists, app.debugDescription)
+        signOut.tap()
+        let confirm = app.buttons["Sign out"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10), app.debugDescription)
+        confirm.tap()
+        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 20), app.debugDescription)
+        inboxSettings.tap()
+        XCTAssertTrue(personalRow.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(personalRow.isSelected, "signing out opens the remaining account")
+        attachScreenshot("Signed out of the renamed account", from: app)
+        let addAgain = app.buttons["Sign in to another account"]
+        XCTAssertTrue(addAgain.waitForExistence(timeout: 10), app.debugDescription)
+        addAgain.tap()
+        enterSignInCode(in: app)
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(field.waitForExistence(timeout: 3), "signing back in keeps the name")
+        inboxSettings.tap()
+        let current = app.buttons.matching(NSPredicate(format: "label == %@ AND selected == true", "Acme work")).firstMatch
+        XCTAssertTrue(current.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(personalRow.isSelected)
+        XCTAssertFalse(app.buttons["Acme"].exists)
+        attachScreenshot("Name kept after signing out and back in", from: app)
+
+        // A signed-out account still listed by name keeps that name taken.
+        let workActions = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Actions for Acme work")).firstMatch
+        XCTAssertTrue(workActions.waitForExistence(timeout: 10), app.debugDescription)
+        workActions.tap()
+        XCTAssertTrue(rename.waitForExistence(timeout: 10), app.debugDescription)
+        rename.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 10), app.debugDescription)
+        replaceText(in: field, with: "ACME")
+        app.buttons["account-name-save"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 10), app.debugDescription)
+        for _ in 0..<8 where !(signOut.exists && signOut.isHittable) { app.swipeUp() }
+        signOut.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10), app.debugDescription)
+        confirm.tap()
+        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 20), app.debugDescription)
+
+        let colleague = try SignInLoopbackHost(personID: namespace + ".colleague", displayName: "Jane Smith",
+                                               email: "jane@acme.co.uk", deviceID: "ui-colleague-device")
+        defer { colleague.close() }
+        let colleaguePort = try await colleague.start()
+        app.terminate()
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ADD_ORIGIN"] = "https://localhost:\(colleaguePort)"
+        app.launch()
+        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 20), app.debugDescription)
+        inboxSettings.tap()
+        XCTAssertTrue(app.buttons["ACME"].waitForExistence(timeout: 10), "the signed-out account is still listed")
+        XCTAssertTrue(addAgain.waitForExistence(timeout: 10), app.debugDescription)
+        addAgain.tap()
+        enterSignInCode(in: app)
+        saveAccountName(in: app, expecting: "jane@acme.co.uk",
+                        screenshot: "Name field default when the organisation name is taken")
     }
 
     func testUnreadableStoreAtLaunchKeepsSignedInPhoneOutOfSignInAndReconnects() async throws {
@@ -273,7 +419,7 @@ final class HarklightUITests: XCTestCase {
 
     /// Completes email-code sign-in against the isolated loopback account.
     private func signInWithCode(namespace: String, port: UInt16, addAccountPort: UInt16? = nil,
-                                additionalArguments: [String] = []) -> XCUIApplication {
+                                additionalArguments: [String] = [], accountName: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-real-sign-in"] + additionalArguments
         app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = namespace
@@ -283,8 +429,37 @@ final class HarklightUITests: XCTestCase {
         }
         app.launch()
         enterSignInCode(in: app)
+        saveAccountName(in: app, renameTo: accountName)
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
         return app
+    }
+
+    /// An added account opens with its name field; checks the default, optionally
+    /// replaces it, and saves it. Returns the saved name.
+    @discardableResult
+    private func saveAccountName(in app: XCUIApplication, expecting expected: String? = nil,
+                                 renameTo name: String? = nil, screenshot: String? = nil) -> String {
+        let field = app.textFields["account-name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Name this account"].exists)
+        let offered = field.value as? String ?? ""
+        XCTAssertFalse(offered.isEmpty, "the name field starts with a default")
+        if let expected { XCTAssertEqual(offered, expected) }
+        if let screenshot { attachScreenshot(screenshot, from: app) }
+        if let name { replaceText(in: field, with: name) }
+        app.buttons["account-name-save"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 10), app.debugDescription)
+        return name ?? offered
+    }
+
+    private func replaceText(in field: XCUIElement, with text: String) {
+        field.tap()
+        let previous = field.value as? String ?? ""
+        if !previous.isEmpty {
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap()
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count))
+        }
+        field.typeText(text)
     }
 
     private func enterSignInCode(in app: XCUIApplication) {
@@ -1392,6 +1567,7 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     private let listener: NWListener
     private let personID: String
     private let displayName: String?
+    private let email: String?
     private let deviceID: String
     private let offersAccountChoice: Bool
     private let interruptFirstRedemption: Bool
@@ -1425,10 +1601,11 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     /// How many times a signed-in app has opened its live change feed.
     var openedFeeds: Int { lock.withLock { feeds } }
 
-    init(personID: String, displayName: String? = nil, deviceID: String = "ui-device",
+    init(personID: String, displayName: String? = nil, email: String? = nil, deviceID: String = "ui-device",
          offersAccountChoice: Bool = false, interruptFirstRedemption: Bool = false) throws {
         self.personID = personID
         self.displayName = displayName
+        self.email = email
         self.deviceID = deviceID
         self.offersAccountChoice = offersAccountChoice
         self.interruptFirstRedemption = interruptFirstRedemption
@@ -1580,6 +1757,7 @@ private final class SignInLoopbackHost: @unchecked Sendable {
             response = ["person_id": personID, "device_id": deviceID, "duplicate": false,
                         "method": "email_code", "old_device": "unknown"]
             if let displayName { response["display_name"] = displayName }
+            if let email { response["email"] = email }
         case "/v2/me":
             response = ["account": ["state": "active"], "features": [:], "limits": [:],
                         "server": ["id": String(repeating: "a", count: 32)],

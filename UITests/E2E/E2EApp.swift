@@ -38,10 +38,12 @@ struct E2EApp {
     /// Returns the device id the owner approved.
     @discardableResult
     func join(driver: E2EDriver, invitation: String, deviceName: String, person: String? = nil,
-              server: String? = nil, allowNotifications: Bool = false, previousBuild: Bool = false) throws -> String? {
+              server: String? = nil, allowNotifications: Bool = false, previousBuild: Bool = false,
+              keepsAccountNameOpen: Bool = false) throws -> String? {
         submitInvitation(invitation, previousBuild: previousBuild)
         return try approveJoin(driver: driver, deviceName: deviceName, person: person,
-                               server: server, allowNotifications: allowNotifications)
+                               server: server, allowNotifications: allowNotifications,
+                               keepsAccountNameOpen: keepsAccountNameOpen)
     }
 
     func submitInvitation(_ invitation: String, previousBuild: Bool = false) {
@@ -66,11 +68,70 @@ struct E2EApp {
 
     @discardableResult
     func approveJoin(driver: E2EDriver, deviceName: String, person: String? = nil,
-                     server: String? = nil, allowNotifications: Bool = false) throws -> String? {
+                     server: String? = nil, allowNotifications: Bool = false,
+                     keepsAccountNameOpen: Bool = false) throws -> String? {
         let code = submitJoin(deviceName: deviceName)
         let device = try driver.approve(code: code, person: person, server: server)
-        try waitForInbox(within: 180, allowNotifications: allowNotifications)
+        try waitForInbox(within: 180, allowNotifications: allowNotifications,
+                         keepsAccountNameOpen: keepsAccountNameOpen)
         return device
+    }
+
+    /// The default name the app offers for an account signed in with `email`:
+    /// the mailbox name at a personal mail provider, else the organisation
+    /// from the domain.
+    static func defaultAccountName(email: String) -> String {
+        let personal: Set<String> = [
+            "gmail.com", "googlemail.com", "icloud.com", "me.com", "mac.com", "outlook.com", "hotmail.com",
+            "live.com", "msn.com", "yahoo.com", "aol.com", "proton.me", "protonmail.com", "fastmail.com",
+            "gmx.com", "hey.com"
+        ]
+        let parts = email.split(separator: "@", omittingEmptySubsequences: false)
+        let domain = parts.last.map { $0.lowercased() } ?? ""
+        if personal.contains(domain) { return parts.dropLast().joined(separator: "@") }
+        var labels = domain.split(separator: ".").map(String.init)
+        let countryDomain = labels.count > 2 && labels.last?.count == 2
+        if labels.count > 1 { labels.removeLast() }
+        if countryDomain, ["co", "com", "org", "net", "ac", "gov", "edu", "or", "ne"].contains(labels.last!) {
+            labels.removeLast()
+        }
+        let organisation = labels.last ?? ""
+        return organisation.prefix(1).uppercased() + organisation.dropFirst()
+    }
+
+    /// The name field an added account opens with.
+    var accountNameField: XCUIElement { app.textFields["account-name"] }
+
+    /// Checks the default name offered for an added account, optionally
+    /// replaces it, and saves it.
+    @discardableResult
+    func nameAccount(expecting expected: String? = nil, renameTo name: String? = nil,
+                     screenshot: String? = nil) -> String {
+        let field = accountNameField
+        XCTAssertTrue(field.waitForExistence(timeout: Self.timeout), "an added account offers a name")
+        XCTAssertTrue(app.staticTexts["Name this account"].exists, "the name sheet says what it is for")
+        if let expected {
+            XCTAssertEqual(field.value as? String, expected, "the default name follows the account's email or server")
+        }
+        if let screenshot { attachScreen(screenshot) }
+        let offered = field.value as? String ?? ""
+        XCTAssertFalse(offered.isEmpty, "the name field starts with a default")
+        if let name {
+            replaceText(in: field, with: name)
+        }
+        app.buttons["account-name-save"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 10), "saving the name closes the sheet")
+        return name ?? offered
+    }
+
+    func replaceText(in field: XCUIElement, with text: String) {
+        field.tap()
+        let previous = field.value as? String ?? ""
+        if !previous.isEmpty, previous != field.placeholderValue {
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap()
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count))
+        }
+        field.typeText(text)
     }
 
     func submitJoin(deviceName: String) -> String {
@@ -148,7 +209,9 @@ struct E2EApp {
             XCTAssertTrue(picker.waitForExistence(timeout: Self.timeout), "Hosted offers the fixture account")
             picker.tap()
         }
-        try waitForInbox(within: 180)
+        try waitForInbox(within: 180, keepsAccountNameOpen: true)
+        nameAccount(expecting: Self.defaultAccountName(email: address), screenshot: "Hosted account name default")
+        try waitForInbox()
     }
 
     /// The signed-out Welcome screen: it offers Sign in and an invitation.
@@ -158,12 +221,14 @@ struct E2EApp {
     /// the Inbox is shown.
     /// With `allowNotifications`, turns notifications on and allows them
     /// when the system asks.
-    func waitForInbox(within seconds: TimeInterval = 90, allowNotifications: Bool = false) throws {
+    func waitForInbox(within seconds: TimeInterval = 90, allowNotifications: Bool = false,
+                      keepsAccountNameOpen: Bool = false) throws {
         let deadline = Date().addingTimeInterval(seconds)
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let labels = allowNotifications ? ["Continue", "Turn on notifications", "Not now", "Check again"]
             : ["Continue", "Not now", "Check again"]
-        while !inboxReady.exists && Date() < deadline {
+        // An added account offers its name over the Inbox first.
+        while !inboxReady.exists && !accountNameField.exists && Date() < deadline {
             let allow = springboard.buttons["Allow"]
             if allowNotifications, allow.exists { allow.tap() }
             if app.staticTexts["Waiting for approval"].exists {
@@ -174,15 +239,24 @@ struct E2EApp {
             } else {
                 tapFirstShown(labels)
             }
-            if inboxReady.waitForExistence(timeout: 3) { break }
+            if inboxReady.waitForExistence(timeout: 3) || accountNameField.exists { break }
         }
-        guard inboxReady.exists else {
+        if accountNameField.exists {
+            if keepsAccountNameOpen { return }
+            nameAccount()
+        }
+        guard inboxReady.waitForExistence(timeout: 10) else {
             attachScreen("inbox-not-reached")
             throw E2EUIError("the Inbox did not appear")
         }
         // Notification permission is asked by the system; answer it if shown.
         let answer = springboard.buttons[allowNotifications ? "Allow" : "Don’t Allow"]
         if answer.exists { answer.tap() }
+        // The name sheet can follow the Inbox by a moment; keep the default
+        // unless the journey checks it.
+        if accountNameField.waitForExistence(timeout: 2), !keepsAccountNameOpen {
+            nameAccount()
+        }
     }
 
     /// The inbox row for a message title, found through Search so a full inbox

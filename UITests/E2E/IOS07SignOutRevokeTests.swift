@@ -105,6 +105,86 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         XCTAssertNotNil(phone.row(titled: currentMessage.title))
     }
 
+    /// IOS-07 account names: each Server account added by invitation opens
+    /// with a default name (the Server's name, as an invitation carries no
+    /// email); the person renames accounts at that step and in Settings ›
+    /// Accounts, switches by name, and the names survive a relaunch.
+    func testAddedServerAccountsAreNamedRenamedAndSwitched() throws {
+        let driver = try E2EDriver.connect()
+        _ = try driver.addServer("named")
+        let firstAgent = try driver.enrollAgent("names-first")
+        let secondAgent = try driver.enrollAgent("names-second", server: "named")
+        let firstMessage = try firstAgent.send("fyi", title: "First named account message")
+        let secondMessage = try secondAgent.send("fyi", title: "Second named account message")
+        let servers = try XCTUnwrap(try driver.stack()["servers"] as? [String: [String: Any]])
+        let mainServer = try XCTUnwrap(servers["main"]?["name"] as? String)
+        let namedServer = try XCTUnwrap(servers["named"]?["name"] as? String)
+
+        let phone = E2EApp()
+        let app = phone.app
+        phone.launch()
+        try phone.join(driver: driver, invitation: try driver.invitation(), deviceName: "Account names phone",
+                       keepsAccountNameOpen: true)
+        // An invitation carries no email, so the default is the Server's name.
+        phone.nameAccount(expecting: mainServer, renameTo: "studio-mac", screenshot: "Server account name default")
+        XCTAssertNotNil(phone.row(titled: firstMessage.title))
+
+        showSecondInvitation(try driver.invitation(server: "named"), in: phone)
+        let add = app.buttons["Add account"]
+        XCTAssertTrue(add.waitForExistence(timeout: 15))
+        phone.tapScrolling(add)
+        try phone.approveJoin(driver: driver, deviceName: "Account names phone", server: "named",
+                              keepsAccountNameOpen: true)
+        let secondDefault = phone.nameAccount(expecting: namedServer,
+                                              screenshot: "Second Server account name default")
+        XCTAssertNotNil(phone.row(titled: secondMessage.title))
+
+        openSettings(phone)
+        let first = app.buttons["studio-mac"]
+        let second = app.buttons[secondDefault]
+        assertAccount(second, isCurrent: true, in: phone)
+        assertAccount(first, isCurrent: false, in: phone)
+        phone.attachScreen("Accounts show their names")
+
+        renameAccount(from: secondDefault, to: "Example Server", in: phone)
+        let renamed = app.buttons["Example Server"]
+        assertAccount(renamed, isCurrent: true, in: phone)
+        XCTAssertFalse(app.buttons[secondDefault].exists)
+        phone.attachScreen("Account renamed in Settings")
+
+        // The account list switches by name.
+        phone.tapScrolling(first)
+        XCTAssertNotNil(phone.row(titled: firstMessage.title))
+        app.terminate()
+        phone.launch()
+        try phone.waitForInbox(keepsAccountNameOpen: true)
+        XCTAssertFalse(phone.accountNameField.waitForExistence(timeout: 3), "a saved name is not asked again")
+        openSettings(phone)
+        assertAccount(app.buttons["studio-mac"], isCurrent: true, in: phone)
+        assertAccount(app.buttons["Example Server"], isCurrent: false, in: phone)
+        phone.attachScreen("Account switcher after relaunch")
+    }
+
+    private func renameAccount(from current: String, to name: String, in phone: E2EApp) {
+        let app = phone.app
+        let actions = app.buttons["Actions for \(current)"].exists
+            ? app.buttons["Actions for \(current)"]
+            : app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Actions for \(current) on ")).firstMatch
+        XCTAssertTrue(phone.reveal(actions), "each account offers its actions")
+        actions.tap()
+        let rename = app.buttons["Rename"]
+        XCTAssertTrue(rename.waitForExistence(timeout: 10), "the account actions offer Rename")
+        rename.tap()
+        let field = phone.accountNameField
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "Rename opens the name field")
+        XCTAssertTrue(app.staticTexts["Rename account"].exists)
+        XCTAssertEqual(field.value as? String, current, "Rename starts from the current name")
+        phone.replaceText(in: field, with: name)
+        phone.attachScreen("Rename account")
+        app.buttons["account-name-save"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 10))
+    }
+
     func testStandaloneAgentSetupFromSettingsAndSampleReply() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let origin = environment["HARKLIGHT_STANDALONE_FIXTURE_ORIGIN"],
@@ -183,14 +263,14 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         guard let origin = environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"],
               let mail = environment["HARKLIGHT_HOSTED_FIXTURE_MAIL"].flatMap(URL.init(string:)),
               let firstEmail = environment["HARKLIGHT_FIRST_AGENT_FIXTURE_EMAIL"],
-              let firstAccount = environment["HARKLIGHT_FIRST_AGENT_FIXTURE_ACCOUNT"],
-              let secondEmail = environment["HARKLIGHT_FIRST_AGENT_FIXTURE_SECOND_EMAIL"],
-              let secondAccount = environment["HARKLIGHT_FIRST_AGENT_FIXTURE_SECOND_ACCOUNT"] else {
+              let secondEmail = environment["HARKLIGHT_FIRST_AGENT_FIXTURE_SECOND_EMAIL"] else {
             throw XCTSkip("Requires two eligible synthetic Hosted accounts and their isolated mailbox.")
         }
-        let host = try XCTUnwrap(URL(string: origin)?.host)
-        let unnamedFirst = "\(host) · Account 1"
-        let unnamedSecond = "\(host) · Account 2"
+        // Each added account is named from its email; a second account whose
+        // default is already taken is named with its full email.
+        let firstTitle = E2EApp.defaultAccountName(email: firstEmail)
+        let secondDefault = E2EApp.defaultAccountName(email: secondEmail)
+        let secondTitle = secondDefault.lowercased() == firstTitle.lowercased() ? secondEmail : secondDefault
 
         let phone = E2EApp(extraArguments: ["--harklight-test-no-apns"])
         let app = phone.app
@@ -201,7 +281,8 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         defer { app.terminate() }
 
         let prompt = app.staticTexts["Connect your first agent"]
-        try await signInToHosted(email: firstEmail, mailbox: mail, in: phone, waitForInbox: false)
+        try await signInToHosted(email: firstEmail, mailbox: mail, in: phone, waitForInbox: false,
+                                 expectedName: firstTitle)
         XCTAssertTrue(prompt.waitForExistence(timeout: 30))
         XCTAssertTrue(app.staticTexts["Get a question from your agent and answer it here."].exists)
         phone.attachScreen("Hosted first agent offer over Inbox")
@@ -243,11 +324,11 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         phone.attachScreen("Settings return after deferring Hosted setup")
 
         phone.tapScrolling(app.buttons["Sign in to another account"])
-        try await signInToHosted(email: secondEmail, mailbox: mail, in: phone, waitForInbox: false)
+        try await signInToHosted(email: secondEmail, mailbox: mail, in: phone, waitForInbox: false,
+                                 expectedName: secondTitle)
         XCTAssertTrue(prompt.waitForExistence(timeout: 30), "The first account's dismissal does not suppress the second.")
         app.buttons["Connect an agent"].tap()
         XCTAssertTrue(app.staticTexts["Connect your agents"].firstMatch.waitForExistence(timeout: 10))
-        let secondTitle = app.staticTexts[secondAccount].exists ? secondAccount : unnamedSecond
         XCTAssertTrue(app.staticTexts[secondTitle].exists)
         XCTAssertTrue(app.staticTexts[origin].exists)
         XCTAssertTrue(app.buttons["Codex"].exists)
@@ -257,7 +338,6 @@ final class IOS07SignOutRevokeTests: XCTestCase {
 
         openSettings(phone)
         assertAccount(app.buttons[secondTitle], isCurrent: true, in: phone)
-        let firstTitle = app.buttons[firstAccount].exists ? firstAccount : unnamedFirst
         phone.tapScrolling(app.buttons[firstTitle])
         XCTAssertTrue(phone.inboxReady.waitForExistence(timeout: E2EApp.timeout))
         XCTAssertFalse(prompt.waitForExistence(timeout: 5))
@@ -343,9 +423,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
     func testStandaloneOwnerCodeFirstSignInAndAddingToHosted() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let standaloneOrigin = environment["HARKLIGHT_STANDALONE_FIXTURE_ORIGIN"],
-              let standaloneAccount = environment["HARKLIGHT_STANDALONE_FIXTURE_ACCOUNT_NAME"],
               let hostedOrigin = environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"],
-              let hostedAccount = environment["HARKLIGHT_HOSTED_FIXTURE_ACCOUNT_NAME"],
               let email = environment["HARKLIGHT_HOSTED_FIXTURE_EMAIL"],
               let mail = environment["HARKLIGHT_HOSTED_FIXTURE_MAIL"].flatMap(URL.init(string:)),
               let fixture = environment["HARKLIGHT_STANDALONE_FIXTURE_URL"].flatMap(URL.init(string:)) else {
@@ -355,12 +433,14 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         let first = E2EApp(extraArguments: ["--harklight-test-no-apns"])
         first.launch()
         defer { first.app.terminate() }
-        try await signInToStandalone(standaloneOrigin, fixture: fixture, in: first)
+        let firstAdded = try await signInToStandalone(standaloneOrigin, fixture: fixture, in: first,
+                                                      screenshot: "Server sign-in account name default")
+        let firstName = try XCTUnwrap(firstAdded)
         first.app.terminate()
         first.launch()
         try first.waitForInbox()
         openSettings(first)
-        assertAccount(first.app.buttons[standaloneAccount], isCurrent: true, in: first)
+        assertAccount(first.app.buttons[firstName], isCurrent: true, in: first)
         first.app.terminate()
 
         let phone = E2EApp(extraArguments: ["--harklight-test-no-apns"])
@@ -368,17 +448,17 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = hostedOrigin
         phone.launch()
         defer { app.terminate() }
-        try await signInToHosted(email: email, mailbox: mail, in: phone)
+        let hostedTitle = E2EApp.defaultAccountName(email: email)
+        try await signInToHosted(email: email, mailbox: mail, in: phone,
+                                 screenshot: "Hosted account name default")
         openSettings(phone)
-        let hostedServer = try XCTUnwrap(URL(string: hostedOrigin)?.host)
-        let currentHosted = app.buttons.matching(NSPredicate(
-            format: "label == %@ OR (label == %@ AND value == %@)",
-            hostedAccount, hostedServer, "Current")).firstMatch
-        assertAccount(currentHosted, isCurrent: true, in: phone)
-        let hostedTitle = currentHosted.label
         let hosted = app.buttons[hostedTitle]
+        assertAccount(hosted, isCurrent: true, in: phone)
         phone.tapScrolling(app.buttons["Sign in to another account"])
-        try await signInToStandalone(standaloneOrigin, fixture: fixture, in: phone)
+        let standaloneAdded = try await signInToStandalone(standaloneOrigin, fixture: fixture, in: phone,
+                                                           renameTo: "studio-mac")
+        let standaloneAccount = try XCTUnwrap(standaloneAdded)
+        XCTAssertEqual(standaloneAccount, "studio-mac")
 
         app.terminate()
         phone.launch()
@@ -401,8 +481,9 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         assertAccount(standalone, isCurrent: true, in: phone)
         assertAccount(hosted, isCurrent: false, in: phone)
 
+        // Signing in again keeps the account and its name.
         phone.tapScrolling(app.buttons["Sign in to another account"])
-        try await signInToStandalone(standaloneOrigin, fixture: fixture, in: phone)
+        try await signInToStandalone(standaloneOrigin, fixture: fixture, in: phone, expectsName: false)
         openSettings(phone)
         assertAccount(standalone, isCurrent: true, in: phone)
         assertAccount(hosted, isCurrent: false, in: phone)
@@ -441,7 +522,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         XCTAssertTrue(approval.approved)
         try phone.waitForInbox(within: 180)
         openSettings(phone)
-        assertAccount(app.buttons[invite.accountName], isCurrent: true, in: phone)
+        assertAccount(app.buttons[invite.serverName], isCurrent: true, in: phone)
         let setup = app.buttons["Connect an agent"]
         XCTAssertTrue(phone.reveal(setup))
         phone.tapScrolling(setup)
@@ -453,7 +534,12 @@ final class IOS07SignOutRevokeTests: XCTestCase {
 
     private struct StandaloneCode: Decodable { let code: String }
 
-    private func signInToStandalone(_ origin: String, fixture: URL, in phone: E2EApp) async throws {
+    /// Signs in with the owner's code and, for an added account, saves its
+    /// name (optionally replaced). Returns the saved name.
+    @discardableResult
+    private func signInToStandalone(_ origin: String, fixture: URL, in phone: E2EApp,
+                                    renameTo: String? = nil, expectsName: Bool = true,
+                                    screenshot: String? = nil) async throws -> String? {
         enterStandaloneAddress(origin, in: phone)
         let app = phone.app
         let destination = app.staticTexts["sign-in-server-destination"]
@@ -468,7 +554,12 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         field.tap()
         field.typeText(issued.code)
         phone.tapScrolling(app.buttons["Sign in"])
-        try phone.waitForInbox(within: 120)
+        try phone.waitForInbox(within: 120, keepsAccountNameOpen: true)
+        guard expectsName else {
+            XCTAssertFalse(phone.accountNameField.waitForExistence(timeout: 3), "signing in again keeps the name")
+            return nil
+        }
+        return phone.nameAccount(renameTo: renameTo, screenshot: screenshot)
     }
 
     private func enterStandaloneAddress(_ origin: String, in phone: E2EApp) {
@@ -504,7 +595,6 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         guard let origin = environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"],
               let email = environment["HARKLIGHT_HOSTED_FIXTURE_EMAIL"],
               let mail = environment["HARKLIGHT_HOSTED_FIXTURE_MAIL"].flatMap(URL.init(string:)),
-              let hostedAccount = environment["HARKLIGHT_HOSTED_FIXTURE_ACCOUNT_NAME"],
               let connections = environment["HARKLIGHT_CONNECTIONS_FIXTURE_URL"].flatMap(URL.init(string:)) else {
             throw XCTSkip("Requires a synthetic Hosted mailbox and the standalone Connections browser fixture.")
         }
@@ -517,10 +607,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
 
         try await signInToHosted(email: email, mailbox: mail, in: phone)
         openSettings(phone)
-        let hostedServer = try XCTUnwrap(URL(string: origin)?.host)
-        let hosted = app.buttons.matching(NSPredicate(
-            format: "label == %@ OR (label == %@ AND value == %@)",
-            hostedAccount, hostedServer, "Current")).firstMatch
+        let hosted = app.buttons[E2EApp.defaultAccountName(email: email)]
         assertAccount(hosted, isCurrent: true, in: phone)
         let hostedTitle = hosted.label
         let hostedRow = app.buttons[hostedTitle]
@@ -570,7 +657,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         phone.launch()
         try phone.waitForInbox()
         openSettings(phone)
-        let standalone = app.buttons[invite.accountName]
+        let standalone = app.buttons[invite.serverName]
         assertAccount(standalone, isCurrent: true, in: phone)
         assertAccount(hostedRow, isCurrent: false, in: phone)
         assertOneAccountsSection(in: app)
@@ -597,7 +684,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         assertAccount(hostedRow, isCurrent: false, in: phone)
         assertSavedAccount(on: savedServer, in: phone)
         phone.attachScreen("Two connected accounts and the disconnected fixture in one Accounts list")
-        try verifyLocalAccountDeletion(standalone: standalone, standaloneName: invite.accountName,
+        try verifyLocalAccountDeletion(standalone: standalone, standaloneName: invite.serverName,
                                        standaloneServer: invite.serverName, hosted: hostedRow,
                                        savedServer: savedServer, in: phone)
     }
@@ -607,8 +694,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         guard let origin = environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"],
               let email = environment["HARKLIGHT_HOSTED_FIXTURE_EMAIL"],
               let mail = environment["HARKLIGHT_HOSTED_FIXTURE_MAIL"].flatMap(URL.init(string:)),
-              let hostedServer = URL(string: origin)?.host,
-              let hostedAccount = environment["HARKLIGHT_HOSTED_FIXTURE_ACCOUNT_NAME"] else {
+              URL(string: origin)?.host != nil else {
             throw XCTSkip("Requires a synthetic Hosted mailbox and the isolated native Server fixture.")
         }
         let driver = try E2EDriver.connect()
@@ -623,9 +709,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
 
         try await signInToHosted(email: email, mailbox: mail, in: phone)
         openSettings(phone)
-        let hosted = app.buttons.matching(NSPredicate(
-            format: "label == %@ OR (label == %@ AND value == %@)",
-            hostedAccount, hostedServer, "Current")).firstMatch
+        let hosted = app.buttons[E2EApp.defaultAccountName(email: email)]
         assertAccount(hosted, isCurrent: true, in: phone)
         let hostedRow = app.buttons[hosted.label]
         closeSettings(phone)
@@ -864,8 +948,11 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Account")).firstMatch.exists)
     }
 
+    /// Signs in with an emailed code. The added account offers its default
+    /// name, taken from the email (or `expectedName`), which is kept.
     private func signInToHosted(email: String, mailbox: URL, in phone: E2EApp,
-                                waitForInbox: Bool = true) async throws {
+                                waitForInbox: Bool = true, expectedName: String? = nil,
+                                screenshot: String? = nil) async throws {
         struct Mail: Decodable {
             let id: String
             let to: [String]
@@ -899,8 +986,10 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         codeField.tap()
         codeField.typeText(try XCTUnwrap(code, "The isolated mailbox received no code."))
         app.buttons["Sign in"].tap()
+        phone.nameAccount(expecting: expectedName ?? E2EApp.defaultAccountName(email: email), screenshot: screenshot)
         if waitForInbox { try phone.waitForInbox() }
     }
+
 
     private func showSecondInvitation(_ invitation: String, in phone: E2EApp) {
         openSettings(phone)

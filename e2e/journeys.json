@@ -189,6 +189,13 @@
         "test": "HarklightE2EUITests/IOS07SignOutRevokeTests/testOwnerRevokesThisDevice"
       },
       {
+        "name": "IOS-07 added Server accounts are named, renamed and switched by name",
+        "areas": [
+          "enroll"
+        ],
+        "test": "HarklightE2EUITests/IOS07SignOutRevokeTests/testAddedServerAccountsAreNamedRenamedAndSwitched"
+      },
+      {
         "name": "IOS-08 a notification opens the right message",
         "areas": [
           "push"
@@ -296,6 +303,13 @@
           "enroll"
         ],
         "test": "HarklightE2EUITests/IOS07SignOutRevokeTests/testOwnerRevokesThisDevice"
+      },
+      {
+        "name": "IOS-07 added Server accounts are named, renamed and switched by name",
+        "areas": [
+          "enroll"
+        ],
+        "test": "HarklightE2EUITests/IOS07SignOutRevokeTests/testAddedServerAccountsAreNamedRenamedAndSwitched"
       },
       {
         "name": "IOS-08 a notification opens the right message",
