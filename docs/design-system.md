@@ -74,9 +74,9 @@ Points equal the page's CSS pixels. A percentage means that color mixed at that 
 | `on-beam` | #341e37 | #ffffff | Text and symbols on a filled beam color |
 | `inverse` / `on-inverse` | #faf6e9 / #351f37 | #351f37 / #faf6e9 | The send-answer button |
 | `accent-fill` / `on-accent` | #ffb980 apricot / #351f37 | #763450 berry / #ffffff | Primary action: Send in chat, Settings Done |
-| `link` | #ffb980 apricot | #763450 berry | App tint: links, selected tab, sign-in and enrollment controls |
+| `link` | #ffb980 apricot | #763450 berry | App tint: links, the sort control, sign-in and enrollment controls |
 
-`amber` in light (#7d5100) is the darker beam used for symbols, text and lines. `amber` stays the warning and High color only; links and the selected tab use `link`, so they no longer share the warning color.
+`amber` in light (#7d5100) is the darker beam used for symbols, text and lines. `amber` stays the warning, High and unread-chat-flag color only; links and other tinted controls use `link`, so they no longer share the warning color.
 
 ### 4.2 Derived colors
 
@@ -130,9 +130,9 @@ Each entry names the page section that draws it, what today's code calls it (a p
 
 Today: the root tab bar, with `.searchable(text:placement: .sidebar, prompt: "Search messages")` on each tab's list.
 
-WHEN the inbox is showing on iPhone, THE app SHALL show a stock tab bar with the Inbox and Replied tabs grouped at the bottom leading end and a search-role tab that the system shows as a separate round button at the trailing end. The selected tab SHALL take `link` and the other `text`. Search SHALL be one `.searchable` on the tab view with the prompt "Search messages". One tap on search SHALL focus the field above the keyboard on iPhone, and leaving search SHALL return to the previous tab. The search field that floats above the tab bar today SHALL be removed. On iPad the system SHALL place the tab bar, with its search tab, near the top, and the list panel SHALL have no search field. WHILE a message is open on iPhone, the tab bar SHALL be hidden. Serves: [WI] "bottom-left ordinary tabs with separate round bottom-right search per the page's Apple-checked coder notes"; [A1]; [A6].
+WHEN the inbox is showing on iPhone, THE app SHALL show a stock tab bar with the Inbox and Replied tabs grouped at the bottom leading end and a search-role tab that the system shows as a separate round button at the trailing end. The tabs are Apple's stock controls and draw their own selected and unselected states. Search SHALL be one `.searchable` on the tab view with the prompt "Search messages". One tap on search SHALL focus the field above the keyboard on iPhone, and leaving search SHALL return to the previous tab. The search field that floats above the tab bar today SHALL be removed. On iPad the system SHALL place the tab bar, with its search tab, near the top, and the list panel SHALL have no search field. WHILE a message is open on iPhone, the tab bar SHALL be hidden. Serves: [WI] "bottom-left ordinary tabs with separate round bottom-right search per the page's Apple-checked coder notes"; [A1]; [A6].
 
-*Check*: on iPhone, Inbox and Replied sit together at the bottom left and a round magnifier sits at the bottom right, with no field above them. One tap on the magnifier raises the keyboard with "Search messages" focused just above it. Dismissing it returns to Inbox. In dark the selected tab label is #ffb980, in light #763450. On iPad the search tab is in the top bar and the list panel has no search field.
+*Check*: on iPhone, Inbox and Replied sit together at the bottom left and a round magnifier sits at the bottom right, with no field above them. One tap on the magnifier raises the keyboard with "Search messages" focused just above it. Dismissing it returns to Inbox. The selected tab is drawn by the system control. On iPad the search tab is in the top bar and the list panel has no search field.
 
 ### C2. Inbox row [A1], [INV]
 
@@ -227,7 +227,7 @@ WHEN a message is open on iPad, THE row for it in the prioritized list SHALL tak
 
 None is open. Both questions raised in the draft were decided by the Client PO in [PO-V].
 
-- **Q1. Dark "Delivered" color. RESOLVED (Client PO, 2026-11-13).** The drawings color "Delivered" in the site's faint gray #5f6b82, which is 3.3:1 on the dark sheet. The PO ruled that a drafting slip against the page's own small-label rule and the November 12 readability ruling. Dark "Delivered" uses `label`, #9aa4b8 (7.2:1), as in 4.1 and C8. Light #4f5a6e (7.0:1) is unchanged.
+- **Q1. Dark "Delivered" color. RESOLVED (Client PO, 2026-11-13).** The drawings color "Delivered" in the site's faint gray #5f6b82, which is 3.3:1 on the dark sheet. The PO ruled that a drafting slip against the page's own small-label rule and the November 12 readability ruling. Dark "Delivered" uses `label`, #9aa4b8 (7.2:1) at the time, as in 4.1 and C8; light was #4f5a6e (7.0:1). With the Go for a walk palette `label` is #dee4d9 on #4a3048 in dark and #354b41 on white in light (section 4.1).
 - **Q2. Surfaces the page does not draw. RESOLVED (Client PO, 2026-11-13).** They take the new color and type tokens with today's layout, wording and behavior, and no surface keeps the Clawline look. No extra drawings are needed (R8).
 
 ## 9. Where it lives in the code

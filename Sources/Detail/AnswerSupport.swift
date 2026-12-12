@@ -941,7 +941,9 @@ struct ReplyChoiceCard: View {
                             .accessibilityIdentifier("request-reply-retry")
                     }
                 }
-                .tint(messageColors.beam)
+                // A Request's violet measures under 4.5:1 on the dark picked fill,
+                // so its Edit and Retry take the text color (App owner ruling).
+                .tint(messageColors.type == .request ? messageColors.text : messageColors.beam)
                 .padding(.horizontal, HarklightDesignSystem.shape(.replyFailureHorizontalPadding))
                 .padding(.vertical, HarklightDesignSystem.shape(.replyFailureVerticalPadding))
             }
