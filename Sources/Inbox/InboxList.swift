@@ -831,7 +831,7 @@ struct InboxList: View {
     private var listTint: Color {
         guard let selected,
               let item = rows.first(where: { $0.id == selected }) else {
-            return designPalette.amber
+            return designPalette.link
         }
         return designPalette.openRowFill(item.resolvedMessageType)
     }
