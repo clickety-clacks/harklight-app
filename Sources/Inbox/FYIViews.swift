@@ -528,7 +528,9 @@ struct FYIList: View {
                     .contentShape(Rectangle())
                     .onTapGesture { open(item.key) }
                 if item.showsUnseenMark {
+                    // Centered on the sender line.
                     UnseenDot()
+                        .frame(height: HarklightDesignSystem.shape(.rowInitials))
                 }
             }
             if let body = item.bodyText {
