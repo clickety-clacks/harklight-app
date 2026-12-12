@@ -215,6 +215,9 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         XCTAssertTrue(phone.reveal(text("~/.claude/skills/harklight/SKILL.md", in: app)))
         XCTAssertTrue(text(origin + "/agent-skills/SKILL.md", in: app).exists)
         XCTAssertTrue(text(origin + "/agent-skills/harklight/SKILL.md", in: app).exists)
+        XCTAssertTrue(text("send me the sign-in link it gives you", in: app).exists,
+                      "the agent connects through the web sign-in")
+        XCTAssertFalse(text("Agent invitation", in: app).exists)
         phone.attachScreen("Claude Code instructions and selected Server links")
         phone.tapScrolling(app.buttons["Copy instructions"])
         XCTAssertTrue(app.buttons["Copied"].waitForExistence(timeout: 5))
