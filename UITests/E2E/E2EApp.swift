@@ -349,12 +349,14 @@ struct E2EApp {
         element.tap()
     }
 
-    /// The open detail shows a completed Seen: an Acknowledged card, or, for
-    /// Seen, no Seen control at all (a seen item carries no mark).
-    func showsCompletedSeen() -> Bool {
-        app.descendants(matching: .any)["request-seen-confirmation"].firstMatch.exists ||
-            (app.scrollViews["message-card-scroll"].exists &&
-             !app.buttons["request-seen-action"].exists && !app.buttons["request-finish-seen"].exists)
+    /// The open detail shows a completed answer: the Acknowledged card, or,
+    /// for Seen, no Seen control and no Seen mark at all.
+    func showsCompletedSeen(acknowledges: Bool) -> Bool {
+        let card = app.descendants(matching: .any)["request-seen-confirmation"].firstMatch
+        if acknowledges { return card.exists && card.label.contains("Acknowledged") }
+        return app.scrollViews["message-card-scroll"].exists && !card.exists &&
+            !app.descendants(matching: .any)["informational-seen-status"].firstMatch.exists &&
+            !app.buttons["request-seen-action"].exists && !app.buttons["request-finish-seen"].exists
     }
 
     func attachScreen(_ name: String) {

@@ -72,7 +72,9 @@ final class IOS02AnswerTests: XCTestCase {
                 XCTAssertTrue(app.descendants(matching: .any)[mark].firstMatch.waitForExistence(timeout: E2EApp.timeout),
                               "\(sent.title) shows as answered in Replied")
             } else {
-                try eventually("\(sent.title) shows as answered in Replied") { phone.showsCompletedSeen() }
+                try eventually("\(sent.title) shows as answered in Replied") {
+                    phone.showsCompletedSeen(acknowledges: fyiOutcome == "acknowledged")
+                }
             }
             if sent.title == other.title {
                 XCTAssertTrue(app.descendants(matching: .any).matching(

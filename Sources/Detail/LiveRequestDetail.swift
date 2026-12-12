@@ -864,7 +864,9 @@ struct LiveRequestDetail: View {
     private var lifecycleSeenStatus: InformationalSeenStatus? {
         guard isSupersedesReadOnly, request.inboxStateIsCurrent, let status = request.informationalSeenStatus,
               (status != .available || isSupersedesReadOnly),
-              !(seenActionIsComplete && !isSupersedesReadOnly) else { return nil }
+              !(seenActionIsComplete && !isSupersedesReadOnly),
+              // A seen item carries no mark; Acknowledged keeps its check.
+              !hidesCompletedSeenButton else { return nil }
         return status
     }
 

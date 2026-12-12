@@ -1073,7 +1073,7 @@
           "id": "seen-detail-no-mark",
           "symbol": "eye.slash",
           "title": "No Seen mark on opened items",
-          "detail": "After you tap Seen, the message no longer shows a Seen card or check. The Seen button simply goes away. Acknowledged still shows its check."
+          "detail": "Once your Seen is confirmed, the message no longer shows a Seen card or check, and the Seen button goes away. Sending and Retry still show while Seen goes through, and Acknowledged still shows its check."
         }
       ]
     }

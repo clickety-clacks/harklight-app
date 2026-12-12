@@ -121,7 +121,9 @@ final class IOS06SecondDeviceTests: XCTestCase {
             try other.fyiAnswerRecorded(byToolbar, kind: answer)
         }
         try phone.open(titled: byToolbar.title, tab: "Replied")
-        try eventually("Replied shows Seen as confirmed", timeout: E2EApp.timeout) { phone.showsCompletedSeen() }
+        try eventually("Replied shows Seen as confirmed", timeout: E2EApp.timeout) {
+            phone.showsCompletedSeen(acknowledges: usesAcknowledgement)
+        }
     }
 
     func testReplacementKeepsTheEarlierChatReadOnlyAndChatSurvivesRelaunch() throws {
