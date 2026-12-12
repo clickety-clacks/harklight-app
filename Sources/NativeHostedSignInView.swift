@@ -211,8 +211,12 @@ final class NativeHostedEmailCode {
 
     private struct Seed: Decodable {
         let csrfToken: String
+        let signupURL: URL?
 
-        enum CodingKeys: String, CodingKey { case csrfToken = "csrf_token" }
+        enum CodingKeys: String, CodingKey {
+            case csrfToken = "csrf_token"
+            case signupURL = "signup_url"
+        }
     }
 
     private struct Reply: Decodable {
@@ -250,10 +254,15 @@ final class NativeHostedEmailCode {
 
     deinit { session.invalidateAndCancel() }
 
-    func request(_ email: String) async throws {
+    func start() async throws -> URL? {
         let start = endpoint("start").appending(queryItems: [URLQueryItem(name: "transaction", value: transaction)])
         let seed = try await send(URLRequest(url: start), as: Seed.self)
         csrfToken = seed.csrfToken
+        return seed.signupURL
+    }
+
+    func request(_ email: String) async throws {
+        if csrfToken == nil { _ = try await start() }
         let reply = try await post("request", ["email": email])
         guard reply.status == .codeRequested else { throw Failure.unavailable }
     }

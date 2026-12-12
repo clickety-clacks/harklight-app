@@ -25,6 +25,88 @@ final class HarklightUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Welcome to Harklight"].exists)
     }
 
+    func testHostedSignupDisabledAndServerSignInHasNoSignup() async throws {
+        let host = try SignInLoopbackHost(personID: UUID().uuidString)
+        defer { host.close() }
+        let app = try await launchSignup(host)
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["Email me a code"].waitForExistence(timeout: 10))
+        let seeded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in host.startedNativeSignIn }, object: nil)
+        let seededResult = await XCTWaiter.fulfillment(of: [seeded], timeout: 10)
+        XCTAssertEqual(seededResult, .completed)
+        XCTAssertFalse(app.buttons["hosted-sign-up"].exists)
+        app.buttons["Sign in to a Server"].tap()
+        XCTAssertTrue(app.textFields["sign-in-server"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.buttons["hosted-sign-up"].exists)
+    }
+
+    func testHostedSignupWithoutCardOpensAccountAndPersists() async throws {
+        try await signupJourney(card: false)
+    }
+
+    func testHostedSignupWithCardOpensAccountAndPersists() async throws {
+        try await signupJourney(card: true)
+    }
+
+    func testHostedSignupCancelReturnsToSignIn() async throws {
+        let host = try SignInLoopbackHost(personID: UUID().uuidString, signupMode: 1)
+        defer { host.close() }
+        let app = try await launchSignup(host)
+        defer { app.terminate() }
+        try openSignupBrowser(in: app)
+        let cancel = app.buttons["Cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
+        cancel.tap()
+        XCTAssertTrue(app.buttons["hosted-sign-up"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["Email me a code"].exists)
+        XCTAssertFalse(host.completedSignIn)
+    }
+
+    private func launchSignup(_ host: SignInLoopbackHost) async throws -> XCUIApplication {
+        let port = try await host.start()
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-real-sign-in", "--harklight-test-no-apns"]
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = "Harklight.signup-ui." + UUID().uuidString
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = "https://localhost:\(port)"
+        app.launch()
+        return app
+    }
+
+    private func openSignupBrowser(in app: XCUIApplication) throws {
+        let signup = app.buttons["hosted-sign-up"]
+        XCTAssertTrue(signup.waitForExistence(timeout: 15), app.debugDescription)
+        signup.tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        if springboard.buttons["Continue"].waitForExistence(timeout: 3) {
+            springboard.buttons["Continue"].tap()
+        }
+        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 15), app.debugDescription)
+    }
+
+    private func signupJourney(card: Bool) async throws {
+        let host = try SignInLoopbackHost(personID: UUID().uuidString, signupMode: card ? 2 : 1)
+        defer { host.close() }
+        let app = try await launchSignup(host)
+        defer { app.terminate() }
+        try openSignupBrowser(in: app)
+        let create = app.webViews.links["Create account"]
+        XCTAssertTrue(create.waitForExistence(timeout: 10), app.debugDescription)
+        create.tap()
+        if card {
+            let collect = app.webViews.links["Save card and continue"]
+            XCTAssertTrue(collect.waitForExistence(timeout: 10), app.debugDescription)
+            XCTAssertFalse(host.completedSignIn)
+            collect.tap()
+        }
+        saveAccountName(in: app)
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(host.completedSignIn)
+        XCTAssertTrue(host.requestedEmails.isEmpty, "Signup must not restart the native email sign-in form.")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
+    }
+
     func testNewEmailDoesNotResumeInterruptedSignIn() async throws {
         let host = try SignInLoopbackHost(personID: UUID().uuidString, interruptFirstRedemption: true)
         defer { host.close() }
@@ -1571,6 +1653,9 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     private let deviceID: String
     private let offersAccountChoice: Bool
     private let interruptFirstRedemption: Bool
+    private let signupMode: Int?
+    private var nativeStarted = false
+    var startedNativeSignIn: Bool { lock.withLock { nativeStarted } }
     private var connections: [NWConnection] = []
     private let lock = NSLock()
     private var verifiedCode = false
@@ -1602,7 +1687,8 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     var openedFeeds: Int { lock.withLock { feeds } }
 
     init(personID: String, displayName: String? = nil, email: String? = nil, deviceID: String = "ui-device",
-         offersAccountChoice: Bool = false, interruptFirstRedemption: Bool = false) throws {
+         offersAccountChoice: Bool = false, interruptFirstRedemption: Bool = false, signupMode: Int? = nil) throws {
+        self.signupMode = signupMode
         self.personID = personID
         self.displayName = displayName
         self.email = email
@@ -1699,8 +1785,27 @@ private final class SignInLoopbackHost: @unchecked Sendable {
         var response: [String: Any]
         switch path {
         case "/v2/auth/transactions": response = ["transaction": "ui-sign-in"]
+        case "/account/signup/", "/account/signup/card", "/account/signup/complete":
+            let content: String
+            if path == "/account/signup/complete" {
+                lock.withLock { verifiedCode = true }
+                let reply = "HTTP/1.1 302 Found\r\nLocation: harklight://sign-in?transaction=ui-sign-in\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
+                return
+            } else if path == "/account/signup/card" {
+                content = "<h1>Trial with card</h1><a href='/account/signup/complete'>Save card and continue</a>"
+            } else {
+                let next = signupMode == 2 ? "/account/signup/card" : "/account/signup/complete"
+                content = "<h1>Create your Hosted account</h1><a href='\(next)'>Create account</a>"
+            }
+            let html = Data(("<!doctype html><html><head><meta name='viewport' content='width=device-width'></head><body>" + content + "</body></html>").utf8)
+            let reply = Data("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(html.count)\r\nConnection: close\r\n\r\n".utf8) + html
+            connection.send(content: reply, completion: .contentProcessed { _ in connection.cancel() })
+            return
         case "/account/sign-in/native/start":
-            replyJSON(connection, status: "200 OK", response: ["csrf_token": "ui-csrf"],
+            lock.withLock { nativeStarted = true }
+            let signup: Any = signupMode == nil ? NSNull() : "https://localhost:\(listener.port!.rawValue)/account/signup/?return=app&transaction=ui-sign-in"
+            replyJSON(connection, status: "200 OK", response: ["csrf_token": "ui-csrf", "signup_url": signup],
                       extra: "Set-Cookie: sessionid=ui-session; Path=/account; Secure; HttpOnly\r\n")
             return
         case "/account/sign-in/native/request", "/account/sign-in/native/resend",

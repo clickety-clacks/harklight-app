@@ -1748,7 +1748,7 @@ final class NativeAppLaunch {
     }
 
     func beginSharedSignIn(origin: URL, rememberMethod: Bool, allowsLegacyRecovery: Bool,
-                           addingAccount: Bool = false) async throws -> NativePendingSignIn {
+                           addingAccount: Bool = false, persist: Bool = true) async throws -> NativePendingSignIn {
         try Task.checkCancellation()
         guard !deletingLocalAccount else { throw NativeJoinError.superseded }
         let transport = try signInTransport(origin, nil)
@@ -1758,8 +1758,12 @@ final class NativeAppLaunch {
         let pending = NativePendingSignIn(origin: origin, transaction: transaction,
                                           rememberMethod: rememberMethod, allowsLegacyRecovery: allowsLegacyRecovery,
                                           redemption: nil, addingAccount: addingAccount)
-        try enrollment.savePendingSignIn(pending)
+        if persist { try enrollment.savePendingSignIn(pending) }
         return pending
+    }
+
+    func saveSharedSignIn(_ pending: NativePendingSignIn) throws {
+        try enrollment.savePendingSignIn(pending)
     }
 
     func finishSharedSignIn(_ expected: NativePendingSignIn, code: String? = nil) async throws {
