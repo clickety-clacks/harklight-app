@@ -189,6 +189,17 @@ jobs:
         if: github.event_name != 'workflow_dispatch'
         run: python3 ci_scripts/check_release_notes_archive.py --repo . --commit "$GITHUB_SHA"
 
+  type-tints:
+    name: Message type tints
+    if: github.event_name != 'schedule' && !inputs.run_history
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Check type tint distinctness and contrast
+        run: python3 ci_scripts/check_type_tints.py
+
   # Runner budget: the two short macOS jobs below run on main pushes and on
   # labelled pull requests, only when App sources changed. The long simulator
   # jobs run only on request, at most one at a time each.

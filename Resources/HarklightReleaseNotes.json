@@ -1092,6 +1092,12 @@
           "symbol": "circle.fill",
           "title": "A cleaner FYI Digest",
           "detail": "Each FYI you haven’t seen now has its dot at the top right, where the … button was. Swipe an FYI to mark it Seen."
+        },
+        {
+          "id": "dark-mode-type-colors",
+          "symbol": "paintpalette",
+          "title": "Each message type has its own color again",
+          "detail": "An open request, FYI, success, warning or blocker again has its own soft background color: near-black in dark mode and near-white in light mode, instead of plain plum."
         }
       ]
     }

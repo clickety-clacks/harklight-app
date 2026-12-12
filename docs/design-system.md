@@ -82,7 +82,7 @@ Points equal the page's CSS pixels. A percentage means that color mixed at that 
 
 | Token | Dark | Light |
 |---|---|---|
-| Type tint, open message background | type color 8% over `background`: request #3c2747, info #382a47, done #372c42, warning #442c3a, error #44273a | bright (dark-mode) type color 16% over `background`: request #ebe5ed, info #e2eced, done #e1f0e2, warning #fbefd2, error #fbe5d2 |
+| Type tint, open message background | `derived.typeTint` tokens, see below | `derived.typeTint` tokens, see below |
 | Urgent row wash | coral 16%: #542f3d | bright coral 24%: #fbdcc7 |
 | High row wash | amber 12%: #4c323b | bright amber 26%: #fbeac3 |
 | Urgent and high row edge | 2 pt line in `coral` or `amber` on the leading edge | same, light values |
@@ -90,6 +90,18 @@ Points equal the page's CSS pixels. A percentage means that color mixed at that 
 | Reply text pane | black 24% over the card | white 48% over the card |
 | iPad open row | fill type color 15%; 8 pt leading bar of type color 55% over `background` | same, light values |
 | Sheet dimming | #160d18 at 91% | #351f37 at 32% |
+
+**Type tints.** Each type tint is a token stored as a literal value in `Design/tokens.json` (`derived.typeTint`); no surface recomputes it. Dark tints are off-black tints of the type's hue (OKLCH L 0.24, C 0.045). Light tints are off-white tints (OKLCH L 0.95, C 0.04).
+
+| Type (`typeTint` key / CSS var) | Dark | Light |
+|---|---|---|
+| request, multiple choice (`request` / `--tint-request`) | #1e1b33 | #edebff |
+| FYI, information (`info` / `--tint-info`) | #0b2133 | #daf2ff |
+| done, success (`done` / `--tint-done`) | #00261f | #d3f8ef |
+| warning (`warning` / `--tint-warn`) | #2a1d03 | #fcedd1 |
+| blocker, error (`error` / `--tint-error`) | #31170d | #ffe6da |
+
+CI (`ci_scripts/check_type_tints.py`) checks, per mode, that every pair of tints and each tint against `background` differ by OKLab ΔE ≥ 0.02, and that `text`, `secondary` and the type's own color reach 4.5:1 on every tint.
 
 ### 4.3 Type
 
