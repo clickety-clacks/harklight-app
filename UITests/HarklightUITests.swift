@@ -62,6 +62,34 @@ final class HarklightUITests: XCTestCase {
         XCTAssertFalse(host.completedSignIn)
     }
 
+    func testHostedSignupUsesFreshTransactionAfterProbeExpiresAndAfterCancel() async throws {
+        let host = try SignInLoopbackHost(personID: UUID().uuidString, signupMode: 2)
+        defer { host.close() }
+        let app = try await launchSignup(host)
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["hosted-sign-up"].waitForExistence(timeout: 15))
+        // Expire the appearance probe without waiting for the real pending window.
+        host.expireSignupTransactions()
+        try openSignupBrowser(in: app)
+        XCTAssertTrue(app.webViews.links["Create account"].waitForExistence(timeout: 10), app.debugDescription)
+        let firstTap = host.signupBrowserTransaction
+        XCTAssertEqual(firstTap, "ui-sign-in-2")
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.buttons["hosted-sign-up"].waitForExistence(timeout: 10))
+        host.expireSignupTransactions()
+        try openSignupBrowser(in: app)
+        let create = app.webViews.links["Create account"]
+        XCTAssertTrue(create.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(host.signupBrowserTransaction, "ui-sign-in-3")
+        create.tap()
+        let card = app.webViews.links["Save card and continue"]
+        XCTAssertTrue(card.waitForExistence(timeout: 10), app.debugDescription)
+        card.tap()
+        saveAccountName(in: app)
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(host.completedSignIn, "The freshly minted browser transaction must also be used at exchange.")
+    }
+
     private func launchSignup(_ host: SignInLoopbackHost) async throws -> XCUIApplication {
         let port = try await host.start()
         let app = XCUIApplication()
@@ -1654,6 +1682,14 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     private let offersAccountChoice: Bool
     private let interruptFirstRedemption: Bool
     private let signupMode: Int?
+    private var signupTransactionCount = 0
+    private var expiredSignupThrough = 0
+    private var browserTransaction: String?
+    private var completedSignupTransaction: String?
+    var signupBrowserTransaction: String? { lock.withLock { browserTransaction } }
+    func expireSignupTransactions() {
+        lock.withLock { expiredSignupThrough = signupTransactionCount }
+    }
     private var nativeStarted = false
     var startedNativeSignIn: Bool { lock.withLock { nativeStarted } }
     private var connections: [NWConnection] = []
@@ -1751,7 +1787,7 @@ private final class SignInLoopbackHost: @unchecked Sendable {
                 if next.count - boundary.upperBound >= length {
                     let path = lines[0].split(separator: " ").dropFirst().first.map(String.init) ?? ""
                     let body = Data(next[boundary.upperBound...].prefix(length))
-                    reply(connection, path: path.components(separatedBy: "?")[0], header: header, body: body)
+                    reply(connection, target: path, header: header, body: body)
                     return
                 }
             }
@@ -1759,7 +1795,11 @@ private final class SignInLoopbackHost: @unchecked Sendable {
         }
     }
 
-    private func reply(_ connection: NWConnection, path: String, header: String, body: Data) {
+    private func reply(_ connection: NWConnection, target: String, header: String, body: Data) {
+        let components = URLComponents(string: "https://localhost" + target)
+        let path = components?.path ?? target
+        let transaction = components?.queryItems?.first { $0.name == "transaction" }?.value ?? ""
+
         let build = header.components(separatedBy: "\r\n")
             .first { $0.lowercased().hasPrefix("harklight-ios-app-build:") }
             .flatMap { Int($0.dropFirst("harklight-ios-app-build:".count).trimmingCharacters(in: .whitespaces)) }
@@ -1784,19 +1824,33 @@ private final class SignInLoopbackHost: @unchecked Sendable {
         let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
         var response: [String: Any]
         switch path {
-        case "/v2/auth/transactions": response = ["transaction": "ui-sign-in"]
+        case "/v2/auth/transactions":
+            let reference = lock.withLock {
+                if signupMode != nil {
+                    signupTransactionCount += 1
+                    return "ui-sign-in-\(signupTransactionCount)"
+                }
+                return "ui-sign-in"
+            }
+            response = ["transaction": reference]
         case "/account/signup/", "/account/signup/card", "/account/signup/complete":
+            let number = Int(transaction.replacingOccurrences(of: "ui-sign-in-", with: "")) ?? 0
+            guard lock.withLock({ number > expiredSignupThrough && number <= signupTransactionCount }) else {
+                replyJSON(connection, status: "410 Gone", response: ["error": "flow_expired"])
+                return
+            }
+            if path == "/account/signup/" { lock.withLock { browserTransaction = transaction } }
             let content: String
             if path == "/account/signup/complete" {
-                lock.withLock { verifiedCode = true }
-                let reply = "HTTP/1.1 302 Found\r\nLocation: harklight://sign-in?transaction=ui-sign-in\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                lock.withLock { verifiedCode = true; completedSignupTransaction = transaction }
+                let reply = "HTTP/1.1 302 Found\r\nLocation: harklight://sign-in?transaction=\(transaction)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                 connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
                 return
             } else if path == "/account/signup/card" {
-                content = "<h1>Trial with card</h1><a href='/account/signup/complete'>Save card and continue</a>"
+                content = "<h1>Trial with card</h1><a href='/account/signup/complete?transaction=\(transaction)'>Save card and continue</a>"
             } else {
                 let next = signupMode == 2 ? "/account/signup/card" : "/account/signup/complete"
-                content = "<h1>Create your Hosted account</h1><a href='\(next)'>Create account</a>"
+                content = "<h1>Create your Hosted account</h1><a href='\(next)?transaction=\(transaction)'>Create account</a>"
             }
             let html = Data(("<!doctype html><html><head><meta name='viewport' content='width=device-width'></head><body>" + content + "</body></html>").utf8)
             let reply = Data("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(html.count)\r\nConnection: close\r\n\r\n".utf8) + html
@@ -1804,7 +1858,7 @@ private final class SignInLoopbackHost: @unchecked Sendable {
             return
         case "/account/sign-in/native/start":
             lock.withLock { nativeStarted = true }
-            let signup: Any = signupMode == nil ? NSNull() : "https://localhost:\(listener.port!.rawValue)/account/signup/?return=app&transaction=ui-sign-in"
+            let signup: Any = signupMode == nil ? NSNull() : "https://localhost:\(listener.port!.rawValue)/account/signup/?return=app&transaction=\(transaction)"
             replyJSON(connection, status: "200 OK", response: ["csrf_token": "ui-csrf", "signup_url": signup],
                       extra: "Set-Cookie: sessionid=ui-session; Path=/account; Secure; HttpOnly\r\n")
             return
@@ -1845,7 +1899,7 @@ private final class SignInLoopbackHost: @unchecked Sendable {
             }
         case "/v2/auth/sign-in":
             guard lock.withLock({ verifiedCode }),
-                  fields["transaction"] as? String == "ui-sign-in",
+                  fields["transaction"] as? String == lock.withLock({ completedSignupTransaction ?? "ui-sign-in" }),
                   let key = fields["public_key"] as? String else {
                 replyJSON(connection, status: "401 Unauthorized", response: ["error": "unauthorized"])
                 return

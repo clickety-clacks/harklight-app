@@ -382,7 +382,6 @@ struct NativeSharedSignInView: View {
     @State private var showingAccounts = false
     @State private var passkeyAvailable = false
     @State private var signupURL: URL?
-    @State private var signupPending: NativePendingSignIn?
     @State private var passkeyTask: Task<Void, Never>?
     @State private var canResumeSignIn = false
     @State private var busy = false
@@ -521,8 +520,8 @@ struct NativeSharedSignInView: View {
                 }
                 .buttonStyle(.bordered)
             }
-            if let signupURL {
-                Button("Sign up") { passkeyTask = run { try await signUp(at: signupURL) } }
+            if signupURL != nil {
+                Button("Sign up") { passkeyTask = run(signUp) }
                     .frame(maxWidth: .infinity)
                     .accessibilityIdentifier("hosted-sign-up")
             }
@@ -597,14 +596,19 @@ struct NativeSharedSignInView: View {
             let attempt = NativeHostedEmailCode(origin: origin, transaction: pending.transaction.reference)
             let url = try await attempt.start()
             try Task.checkCancellation()
-            signupPending = pending
             signupURL = url
-        } catch { signupURL = nil; signupPending = nil }
+        } catch { signupURL = nil }
     }
 
-    private func signUp(at url: URL) async throws {
-        guard let pending = signupPending else { return }
+    private func signUp() async throws {
         focus = nil
+        let pending = try await launch.beginSharedSignIn(origin: origin, rememberMethod: false,
+            allowsLegacyRecovery: false, addingAccount: addingAccount, persist: false)
+        let attempt = NativeHostedEmailCode(origin: origin, transaction: pending.transaction.reference)
+        let url = try await attempt.start()
+        try Task.checkCancellation()
+        signupURL = url
+        guard let url else { return }
         try launch.saveSharedSignIn(pending)
         let callback = try await NativeSignInSheet().authenticate(url)
         try Task.checkCancellation()
@@ -687,7 +691,6 @@ struct NativeSharedSignInView: View {
         code = ""
         message = nil
         signupURL = nil
-        signupPending = nil
         step = .email
     }
 
