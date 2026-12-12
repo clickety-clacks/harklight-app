@@ -1085,7 +1085,7 @@
           "id": "agent-setup-web-sign-in",
           "symbol": "link",
           "title": "Connect agents with a sign-in link",
-          "detail": "The instructions you copy for Claude Code, Codex or Tightbeam now have your agent give you a sign-in link. Sign in, check the connection name and choose Connect."
+          "detail": "The instructions you copy for Claude Code, Codex or Tightbeam now have your agent give you a sign-in link. Sign in, check the connection name and choose Connect. Codex setup starts a service that returns replies to the conversation that sent the request."
         },
         {
           "id": "fyi-row-unseen-dot",
