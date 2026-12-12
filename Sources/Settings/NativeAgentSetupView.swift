@@ -21,6 +21,9 @@ struct NativeAgentSetupAccount {
         switch harness {
         case .claudeCode, .codex:
             let installPath = harness == .claudeCode ? "~/.claude/skills/harklight/SKILL.md" : "~/.agents/skills/harklight/SKILL.md"
+            let waitForReply = harness == .codex
+                ? "Harklight Agent setup starts the reply service. Run harklight-agent --account codex service status and tell me if it reports a problem. If it is available, read the installed skill, send me a sample message from this conversation, and end your turn. My reply will return here automatically."
+                : "Read the installed skill, send me a sample message, and wait for my reply in Claude Code."
             return """
                 Connect \(harness.rawValue) to my Harklight account on \(origin.absoluteString).
 
@@ -29,7 +32,7 @@ struct NativeAgentSetupAccount {
 
                 Install the Harklight Agent if it isn’t installed, run its setup for my Server at \(origin.absoluteString), and \(signIn)
 
-                Read the installed skill, send me a sample message, and wait for my reply in \(harness.rawValue).
+                \(waitForReply)
                 """
         case .tightbeam:
             return """
