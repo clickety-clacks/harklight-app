@@ -839,7 +839,7 @@
           "id": "hosted-signup-from-sign-in",
           "symbol": "person.badge.plus",
           "title": "Create a Hosted account from sign-in",
-          "detail": "When Hosted signup is available, choose Sign up on iPhone or iPad and finish account setup in the browser. Harklight opens your new account when setup is complete."
+          "detail": "When Hosted signup is available, choose Sign up on iPhone or iPad and finish account setup in the browser. Harklight opens your new account when setup is complete. Each signup starts fresh, even after leaving sign-in open or cancelling an earlier attempt."
         },
         {
           "id": "hosted-first-agent-prompt",
