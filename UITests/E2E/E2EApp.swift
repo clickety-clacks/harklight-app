@@ -353,7 +353,7 @@ struct E2EApp {
     /// for Seen, no Seen control and no Seen mark at all.
     func showsCompletedSeen(acknowledges: Bool) -> Bool {
         let card = app.descendants(matching: .any)["request-seen-confirmation"].firstMatch
-        if acknowledges { return card.exists && card.label.contains("Acknowledged") }
+        if acknowledges { return card.exists && card.staticTexts["Acknowledged"].exists }
         return app.scrollViews["message-card-scroll"].exists && !card.exists &&
             !app.descendants(matching: .any)["informational-seen-status"].firstMatch.exists &&
             !app.buttons["request-seen-action"].exists && !app.buttons["request-finish-seen"].exists

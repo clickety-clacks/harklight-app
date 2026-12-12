@@ -110,7 +110,7 @@ final class TwoDeviceServerCacheUITests: XCTestCase {
                                       timeout: TimeInterval) -> Bool {
         let completed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             let card = app.descendants(matching: .any)["request-seen-confirmation"].firstMatch
-            if acknowledges { return card.exists && card.label.contains("Acknowledged") }
+            if acknowledges { return card.exists && card.staticTexts["Acknowledged"].exists }
             return app.scrollViews["message-card-scroll"].exists && !card.exists &&
                 !app.descendants(matching: .any)["informational-seen-status"].firstMatch.exists &&
                 !app.buttons["request-seen-action"].exists && !app.buttons["request-finish-seen"].exists
