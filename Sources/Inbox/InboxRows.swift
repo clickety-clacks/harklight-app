@@ -106,14 +106,14 @@ struct InboxRequestRow: Identifiable {
 
     /// Whether the row carries the unseen dot: an item not yet Seen, or one
     /// with an unread Chat reply. A Seen item carries no mark.
-    var showsUnseenMark: Bool {
-        if chatUnread == true { return true }
+    var showsUnseenMark: Bool { chatUnread == true || isUnseenItem }
+
+    /// Not yet Seen, by the same rules the counts use.
+    var isUnseenItem: Bool {
         guard !isRetracted else { return false }
         if isProgress { return isUnseenProgress }
-        if let viewed { return !viewed }
-        guard isFYI, !localSeenSelected else { return false }
-        if let informationalSeenStatus { return informationalSeenStatus == .available }
-        return serverSeen == false
+        if isFYI { return isUnseenFYI }
+        return viewed == false
     }
 
     private var isUnseen: Bool {

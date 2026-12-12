@@ -122,9 +122,7 @@ struct ReplyItemNormalRowContent: View {
         .padding(.vertical, HarklightDesignSystem.shape(.rowVerticalPadding))
         .inboxRowSurface(priority: priority, openType: selected ? .request : nil)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(unseen
-            ? String(localized: "Unseen, Chat reply from \(senderLabel) about \(MessageMarkdown.visibleText(parentTitle))")
-            : String(localized: "Chat reply from \(senderLabel) about \(MessageMarkdown.visibleText(parentTitle))"))
+        .accessibilityLabel(String(localized: "Chat reply from \(senderLabel) about \(MessageMarkdown.visibleText(parentTitle))"))
     }
 }
 

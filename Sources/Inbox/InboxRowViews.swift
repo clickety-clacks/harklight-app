@@ -171,13 +171,14 @@ private struct InboxRowMark: View {
 /// The one mark for an unseen item: a small dot in the link color that goes
 /// away once the item is seen. VoiceOver reads it as "Unseen" in the row.
 struct UnseenDot: View {
+    var label: Text = Text("Unseen")
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Circle()
             .fill(HarklightDesignSystem.palette(for: colorScheme).link)
             .frame(width: 7, height: 7)
-            .accessibilityLabel("Unseen")
+            .accessibilityLabel(label)
             .accessibilityIdentifier("unseen-dot")
     }
 }
@@ -243,7 +244,10 @@ struct InboxRowContent: View {
             InboxSubmissionProgressMark(progress: progress)
         }
         if row.showsUnseenMark {
-            UnseenDot()
+            // An unread Chat keeps its existing spoken wording.
+            UnseenDot(label: row.isUnseenItem && row.chatUnread == true
+                      ? Text("Unseen, Unread conversation")
+                      : row.isUnseenItem ? Text("Unseen") : Text("Unread conversation"))
         }
         // Acknowledging is an answer, so it keeps its checkmark; Seen itself has no mark.
         if row.usesAcknowledgement && !row.isProgress &&
