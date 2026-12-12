@@ -18,8 +18,6 @@ struct MessageHeading: View {
     var messageType: HarklightMessageType = .request
     var metadata = MessageMetadataPresentation()
     var inFYIList = false
-    /// Shows the unseen dot after the title.
-    var unseen = false
     var detail: Detail? = nil
     @ScaledMetric(relativeTo: .caption) private var badgeScale: CGFloat = 1
     @Environment(\.colorScheme) private var colorScheme
@@ -67,9 +65,6 @@ struct MessageHeading: View {
                 .foregroundStyle(palette.text)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel(metadata.accessibilityTitle(titleText))
-            if unseen {
-                UnseenDot()
-            }
         }
     }
 

@@ -118,11 +118,14 @@ final class PersonSeenSwipeTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: E2EApp.timeout), .completed, app.debugDescription)
     }
 
-    /// An FYI row's heading reads its unseen dot as "Unseen"; a Seen FYI has no mark.
+    /// An FYI row's unseen dot reads as "Unseen" beside its heading; a Seen FYI has no mark.
     private func waitForFYISeen(_ row: XCUIElement, _ seen: Bool, in app: XCUIApplication) {
         let unseenLabel = NSPredicate(format: "label == 'Unseen' OR label ENDSWITH ', Unseen' OR label CONTAINS ', Unseen,'")
+        // The dot is the heading's sibling and carries the row's identifier.
+        let dot = app.collectionViews["fyi-list"].descendants(matching: .any)
+            .matching(identifier: row.identifier).matching(unseenLabel).firstMatch
         let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            row.exists && row.descendants(matching: .any).matching(unseenLabel).firstMatch.exists != seen
+            row.exists && dot.exists != seen
         }, object: row)
         XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: E2EApp.timeout), .completed, app.debugDescription)
     }

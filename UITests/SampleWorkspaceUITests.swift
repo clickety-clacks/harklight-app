@@ -1045,9 +1045,10 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(fyiHeading("Community garden", in: list).waitForExistence(timeout: 5))
         XCTAssertFalse(fyiHeading("Museum hours", in: list).exists)
         XCTAssertFalse(app.buttons["Mark All Seen"].exists)
-        XCTAssertFalse(app.buttons["fyi-actions-legacy/fyi-garden"].exists,
-                       "A Seen FYI with no available action has no action affordance.")
         capture("Replied FYIs", app)
+        fyiHeading("Community garden", in: list).swipeLeft()
+        XCTAssertFalse(app.buttons["Seen"].waitForExistence(timeout: 2),
+                       "A Seen FYI with no available action offers no swipe action.")
         if isPad {
             fyiHeading("Community garden", in: list).tap()
             XCTAssertTrue(app.buttons["request-heading"].waitForExistence(timeout: 5))
@@ -1225,7 +1226,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertFalse(app.buttons["request-heading"].exists)
     }
 
-    func testFYISwipeAndActionMenuWorkInUnfoldedDuoLayout() throws {
+    func testFYISwipeWorksInUnfoldedDuoLayout() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else {
             throw XCTSkip("The documented unfolded portrait viewport needs an iPad host display.")
         }
@@ -1245,9 +1246,6 @@ final class SampleWorkspaceUITests: XCTestCase {
         openFYIListIfNeeded(app)
         hideWorkspaceSidebarIfShown(in: app)
 
-        let actions = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@",
-            "fyi-row-legacy/fyi-garden", "Message actions")).firstMatch
-        XCTAssertTrue(actions.waitForExistence(timeout: 5), app.debugDescription)
         let body = fyiGardenBody(in: app)
         XCTAssertTrue(body.waitForExistence(timeout: 5))
         body.swipeLeft()
@@ -1396,9 +1394,6 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(museum.waitForExistence(timeout: 5))
         museum.swipeLeft()
         XCTAssertTrue(seen.waitForExistence(timeout: 5))
-        let actions = list.buttons.matching(NSPredicate(
-            format: "identifier == %@ AND label == %@", "fyi-row-i-204", "Message actions")).firstMatch
-        XCTAssertTrue(actions.exists, app.debugDescription)
     }
 
     private func fyiGardenBody(in app: XCUIApplication) -> XCUIElement {
