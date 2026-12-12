@@ -1226,7 +1226,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertFalse(app.buttons["request-heading"].exists)
     }
 
-    func testFYISwipeAndActionMenuWorkInUnfoldedDuoLayout() throws {
+    func testFYISwipeWorksInUnfoldedDuoLayout() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else {
             throw XCTSkip("The documented unfolded portrait viewport needs an iPad host display.")
         }
