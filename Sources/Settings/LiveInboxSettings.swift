@@ -332,7 +332,7 @@ struct LiveInboxSettings: View {
         let accounts = launch.signedInAccounts
         let archives = launch.availableDisconnectedAccounts
         let linked = Dictionary(grouping: archives) { archive in
-            matchingAccount(for: archive.record, among: accounts)?.accountIdentity
+            archive.record.connectedAccount(among: accounts)?.accountIdentity
         }
         HarklightFormSection("Accounts") {
             ForEach(accounts, id: \.accountIdentity) { account in
@@ -488,20 +488,6 @@ struct LiveInboxSettings: View {
         } icon: {
             Image(systemName: symbol)
         }
-    }
-
-    private func matchingAccount(for saved: NativeEnrollmentRecord,
-                                 among accounts: [NativeEnrollmentRecord]) -> NativeEnrollmentRecord? {
-        guard let person = saved.personID, !person.isEmpty else { return nil }
-        let matches = accounts.filter { account in
-            guard NativeAuthorityBinding.samePerson(account.personID, person) else { return false }
-            if let origin = saved.signedInOrigin {
-                return account.signedInOrigin == origin
-            }
-            return account.signedInOrigin == nil && !saved.trustedRootDER.isEmpty &&
-                saved.trustedRootDER == account.trustedRootDER && saved.deviceURL == account.deviceURL
-        }
-        return matches.count == 1 ? matches.first : nil
     }
 }
 

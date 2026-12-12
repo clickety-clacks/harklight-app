@@ -353,6 +353,38 @@ final class HarklightUITests: XCTestCase {
         XCTAssertFalse(personalRow.isSelected)
         XCTAssertFalse(app.buttons["Acme"].exists)
         attachScreenshot("Name kept after signing out and back in", from: app)
+
+        // A signed-out account still listed by name keeps that name taken.
+        let workActions = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Actions for Acme work")).firstMatch
+        XCTAssertTrue(workActions.waitForExistence(timeout: 10), app.debugDescription)
+        workActions.tap()
+        XCTAssertTrue(rename.waitForExistence(timeout: 10), app.debugDescription)
+        rename.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 10), app.debugDescription)
+        replaceText(in: field, with: "ACME")
+        app.buttons["account-name-save"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 10), app.debugDescription)
+        for _ in 0..<8 where !(signOut.exists && signOut.isHittable) { app.swipeUp() }
+        signOut.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10), app.debugDescription)
+        confirm.tap()
+        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 20), app.debugDescription)
+
+        let colleague = try SignInLoopbackHost(personID: namespace + ".colleague", displayName: "Jane Smith",
+                                               email: "jane@acme.co.uk", deviceID: "ui-colleague-device")
+        defer { colleague.close() }
+        let colleaguePort = try await colleague.start()
+        app.terminate()
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ADD_ORIGIN"] = "https://localhost:\(colleaguePort)"
+        app.launch()
+        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 20), app.debugDescription)
+        inboxSettings.tap()
+        XCTAssertTrue(app.buttons["ACME"].waitForExistence(timeout: 10), "the signed-out account is still listed")
+        XCTAssertTrue(addAgain.waitForExistence(timeout: 10), app.debugDescription)
+        addAgain.tap()
+        enterSignInCode(in: app)
+        saveAccountName(in: app, expecting: "jane@acme.co.uk",
+                        screenshot: "Name field default when the organisation name is taken")
     }
 
     func testUnreadableStoreAtLaunchKeepsSignedInPhoneOutOfSignInAndReconnects() async throws {

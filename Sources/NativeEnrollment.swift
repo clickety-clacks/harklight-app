@@ -174,6 +174,20 @@ struct NativeEnrollmentRecord: Codable, Equatable {
         matchesRecoveryOrigin(origin) && NativeAuthorityBinding.samePerson(self.personID, personID)
     }
 
+    /// The connected account a signed-out entry belongs to, if exactly one.
+    func connectedAccount(among accounts: [NativeEnrollmentRecord]) -> NativeEnrollmentRecord? {
+        guard let person = personID, !person.isEmpty else { return nil }
+        let matches = accounts.filter { account in
+            guard NativeAuthorityBinding.samePerson(account.personID, person) else { return false }
+            if let origin = signedInOrigin {
+                return account.signedInOrigin == origin
+            }
+            return account.signedInOrigin == nil && !trustedRootDER.isEmpty &&
+                trustedRootDER == account.trustedRootDER && deviceURL == account.deviceURL
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+
     func removalArchiveRecord() -> Self {
         Self(host: host, enrollmentPort: enrollmentPort, relayPort: relayPort,
              trustedRootDER: trustedRootDER, identityLabel: identityLabel,
@@ -207,6 +221,13 @@ enum NativeAccountName {
         let taken = Set(otherNames.map { $0.lowercased() })
         guard taken.contains(name.lowercased()) else { return name }
         return nonEmpty(email.flatMap { fromEmail($0) == nil ? nil : $0 }) ?? nonEmpty(host) ?? name
+    }
+
+    /// The names Settings › Accounts lists for other accounts: each saved
+    /// account, and each signed-out one still listed on its own.
+    static func listedNames(accounts: [NativeEnrollmentRecord], departed: [NativeEnrollmentRecord]) -> [String] {
+        accounts.map { $0.savedAccountName ?? $0.serverDisplayName ?? $0.host }
+            + departed.filter { $0.connectedAccount(among: accounts) == nil }.compactMap(\.savedAccountName)
     }
 
     private static func fromEmail(_ email: String?) -> String? {
@@ -307,7 +328,8 @@ struct NativeEnrollmentStore {
     func retainSignedInSession(origin: URL, proof: NativeSessionProof, result: NativeSignInAPI.Result,
                                label: String, attachedLegacy: NativeEnrollmentRecord?,
                                addingAccount: Bool = false,
-                               earlierEntry: NativeEnrollmentRecord? = nil) throws -> NativeEnrollmentRecord {
+                               earlierEntry: NativeEnrollmentRecord? = nil,
+                               departedAccounts: [NativeEnrollmentRecord] = []) throws -> NativeEnrollmentRecord {
         guard let host = origin.host, !result.personID.isEmpty, !result.deviceID.isEmpty else {
             throw NativeEnrollmentError.invalidIdentity
         }
@@ -343,8 +365,9 @@ struct NativeEnrollmentStore {
             record.accountName = earlier.accountName ?? record.accountName
         } else if record.accountName == nil {
             record.accountName = NativeAccountName.suggested(email: record.email, serverName: record.serverDisplayName,
-                host: host, otherNames: saved.filter { $0.accountIdentity != record.accountIdentity }
-                    .map { $0.savedAccountName ?? $0.serverDisplayName ?? $0.host })
+                host: host, otherNames: NativeAccountName.listedNames(
+                    accounts: saved.filter { $0.accountIdentity != record.accountIdentity },
+                    departed: departedAccounts.filter { !$0.isSameAccount(origin: origin, personID: result.personID) }))
             record.accountNamePending = true
         }
         record.sessionMigration = .active(origin: origin, proof: proof)

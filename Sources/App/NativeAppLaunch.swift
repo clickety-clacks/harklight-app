@@ -1734,7 +1734,7 @@ final class NativeAppLaunch {
         }
         let record = try enrollment.retainSignedInSession(origin: origin, proof: session.proof,
             result: session.result, label: UIDevice.current.name, attachedLegacy: nil, addingAccount: true,
-            earlierEntry: earlierEntry)
+            earlierEntry: earlierEntry, departedAccounts: availableDisconnectedAccounts.map(\.record))
         try enrollment.clearPendingSignIn()
         selectedArchivedAccount = nil
         selectedArchivedPresentation = nil
@@ -1802,7 +1802,8 @@ final class NativeAppLaunch {
         let record = try enrollment.retainSignedInSession(origin: pending.origin, proof: redemption.proof,
                                                            result: result, label: label, attachedLegacy: legacy,
                                                            addingAccount: pending.addingAccount == true,
-                                                           earlierEntry: earlierEntry)
+                                                           earlierEntry: earlierEntry,
+                                                           departedAccounts: availableDisconnectedAccounts.map(\.record))
         if let prior = archivedAccountDepartures.last(where: { $0.record.signedInOrigin == pending.origin }),
            !NativeAuthorityBinding.samePerson(prior.record.personID, result.personID) {
             UserDefaults.standard.removeObject(forKey: Self.methodPreferenceKey(pending.origin))

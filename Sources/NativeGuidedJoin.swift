@@ -827,8 +827,10 @@ final class NativeGuidedJoinStore {
             if let earlier = saved.first(where: { $0.accountIdentity == record.accountIdentity }) {
                 record.accountName = earlier.accountName
             } else {
+                var departed = try archivedDepartures().map(\.record)
+                if let current = try departure(), current.removed { departed.append(current.record) }
                 record.accountName = NativeAccountName.suggested(email: nil, serverName: record.serverDisplayName,
-                    host: record.host, otherNames: saved.map { $0.savedAccountName ?? $0.serverDisplayName ?? $0.host })
+                    host: record.host, otherNames: NativeAccountName.listedNames(accounts: saved, departed: departed))
                 record.accountNamePending = true
             }
             record.foregroundRelayConfirmed = false
