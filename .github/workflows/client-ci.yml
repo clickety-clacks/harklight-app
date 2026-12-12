@@ -415,7 +415,7 @@ jobs:
           HARKLIGHT_ONLY_TESTING: >-
             HarklightUITests/WorkspaceLayoutUITests
             HarklightUITests/SampleWorkspaceUITests/testInboxSettingsOpensSettingsNotSortInUnfoldedDuoLayout
-            HarklightUITests/SampleWorkspaceUITests/testFYISwipeAndActionMenuWorkInUnfoldedDuoLayout
+            HarklightUITests/SampleWorkspaceUITests/testFYISwipeWorksInUnfoldedDuoLayout
             HarklightUITests/SampleWorkspaceUITests/testFYIDigestAndMarkAllSeenExcludeProgressInUnfoldedDuoLayout
             HarklightConversationUITests/ConversationSampleUITests/testFriendlyChatDatesInWidePhoneLayout
             HarklightConversationUITests/ConversationSampleUITests/testFloatingScrollToBottomInWidePhoneLayout

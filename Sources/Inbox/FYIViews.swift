@@ -523,20 +523,14 @@ struct FYIList: View {
                 MessageHeading(sender: item.senderLine, initials: item.displayInitials,
                                title: item.title, createdAt: item.postedAt,
                                messageType: item.resolvedMessageType,
-                               metadata: item.messageMetadata, inFYIList: true,
-                               unseen: item.showsUnseenMark)
+                               metadata: item.messageMetadata, inFYIList: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture { open(item.key) }
-                if !actions.isEmpty {
-                    Menu {
-                        fyiActions(actions, for: item)
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Message actions")
-                    .accessibilityIdentifier("fyi-actions-\(item.key.messageID.rawValue)")
+                if item.showsUnseenMark {
+                    // Centered on the sender line.
+                    UnseenDot()
+                        .frame(height: HarklightDesignSystem.shape(.rowInitials))
                 }
             }
             if let body = item.bodyText {
