@@ -1061,7 +1061,7 @@
           "id": "go-for-a-walk-colors",
           "symbol": "paintpalette",
           "title": "New Harklight colors",
-          "detail": "Harklight takes on the colors of the new harklight.net: paper and plum in light mode, dusk plum in dark mode, and berry or apricot for links and main buttons."
+          "detail": "Harklight takes on the colors of the new harklight.net: paper and plum in light mode, dusk plum in dark mode, and berry or apricot for links and main buttons. Replies, Retry and Edit stay easy to read in both modes."
         }
       ]
     }
