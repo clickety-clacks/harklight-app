@@ -309,9 +309,11 @@ struct MessageChoiceLabel: View {
             }
             Spacer(minLength: 0)
             if isFailedHere, submission.retryAction(submissionKind) != nil {
+                // Violet on the dark picked Request fill measures under 4.5:1, so
+                // a Request's Retry label takes the text color (App owner ruling).
                 Text("Retry")
                     .harklightType(.choiceTitle)
-                    .foregroundStyle(beamStyle)
+                    .foregroundStyle(messageColors.type == .request ? textStyle : beamStyle)
                     .accessibilityIdentifier("request-choice-retry")
             }
         }

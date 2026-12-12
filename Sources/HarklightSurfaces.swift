@@ -75,7 +75,7 @@ extension View {
     }
 }
 
-/// The Done check on a settings sheet: Apple's tinted button in amber.
+/// The Done check on a settings sheet: Apple's tinted button in the accent fill.
 struct HarklightDoneButton: View {
     let action: () -> Void
 
@@ -89,11 +89,11 @@ struct HarklightDoneButton: View {
     }
 }
 
-/// The app accent is the design's amber.
+/// The app accent is the design's link color.
 struct HarklightAccentTint: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
-        content.tint(HarklightDesignSystem.palette(for: colorScheme).amber)
+        content.tint(HarklightDesignSystem.palette(for: colorScheme).link)
     }
 }

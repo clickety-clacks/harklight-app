@@ -67,7 +67,7 @@ struct NativeEnrollmentView: View {
                 }
             }
         }
-        .tint(HarklightDesignSystem.palette(for: colorScheme).amber)
+        .tint(HarklightDesignSystem.palette(for: colorScheme).link)
     }
 
     @ViewBuilder private var content: some View {
@@ -865,7 +865,7 @@ private struct NativeSignInPage<Content: View>: View {
         }
         .foregroundStyle(.hkText)
         .background { Rectangle().fill(.hkBackground).ignoresSafeArea() }
-        .tint(HarklightDesignSystem.palette(for: colorScheme).amber)
+        .tint(HarklightDesignSystem.palette(for: colorScheme).link)
     }
 }
 

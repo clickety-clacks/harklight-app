@@ -1026,7 +1026,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         let split = inboxSplitView(for: workspaceTab, inlineChat: inlineChat,
                                    layout: layout)
         .environment(\.workspaceLayout, layout)
-        .tint(HarklightDesignSystem.palette(for: colorScheme).amber)
+        .tint(HarklightDesignSystem.palette(for: colorScheme).link)
         .onChange(of: cardNavigationIDs) { oldIDs, newIDs in
             // A completed message can stay open after leaving the Inbox.
             // Keep its position and neighbors until another card is selected.
