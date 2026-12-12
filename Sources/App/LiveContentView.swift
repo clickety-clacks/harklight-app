@@ -126,7 +126,9 @@ struct LiveContentView: View {
                                 ProgressMessageDetail(request: request, progress: progress, store: store,
                                     context: context,
                                     itemID: store.isLocalExample ? nil : key.messageID,
-                                    seenMark: showsLegacyProgressSeen ? row?.seenSubmissionMark : nil,
+                                    // A seen item carries no mark: only sending and failed show.
+                                    seenMark: showsLegacyProgressSeen && row?.seenSubmissionMark != .sent
+                                        ? row?.seenSubmissionMark : nil,
                                     onSeen: showsLegacyProgressSeen && row?.progressSeenAction != nil
                                         ? { store.markProgressSeen(key, requestRevision: request.requestRevision) }
                                         : nil,

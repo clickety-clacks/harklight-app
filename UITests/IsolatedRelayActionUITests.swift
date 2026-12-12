@@ -92,12 +92,15 @@ final class IsolatedRelayActionUITests: XCTestCase {
         snapshot("process-identity-and-no-chat", app)
 
         let seen = app.buttons["request-seen-action"].firstMatch
+        // An already-answered synthetic message shows its result without the action.
+        let acknowledges = seen.exists ? seen.label.contains("Acknowledg")
+            : app.descendants(matching: .any)["request-seen-confirmation"].firstMatch.exists
         if seen.exists && seen.isEnabled {
             try tap(seen, stage: "process-seen", in: app)
             try openRepliedMessage(message, in: app, requireSettings: false)
         }
-        XCTAssertTrue(app.descendants(matching: .any)["request-seen-confirmation"].firstMatch
-            .waitForExistence(timeout: observationTimeout), "The synthetic account must have a confirmed Seen.")
+        XCTAssertTrue(waitForCompletedSeen(in: app, acknowledges: acknowledges, timeout: observationTimeout),
+                      "The synthetic account must have a confirmed Seen.")
         XCTAssertFalse(app.buttons["Chat"].exists)
         snapshot("confirmed-process-seen", app)
     }
@@ -116,12 +119,14 @@ final class IsolatedRelayActionUITests: XCTestCase {
         try tap(app.buttons["conversation-close"], stage: "legacy-notice-close-chat", in: app)
 
         let seen = app.buttons["request-seen-action"].firstMatch
+        // An already-answered synthetic message shows its result without the action.
+        let acknowledges = seen.exists ? seen.label.contains("Acknowledg")
+            : app.descendants(matching: .any)["request-seen-confirmation"].firstMatch.exists
         if seen.exists && seen.isEnabled {
             try tap(seen, stage: "legacy-notice-seen", in: app)
             try openRepliedMessage(message, in: app, requireSettings: false)
         }
-        XCTAssertTrue(app.descendants(matching: .any)["request-seen-confirmation"].firstMatch
-            .waitForExistence(timeout: observationTimeout))
+        XCTAssertTrue(waitForCompletedSeen(in: app, acknowledges: acknowledges, timeout: observationTimeout))
         snapshot("confirmed-legacy-notice-seen", app)
     }
 
@@ -174,12 +179,27 @@ final class IsolatedRelayActionUITests: XCTestCase {
             }
         }
         try openMessage(message, in: app)
+        let acknowledges = app.buttons[control].label.contains("Acknowledg")
         try tap(app.buttons[control], stage: "\(edge)-seen-tap", in: app)
         try openRepliedMessage(message, in: app)
-        let confirmation = app.descendants(matching: .any)["request-seen-confirmation"].firstMatch
-        XCTAssertTrue(confirmation.waitForExistence(timeout: observationTimeout),
+        XCTAssertTrue(waitForCompletedSeen(in: app, acknowledges: acknowledges, timeout: observationTimeout),
                       "Pending or locally selected Seen is not a confirmed response.")
         snapshot("\(edge)-seen-result", app)
+    }
+
+    /// The open detail shows a completed answer: the Acknowledged card when
+    /// the Server splits Acknowledged from Seen, otherwise no Seen control and
+    /// no Seen mark at all. A pending Seen keeps its sending control.
+    private func waitForCompletedSeen(in app: XCUIApplication, acknowledges: Bool,
+                                      timeout: TimeInterval) -> Bool {
+        let completed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let card = app.descendants(matching: .any)["request-seen-confirmation"].firstMatch
+            if acknowledges { return card.exists && card.staticTexts["Acknowledged"].exists }
+            return app.scrollViews["message-card-scroll"].exists && !card.exists &&
+                !app.descendants(matching: .any)["informational-seen-status"].firstMatch.exists &&
+                !app.buttons["request-seen-action"].exists && !app.buttons["request-finish-seen"].exists
+        }, object: nil)
+        return XCTWaiter.wait(for: [completed], timeout: timeout) == .completed
     }
 
     private struct Message {

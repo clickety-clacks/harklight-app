@@ -31,10 +31,10 @@ final class TwoDeviceServerCacheUITests: XCTestCase {
             }
         }
         try openMessage(message, in: app)
+        let acknowledges = app.buttons["request-seen-action"].label.contains("Acknowledg")
         try tap(app.buttons["request-seen-action"], stage: "seen-submit", in: app)
         try openRepliedMessage(message, in: app)
-        guard app.descendants(matching: .any)["request-seen-confirmation"].firstMatch
-                .waitForExistence(timeout: observationTimeout) else {
+        guard waitForCompletedSeen(in: app, acknowledges: acknowledges, timeout: observationTimeout) else {
             snapshot("seen-unconfirmed", app)
             throw Failure.missing("server-confirmed Seen")
         }
@@ -101,6 +101,21 @@ final class TwoDeviceServerCacheUITests: XCTestCase {
                    named: "matched-pre-upgrade-items")
             app.terminate()
         }
+    }
+
+    /// The open detail shows a completed answer: the Acknowledged card when
+    /// the Server splits Acknowledged from Seen, otherwise no Seen control and
+    /// no Seen mark at all. A pending Seen keeps its sending control.
+    private func waitForCompletedSeen(in app: XCUIApplication, acknowledges: Bool,
+                                      timeout: TimeInterval) -> Bool {
+        let completed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let card = app.descendants(matching: .any)["request-seen-confirmation"].firstMatch
+            if acknowledges { return card.exists && card.staticTexts["Acknowledged"].exists }
+            return app.scrollViews["message-card-scroll"].exists && !card.exists &&
+                !app.descendants(matching: .any)["informational-seen-status"].firstMatch.exists &&
+                !app.buttons["request-seen-action"].exists && !app.buttons["request-finish-seen"].exists
+        }, object: nil)
+        return XCTWaiter.wait(for: [completed], timeout: timeout) == .completed
     }
 
     private struct Message {
