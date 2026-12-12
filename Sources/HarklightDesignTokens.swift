@@ -214,7 +214,9 @@ struct HarklightDesignSource: Decodable, Sendable {
             Color(harklightToken: typeColorToken(type))
         }
 
-        /// The faint fill behind an open message of this type.
+        /// The faint fill behind an open message of this type: in dark, a flat,
+        /// muted color at the type's hue; in light, the bright type color mixed
+        /// over the background.
         func typeTint(_ type: HarklightMessageType) -> Color {
             Color(harklightToken: typeTintToken(type))
         }

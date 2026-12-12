@@ -82,7 +82,7 @@ Points equal the page's CSS pixels. A percentage means that color mixed at that 
 
 | Token | Dark | Light |
 |---|---|---|
-| Type tint, open message background | type color 8% over `background`: request #3c2747, info #382a47, done #372c42, warning #442c3a, error #44273a | bright (dark-mode) type color 16% over `background`: request #ebe5ed, info #e2eced, done #e1f0e2, warning #fbefd2, error #fbe5d2 |
+| Type tint, open message background | flat, muted color at the type's own hue: OKLCH lightness 0.335, chroma 0.05 at the hue of the dark type color: request #35324f, info #20394f, done #133f37, warning #433416, error #4d2e22 | bright (dark-mode) type color 16% over `background`: request #ebe5ed, info #e2eced, done #e1f0e2, warning #fbefd2, error #fbe5d2 |
 | Urgent row wash | coral 16%: #542f3d | bright coral 24%: #fbdcc7 |
 | High row wash | amber 12%: #4c323b | bright amber 26%: #fbeac3 |
 | Urgent and high row edge | 2 pt line in `coral` or `amber` on the leading edge | same, light values |

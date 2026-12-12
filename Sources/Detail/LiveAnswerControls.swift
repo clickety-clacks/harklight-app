@@ -1234,6 +1234,7 @@ private struct FormSubmissionFailureRow: View {
     @Environment(\.harklightMessageType) private var messageType
 
     var body: some View {
+        let colors = HarklightDesignSystem.palette(for: colorScheme).message(messageType)
         if submission.isFailed(.answer) {
             HStack(spacing: 16) {
                 Image(systemName: "exclamationmark.circle")
@@ -1251,7 +1252,9 @@ private struct FormSubmissionFailureRow: View {
                         .accessibilityIdentifier("request-form-retry")
                 }
             }
-            .tint(HarklightDesignSystem.palette(for: colorScheme).message(messageType).beam)
+            // A Request's violet measures under 4.5:1 on its dark tint, so its
+            // Edit and Retry take the text color.
+            .tint(messageType == .request ? colors.text : colors.beam)
             .padding(.vertical, 4)
         }
     }

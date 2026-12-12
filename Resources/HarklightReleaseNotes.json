@@ -1080,6 +1080,12 @@
           "symbol": "eye.slash",
           "title": "No Seen mark on opened items",
           "detail": "Once your Seen is confirmed, the message no longer shows a Seen card or check, and the Seen button goes away. Sending and Retry still show while Seen goes through, and Acknowledged still shows its check."
+        },
+        {
+          "id": "dark-mode-type-colors",
+          "symbol": "paintpalette",
+          "title": "Each message type has its own color again in dark mode",
+          "detail": "In dark mode, an open request, FYI, success, warning or blocker again fills with its own soft color instead of plain plum."
         }
       ]
     }
