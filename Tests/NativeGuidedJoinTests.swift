@@ -1735,7 +1735,10 @@ final class NativeGuidedJoinTests: XCTestCase {
         XCTAssertNil(try store.loadAttempt())
     }
 
-    func testApprovedAccountSavesOnlyTheInvitationPersonLabelAsItsName() async throws {
+    /// An invitation carries no email, so an approved account is offered the
+    /// Server's name, else its host, whatever the person label; the person
+    /// label is still kept as the display name.
+    func testApprovedAccountIsOfferedTheServerNameAsItsName() async throws {
         for label in ["Mike", nil] as [String?] {
             let fixture = try Fixture()
             defer { fixture.cleanup() }
@@ -1756,7 +1759,8 @@ final class NativeGuidedJoinTests: XCTestCase {
             XCTAssertEqual(record.deviceURL, invitation.deviceURL)
             XCTAssertEqual(record.enrollmentPort, invitation.enrollmentURL.port)
             XCTAssertEqual(record.accountDisplayName, label)
-            XCTAssertEqual(record.savedAccountName, label)
+            XCTAssertEqual(record.savedAccountName, record.serverDisplayName ?? record.host)
+            XCTAssertEqual(record.accountNamePending, true, "the person confirms the name")
         }
     }
 
