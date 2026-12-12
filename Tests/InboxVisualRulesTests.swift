@@ -167,13 +167,19 @@ final class InboxVisualRulesTests: XCTestCase {
         item.informationalSeenStatus = .available
         item.canMarkSeen = true
         XCTAssertTrue(item.canMarkFYISeen)
+        XCTAssertTrue(item.showsUnseenMark)
         item.informationalSeenStatus = .pending
         item.canMarkSeen = false
         XCTAssertTrue(item.isUnseenFYI)
+        XCTAssertTrue(item.showsUnseenMark, "An unconfirmed Seen keeps the unseen dot.")
         XCTAssertFalse(item.canMarkFYISeen)
+        item.hasFailedResponse = true
+        XCTAssertTrue(item.showsUnseenMark, "A failed Seen returns to the Digest still dotted.")
+        item.hasFailedResponse = false
         item.informationalSeenStatus = .confirmed
         item.serverSeen = false
         XCTAssertFalse(item.isUnseenFYI)
+        XCTAssertFalse(item.showsUnseenMark, "A confirmed Seen loses the dot.")
         XCTAssertEqual(InboxOrder.priority.sortedFYIs([item]).map(\.key), [item.key])
     }
 

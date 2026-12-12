@@ -25,6 +25,7 @@ final class PersonSeenSwipeTests: XCTestCase {
         let fyi = try agent.send("fyi", title: "Seen swipe FYI")
         let app = device.app
         let messageRow = try XCTUnwrap(device.row(titled: message.title))
+        waitForSeen(messageRow, false, in: app)
         revealAction("inbox-mark-viewed", label: "Mark Seen", on: messageRow, in: app).tap()
         waitForSeen(messageRow, true, in: app)
         // A full swipe uses the same action when the Server supports reversal.
@@ -41,14 +42,17 @@ final class PersonSeenSwipeTests: XCTestCase {
         let fyiRow = fyiList.descendants(matching: .any)
             .matching(identifier: "fyi-row-\(fyi.itemID)").firstMatch
         XCTAssertTrue(fyiRow.waitForExistence(timeout: E2EApp.timeout), app.debugDescription)
+        waitForFYISeen(fyiRow, false, in: app)
 
         // Full Seen followed by tapped Unseen tests both activation paths in the Digest.
         drag(fyiRow, from: 0.12, to: 0.96)
         let markAll = app.buttons["fyi-mark-all-seen"]
         waitForEnabled(markAll, false, in: app)
+        waitForFYISeen(fyiRow, true, in: app)
         if capabilities.unseen {
             revealAction("inbox-mark-unviewed", label: "Mark Unseen", on: fyiRow, in: app).tap()
             waitForEnabled(markAll, true, in: app)
+            waitForFYISeen(fyiRow, false, in: app)
         } else {
             assertNoUnseenAction(on: fyiRow, in: app)
             drag(fyiRow, from: 0.12, to: 0.96)
@@ -110,6 +114,15 @@ final class PersonSeenSwipeTests: XCTestCase {
             row.exists && row.label.split(separator: ",").contains {
                 $0.trimmingCharacters(in: .whitespaces) == "Unseen"
             } != seen
+        }, object: row)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: E2EApp.timeout), .completed, app.debugDescription)
+    }
+
+    /// An FYI row's heading reads its unseen dot as "Unseen"; a Seen FYI has no mark.
+    private func waitForFYISeen(_ row: XCUIElement, _ seen: Bool, in app: XCUIApplication) {
+        let unseenLabel = NSPredicate(format: "label == 'Unseen' OR label ENDSWITH ', Unseen' OR label CONTAINS ', Unseen,'")
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            row.exists && row.descendants(matching: .any).matching(unseenLabel).firstMatch.exists != seen
         }, object: row)
         XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: E2EApp.timeout), .completed, app.debugDescription)
     }
