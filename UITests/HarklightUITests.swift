@@ -64,6 +64,16 @@ final class HarklightUITests: XCTestCase {
         attachScreenshot("08-signup-offered", from: signupApp)
         try openSignupBrowser(in: signupApp)
         attachScreenshot("09-signup-sheet", from: signupApp)
+        signupApp.buttons["Cancel"].tap()
+        signupApp.terminate()
+        signupApp.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        signupApp.launch()
+        let signupButton = signupApp.buttons["hosted-sign-up"]
+        XCTAssertTrue(signupButton.waitForExistence(timeout: 15))
+        for _ in 0..<6 where !signupButton.isHittable { signupApp.swipeUp() }
+        XCTAssertTrue(signupButton.isHittable, "Signup stays reachable at the largest accessibility text size.")
+        XCTAssertTrue(signupApp.staticTexts["New to Harklight?"].exists)
+        attachScreenshot("10-signup-accessibility", from: signupApp)
     }
 
     func testRealSessionSignInAndColdRelaunchOpenInbox() async throws {
