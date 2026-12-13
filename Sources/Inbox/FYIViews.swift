@@ -636,6 +636,7 @@ private struct FYIDigestMessageBody: View {
     @State private var transitionHeight: CGFloat?
     @State private var displayedLineLimit: Int?
     @State private var isVisible = false
+    @State private var transitionGeneration = 0
 
     init(text: String, foregroundColor: Color, onPlainTap: @escaping () -> Void, lineLimit: Int?) {
         self.text = text
@@ -654,16 +655,18 @@ private struct FYIDigestMessageBody: View {
             } action: { measurement in
                 naturalHeight = measurement.height
                 if transitionHeight != nil {
+                    let generation = transitionGeneration
                     withAnimation(.default, completionCriteria: .removed) {
                         transitionHeight = measurement.height
                     } completion: {
-                        transitionHeight = nil
+                        if generation == transitionGeneration { transitionHeight = nil }
                     }
                 }
             }
             .frame(height: transitionHeight, alignment: .top)
-            .modifier(TransitionClip(active: transitionHeight != nil))
+            .clipShape(TransitionClipShape(active: transitionHeight != nil))
             .onChange(of: lineLimit) { _, limit in
+                transitionGeneration += 1
                 if isVisible { transitionHeight = naturalHeight }
                 displayedLineLimit = limit
             }
@@ -682,10 +685,12 @@ private struct FYIDigestMessageBody: View {
         let lineLimit: Int?
     }
 
-    private struct TransitionClip: ViewModifier {
+    private struct TransitionClipShape: Shape {
         let active: Bool
-        func body(content: Content) -> some View {
-            if active { content.clipped() } else { content }
+        func path(in rect: CGRect) -> Path {
+            // Leave room for native text-selection handles outside a settled body.
+            let outset = max(rect.width, rect.height)
+            return Path(active ? rect : rect.insetBy(dx: -outset, dy: -outset))
         }
     }
 }
