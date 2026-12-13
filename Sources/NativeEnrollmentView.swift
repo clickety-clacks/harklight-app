@@ -637,7 +637,8 @@ struct NativeSharedSignInView: View {
         focus = nil
         let pending = try await launch.beginSharedSignIn(origin: origin, rememberMethod: false,
                                                           allowsLegacyRecovery: false,
-                                                          addingAccount: addingAccount)
+                                                          addingAccount: addingAccount,
+                                                          email: email.trimmingCharacters(in: .whitespacesAndNewlines))
         let attempt = NativeHostedEmailCode(origin: origin, transaction: pending.transaction.reference)
         try await attempt.request(email.trimmingCharacters(in: .whitespacesAndNewlines))
         self.pending = pending
