@@ -661,8 +661,8 @@ private struct FYIDigestMessageBody: View {
                     }
                 }
             }
-            .frame(height: transitionHeight, alignment: .top)
-            .clipShape(TransitionClipShape(active: transitionHeight != nil))
+            .modifier(TransitionHeight(height: transitionHeight ?? naturalHeight,
+                                       active: transitionHeight != nil))
             .onChange(of: lineLimit) { _, limit in
                 transitionGeneration += 1
                 withTransaction(Transaction(animation: nil)) {
@@ -683,6 +683,20 @@ private struct FYIDigestMessageBody: View {
     private struct Measurement: Equatable {
         let height: CGFloat
         let lineLimit: Int?
+    }
+
+    /// Recompute layout at each interpolated height so native List cells resize too.
+    private struct TransitionHeight: AnimatableModifier {
+        var height: CGFloat
+        let active: Bool
+        var animatableData: CGFloat {
+            get { height }
+            set { height = newValue }
+        }
+        func body(content: Content) -> some View {
+            content.frame(height: active ? height : nil, alignment: .top)
+                .clipShape(TransitionClipShape(active: active))
+        }
     }
 
     private struct TransitionClipShape: Shape {
