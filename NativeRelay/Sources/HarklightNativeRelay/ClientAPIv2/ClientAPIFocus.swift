@@ -6,20 +6,28 @@ import Foundation
 // one-second in-screen debounce, `not_in_front` on backgrounding) stay in the
 // app's focus reporter, which hands each report to `ClientAPIFocusChannel`.
 
-/// A held show for this device: `{show_id, device_id, item_id, target, held_ms}`.
+/// A show for this device, with an item ID for message/chat or a URL for URL shows.
 /// `held_ms` is the show's age when the server wrote it.
 public struct ClientAPIShow: Equatable, Sendable {
     public let showID: String
     public let deviceID: String
-    public let itemID: String
+    public let itemID: String?
+    public let url: URL?
     public let target: ViewShowTarget
     public let heldMilliseconds: UInt64
 
     public init(showID: String, deviceID: String, itemID: String, target: ViewShowTarget,
                 heldMilliseconds: UInt64) {
+        self.init(showID: showID, deviceID: deviceID, itemID: itemID, url: nil,
+                  target: target, heldMilliseconds: heldMilliseconds)
+    }
+
+    private init(showID: String, deviceID: String, itemID: String?, url: URL?,
+                 target: ViewShowTarget, heldMilliseconds: UInt64) {
         self.showID = showID
         self.deviceID = deviceID
         self.itemID = itemID
+        self.url = url
         self.target = target
         self.heldMilliseconds = heldMilliseconds
     }
@@ -29,12 +37,20 @@ public struct ClientAPIShow: Equatable, Sendable {
         guard case .object = value, value.hasUniqueObjectKeys,
               let showID = value.uniqueValue(named: "show_id")?.stringValue?.rawValue, !showID.isEmpty,
               let deviceID = value.uniqueValue(named: "device_id")?.stringValue?.rawValue, !deviceID.isEmpty,
-              let itemID = value.uniqueValue(named: "item_id")?.stringValue?.rawValue, !itemID.isEmpty,
               let target = value.uniqueValue(named: "target")?.stringValue.flatMap({ ViewShowTarget(rawValue: $0.rawValue) }),
               case let .number(held)? = value.uniqueValue(named: "held_ms"),
               let heldMilliseconds = UInt64(held.lexeme) else { return nil }
-        self.init(showID: showID, deviceID: deviceID, itemID: itemID, target: target,
-                  heldMilliseconds: heldMilliseconds)
+        if target == .url {
+            guard let rawURL = value.uniqueValue(named: "url")?.stringValue?.rawValue,
+                  let url = URL(string: rawURL), url.scheme != nil else { return nil }
+            self.init(showID: showID, deviceID: deviceID, itemID: nil, url: url,
+                      target: target, heldMilliseconds: heldMilliseconds)
+        } else {
+            guard let itemID = value.uniqueValue(named: "item_id")?.stringValue?.rawValue,
+                  !itemID.isEmpty else { return nil }
+            self.init(showID: showID, deviceID: deviceID, itemID: itemID, target: target,
+                      heldMilliseconds: heldMilliseconds)
+        }
     }
 
     public init?(data: Data) {

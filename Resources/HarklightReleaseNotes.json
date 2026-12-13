@@ -848,6 +848,12 @@
           "detail": "Switching between full FYI text and five-line previews now smoothly resizes each message row."
         },
         {
+          "id": "focus-show-url",
+          "symbol": "safari",
+          "title": "Open links sent through Focus",
+          "detail": "Web links an agent shows open in Safari inside Harklight. Tap Done to return to the screen you were on. Other links open through the system."
+        },
+        {
           "id": "superseded-status-link",
           "symbol": "arrow.right",
           "title": "Follow superseded messages",

@@ -958,13 +958,21 @@ final class NativeRelayLifecycle {
               context?.identity.deviceID.rawValue == show.deviceID else { return }
         v2ShowLookup?.cancel()
         v2ShowCoordinator.supersedePendingShow()
+        if let url = show.url {
+            v2ShowLookup = nil
+            pendingV2Show = nil
+            v2ShowCoordinator.receiveV2(.clientAPIURL(url, heldMilliseconds: show.heldMilliseconds),
+                elapsedSinceReceipt: max(0, Date().timeIntervalSince(receivedAt)))
+            return
+        }
+        guard let itemID = show.itemID else { return }
         pendingV2Show = (show, receivedAt)
         // The item lookup is an independent request; a slow read must not
         // block a focus PUT or consumption of the change feed.
         v2ShowLookup = Task { [weak self] in
             let unavailable: ViewShowFrame.Unavailable
             do {
-                let item = try await connection.resolveShowItem(itemID: ExactText(show.itemID))
+                let item = try await connection.resolveShowItem(itemID: ExactText(itemID))
                 unavailable = item == nil ? .notSent : .notHere
             } catch let error as APIError where error.token == .forbidden || error.status == 404 {
                 unavailable = .notSent
@@ -976,7 +984,7 @@ final class NativeRelayLifecycle {
             self.v2ShowLookup = nil
             if unavailable == .notSent {
                 self.pendingV2Show = nil
-            } else if connection.model.snapshot.items[ExactText(show.itemID)] != nil {
+            } else if connection.model.snapshot.items[ExactText(itemID)] != nil {
                 self.deliverV2ShowIfHydrated(attempt: attempt)
                 return
             }
@@ -987,7 +995,8 @@ final class NativeRelayLifecycle {
 
     func deliverV2ShowIfHydrated(attempt: UUID) {
         guard activeTransportAttemptID == attempt, v2ShowLookup == nil, let pending = pendingV2Show,
-              let item = v2Connection?.model.snapshot.items[ExactText(pending.show.itemID)] else { return }
+              let itemID = pending.show.itemID,
+              let item = v2Connection?.model.snapshot.items[ExactText(itemID)] else { return }
         pendingV2Show = nil
         let frame: ViewShowFrame = if item.shared != nil {
             .clientAPIUnavailable(pending.show, reason: .notSent)

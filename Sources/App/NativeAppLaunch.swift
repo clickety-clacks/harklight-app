@@ -3,6 +3,7 @@ import HarklightNativeRelay
 import Foundation
 import CryptoKit
 import Observation
+import SafariServices
 import Security
 import UIKit
 import UserNotifications
@@ -144,6 +145,13 @@ final class NativeAppLaunch {
     private(set) var notificationNavigation: NativeInboxNavigation?
     private(set) var notificationNavigationMessage: String?
     private(set) var pushedViewUnavailableMessage: String?
+    @ObservationIgnored private weak var pushedSafari: SFSafariViewController?
+    private enum PushedSafariAction {
+        case open(URL)
+        case dismiss
+    }
+    @ObservationIgnored private var pendingPushedSafariAction: PushedSafariAction?
+    @ObservationIgnored private var pushedSafariIsTransitioning = false
     @ObservationIgnored private var notificationSynchronized = false
     @ObservationIgnored private var handledNotificationSerial: UInt64?
     @ObservationIgnored private var pendingMessageDeepLinkIssuedKey: RequestKey?
@@ -813,6 +821,17 @@ final class NativeAppLaunch {
               NativeRelayLifecycle.shared.isActive(for: presentation.notificationContext) else { return }
         notificationRouter.consumed()
         pushedViewUnavailableMessage = nil
+        if let url = show.url {
+            if pendingMessageDeepLink?.isPushed == true { pendingMessageDeepLink = nil }
+            if url.scheme?.lowercased() == "http" || url.scheme?.lowercased() == "https" {
+                updatePushedSafari(.open(url))
+            } else {
+                updatePushedSafari(.dismiss)
+                await UIApplication.shared.open(url)
+            }
+            return
+        }
+        updatePushedSafari(.dismiss)
         if let unavailable = show.unavailable {
             pendingMessageDeepLink = nil
             switch unavailable {
@@ -822,9 +841,10 @@ final class NativeAppLaunch {
             }
             return
         }
+        guard let senderID = show.senderID, let messageID = show.messageID else { return }
         let deepLink = NativeMessageDeepLink(
-            senderID: show.senderID,
-            messageID: show.messageID,
+            senderID: senderID,
+            messageID: messageID,
             opensChat: show.target == .chat, isPushed: true)
         if presentation.isRetracted(messageKey(for: deepLink, in: presentation)) {
             pendingMessageDeepLink = nil
@@ -832,6 +852,42 @@ final class NativeAppLaunch {
             return
         }
         await receiveMessageDeepLink(deepLink)
+    }
+
+    private func updatePushedSafari(_ action: PushedSafariAction) {
+        pendingPushedSafariAction = action
+        refreshPushedSafari()
+    }
+
+    private func refreshPushedSafari() {
+        guard !pushedSafariIsTransitioning, let action = pendingPushedSafariAction else { return }
+        pendingPushedSafariAction = nil
+        if let safari = pushedSafari, safari.presentingViewController != nil {
+            let replacing: Bool
+            switch action {
+            case .open:
+                pendingPushedSafariAction = action
+                replacing = true
+            case .dismiss:
+                replacing = false
+            }
+            pushedSafari = nil
+            pushedSafariIsTransitioning = true
+            safari.dismiss(animated: !replacing) { [weak self] in self?.finishPushedSafariTransition() }
+        } else if case let .open(url) = action {
+            guard var presenter = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive })?.keyWindow?.rootViewController else { return }
+            while let presented = presenter.presentedViewController { presenter = presented }
+            let safari = SFSafariViewController(url: url)
+            pushedSafari = safari
+            pushedSafariIsTransitioning = true
+            presenter.present(safari, animated: true) { [weak self] in self?.finishPushedSafariTransition() }
+        }
+    }
+
+    private func finishPushedSafariTransition() {
+        pushedSafariIsTransitioning = false
+        refreshPushedSafari()
     }
 
     func dismissPushedViewUnavailableMessage() {

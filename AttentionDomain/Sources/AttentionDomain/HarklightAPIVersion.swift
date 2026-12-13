@@ -10,7 +10,10 @@ public enum HarklightAPIVersion {
     /// The wire as it was before versioning; a Server or saved state that
     /// names no version speaks this one.
     public static let baseline = "2026-12-09"
-    public static let pin = seenAcknowledgedSplit
+    public static let pin = focusURLShow
+
+    /// Focus shows can carry a URL without an item ID.
+    public static let focusURLShow = "2026-12-13"
 
     /// Seen is split: the checkmark becomes `acknowledged` (`POST
     /// /v2/items/{id}/acknowledge`), and `seen` now means the person viewed

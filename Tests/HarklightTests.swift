@@ -700,7 +700,9 @@ final class HarklightTests: XCTestCase {
         lifecycle.installV2Connection(connection, context: context, attempt: attempt)
         try connection.model.apply([.init(rev: 1, kind: "item", data: Data(#"{"item_id":"older","rev":1,"sender":"sender","request_revision":1,"message":{"title":"Older"},"files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":true,"started":true}}"#.utf8))], cursor: 1)
         var navigations: [String] = []
-        coordinator.setApplyHandler { navigations.append($0.messageID) }
+        coordinator.setApplyHandler { show in
+            if let messageID = show.messageID { navigations.append(messageID) }
+        }
         // The first show is deferred because the scene is not active.
         lifecycle.receiveV2Show(ClientAPIShow(showID: "one", deviceID: "device", itemID: "older",
             target: .chat, heldMilliseconds: 0), receivedAt: Date(), attempt: attempt)

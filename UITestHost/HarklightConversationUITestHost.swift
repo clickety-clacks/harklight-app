@@ -1,5 +1,8 @@
 import SwiftUI
 import AttentionDomain
+import CoreFoundation
+import HarklightNativeRelay
+import UIKit
 
 /// Isolated app composition used only by the UI-test bundle. The product app
 /// has no launch flag or alternate root for synthetic conversation state.
@@ -14,7 +17,7 @@ struct HarklightConversationUITestHost: App {
 
     init() {
         let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("--progress-rendered") || arguments.contains("--harklight-test-inbox-list-column")
+        if arguments.contains("--focus-url-feed") || arguments.contains("--progress-rendered") || arguments.contains("--harklight-test-inbox-list-column")
             || arguments.contains("--free-rendered") || arguments.contains("--message-icon-comparison") {
             _prototypeFixture = State(initialValue: nil)
             _conversationFixture = State(initialValue: nil)
@@ -49,7 +52,11 @@ struct HarklightConversationUITestHost: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if ProcessInfo.processInfo.arguments.contains("--harklight-test-superseded-status") {
+                if ProcessInfo.processInfo.arguments.contains("--focus-url-feed") {
+                    #if DEBUG
+                    FocusURLFeedHost()
+                    #endif
+                } else if ProcessInfo.processInfo.arguments.contains("--harklight-test-superseded-status") {
                     SupersededStatusTestHost()
                 } else if ProcessInfo.processInfo.arguments.contains("--harklight-test-revised-answer") {
                     RevisedAnswerTestHost()
@@ -321,3 +328,102 @@ extension SampleFixtureDomain {
         try viewModel.refreshFromDurableStore()
     }
 }
+
+
+#if DEBUG
+private struct FocusURLFeedHost: View {
+    @State private var fixture: FocusURLFeedFixture?
+
+    var body: some View {
+        Group {
+            if let fixture {
+                LiveContentView(store: fixture.store, samples: SampleLibrary(), launch: fixture.launch)
+            }
+        }
+        .task {
+            guard fixture == nil else { return }
+            do {
+                let fixture = try FocusURLFeedFixture()
+                self.fixture = fixture
+                await fixture.connection.runForeground()
+            } catch {
+                preconditionFailure("The Focus URL test feed could not be set up: \(error)")
+            }
+        }
+    }
+}
+
+@MainActor
+private final class FocusURLFeedFixture {
+    let store: LivePresentationStore
+    let launch: NativeAppLaunch
+    let connection: ClientAPIv2Connection
+    private let transport: FocusURLFeedTransport
+
+    init() throws {
+        store = try NativeAppLaunch.makeFYITestStore()
+        launch = NativeAppLaunch(initialState: .live(store))
+        let context = store.notificationContext
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let attempt = UUID()
+        let lifecycle = NativeRelayLifecycle.shared
+        transport = FocusURLFeedTransport(deviceID: context.identity.deviceID.rawValue,
+                                          systemURL: UIApplication.openSettingsURLString)
+        let focus = ClientAPIFocusChannel(transport: transport, errors: NoopErrorLog()) { show, receivedAt in
+            await lifecycle.receiveV2Show(show, receivedAt: receivedAt, attempt: attempt)
+        }
+        connection = try ClientAPIv2Connection(transport: transport, repository: repository, context: context,
+            directory: nil, errors: NoopErrorLog(), onShow: { await focus.received(feedShow: $0) })
+        try connection.model.rebaseline(items: [], counts: APICounts(unresolved: 0), position: 1)
+        lifecycle.installV2Connection(connection, context: context, attempt: attempt)
+    }
+}
+
+private final class FocusURLFeedTransport: ClientAPITransport {
+    let events = AsyncThrowingStream<FeedEvent, any Error>.makeStream()
+    private let deviceID: String
+    private let systemURL: String
+
+    init(deviceID: String, systemURL: String) {
+        self.deviceID = deviceID
+        self.systemURL = systemURL
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        for event in ["web", "system"] {
+            let name = "co.clicketyclacks.harklight-test.focus-url.\(event)" as CFString
+            // The runner signals a feed event without tapping the app or disturbing editor focus.
+            CFNotificationCenterAddObserver(center, Unmanaged.passUnretained(self).toOpaque(),
+                { _, observer, name, _, _ in
+                    guard let observer, let name else { return }
+                    let transport = Unmanaged<FocusURLFeedTransport>.fromOpaque(observer).takeUnretainedValue()
+                    transport.pushShow(named: name.rawValue as String)
+                }, name, nil, .deliverImmediately)
+        }
+    }
+
+    deinit {
+        CFNotificationCenterRemoveEveryObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                               Unmanaged.passUnretained(self).toOpaque())
+    }
+
+    private func pushShow(named name: String) {
+        let url = name.hasSuffix(".web") ? "https://example.com" : systemURL
+        let data = Data(#"{"show_id":"\#(UUID().uuidString)","device_id":"\#(deviceID)","target":"url","url":"\#(url)","held_ms":0}"#.utf8)
+        events.continuation.yield(.show(data))
+    }
+
+    func send(_ request: APIRequest) async throws -> APIResponse {
+        guard request.path == "/v2/me" else { throw URLError(.unsupportedURL) }
+        let body = #"{"account":{"state":"active"},"features":{},"limits":{},"api":{"version":"\#(HarklightAPIVersion.pin)"},"server":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"principal":{"person_id":"fyi-fixture","device_id":"fixture-device"}}"#
+        return APIResponse(status: 200, requestID: "fixture", body: Data(body.utf8))
+    }
+
+    func changeFeed(after: Rev) -> AsyncThrowingStream<FeedEvent, any Error> {
+        events.continuation.yield(.opened(requestID: "fixture"))
+        return events.stream
+    }
+
+    func changeBatch(after: Rev) async throws -> FeedBatch {
+        FeedBatch(changes: [], rev: after, more: false)
+    }
+}
+#endif

@@ -65,11 +65,13 @@ public enum FocusReportReply: Equatable, Sendable {
 public enum ViewShowTarget: String, Equatable, Sendable {
     case message
     case chat
+    case url
 }
 
 public struct ViewShowFrame: Equatable, Sendable {
-    public let senderID: String
-    public let messageID: String
+    public let senderID: String?
+    public let messageID: String?
+    public let url: URL?
     public let target: ViewShowTarget
     public let heldMilliseconds: UInt64?
     public let unavailable: Unavailable?
@@ -80,10 +82,11 @@ public struct ViewShowFrame: Equatable, Sendable {
         case retracted
     }
 
-    fileprivate init(senderID: String, messageID: String,
+    fileprivate init(senderID: String?, messageID: String?, url: URL? = nil,
                      target: ViewShowTarget, heldMilliseconds: UInt64?, unavailable: Unavailable? = nil) {
         self.senderID = senderID
         self.messageID = messageID
+        self.url = url
         self.target = target
         self.heldMilliseconds = heldMilliseconds
         self.unavailable = unavailable
@@ -92,14 +95,17 @@ public struct ViewShowFrame: Equatable, Sendable {
 
 extension ViewShowFrame {
     public static func clientAPIUnavailable(_ show: ClientAPIShow, reason: Unavailable) -> Self {
-        Self(senderID: "", messageID: show.itemID, target: show.target,
+        Self(senderID: nil, messageID: show.itemID, target: show.target,
              heldMilliseconds: show.heldMilliseconds, unavailable: reason)
     }
 
-    /// A client API v2 show in the shape the pushed-view coordinator already
-    /// takes. Under v2 the message id is the item id; the sender is the item's.
+    /// Under v2 the message ID is the item ID and the sender is the item's.
     public static func clientAPI(_ show: ClientAPIShow, senderID: String) -> ViewShowFrame {
         ViewShowFrame(senderID: senderID, messageID: show.itemID, target: show.target,
                       heldMilliseconds: show.heldMilliseconds)
+    }
+
+    public static func clientAPIURL(_ url: URL, heldMilliseconds: UInt64) -> Self {
+        Self(senderID: nil, messageID: nil, url: url, target: .url, heldMilliseconds: heldMilliseconds)
     }
 }

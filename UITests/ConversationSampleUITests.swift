@@ -1,3 +1,4 @@
+import CoreFoundation
 import XCTest
 import UIKit
 
@@ -2015,5 +2016,55 @@ final class ConversationSampleUITests: XCTestCase {
                 && frame.minX < listFrame.maxX && frame.maxX > listFrame.minX
         }.map { $0.frame.minY }.min() ?? listFrame.maxY
         return min(listFrame.maxY, controlTop)
+    }
+}
+
+
+@MainActor
+final class FocusURLFeedUITests: XCTestCase {
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    func testWebShowWaitsWhileTypingAndDoneReturnsToSearch() {
+        let app = launchFeedHost()
+        let field = workspaceSearchField(in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("garden")
+        sendShow("web")
+        let done = app.buttons["Done"].firstMatch
+        XCTAssertFalse(done.waitForExistence(timeout: 1), "The URL must wait while the editor is active.")
+        XCTAssertTrue(done.waitForExistence(timeout: 10), app.debugDescription)
+
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "Focus URL in Safari"
+        capture.lifetime = .keepAlways
+        add(capture)
+        done.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "garden")
+    }
+
+    func testNonWebShowOpensSystemSettings() {
+        let app = launchFeedHost()
+        sendShow("system")
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 10))
+        XCTAssertEqual(app.state, .runningBackground)
+    }
+
+    private func sendShow(_ event: String) {
+        let name = CFNotificationName(rawValue: "co.clicketyclacks.harklight-test.focus-url.\(event)" as CFString)
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), name, nil, nil, true)
+    }
+
+    private func launchFeedHost() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--focus-url-feed"]
+        app.launch()
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 10), app.debugDescription)
+        return app
     }
 }
