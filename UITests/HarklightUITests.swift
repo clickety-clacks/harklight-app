@@ -616,6 +616,23 @@ final class HarklightUITests: XCTestCase {
         XCTAssertEqual(host.versionRefusals, 0)
     }
 
+    func testEmailCodeAccountNameUsesTypedAddressWhenReplyOmitsEmail() async throws {
+        let namespace = "Harklight.typed-email-name-ui." + UUID().uuidString
+        let host = try SignInLoopbackHost(personID: namespace)
+        defer { host.close() }
+        let port = try await host.start()
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-real-sign-in", "--harklight-test-no-apns"]
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = namespace
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = "https://localhost:\(port)"
+        app.launch()
+        defer { app.terminate() }
+
+        enterSignInCode(in: app, emailAddress: "jane.doe@gmail.com")
+        saveAccountName(in: app, expecting: "jane.doe")
+        XCTAssertTrue(signInJourneySettings(in: app).waitForExistence(timeout: 20), app.debugDescription)
+    }
+
     /// Each added account opens with a name taken from its email; the person
     /// keeps or changes it, renames it in Settings › Accounts, and switches
     /// accounts by those names.
@@ -855,11 +872,12 @@ final class HarklightUITests: XCTestCase {
         return settings
     }
 
-    private func enterSignInCode(in app: XCUIApplication, finishEditingBeforeTap: Bool = false) {
+    private func enterSignInCode(in app: XCUIApplication, finishEditingBeforeTap: Bool = false,
+                                 emailAddress: String = "reader@example.invalid") {
         let email = app.textFields["sign-in-email"]
         XCTAssertTrue(email.waitForExistence(timeout: 10), app.debugDescription)
         email.tap()
-        email.typeText("reader@example.invalid")
+        email.typeText(emailAddress)
         if finishEditingBeforeTap { email.typeText("\n") }
         app.buttons["Email me a code"].tap()
         let code = app.secureTextFields["sign-in-code"]

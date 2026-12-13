@@ -1748,7 +1748,8 @@ final class NativeAppLaunch {
     }
 
     func beginSharedSignIn(origin: URL, rememberMethod: Bool, allowsLegacyRecovery: Bool,
-                           addingAccount: Bool = false, persist: Bool = true) async throws -> NativePendingSignIn {
+                           addingAccount: Bool = false, persist: Bool = true,
+                           email: String? = nil) async throws -> NativePendingSignIn {
         try Task.checkCancellation()
         guard !deletingLocalAccount else { throw NativeJoinError.superseded }
         let transport = try signInTransport(origin, nil)
@@ -1757,7 +1758,7 @@ final class NativeAppLaunch {
         try Task.checkCancellation()
         let pending = NativePendingSignIn(origin: origin, transaction: transaction,
                                           rememberMethod: rememberMethod, allowsLegacyRecovery: allowsLegacyRecovery,
-                                          redemption: nil, addingAccount: addingAccount)
+                                          redemption: nil, addingAccount: addingAccount, email: email)
         if persist { try enrollment.savePendingSignIn(pending) }
         return pending
     }
@@ -1807,7 +1808,8 @@ final class NativeAppLaunch {
                                                            result: result, label: label, attachedLegacy: legacy,
                                                            addingAccount: pending.addingAccount == true,
                                                            earlierEntry: earlierEntry,
-                                                           departedAccounts: availableDisconnectedAccounts.map(\.record))
+                                                           departedAccounts: availableDisconnectedAccounts.map(\.record),
+                                                           fallbackEmail: pending.email)
         if let prior = archivedAccountDepartures.last(where: { $0.record.signedInOrigin == pending.origin }),
            !NativeAuthorityBinding.samePerson(prior.record.personID, result.personID) {
             UserDefaults.standard.removeObject(forKey: Self.methodPreferenceKey(pending.origin))

@@ -269,6 +269,7 @@ struct NativePendingSignIn: Codable {
     let allowsLegacyRecovery: Bool
     var redemption: NativeSessionRedemption?
     var addingAccount: Bool? = nil
+    var email: String? = nil
 }
 
 private struct NativeEnrollmentAccounts: Codable {
@@ -329,7 +330,8 @@ struct NativeEnrollmentStore {
                                label: String, attachedLegacy: NativeEnrollmentRecord?,
                                addingAccount: Bool = false,
                                earlierEntry: NativeEnrollmentRecord? = nil,
-                               departedAccounts: [NativeEnrollmentRecord] = []) throws -> NativeEnrollmentRecord {
+                               departedAccounts: [NativeEnrollmentRecord] = [],
+                               fallbackEmail: String? = nil) throws -> NativeEnrollmentRecord {
         guard let host = origin.host, !result.personID.isEmpty, !result.deviceID.isEmpty else {
             throw NativeEnrollmentError.invalidIdentity
         }
@@ -358,7 +360,9 @@ struct NativeEnrollmentStore {
             record.pendingFirstAgentAction = current?.pendingFirstAgentAction
         }
         if let name = result.displayName, !name.isEmpty { record.accountDisplayName = name }
-        if let email = result.email, !email.isEmpty { record.email = email }
+        if let email = [result.email, fallbackEmail].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
+            record.email = email
+        }
         let saved = try accounts()
         // Signing in again keeps the account's name; only an added account is named.
         if let earlier = earlierEntry ?? saved.first(where: { $0.accountIdentity == record.accountIdentity }) {
