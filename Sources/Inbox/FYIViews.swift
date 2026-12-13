@@ -450,7 +450,6 @@ struct FYIList: View {
                     .inboxRowMotion(shrinking: shrinking.contains(item.id))
             }
             .harklightListSurface()
-            .animation(.default, value: compressMessages)
         }
         .overlay {
             if items.isEmpty {
@@ -538,9 +537,9 @@ struct FYIList: View {
                 }
             }
             if let body = item.bodyText {
-                SystemDetectedMessageBody(text: body, foregroundColor: foregroundColor,
-                                          onPlainTap: { open(item.key) },
-                                          lineLimit: !isReplied && compressMessages ? 5 : nil)
+                FYIDigestMessageBody(text: body, foregroundColor: foregroundColor,
+                                     onPlainTap: { open(item.key) },
+                                     lineLimit: !isReplied && compressMessages ? 5 : nil)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             // A confirmed Seen leaves no mark; sending, failed and Acknowledged stay.
@@ -624,5 +623,28 @@ struct InboxRowActionButtons: View {
                 }
             }
         }
+    }
+}
+
+/// Give the native text view's discrete line-limit change a SwiftUI height to animate.
+private struct FYIDigestMessageBody: View {
+    let text: String
+    let foregroundColor: Color
+    let onPlainTap: () -> Void
+    let lineLimit: Int?
+    @State private var measuredHeight: CGFloat?
+
+    var body: some View {
+        SystemDetectedMessageBody(text: text, foregroundColor: foregroundColor,
+                                  onPlainTap: onPlainTap, lineLimit: lineLimit)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { height in
+                measuredHeight = height
+            }
+            .frame(height: measuredHeight, alignment: .top)
+            .clipped()
+            .animation(.default, value: measuredHeight)
     }
 }
