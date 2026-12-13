@@ -6,6 +6,12 @@
       "testFlightBuildNumber": 144,
       "highlights": [
         {
+          "id": "chat-card-margins",
+          "symbol": "bubble.left.and.bubble.right",
+          "title": "Steady Chat margins",
+          "detail": "Chat messages keep their side margins when you open a conversation or send a message."
+        },
+        {
           "id": "superseded-chat-history",
           "symbol": "bubble.left.and.bubble.right",
           "title": "Read chats after a request is replaced",

@@ -4,6 +4,44 @@ import UIKit
 
 @MainActor
 final class ConversationSampleUITests: XCTestCase {
+    func testQueuedChatCardKeepsSymmetricInsetsWithoutScrolling() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-chat-insets", "--harklight-test-chat-status-light"]
+        app.launch()
+        defer { app.terminate() }
+        let chat = app.buttons["Chat"].firstMatch
+        XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
+        chat.tap()
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
+        let existing = history.descendants(matching: .any)["conversation-turn-margin-existing"].firstMatch
+        XCTAssertTrue(existing.waitForExistence(timeout: 5), app.debugDescription)
+        capture("chat-insets-queued-existing-immediate", app)
+        assertChatInsets(existing.frame, in: history.frame)
+        let composer = app.textViews["sample-chat-composer"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+        composer.tap()
+        composer.typeText("A pending message keeps its margins immediately.")
+        app.buttons["sample-chat-send"].tap()
+        let pending = history.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "conversation-pending-")).firstMatch
+        XCTAssertTrue(pending.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(pending.staticTexts["Sending"].exists, app.debugDescription)
+        capture("chat-insets-pending-send-immediate", app)
+        assertChatInsets(pending.frame, in: history.frame)
+    }
+
+    private func assertChatInsets(_ card: CGRect, in viewport: CGRect,
+                                  file: StaticString = #filePath, line: UInt = #line) {
+        let leading = card.minX - viewport.minX
+        let trailing = viewport.maxX - card.maxX
+        XCTAssertEqual(leading, trailing, accuracy: 1,
+                       "Chat card margins must match before any scrolling: \(leading), \(trailing)",
+                       file: file, line: line)
+        XCTAssertEqual(leading, 16, accuracy: 1, file: file, line: line)
+    }
+
     func testSupersededStatusOpensReplacement() {
         verifySupersededStatus(multiple: false)
     }

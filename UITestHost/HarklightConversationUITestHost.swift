@@ -56,8 +56,11 @@ struct HarklightConversationUITestHost: App {
                     #if DEBUG
                     FocusURLFeedHost()
                     #endif
+                } else if ProcessInfo.processInfo.arguments.contains("--harklight-test-chat-insets") {
+                    ConversationInsetTestHost()
                 } else if ProcessInfo.processInfo.arguments.contains("--harklight-test-superseded-status") {
                     SupersededStatusTestHost()
+
                 } else if ProcessInfo.processInfo.arguments.contains("--harklight-test-revised-answer") {
                     RevisedAnswerTestHost()
                 } else if ProcessInfo.processInfo.arguments.contains("--harklight-test-chat-scroll") {
@@ -432,3 +435,47 @@ private final class FocusURLFeedTransport: ClientAPITransport {
     }
 }
 #endif
+
+/// A memory-only v2 cache exercises the real composer queue without enrolling
+/// an account or attaching a transport. Queued messages stay in Sending.
+@MainActor
+private struct ConversationInsetTestHost: View {
+    private let store: LivePresentationStore
+    private let key: RequestKey
+    @State private var showsChat = false
+
+    init() {
+        do {
+            let context = ProfileContext(identity: ProfileIdentity(
+                trustedRelayAuthority: ExactText("local-test"),
+                personID: ExactText("local-reader"), deviceID: ExactText("local-device")),
+                transportMode: .relay)
+            let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+            let key = RequestKey(accountScope: context.identity.personID,
+                senderID: ExactText("margin-example"), messageID: ExactText("margin-item"))
+            var model = ServerModelV2()
+            let item = #"{"item_id":"margin-item","rev":1,"sender":"margin-example","request_revision":1,"message":{"title":"Chat margin example"},"files":[],"seen":false,"chat":{"started":true,"available":true},"rank":{"key":"a","section":"current"}}"#
+            model.putForTesting(try APIItem(json: JSONValue.parse(Data(item.utf8))))
+            let entry = #"{"entry_id":"margin-existing","item_id":"margin-item","rev":2,"position":1,"kind":"reply","author":"origin","request_revision":1,"text":"An existing message keeps its margins."}"#
+            model.putForTesting(try APIEntry(json: JSONValue.parse(Data(entry.utf8))))
+            try domain.restoreCachedServerState(
+                ServerModelV2Projection.cachedState(model, identity: context.identity), context: context)
+            self.store = try LivePresentationStore(store: domain, context: context)
+            self.key = key
+        } catch { preconditionFailure("Cannot prepare Chat margin example: \(error)") }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Text("Chat margin example")
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        DetailChatPopoverButton(isPresented: $showsChat, hasUnreadReply: false,
+                            fillsScreen: true, open: { showsChat = true }) {
+                            ConversationPanel(store: store, key: key, sender: "Example sender", title: "Chat margin example")
+                        }
+                    }
+                }
+        }
+    }
+}
