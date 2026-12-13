@@ -2,7 +2,7 @@
 """Check the message type tints in Design/tokens.json.
 
 Per mode: every pair of the five type tints, and each tint against the
-mode's background, differ by OKLab deltaE >= 0.02; text, secondary and the
+mode's background, panel and chat background, differ by OKLab deltaE >= 0.02; text, secondary and the
 type's own color each reach 4.5:1 contrast on every tint.
 """
 import itertools
@@ -63,15 +63,16 @@ def main():
         if missing:
             failures.append(f"{mode}: missing type tints {sorted(missing)}")
             continue
-        background = rgb(colors["background"])
+        surfaces = {role: rgb(colors[role]) for role in ("background", "panel", "chatBackground")}
         for (name_a, a), (name_b, b) in itertools.combinations(sorted(tints.items()), 2):
             distance = delta_e(rgb(a), rgb(b))
             if distance < MIN_DELTA_E:
                 failures.append(f"{mode}: {name_a} {a} and {name_b} {b} differ by deltaE {distance:.4f}")
         for name, tint in sorted(tints.items()):
-            distance = delta_e(rgb(tint), background)
-            if distance < MIN_DELTA_E:
-                failures.append(f"{mode}: {name} {tint} and background differ by deltaE {distance:.4f}")
+            for surface, color in surfaces.items():
+                distance = delta_e(rgb(tint), color)
+                if distance < MIN_DELTA_E:
+                    failures.append(f"{mode}: {name} {tint} and {surface} differ by deltaE {distance:.4f}")
             for role in ("text", "secondary", TYPE_COLORS[name]):
                 ratio = contrast(rgb(colors[role]), rgb(tint))
                 if ratio < MIN_CONTRAST:

@@ -1116,6 +1116,12 @@
           "symbol": "person.crop.circle",
           "title": "A better default account name",
           "detail": "After signing in with an email code, your account name is suggested from your email address even when the server does not return it. You can still choose a different name."
+        },
+        {
+          "id": "plum-black-dark-surfaces",
+          "symbol": "moon",
+          "title": "A calmer dark mode",
+          "detail": "Dark mode uses Plum black backgrounds and softer neutral panels, while keeping message colors and status meanings familiar."
         }
       ]
     }

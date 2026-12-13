@@ -46,25 +46,25 @@ Citation keys: [WI] work item body; [PO-V] the PO's intent verdict; [BRIEF] the 
 - **R6. One live design.** When UI implementation begins, the app SHALL keep one token source holding section 4's values. Clawline-restyle tokens, code and `docs/design-system.md` that this design replaces SHALL be removed or replaced, so no second live design remains. Serves: "No legacy or leftovers" [WI].
 - **R8. Undrawn surfaces.** Surfaces the page does not draw SHALL take section 4's color and type tokens, with today's layout, wording and behavior unchanged, and none SHALL keep the Clawline look. These are the Progress section, enrollment, release notes, alerts and confirmations, loading, empty and unavailable states and recovery screens. Serves: [PO-V] "take the new color and type tokens while preserving today's layout, wording and behavior. No surface keeps the old Clawline look; no extra drawings are required."
 
-*Example*: in dark mode the inbox time "9:41 AM" is #dee4d9 on #341e37 (11.7:1). The Settings Done button is a stock tinted button in `accent-fill`, not a custom shape. The release notes sheet keeps its layout and words in the new colors and Fraunces headings.
+*Example*: in dark mode the inbox time "9:41 AM" is #dee4d9 on #1c191e (13.4:1). The Settings Done button is a stock tinted button in `accent-fill`, not a custom shape. The release notes sheet keeps its layout and words in the new colors and Fraunces headings.
 
 ## 4. Tokens
 
-Points equal the page's CSS pixels. A percentage means that color mixed at that share over the named surface. The layout values come from [CSS], [SITE] and [LIGHT]. The neutral, panel, primary-action and link colors come from the "Go for a walk" homepage palette: paper #faf6e9, plum ink #351f37, pine #354b41 and berry #763450 in light; dusk #341e37, paper, mist #dee4d9 and apricot #ffb980 in dark, with the homepage's card shades #40243f and #4a3048 for dark panels.
+Points equal the page's CSS pixels. A percentage means that color mixed at that share over the named surface. The layout values come from [CSS], [SITE] and [LIGHT]. The neutral, panel, primary-action and link colors come from the "Go for a walk" homepage palette: paper #faf6e9, plum ink #351f37, pine #354b41 and berry #763450 in light; Plum black #1c191e, paper, mist #dee4d9 and apricot #ffb980 in dark, with #2b272d panels and #363238 Chat surfaces. These dark surfaces replace the original homepage dusk surfaces; light mode and semantic colors stay unchanged.
 
 ### 4.1 Color
 
 | Token | Dark | Light | Used for |
 |---|---|---|---|
-| `background` | #341e37 dusk | #faf6e9 paper | Page behind lists; iPad Chat column in light mode |
+| `background` | #1c191e Plum black | #faf6e9 paper | Page behind lists; iPad Chat column in light mode |
 | `text` | #faf6e9 paper | #351f37 plum ink | Main text, row titles, glass symbols |
 | `secondary` | #dee4d9 mist | #354b41 pine | Senders, row bodies, choice descriptions, placeholders |
 | `label` | #dee4d9 mist | #354b41 pine | Small labels: times, status lines, section and form headings, "Delivered" |
 | `line` | white 10% | #351f37 14% | 1 pt dividers and borders |
 | `raised` | white 2.5% | white 55% | Choices, the unpicked reply card, your chat turns |
 | `field` | white 4% | white 85% | Initials circles, attachment thumbnail fill |
-| `panel` | #40243f | #ffffff | Settings sheets |
-| `chatBackground` | #4a3048 | #ffffff | Chat (inline column and Chat sheet/popover) |
+| `panel` | #2b272d | #ffffff | Settings sheets |
+| `chatBackground` | #363238 | #ffffff | Chat (inline column and Chat sheet/popover) |
 | `group` | white 4.5% | #ffffff | Settings form groups |
 | `amber` | #ffc857 | #7d5100 | Warning type; unread chat flag; High urgency |
 | `teal` | #5fd3bc | #0f6657 | Done type; Seen; the check on a Seen row |
@@ -78,18 +78,20 @@ Points equal the page's CSS pixels. A percentage means that color mixed at that 
 
 `amber` in light (#7d5100) is the darker beam used for symbols, text and lines. `amber` stays the warning, High and unread-chat-flag color only; links and other tinted controls use `link`, so they no longer share the warning color.
 
+The approved dark glass-control tint reference is #3d393f. Stock system glass continues to derive its backdrop from the token surfaces.
+
 ### 4.2 Derived colors
 
 | Token | Dark | Light |
 |---|---|---|
 | Type tint, open message background | `derived.typeTint` tokens, see below | `derived.typeTint` tokens, see below |
-| Urgent row wash | coral 16%: #542f3d | bright coral 24%: #fbdcc7 |
-| High row wash | amber 12%: #4c323b | bright amber 26%: #fbeac3 |
+| Urgent row wash | #402b28 | bright coral 24%: #fbdcc7 |
+| High row wash | #372e25 | bright amber 26%: #fbeac3 |
 | Urgent and high row edge | 2 pt line in `coral` or `amber` on the leading edge | same, light values |
 | Picked choice, picked reply card, answered card | 1 pt border in the type color; fill type color 9% over what is behind | same, light values |
 | Reply text pane | black 24% over the card | white 48% over the card |
 | iPad open row | fill type color 15%; 8 pt leading bar of type color 55% over `background` | same, light values |
-| Sheet dimming | #160d18 at 91% | #351f37 at 32% |
+| Sheet dimming | #09070a at 91% | #351f37 at 32% |
 
 **Type tints.** Each type tint is a token stored as a literal value in `Design/tokens.json` (`derived.typeTint`); no surface recomputes it. Dark tints are off-black tints of the type's hue (OKLCH L 0.24, C 0.045). Light tints are off-white tints (OKLCH L 0.95, C 0.04).
 
@@ -192,7 +194,7 @@ Today: `ConversationPanel`.
 
 WHEN the chat button is tapped on iPhone, THE chat SHALL open in a stock sheet in `chatBackground` with a grabber, the message dimmed behind it, no heading and no close button, closing when pulled down. The agent's turns SHALL have no fill and show the speaker name. Your turns SHALL sit on a `raised` card with a 1 pt `line` border and show "Delivered" with a small check under the text, kept after the agent replies. The composer SHALL be stock glass: the plus button, the message field with the placeholder "Write a message…" and Send tinted `accent-fill`, with the buttons no taller than a one-line field. An attached file SHALL show as a thumbnail with a remove control until sent. On iPad in landscape the chat SHALL be its own column on the right on `chatBackground` in dark mode and `background` in light mode, with a 1 pt `line` at its leading edge and no heading. Serves: [A4]; [A6].
 
-*Check*: tapping the chat button opens a sheet in #4a3048 (dark) or white (light) with a grabber and no title. "Does the Avenida have a desk in the room?" sits in a bordered card with "Delivered" under it in #dee4d9 (dark) or #354b41 (light). Send is apricot (dark) or berry (light), and attaching a PDF shows a thumbnail with ×.
+*Check*: tapping the chat button opens a sheet in #363238 (dark) or white (light) with a grabber and no title. "Does the Avenida have a desk in the room?" sits in a bordered card with "Delivered" under it in #dee4d9 (dark) or #354b41 (light). Send is apricot (dark) or berry (light), and attaching a PDF shows a thumbnail with ×.
 
 ### C9. Settings [A5]
 
@@ -239,7 +241,7 @@ WHEN a message is open on iPad, THE row for it in the prioritized list SHALL tak
 
 None is open. Both questions raised in the draft were decided by the Client PO in [PO-V].
 
-- **Q1. Dark "Delivered" color. RESOLVED (Client PO, 2026-11-13).** The drawings color "Delivered" in the site's faint gray #5f6b82, which is 3.3:1 on the dark sheet. The PO ruled that a drafting slip against the page's own small-label rule and the November 12 readability ruling. Dark "Delivered" uses `label`, #9aa4b8 (7.2:1) at the time, as in 4.1 and C8; light was #4f5a6e (7.0:1). With the Go for a walk palette `label` is #dee4d9 on #4a3048 in dark and #354b41 on white in light (section 4.1).
+- **Q1. Dark "Delivered" color. RESOLVED (Client PO, 2026-11-13).** The drawings color "Delivered" in the site's faint gray #5f6b82, which is 3.3:1 on the dark sheet. The PO ruled that a drafting slip against the page's own small-label rule and the November 12 readability ruling. Dark "Delivered" uses `label`, #9aa4b8 (7.2:1) at the time, as in 4.1 and C8; light was #4f5a6e (7.0:1). With the Go for a walk palette `label` is #dee4d9 on #363238 in dark and #354b41 on white in light (section 4.1).
 - **Q2. Surfaces the page does not draw. RESOLVED (Client PO, 2026-11-13).** They take the new color and type tokens with today's layout, wording and behavior, and no surface keeps the Clawline look. No extra drawings are needed (R8).
 
 ## 9. Where it lives in the code
