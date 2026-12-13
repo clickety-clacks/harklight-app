@@ -638,6 +638,7 @@ private struct FYIDigestMessageBody: View {
     @State private var displayedLineLimit: Int?
     @State private var isVisible = false
     @State private var transitionGeneration = 0
+    @State private var collapsePending = false
 
     init(text: String, foregroundColor: Color, onPlainTap: @escaping () -> Void, lineLimit: Int?) {
         self.text = text
@@ -655,22 +656,37 @@ private struct FYIDigestMessageBody: View {
                 Measurement(height: proxy.size.height, lineLimit: displayedLineLimit)
             } action: { measurement in
                 naturalHeight = measurement.height
-                if transitionHeight != nil {
-                    let generation = transitionGeneration
-                    withAnimation(.default, completionCriteria: .removed) {
-                        transitionHeight = measurement.height
-                    } completion: {
-                        if generation == transitionGeneration { transitionHeight = nil }
-                    }
+                if !collapsePending { animateHeight(to: measurement.height) }
+            }
+            .overlay(alignment: .topLeading) {
+                if collapsePending {
+                    SystemDetectedMessageBody(text: text, foregroundColor: foregroundColor,
+                                              onPlainTap: nil, lineLimit: lineLimit)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            animateHeight(to: height)
+                        }
+                        .hidden()
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
             }
             .modifier(TransitionHeight(height: transitionHeight ?? naturalHeight,
                                        active: transitionHeight != nil))
             .onChange(of: lineLimit) { _, limit in
                 transitionGeneration += 1
+                let alreadyFull = displayedLineLimit == nil
                 withTransaction(Transaction(animation: nil)) {
-                    if isVisible { transitionHeight = naturalHeight }
-                    displayedLineLimit = limit
+                    if isVisible {
+                        if transitionHeight == nil { transitionHeight = naturalHeight }
+                        collapsePending = limit != nil
+                        if limit == nil { displayedLineLimit = nil }
+                    } else {
+                        displayedLineLimit = limit
+                    }
+                }
+                if isVisible && limit == nil && alreadyFull {
+                    animateHeight(to: naturalHeight)
                 }
             }
             .onAppear {
@@ -679,8 +695,25 @@ private struct FYIDigestMessageBody: View {
             }
             .onDisappear {
                 isVisible = false
+                transitionGeneration += 1
+                transitionHeight = nil
+                collapsePending = false
+            }
+    }
+
+    private func animateHeight(to height: CGFloat) {
+        guard transitionHeight != nil else { return }
+        let generation = transitionGeneration
+        withAnimation(.default, completionCriteria: .removed) {
+            transitionHeight = height
+        } completion: {
+            guard generation == transitionGeneration, isVisible else { return }
+            withTransaction(Transaction(animation: nil)) {
+                displayedLineLimit = lineLimit
+                collapsePending = false
                 transitionHeight = nil
             }
+        }
     }
 
     private struct Measurement: Equatable {
