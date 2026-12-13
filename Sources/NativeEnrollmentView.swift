@@ -407,38 +407,9 @@ struct NativeSharedSignInView: View {
         ZStack {
             switch step {
             case .email:
-                NativeSignInPage(title: "Sign in") {
+                NativeSignInPage(title: "Sign in", outsideCard: { signInOptions }) {
                     emailForm
                         .task { await prepareSignup() }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Other ways to sign in")
-                            .font(.footnote).foregroundStyle(.hkSecondary).padding(.leading, 4)
-                        VStack(spacing: 0) {
-                            if canResumeSignIn {
-                                NativeSignInOption("Continue previous sign-in", detail: "Pick up where you left off", symbol: "arrow.clockwise") { run(resumeSignIn) }
-                                Divider()
-                            }
-                            NativeSignInOption("Sign in to a Server", detail: "A Server you or your team hosts", symbol: "server.rack") {
-                                focus = nil
-                                step = .standalone
-                            }
-                            Divider()
-                            NativeSignInOption("Sign in with an invite", detail: "Paste an invitation link", symbol: "ticket") {
-                                focus = nil
-                                step = .invitation
-                            }
-                            if !addingAccount, !launch.signedInAccounts.isEmpty {
-                                Divider()
-                                NativeSignInOption("Switch account", detail: UIDevice.current.userInterfaceIdiom == .pad ? "Already signed in on this iPad" : "Already signed in on this iPhone", symbol: "person.crop.circle") { showingAccounts = true }
-                            }
-                        }
-                        .background(.hkGroup, in: RoundedRectangle(cornerRadius: 24))
-                        .overlay { RoundedRectangle(cornerRadius: 24).stroke(.hkLine, lineWidth: 1) }
-                    }
-                    .padding(.top, 8)
-                    if signupURL != nil {
-                        NativeSignInSignup { passkeyTask = run(signUp) }
-                    }
                 }
             case .code:
                 NativeSignInPage(title: "Enter your sign-in code") {
@@ -502,6 +473,39 @@ struct NativeSharedSignInView: View {
         }
         .task {
             updateInterruptedSignIn()
+        }
+    }
+
+    private var signInOptions: some View {
+        VStack(spacing: 18) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Other ways to sign in")
+                    .font(.footnote.weight(.medium)).foregroundStyle(.hkSecondary).padding(.leading, 4)
+                VStack(spacing: 0) {
+                    if canResumeSignIn {
+                        NativeSignInOption("Continue previous sign-in", detail: "Pick up where you left off", symbol: "arrow.clockwise") { run(resumeSignIn) }
+                        Divider()
+                    }
+                    NativeSignInOption("Sign in to a Server", detail: "A Server you or your team hosts", symbol: "server.rack") {
+                        focus = nil
+                        step = .standalone
+                    }
+                    Divider()
+                    NativeSignInOption("Sign in with an invite", detail: "Paste an invitation link", symbol: "ticket") {
+                        focus = nil
+                        step = .invitation
+                    }
+                    if !addingAccount, !launch.signedInAccounts.isEmpty {
+                        Divider()
+                        NativeSignInOption("Switch account", detail: UIDevice.current.userInterfaceIdiom == .pad ? "Already signed in on this iPad" : "Already signed in on this iPhone", symbol: "person.crop.circle") { showingAccounts = true }
+                    }
+                }
+                .background(.hkGroup, in: RoundedRectangle(cornerRadius: 24))
+                .overlay { RoundedRectangle(cornerRadius: 24).stroke(.hkLine, lineWidth: 1) }
+            }
+            if signupURL != nil {
+                NativeSignInSignup { passkeyTask = run(signUp) }
+            }
         }
     }
 
@@ -900,9 +904,26 @@ private struct NativeStandaloneSignInView: View {
 }
 
 /// The sign-in steps share the approved compact layout and regular-width card.
-private struct NativeSignInPage<Content: View>: View {
+private struct NativeSignInPage<Content: View, Outside: View>: View {
     let title: LocalizedStringKey
-    @ViewBuilder let content: Content
+    let content: Content
+    let outsideCard: Outside
+    let hasOutsideCard: Bool
+
+    init(title: LocalizedStringKey, @ViewBuilder outsideCard: () -> Outside, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.outsideCard = outsideCard()
+        self.content = content()
+        hasOutsideCard = true
+    }
+
+    init(title: LocalizedStringKey, @ViewBuilder content: () -> Content) where Outside == EmptyView {
+        self.title = title
+        outsideCard = EmptyView()
+        self.content = content()
+        hasOutsideCard = false
+    }
+
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var keyboardViewportHeight: CGFloat?
@@ -930,8 +951,11 @@ private struct NativeSignInPage<Content: View>: View {
                                 .overlay { RoundedRectangle(cornerRadius: 24).stroke(.hkLine, lineWidth: 1) }
                         }
                     }
+                    if hasOutsideCard {
+                        outsideCard.padding(.top, regular ? 2 : 6)
+                    }
                 }
-                .frame(maxWidth: regular ? 440 : 480)
+                .frame(maxWidth: regular ? 440 : 520)
                 .padding(.horizontal, 24)
                 .padding(.top, regular ? 28 : 36)
                 .padding(.bottom, regular ? 96 : 24)
