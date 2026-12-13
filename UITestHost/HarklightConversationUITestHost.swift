@@ -51,6 +51,8 @@ struct HarklightConversationUITestHost: App {
             Group {
                 if ProcessInfo.processInfo.arguments.contains("--harklight-test-revised-answer") {
                     RevisedAnswerTestHost()
+                } else if ProcessInfo.processInfo.arguments.contains("--harklight-test-agent-exit-refusal") {
+                    AgentExitRefusalTestHost()
                 } else if ProcessInfo.processInfo.arguments.contains("--harklight-test-chat-scroll") {
                     ConversationScrollTestHost()
                 } else if ProcessInfo.processInfo.arguments.contains("--progress-rendered") {
@@ -165,6 +167,43 @@ private struct RevisedAnswerTestHost: View {
                 if let request = store.request(for: key) {
                     LiveRequestDetail(request: request, store: store)
                 }
+            }
+        }
+    }
+}
+
+@MainActor
+private struct AgentExitRefusalTestHost: View {
+    private let store: LivePresentationStore
+    private let key: RequestKey
+
+    init() {
+        do {
+            let identity = ProfileIdentity(trustedRelayAuthority: ExactText("fixture.example"),
+                personID: ExactText("example"), deviceID: ExactText("device"))
+            let context = ProfileContext(identity: identity, transportMode: .relay)
+            let key = RequestKey(accountScope: identity.personID, senderID: ExactText("agent"), messageID: ExactText("exit"))
+            let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+            let json = #"{"title":"A question","answer_ui":{"schema":"attention-client.actions/1","actions":[{"id":"reply","label":"Reply","kind":"text"}]}}"#
+            let payload = try JSONValue.parse(Data(json.utf8))
+            try domain.apply(RelayEvent(sequence: 1,
+                body: .delivery(StoredRequest(key: key, originalPayload: payload), .message)), context: context)
+            let port = AttentionDomainPort(store: domain)
+            let selector = try domain.selector(for: key, context: context)
+            let receipt = try port.submit(SubmitIntent(context: port.context, selector: selector, intentID: UUID(),
+                inputs: [.compatibilityText(action: ExactText("reply"), text: ExactText("Keep these exact words."))],
+                persistAnswerDraft: false))
+            try domain.recordAnswerRefusedClosed(receipt.intentID, operationID: receipt.opID,
+                v2Terminal: .alreadyRetracted, refusedByAgentExit: true, context: context)
+            store = try LivePresentationStore(store: domain, context: context)
+            self.key = key
+        } catch { preconditionFailure("Cannot prepare agent-exit refusal fixture: \(error)") }
+    }
+
+    var body: some View {
+        NavigationStack {
+            if let request = store.request(for: key) {
+                LiveRequestDetail(request: request, store: store)
             }
         }
     }

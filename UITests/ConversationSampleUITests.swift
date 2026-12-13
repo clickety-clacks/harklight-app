@@ -22,6 +22,21 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Copy earlier draft"].exists)
     }
 
+    func testAgentExitRefusalKeepsTheWrittenAnswerVisible() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-agent-exit-refusal"]
+        app.launch()
+        let answer = app.staticTexts["request-agent-exit-saved-answer-answer"]
+        XCTAssertTrue(answer.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(answer.label, "Keep these exact words.")
+        XCTAssertTrue(app.staticTexts["The asking agent exited, so this conversation can't receive new replies."].exists)
+        XCTAssertTrue(app.staticTexts["Retracted — asking agent exited."].exists)
+        XCTAssertTrue(app.buttons["Conversation history"].exists)
+        XCTAssertFalse(app.buttons["Chat"].exists)
+        XCTAssertFalse(app.buttons["Reply"].exists)
+        XCTAssertFalse(app.textViews["request-compatibility-reply-response"].exists)
+    }
+
     func testCachedChatOpensAtLatestMessage() {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-chat-scroll"]

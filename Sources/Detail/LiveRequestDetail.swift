@@ -840,6 +840,12 @@ struct LiveRequestDetail: View {
                 identifier: "request-no-comment-status",
                 accessibilityValue: "Completed", symbolName: "checkmark", showsSentMark: true)
         }
+        if let saved = request.agentExitRefusedAnswerText, !saved.isEmpty {
+            return AnswerConfirmationCard(title: "Saved answer",
+                answer: saved.map(\.rawValue).joined(separator: "\n\n"),
+                identifier: "request-agent-exit-saved-answer",
+                accessibilityValue: "Not sent", symbolName: nil)
+        }
         // Sending and failed sends show in the control that sent them
         // (submissionPhase), not as separate Pending or Not accepted cards.
         return nil
