@@ -928,9 +928,11 @@ private struct NativeSignInPage<Content: View, Outside: View>: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var keyboardViewportHeight: CGFloat?
 
+    private var managesKeyboard: Bool { sizeClass == .regular }
+
     var body: some View {
         GeometryReader { geometry in
-            let regular = sizeClass == .regular && geometry.size.width >= 600
+            let regular = managesKeyboard && geometry.size.width >= 600
             ScrollView {
                 VStack(spacing: 26) {
                     Image("HarklightLockup")
@@ -963,10 +965,10 @@ private struct NativeSignInPage<Content: View, Outside: View>: View {
                        alignment: regular ? .center : .top)
             }
             // Preserve the card's position while giving the scroll view a viewport above the keyboard.
-            .frame(height: regular ? (keyboardViewportHeight ?? geometry.size.height) : geometry.size.height, alignment: .top)
-            .scrollDismissesKeyboard(regular ? .never : .interactively)
+            .frame(height: managesKeyboard ? (keyboardViewportHeight ?? geometry.size.height) : geometry.size.height, alignment: .top)
+            .scrollDismissesKeyboard(managesKeyboard ? .never : .interactively)
             .background(alignment: .top) {
-                if regular {
+                if managesKeyboard {
                     NativeSignInKeyboardViewport(height: $keyboardViewportHeight)
                         .frame(height: geometry.size.height)
                         .allowsHitTesting(false)
@@ -974,7 +976,7 @@ private struct NativeSignInPage<Content: View, Outside: View>: View {
                 }
             }
         }
-        .ignoresSafeArea(sizeClass == .regular ? .keyboard : [], edges: .bottom)
+        .ignoresSafeArea(managesKeyboard ? .keyboard : [], edges: .bottom)
         .foregroundStyle(.hkText)
         .background { Rectangle().fill(.hkBackground).ignoresSafeArea() }
         .tint(HarklightDesignSystem.palette(for: colorScheme).link)
