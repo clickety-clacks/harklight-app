@@ -848,6 +848,12 @@
           "detail": "Compress Messages smoothly reveals or hides FYI text as each row expands or collapses, even when you reverse the toggle."
         },
         {
+          "id": "focus-show-url",
+          "symbol": "safari",
+          "title": "Open links sent through Focus",
+          "detail": "Web links an agent shows open in a Safari sheet inside Harklight. Each new web link replaces the current page. Tap Done to return to the screen you were on. Other links open through the system."
+        },
+        {
           "id": "superseded-status-link",
           "symbol": "arrow.right",
           "title": "Follow superseded messages",

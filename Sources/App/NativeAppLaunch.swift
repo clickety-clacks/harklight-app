@@ -3,6 +3,7 @@ import HarklightNativeRelay
 import Foundation
 import CryptoKit
 import Observation
+import SafariServices
 import Security
 import UIKit
 import UserNotifications
@@ -144,6 +145,13 @@ final class NativeAppLaunch {
     private(set) var notificationNavigation: NativeInboxNavigation?
     private(set) var notificationNavigationMessage: String?
     private(set) var pushedViewUnavailableMessage: String?
+    @ObservationIgnored private weak var pushedSafariSheet: PushedSafariSheet?
+    private enum PushedSafariAction {
+        case open(URL)
+        case dismiss
+    }
+    @ObservationIgnored private var pendingPushedSafariAction: PushedSafariAction?
+    @ObservationIgnored private var pushedSafariIsTransitioning = false
     @ObservationIgnored private var notificationSynchronized = false
     @ObservationIgnored private var handledNotificationSerial: UInt64?
     @ObservationIgnored private var pendingMessageDeepLinkIssuedKey: RequestKey?
@@ -813,6 +821,17 @@ final class NativeAppLaunch {
               NativeRelayLifecycle.shared.isActive(for: presentation.notificationContext) else { return }
         notificationRouter.consumed()
         pushedViewUnavailableMessage = nil
+        if let url = show.url {
+            if pendingMessageDeepLink?.isPushed == true { pendingMessageDeepLink = nil }
+            if url.scheme?.lowercased() == "http" || url.scheme?.lowercased() == "https" {
+                updatePushedSafari(.open(url))
+            } else {
+                updatePushedSafari(.dismiss)
+                await UIApplication.shared.open(url)
+            }
+            return
+        }
+        updatePushedSafari(.dismiss)
         if let unavailable = show.unavailable {
             pendingMessageDeepLink = nil
             switch unavailable {
@@ -822,9 +841,10 @@ final class NativeAppLaunch {
             }
             return
         }
+        guard let senderID = show.senderID, let messageID = show.messageID else { return }
         let deepLink = NativeMessageDeepLink(
-            senderID: show.senderID,
-            messageID: show.messageID,
+            senderID: senderID,
+            messageID: messageID,
             opensChat: show.target == .chat, isPushed: true)
         if presentation.isRetracted(messageKey(for: deepLink, in: presentation)) {
             pendingMessageDeepLink = nil
@@ -832,6 +852,44 @@ final class NativeAppLaunch {
             return
         }
         await receiveMessageDeepLink(deepLink)
+    }
+
+    private func updatePushedSafari(_ action: PushedSafariAction) {
+        pendingPushedSafariAction = action
+        refreshPushedSafari()
+    }
+
+    private func refreshPushedSafari() {
+        guard !pushedSafariIsTransitioning, let action = pendingPushedSafariAction else { return }
+        pendingPushedSafariAction = nil
+        if let sheet = pushedSafariSheet, let presenter = sheet.presentingViewController {
+            switch action {
+            case let .open(url):
+                sheet.show(url)
+            case .dismiss:
+                pushedSafariSheet = nil
+                pushedSafariIsTransitioning = true
+                presenter.dismiss(animated: true) { [weak self] in self?.finishPushedSafariTransition() }
+            }
+        } else if case let .open(url) = action {
+            guard var presenter = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive })?.keyWindow?.rootViewController else { return }
+            while let presented = presenter.presentedViewController { presenter = presented }
+            let sheet = PushedSafariSheet()
+            sheet.modalPresentationStyle = .pageSheet
+            sheet.sheetPresentationController?.prefersGrabberVisible = true
+            pushedSafariSheet = sheet
+            pushedSafariIsTransitioning = true
+            presenter.present(sheet, animated: true) { [weak self] in
+                sheet.show(url)
+                self?.finishPushedSafariTransition()
+            }
+        }
+    }
+
+    private func finishPushedSafariTransition() {
+        pushedSafariIsTransitioning = false
+        refreshPushedSafari()
     }
 
     func dismissPushedViewUnavailableMessage() {
@@ -2595,3 +2653,62 @@ extension NativeAppLaunch {
     }
 }
 #endif
+
+/// The outer page sheet stays on screen when Focus replaces its Safari page.
+/// Each Safari controller is presented inside that sheet's presentation context.
+private final class PushedSafariSheet: UIViewController, @preconcurrency SFSafariViewControllerDelegate {
+    private let browserContext = UIViewController()
+    private var pendingURL: URL?
+    private var isChangingPage = false
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+
+        // Keep the native grabber's touch area outside Safari's modal context
+        // so the sheet can still handle its system swipe-to-dismiss gesture.
+        browserContext.definesPresentationContext = true
+        addChild(browserContext)
+        let browserView = browserContext.view!
+        browserView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(browserView)
+        NSLayoutConstraint.activate([
+            browserView.topAnchor.constraint(equalTo: view.topAnchor, constant: 20),
+            browserView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            browserView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            browserView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        browserContext.didMove(toParent: self)
+    }
+
+    func show(_ url: URL) {
+        pendingURL = url
+        applyPendingPage()
+    }
+
+    private func applyPendingPage() {
+        guard !isChangingPage, let url = pendingURL, !isBeingDismissed else { return }
+        isChangingPage = true
+        if let safari = browserContext.presentedViewController {
+            // Safari takes its URL at initialization. The sheet remains presented
+            // while we replace the modal controller whose context is this sheet.
+            safari.dismiss(animated: false) { [weak self] in self?.finishedChangingPage() }
+        } else {
+            pendingURL = nil
+            let safari = SFSafariViewController(url: url)
+            safari.delegate = self
+            safari.transitioningDelegate = nil
+            safari.modalPresentationStyle = .overCurrentContext
+            browserContext.present(safari, animated: false) { [weak self] in self?.finishedChangingPage() }
+        }
+    }
+
+    private func finishedChangingPage() {
+        isChangingPage = false
+        applyPendingPage()
+    }
+
+    func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+        presentingViewController?.dismiss(animated: true)
+    }
+}

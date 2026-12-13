@@ -1,3 +1,4 @@
+import CoreFoundation
 import XCTest
 import UIKit
 
@@ -2015,5 +2016,93 @@ final class ConversationSampleUITests: XCTestCase {
                 && frame.minX < listFrame.maxX && frame.maxX > listFrame.minX
         }.map { $0.frame.minY }.min() ?? listFrame.maxY
         return min(listFrame.maxY, controlTop)
+    }
+}
+
+
+@MainActor
+final class FocusURLFeedUITests: XCTestCase {
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    func testWebShowWaitsWhileTypingAndReplacesTheOpenSafariPage() {
+        let app = launchFeedHost()
+        let field = typeInitialSearch(in: app)
+        sendShow("web")
+        let address = app.buttons["URL"]
+        XCTAssertFalse(address.waitForExistence(timeout: 1), "The URL must wait while the editor is active.")
+        XCTAssertTrue(safariAddress("example.com", in: app).waitForExistence(timeout: 10), app.debugDescription)
+        sendShow("replacement")
+        XCTAssertTrue(safariAddress("example.org", in: app).waitForExistence(timeout: 10), app.debugDescription)
+
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "Focus URL in Safari"
+        capture.lifetime = .keepAlways
+        add(capture)
+        let done = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["Done", "Close"])).firstMatch
+        XCTAssertTrue(done.exists, app.debugDescription)
+        done.tap()
+        XCTAssertTrue(address.waitForNonExistence(timeout: 5), "One tap must dismiss the only Safari sheet.")
+        typeIntoPreservedSearch(field)
+    }
+
+    func testSwipingDownTheSafariSheetRestoresEditableSearch() {
+        let app = launchFeedHost()
+        let field = typeInitialSearch(in: app)
+        sendShow("web")
+        let address = safariAddress("example.com", in: app)
+        XCTAssertTrue(address.waitForExistence(timeout: 10), app.debugDescription)
+
+        let grabber = app.buttons["Sheet Grabber"].firstMatch
+        XCTAssertTrue(grabber.isHittable, app.debugDescription)
+        let start = grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let belowSheet = start.withOffset(CGVector(dx: 0, dy: app.frame.height * 0.60))
+        start.press(forDuration: 0.05, thenDragTo: belowSheet)
+        XCTAssertTrue(address.waitForNonExistence(timeout: 5), "The swipe must dismiss the Safari sheet.")
+        typeIntoPreservedSearch(field)
+    }
+
+    func testNonWebShowOpensSystemSettings() {
+        _ = launchFeedHost()
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        XCTAssertNotEqual(settings.state, .runningForeground)
+        sendShow("system")
+        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 10))
+    }
+
+    private func typeInitialSearch(in app: XCUIApplication) -> XCUIElement {
+        let field = workspaceSearchField(in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("garden")
+        return field
+    }
+
+    private func typeIntoPreservedSearch(_ field: XCUIElement) {
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "garden")
+        field.tap()
+        field.typeText(" beds")
+        XCTAssertEqual(field.value as? String, "garden beds")
+    }
+
+    private func safariAddress(_ domain: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(
+            format: "identifier == 'URL' AND value CONTAINS[c] %@", domain)).firstMatch
+    }
+
+    private func sendShow(_ event: String) {
+        let name = CFNotificationName(rawValue: "co.clicketyclacks.harklight-test.focus-url.\(event)" as CFString)
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), name, nil, nil, true)
+    }
+
+    private func launchFeedHost() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--focus-url-feed"]
+        app.launch()
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 10), app.debugDescription)
+        return app
     }
 }

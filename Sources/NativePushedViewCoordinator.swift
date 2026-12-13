@@ -218,13 +218,14 @@ final class NativePushedViewCoordinator {
             return
         }
 
-        let pair = NativePushedViewPair(senderID: pendingShow.frame.senderID,
-                                        messageID: pendingShow.frame.messageID)
         applyTask = Task { @MainActor [weak self] in
             guard let self, !Task.isCancelled, self.sceneIsActive else { return }
             self.applyTask = nil
             self.pendingShow = nil
-            if pendingShow.frame.unavailable == nil { self.passivePair = pair }
+            if pendingShow.frame.unavailable == nil,
+               let senderID = pendingShow.frame.senderID, let messageID = pendingShow.frame.messageID {
+                self.passivePair = NativePushedViewPair(senderID: senderID, messageID: messageID)
+            }
             await applyHandler(pendingShow.frame)
         }
     }
