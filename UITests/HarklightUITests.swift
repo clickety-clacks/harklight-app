@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 import Network
 import Security
 import AttentionDomain
@@ -247,8 +248,7 @@ final class HarklightUITests: XCTestCase {
             XCTAssertEqual(terms.value as? String, "1")
             attachScreenshot("Hosted release offer", from: app)
             XCTAssertTrue(web.buttons["Email me a code"].exists)
-            XCTAssertTrue(submitSignupField(web.textFields.firstMatch, text: emailAddress),
-                          "The signup email field must contain the full address before submission.")
+            submitSignupEmail(emailAddress, in: app)
             codeField = web.textFields["Sign-in code"]
             XCTAssertTrue(codeField.waitForExistence(timeout: 20), "Hosted must show the signup code field.")
             submit = web.buttons["Sign in"]
@@ -277,7 +277,7 @@ final class HarklightUITests: XCTestCase {
         } while code == nil && ContinuousClock.now < deadline
         let deliveredCode = try XCTUnwrap(code, "The fixture mail sink must receive the sign-in code.")
         if signup != nil {
-            XCTAssertTrue(submitSignupField(codeField, text: deliveredCode),
+            XCTAssertTrue(submitSignupCode(codeField, text: deliveredCode),
                           "The signup code field must contain the delivered code before submission.")
         } else {
             codeField.tap()
@@ -307,7 +307,38 @@ final class HarklightUITests: XCTestCase {
         XCTAssertFalse(app.textFields["sign-in-email"].exists)
     }
 
-    private func submitSignupField(_ field: XCUIElement, text: String) -> Bool {
+    private func submitSignupEmail(_ address: String, in app: XCUIApplication) {
+        // Enter the synthetic address in one edit. WebKit can drop keystrokes
+        // while the simulator keyboard is opening. Keep the code off the clipboard.
+        let field = app.webViews.textFields.firstMatch
+        UIPasteboard.general.string = address
+        field.tap()
+        // A fresh simulator can show the slide-to-type introduction in place
+        // of the keyboard on the first field focused in the browser.
+        let introduction = app.buttons["Continue"].firstMatch
+        if introduction.waitForExistence(timeout: 3) {
+            introduction.tap()
+        }
+        field.press(forDuration: 1)
+        let paste = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label == %@ AND elementType IN %@", "Paste",
+            [XCUIElement.ElementType.menuItem.rawValue, XCUIElement.ElementType.button.rawValue]
+        )).firstMatch
+        guard paste.waitForExistence(timeout: 5) else {
+            attachScreenshot("Hosted release email menu", from: app)
+            return XCTFail("The signup email field must offer Paste.")
+        }
+        paste.tap()
+        let entered = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", address), object: field)
+        guard XCTWaiter.wait(for: [entered], timeout: 10) == .completed else {
+            attachScreenshot("Hosted release email entry", from: app)
+            return XCTFail("The signup email field must contain the full address before submission.")
+        }
+        field.typeText("\n")
+    }
+
+    private func submitSignupCode(_ field: XCUIElement, text: String) -> Bool {
         func enter() -> XCTWaiter.Result {
             field.tap()
             field.typeText(text)
