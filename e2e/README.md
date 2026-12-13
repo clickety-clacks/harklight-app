@@ -129,11 +129,29 @@ the Hosted result merge.
 
 ### Hosted signup and sign-in before release
 
-Run from the candidate app checkout with Xcode, XcodeGen, Python 3 and iOS
+From a `harklight-e2e` checkout with the prerelease runner, use the following
+command until the current app release includes these tests. Replace the
+first supported app revision below with the exact candidate under test.
+
+```sh
+lib/full-run.sh run --candidate app=9df2492907024c8436efc96500dad320333fa875 --out report
+```
+
+With an app release containing PR #691 or later, omit the app override to
+test the default release. The runner starts the
+Hosted workflow with `customer_journeys=true` and `hosted_ios_app` pinned to
+that revision. Its Mac job runs the paired simulator suites on an isolated
+stack. Both `hosted-ios-iphone/result.json` and `hosted-ios-ipad/result.json`
+in the merged report must pass, including the signup and existing-account
+rows for both trial modes.
+
+#### Running a single phase locally
+
+For development, run from the app checkout with Xcode, XcodeGen, Python 3 and iOS
 27 or newer iPhone and iPad simulator runtimes. Use the isolated Hosted
 release stack with a synthetic mailbox. Set `STACK` to its JSON path and
 `OUT` to a private output directory. Logs and XCTest results may contain
-sign-in codes. The JSON must include `hosted.site_url` (loopback HTTPS),
+sign-in codes. The JSON must include `hosted.site_url` (fixture HTTPS),
 `hosted.site_ca_file` (local path) and `hosted.mail_url`. For a remote stack,
 forward both ports to the same local ports and copy the fixture CA locally.
 

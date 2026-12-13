@@ -249,7 +249,8 @@ final class HarklightUITests: XCTestCase {
             web.buttons["Email me a code"].tap()
             submit = web.buttons["Sign in"]
             XCTAssertTrue(submit.waitForExistence(timeout: 20))
-            codeField = web.textFields.firstMatch
+            codeField = web.textFields["Sign-in code"]
+            XCTAssertTrue(codeField.waitForExistence(timeout: 15), "Hosted must show the signup code field.")
         } else {
             let email = app.textFields["sign-in-email"]
             XCTAssertTrue(email.waitForExistence(timeout: 10), app.debugDescription)
