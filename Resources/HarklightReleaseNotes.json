@@ -1109,7 +1109,7 @@
           "id": "sign-in-redesign",
           "symbol": "person.crop.circle",
           "title": "A clearer way to sign in",
-          "detail": "Email comes first, with passkeys just below and Server and invitation sign-in together. Sign-up stays easy to find, with a centered layout on iPad and clearer fields in light and dark mode. The form scrolls above the keyboard when you type in landscape. On iPad, other sign-in options sit below the card, with a wider form when adding an account."
+          "detail": "Email comes first, with passkeys just below and Server and invitation sign-in together. Sign-up stays easy to find, with a centered layout on iPad and clearer fields in light and dark mode. The form scrolls above the keyboard when you type in landscape. On iPad, other sign-in options sit below the card, with a wider form when adding an account. The form also scrolls clear of the keyboard in account settings."
         }
       ]
     }
