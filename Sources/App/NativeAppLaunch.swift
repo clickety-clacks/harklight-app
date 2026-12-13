@@ -2655,7 +2655,7 @@ extension NativeAppLaunch {
 
 /// The outer page sheet stays on screen when Focus replaces its Safari page.
 /// Each Safari controller is presented inside that sheet's presentation context.
-private final class PushedSafariSheet: UIViewController, SFSafariViewControllerDelegate {
+private final class PushedSafariSheet: UIViewController, @preconcurrency SFSafariViewControllerDelegate {
     private var pendingURL: URL?
     private var isChangingPage = false
 
