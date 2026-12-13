@@ -437,14 +437,7 @@ struct NativeSharedSignInView: View {
                     }
                     .padding(.top, 8)
                     if signupURL != nil {
-                        HStack(spacing: 6) {
-                            Text("New to Harklight?").foregroundStyle(.hkSecondary)
-                            Button("Sign up") { passkeyTask = run(signUp) }
-                                .fontWeight(.semibold)
-                                .accessibilityIdentifier("hosted-sign-up")
-                        }
-                        .font(.subheadline)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                        NativeSignInSignup { passkeyTask = run(signUp) }
                     }
                 }
             case .code:
@@ -948,6 +941,26 @@ private struct NativeSignInPage<Content: View>: View {
         .foregroundStyle(.hkText)
         .background { Rectangle().fill(.hkBackground).ignoresSafeArea() }
         .tint(HarklightDesignSystem.palette(for: colorScheme).link)
+    }
+}
+
+private struct NativeSignInSignup: View {
+    let action: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 6))
+        layout {
+            Text("New to Harklight?").foregroundStyle(.hkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Sign up", action: action)
+                .fontWeight(.semibold)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("hosted-sign-up")
+        }
+        .font(.subheadline).multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity, minHeight: 44)
     }
 }
 
