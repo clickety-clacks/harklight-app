@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "agent-exit-retraction",
+          "symbol": "clock.arrow.circlepath",
+          "title": "See when an agent exited",
+          "detail": "On supported servers, messages retracted when their asking agent exits show why. You can still read the conversation history and keep any unsent work."
+        },
+        {
           "id": "hosted-signup-from-sign-in",
           "symbol": "person.badge.plus",
           "title": "Create a Hosted account from sign-in",
