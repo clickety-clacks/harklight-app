@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "progress-menu-and-chat",
+          "symbol": "ellipsis",
+          "title": "Keep message controls within reach",
+          "detail": "Progress puts Mark All Seen and Clear Completed in the More menu. The FYI message-density control sits at the bottom right, and Progress Chat stays available to read closed conversations."
+        },
+        {
           "id": "hosted-signup-from-sign-in",
           "symbol": "person.badge.plus",
           "title": "Create a Hosted account from sign-in",

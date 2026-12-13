@@ -86,7 +86,13 @@ struct ProgressRenderedHost: View {
     }
 
     var body: some View {
-        LiveContentView(store: store, samples: samples)
+        Group {
+            if ProcessInfo.processInfo.arguments.contains("--progress-menu-controls") {
+                ProgressMenuControlsHost(bars: store.inboxRows.filter { $0.progress != nil })
+            } else {
+                LiveContentView(store: store, samples: samples)
+            }
+        }
             .onAppear {
                 if applyPlanEdit != nil { store.startObserving() }
             }
@@ -137,7 +143,8 @@ struct ProgressRenderedHost: View {
             "item_id": id, "rev": savedReply ? 2 : 1, "sender": "studio", "request_revision": 1,
             "next_update_due_at_ms": due, "progress_updated_at_ms": updated,
             "message": message, "files": [], "seen": false,
-            "chat": ["available": !process, "started": savedReply],
+            "chat": ["available": !process, "started": savedReply,
+                     "closed": ProcessInfo.processInfo.arguments.contains("--progress-chat-closed")],
             "rank": ["key": id, "section": "current"],
         ]
         try projection.apply([.init(rev: UInt64(index + 1), kind: "item",
@@ -175,5 +182,33 @@ struct ProgressRenderedHost: View {
         return StoredRequest(key: RequestKey(accountScope: context.identity.personID,
             senderID: ExactText("studio"), messageID: ExactText(id)),
             originalPayload: try JSONValue.parse(JSONSerialization.data(withJSONObject: payload)))
+    }
+}
+
+/// Exercises the real page's menu callbacks without a Server or account.
+@MainActor
+private struct ProgressMenuControlsHost: View {
+    @State private var bars: [InboxRequestRow]
+
+    init(bars: [InboxRequestRow]) {
+        _bars = State(initialValue: bars.map { row in
+            var row = row
+            row.canDismissProgress = true
+            row.viewed = false
+            return row
+        })
+    }
+
+    var body: some View {
+        NavigationStack {
+            ProgressPage(bars: bars, clear: { cleared in
+                bars.removeAll { $0.key == cleared.key }
+            }, open: { _ in }, markAllSeen: { seen in
+                let keys = Set(seen.map(\.key))
+                for index in bars.indices where keys.contains(bars[index].key) {
+                    bars[index].viewed = true
+                }
+            })
+        }
     }
 }
