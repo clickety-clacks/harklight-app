@@ -207,7 +207,8 @@ public final class ServerModelV2Projector: @unchecked Sendable {
             }
         }
         for key in remoteStates.keys {
-            remoteStates[key]?.supersededByMessageKeys = remoteStates[key]?.state == .superseded
+            let isSuperseded = remoteStates[key]?.state == .superseded
+            remoteStates[key]?.supersededByMessageKeys = isSuperseded
                 ? replacements[key]?.sorted { $0.messageID.rawValue < $1.messageID.rawValue } : nil
         }
     }

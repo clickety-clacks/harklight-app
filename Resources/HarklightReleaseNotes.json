@@ -838,7 +838,7 @@
         {
           "id": "superseded-status-link",
           "symbol": "arrow.right",
-          "title": "Open the replacement message",
+          "title": "Follow superseded messages",
           "detail": "Tap Superseded on a replaced message to open its cached replacement, or choose when several messages replace it."
         },
         {
