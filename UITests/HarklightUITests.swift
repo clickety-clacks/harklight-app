@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 import Network
 import Security
 import AttentionDomain
@@ -74,6 +75,81 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(signupButton.isHittable, "Signup stays reachable at the largest accessibility text size.")
         XCTAssertTrue(signupApp.staticTexts["New to Harklight?"].exists)
         attachScreenshot("10-signup-accessibility", from: signupApp)
+    }
+
+    func testCaptureSignInLandscapeKeyboard() async throws {
+        guard ProcessInfo.processInfo.environment["HARKLIGHT_CAPTURE_SIGNIN"] == "1" else {
+            throw XCTSkip("Run explicitly to capture landscape keyboard evidence.")
+        }
+        let host = try SignInLoopbackHost(personID: "sample-landscape", captureMethods: true)
+        defer { host.close() }
+        let app = try await launchSignup(host)
+        defer { app.terminate() }
+        await setSignInOrientation(.landscapeLeft, in: app)
+        let email = app.textFields["sign-in-email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 10))
+        email.tap()
+        email.typeText("you@example.com")
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        for _ in 0..<3 where app.buttons["Email me a code"].frame.maxY > keyboard.frame.minY {
+            app.scrollViews.firstMatch.swipeUp()
+        }
+        XCTAssertTrue(keyboard.exists)
+        try await attachDeviceScreenshot("landscape-email-keyboard")
+        let emailVisible = app.buttons["Email me a code"].frame.maxY <= keyboard.frame.minY
+        await setSignInOrientation(.portrait, in: app)
+        app.buttons["Email me a code"].tap()
+        let code = app.secureTextFields["sign-in-code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 15))
+        await setSignInOrientation(.landscapeLeft, in: app)
+        code.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        for _ in 0..<3 where app.buttons["Sign in"].frame.maxY > keyboard.frame.minY {
+            app.scrollViews.firstMatch.swipeUp()
+        }
+        XCTAssertTrue(keyboard.exists)
+        try await attachDeviceScreenshot("landscape-code-keyboard")
+        let codeVisible = app.buttons["Sign in"].frame.maxY <= keyboard.frame.minY
+        await setSignInOrientation(.portrait, in: app)
+        code.typeText("00000000")
+        app.buttons["Sign in"].tap()
+        let error = app.staticTexts["That code didn’t work. Check the code or request a new one."]
+        XCTAssertTrue(error.waitForExistence(timeout: 10))
+        await setSignInOrientation(.landscapeLeft, in: app)
+        code.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        for _ in 0..<3 where error.frame.maxY > keyboard.frame.minY {
+            app.scrollViews.firstMatch.swipeUp()
+        }
+        XCTAssertTrue(keyboard.exists, "The error can be read by scrolling while the keyboard stays open.")
+        try await attachDeviceScreenshot("landscape-code-error-keyboard")
+        let errorVisible = error.frame.maxY <= keyboard.frame.minY
+        XCTAssertTrue(emailVisible, "Email submission remains above the landscape keyboard.")
+        XCTAssertTrue(codeVisible, "Code submission remains above the landscape keyboard.")
+        XCTAssertTrue(errorVisible, "The code error remains above the landscape keyboard.")
+    }
+
+    private func setSignInOrientation(_ orientation: UIDeviceOrientation, in app: XCUIApplication) async {
+        XCUIDevice.shared.orientation = orientation
+        let landscape = orientation == .landscapeLeft || orientation == .landscapeRight
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let frame = app.windows.firstMatch.frame
+            let keyboard = app.keyboards.firstMatch
+            let rotated = landscape ? frame.width > frame.height : frame.height > frame.width
+            return rotated && (!keyboard.exists || (keyboard.frame.maxY <= frame.height + 1 && keyboard.frame.width <= frame.width + 1))
+        }, object: nil)
+        let result = await XCTWaiter.fulfillment(of: [ready], timeout: 10)
+        XCTAssertEqual(result, .completed, "Wait for the window and keyboard to finish rotating.")
+    }
+
+    private func attachDeviceScreenshot(_ name: String) async throws {
+        // Allow the keyboard's final visual frame to be painted before the design capture.
+        try await Task.sleep(for: .milliseconds(600))
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     func testRealSessionSignInAndColdRelaunchOpenInbox() async throws {
@@ -547,19 +623,18 @@ final class HarklightUITests: XCTestCase {
         // A personal mail provider gives the mailbox name.
         enterSignInCode(in: app)
         saveAccountName(in: app, expecting: "jane.doe", screenshot: "Name field default from a personal email")
-        let inboxSettings = app.buttons["inbox-settings"]
-        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(signInJourneySettings(in: app).waitForExistence(timeout: 20), app.debugDescription)
 
         // Any other email gives the organisation from its domain.
-        inboxSettings.tap()
+        signInJourneySettings(in: app).tap()
         let addAccount = app.buttons["Sign in to another account"]
         XCTAssertTrue(addAccount.waitForExistence(timeout: 10), app.debugDescription)
         addAccount.tap()
         enterSignInCode(in: app)
         saveAccountName(in: app, expecting: "Acme", screenshot: "Name field default from a work email")
-        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(signInJourneySettings(in: app).waitForExistence(timeout: 20), app.debugDescription)
 
-        inboxSettings.tap()
+        signInJourneySettings(in: app).tap()
         let acme = app.buttons["Acme"]
         XCTAssertTrue(acme.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(acme.isSelected)
@@ -594,9 +669,9 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
         app.terminate()
         app.launch()
-        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(signInJourneySettings(in: app).waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertFalse(field.waitForExistence(timeout: 2), "a saved name is not asked again")
-        inboxSettings.tap()
+        signInJourneySettings(in: app).tap()
         XCTAssertTrue(personalRow.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(personalRow.isSelected)
         XCTAssertTrue(renamed.exists)
@@ -606,7 +681,7 @@ final class HarklightUITests: XCTestCase {
         // Signing out and back in as the same person keeps the chosen name.
         renamed.tap()
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
-        inboxSettings.tap()
+        signInJourneySettings(in: app).tap()
         let signOut = app.buttons["Sign out…"]
         for _ in 0..<8 where !(signOut.exists && signOut.isHittable) { app.swipeUp() }
         XCTAssertTrue(signOut.exists, app.debugDescription)
@@ -614,8 +689,8 @@ final class HarklightUITests: XCTestCase {
         let confirm = app.buttons["Sign out"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), app.debugDescription)
         confirm.tap()
-        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 20), app.debugDescription)
-        inboxSettings.tap()
+        XCTAssertTrue(signInJourneySettings(in: app).waitForExistence(timeout: 20), app.debugDescription)
+        signInJourneySettings(in: app).tap()
         XCTAssertTrue(personalRow.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(personalRow.isSelected, "signing out opens the remaining account")
         attachScreenshot("Signed out of the renamed account", from: app)
@@ -625,7 +700,7 @@ final class HarklightUITests: XCTestCase {
         enterSignInCode(in: app)
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertFalse(field.waitForExistence(timeout: 3), "signing back in keeps the name")
-        inboxSettings.tap()
+        signInJourneySettings(in: app).tap()
         let current = app.buttons.matching(NSPredicate(format: "label == %@ AND selected == true", "Acme work")).firstMatch
         XCTAssertTrue(current.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertFalse(personalRow.isSelected)
@@ -646,7 +721,7 @@ final class HarklightUITests: XCTestCase {
         signOut.tap()
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), app.debugDescription)
         confirm.tap()
-        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(signInJourneySettings(in: app).waitForExistence(timeout: 20), app.debugDescription)
 
         let colleague = try SignInLoopbackHost(personID: namespace + ".colleague", displayName: "Jane Smith",
                                                email: "jane@acme.co.uk", deviceID: "ui-colleague-device")
@@ -655,8 +730,8 @@ final class HarklightUITests: XCTestCase {
         app.terminate()
         app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ADD_ORIGIN"] = "https://localhost:\(colleaguePort)"
         app.launch()
-        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 20), app.debugDescription)
-        inboxSettings.tap()
+        XCTAssertTrue(signInJourneySettings(in: app).waitForExistence(timeout: 20), app.debugDescription)
+        signInJourneySettings(in: app).tap()
         XCTAssertTrue(app.buttons["ACME"].waitForExistence(timeout: 10), "the signed-out account is still listed")
         XCTAssertTrue(addAgain.waitForExistence(timeout: 10), app.debugDescription)
         addAgain.tap()
@@ -738,6 +813,16 @@ final class HarklightUITests: XCTestCase {
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count))
         }
         field.typeText(text)
+    }
+
+    private func signInJourneySettings(in app: XCUIApplication) -> XCUIElement {
+        let settings = app.buttons["inbox-settings"]
+        if !settings.waitForExistence(timeout: 2) {
+            let overflow = app.buttons["OverflowBarButtonItem"]
+            if overflow.waitForExistence(timeout: 10) { overflow.tap() }
+            if app.buttons["Settings"].exists { return app.buttons["Settings"] }
+        }
+        return settings
     }
 
     private func enterSignInCode(in app: XCUIApplication) {

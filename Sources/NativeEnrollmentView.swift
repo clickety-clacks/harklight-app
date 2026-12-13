@@ -905,10 +905,13 @@ private struct NativeSignInPage<Content: View>: View {
     @ViewBuilder let content: Content
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var keyboardFrame = CGRect.null
 
     var body: some View {
         GeometryReader { geometry in
             let regular = sizeClass == .regular && geometry.size.width >= 600
+            let canvas = geometry.frame(in: .global)
+            let keyboardInset = canvas.intersects(keyboardFrame) ? max(0, canvas.maxY - keyboardFrame.minY) : 0
             ScrollView {
                 VStack(spacing: 26) {
                     Image("HarklightLockup")
@@ -937,9 +940,17 @@ private struct NativeSignInPage<Content: View>: View {
                 .frame(maxWidth: .infinity, minHeight: geometry.size.height,
                        alignment: regular ? .center : .top)
             }
-            .scrollDismissesKeyboard(.interactively)
+            // Preserve the card's position while giving the scroll view a viewport above the keyboard.
+            .padding(.bottom, keyboardInset)
+            .scrollDismissesKeyboard(.never)
         }
-        .ignoresSafeArea(sizeClass == .regular ? .keyboard : [], edges: .bottom)
+        .ignoresSafeArea(.keyboard, edges: .bottom)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notice in
+            keyboardFrame = (notice.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .null
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardFrame = .null
+        }
         .foregroundStyle(.hkText)
         .background { Rectangle().fill(.hkBackground).ignoresSafeArea() }
         .tint(HarklightDesignSystem.palette(for: colorScheme).link)
