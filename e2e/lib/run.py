@@ -257,6 +257,14 @@ def pick_simulator(family):
     return runtime, kind
 
 
+def register_simulator(device):
+    """Let the runner clean up this device if cancellation interrupts our finally block."""
+    registry = os.environ.get("MAC_TEST_SIMULATOR_REGISTRY")
+    if registry:
+        with open(registry, "a", encoding="ascii") as devices:
+            devices.write(device + "\n")
+
+
 def run_simulator(a, journeys, report, env):
     out = pathlib.Path(a.out)
     logs = out / "evidence" / "build"
@@ -282,6 +290,7 @@ def run_simulator(a, journeys, report, env):
         runtime, kind = pick_simulator(family)
         device = subprocess.run(["xcrun", "simctl", "create", f"E2E-{a.suite}-{os.getpid()}", kind, runtime],
                                 capture_output=True, text=True, check=True).stdout.strip()
+        register_simulator(device)
         subprocess.run(["xcrun", "simctl", "boot", device], check=True)
         subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b"], check=True, capture_output=True)
         # Trust the fixture CAs only in this disposable simulator.
