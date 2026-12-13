@@ -257,6 +257,16 @@ def pick_simulator(family):
     return runtime, kind
 
 
+def boot_simulator(device):
+    subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b"], check=True,
+                   stdout=subprocess.DEVNULL)
+    # Mark the slide-to-type introduction as seen before the first field
+    # gets focus. Otherwise it can cover the keyboard on a fresh simulator.
+    subprocess.run(["xcrun", "simctl", "spawn", device, "defaults", "write",
+                    "com.apple.keyboard.preferences", "DidShowContinuousPathIntroduction",
+                    "-bool", "true"], check=True)
+
+
 def run_simulator(a, journeys, report, env):
     out = pathlib.Path(a.out)
     logs = out / "evidence" / "build"
@@ -282,8 +292,7 @@ def run_simulator(a, journeys, report, env):
         runtime, kind = pick_simulator(family)
         device = subprocess.run(["xcrun", "simctl", "create", f"E2E-{a.suite}-{os.getpid()}", kind, runtime],
                                 capture_output=True, text=True, check=True).stdout.strip()
-        subprocess.run(["xcrun", "simctl", "boot", device], check=True)
-        subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b"], check=True, capture_output=True)
+        boot_simulator(device)
         # Trust the fixture CAs only in this disposable simulator.
         hosted_ca = stack.get("hosted", {}).get("site_ca_file") if hosted else None
         for certificate in dict.fromkeys(filter(None, (ca_file, hosted_ca))):
