@@ -927,6 +927,7 @@ final class InboxNavigationModel {
     var lastViewedSelection: InboxSelection?
     var navigatedBetweenMessages = false
     var lastViewedRestore = LastViewedRestoreSession()
+    var pendingRestoredPath: [RelatedMessageTarget] = []
     var replyChatRoute: ReplyChatRoute?
     var replyChatRouteSerial = ReplyChatRoute.serialBase
     var inlineChatScrollTarget: ConversationScrollTarget?
@@ -942,6 +943,7 @@ final class InboxNavigationModel {
 
     func navigate(from previous: InboxSelection?, to next: InboxSelection?,
                   context: InboxNavigationContext) {
+        pendingRestoredPath = []
         let nextRequest: RequestKey? = if case let .request(key)? = next { key } else { nil }
         if case let .request(previousKey)? = previous, nextRequest != previousKey {
             context.clearPassiveContent(previousKey)
@@ -1024,6 +1026,7 @@ final class InboxNavigationModel {
 
     func switchBrowsingTab(to tab: InboxWorkspaceTab, context: InboxTabNavigationContext) {
         guard workspaceTab != tab else { return }
+        pendingRestoredPath = []
         lastViewedRestore.changeTab(to: tab)
         let previous = selection
         let oldPath = relatedMessageNavigationPath
@@ -1093,8 +1096,15 @@ final class InboxNavigationModel {
             context.navigateMessage(root, key)
             context.selectRequest(key)
         }
+        pendingRestoredPath = saved.path
+    }
+
+    /// Installs a restored card after the restored selection has settled.
+    func installPendingRestoredPath() {
+        guard !pendingRestoredPath.isEmpty else { return }
         restoringTabPath = true
-        relatedMessageNavigationPath = saved.path
+        relatedMessageNavigationPath = pendingRestoredPath
+        pendingRestoredPath = []
     }
 
     func applyNotification(_ route: NativeInboxNavigation?,
@@ -1105,6 +1115,7 @@ final class InboxNavigationModel {
         // Retain presentation only for this Inbox lifetime. The launch
         // model releases its one-shot route after this view applies it.
         lastViewedRestore.cancel()
+        pendingRestoredPath = []
         appliedNotificationNavigation = route
         if dismissedNotificationSerial != route.serial { dismissedNotificationSerial = nil }
         context.dismissSettings()

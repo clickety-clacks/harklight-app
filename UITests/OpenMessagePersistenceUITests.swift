@@ -97,20 +97,22 @@ final class OpenMessagePersistenceUITests: XCTestCase {
         let arguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-running-progress",
                          "--harklight-ui-diagnostics"]
         let app = launch(arguments)
+        // The FYI list reopens at launch if an earlier run left it open.
+        let back = workspaceBackButton(in: app)
+        if app.buttons["fyi-sort"].waitForExistence(timeout: 3), back.exists, back.isHittable { back.tap() }
         let entry = app.buttons["inbox-progress"].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 10), app.debugDescription)
         entry.tap()
         let bar = app.descendants(matching: .any)["progress-bar-progress-fyi"].firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 5), app.debugDescription)
         bar.tap()
-        assertOpenMessage("Progress with a Seen response", in: app)
+        assertProgressCard(in: app)
         app.terminate()
 
         app.launchArguments = arguments + ["--harklight-test-restore-open-message"]
         app.launch()
         defer { app.terminate() }
-        assertOpenMessage("Progress with a Seen response", in: app,
-                          "Relaunch reopens the Progress card, not just the page.")
+        assertProgressCard(in: app, "Relaunch reopens the Progress card, not just the page.")
     }
 
     func testNotificationThatLaunchesTheAppWinsOverTheSavedMessage() throws {
@@ -223,6 +225,16 @@ final class OpenMessagePersistenceUITests: XCTestCase {
     private func diagnostics(_ app: XCUIApplication) -> String {
         let probe = app.descendants(matching: .any)["inbox-ui-diagnostics"]
         return probe.exists ? "\(probe.label) \(probe.value as? String ?? "")" : "no diagnostics"
+    }
+
+    private func assertProgressCard(in app: XCUIApplication, _ message: String = "",
+                                    file: StaticString = #filePath, line: UInt = #line) {
+        let card = app.descendants(matching: .any)["progress.detail"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10), "\(message) \(diagnostics(app))",
+                      file: file, line: line)
+        let title = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@", "Progress with a Seen response")).firstMatch
+        XCTAssertTrue(title.exists, "\(message) \(app.debugDescription)", file: file, line: line)
     }
 
     private func assertOpenMessage(_ title: String, in app: XCUIApplication, _ message: String = "",

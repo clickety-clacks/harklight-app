@@ -597,6 +597,12 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             tab = saved.tab
         }
         navigation.restoreOpenMessage(saved, showing: key, in: tab, context: navigationContext)
+        // The split view resets the detail's path while it settles the new
+        // selection, so add the card once that is done, as closeDetailToList
+        // waits for its slide. Any navigation before then drops it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [navigation] in
+            navigation.installPendingRestoredPath()
+        }
         return true
     }
 
