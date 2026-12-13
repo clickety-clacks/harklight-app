@@ -1032,6 +1032,7 @@ private struct NativeSignInButtonStyle: ButtonStyle {
             .overlay {
                 Capsule().stroke(outlined ? palette.link : Color.clear, lineWidth: outlined ? 1.5 : 1)
             }
+            .contentShape(Capsule())
             .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }
