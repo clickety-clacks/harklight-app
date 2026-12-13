@@ -292,7 +292,8 @@ struct FYIInboxRow: View {
             .foregroundStyle(showsUnseenBadge ? Color(harklightToken: colors.foreground) : palette.secondary)
             .tint(showsUnseenBadge ? Color(harklightToken: colors.foreground) : palette.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(showsUnseenBadge ? Color(harklightToken: colors.background) : palette.field), in: RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.fyiDigestRadius))
+            .background(showsUnseenBadge ? Color(harklightToken: colors.background) : palette.field,
+                        in: RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.fyiDigestRadius)))
             .contentShape(RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.fyiDigestRadius)))
         }
         .buttonStyle(.plain)
@@ -343,8 +344,8 @@ struct FYIInboxRow: View {
         return Image(systemName: "chevron.right")
             .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.fyiDigestDisclosureSymbolSize), weight: .medium, relativeTo: .caption)
             .frame(width: disclosureSize, height: disclosureSize)
-            .background(showsUnseenBadge ? Color(harklightToken: colors.disclosureBackground) : HarklightDesignSystem.palette(for: colorScheme).field), in: Circle()
-            .overlay(Circle().strokeBorder(showsUnseenBadge ? Color(harklightToken: colors.disclosureBorder) : HarklightDesignSystem.palette(for: colorScheme).line), lineWidth: HarklightDesignSystem.shape(.lineWidth))
+            .background(showsUnseenBadge ? Color(harklightToken: colors.disclosureBackground) : HarklightDesignSystem.palette(for: colorScheme).field, in: Circle())
+            .overlay(Circle().strokeBorder(showsUnseenBadge ? Color(harklightToken: colors.disclosureBorder) : HarklightDesignSystem.palette(for: colorScheme).line, lineWidth: HarklightDesignSystem.shape(.lineWidth)))
             .accessibilityHidden(true)
     }
 }
