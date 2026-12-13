@@ -641,7 +641,10 @@ final class HarklightUITests: XCTestCase {
         let addAccount = app.buttons["Sign in to another account"]
         XCTAssertTrue(addAccount.waitForExistence(timeout: 10), app.debugDescription)
         addAccount.tap()
-        enterSignInCode(in: app)
+        // The simulator's simulated hardware keyboard can leave stale popover geometry.
+        // Finish editing before using primary controls in this add-account popover.
+        let finishPopoverEditing = app.otherElements["PopoverDismissRegion"].firstMatch.exists
+        enterSignInCode(in: app, finishEditingBeforeTap: finishPopoverEditing)
         saveAccountName(in: app, expecting: "Acme", screenshot: "Name field default from a work email")
         XCTAssertTrue(signInJourneySettings(in: app).waitForExistence(timeout: 20), app.debugDescription)
 
@@ -667,7 +670,12 @@ final class HarklightUITests: XCTestCase {
         XCTAssertEqual(field.value as? String, "Acme")
         replaceText(in: field, with: "Acme work")
         attachScreenshot("Rename account", from: app)
-        app.buttons["account-name-save"].tap()
+        if finishPopoverEditing {
+            // Done saves the name through the existing field submission action.
+            field.typeText("\n")
+        } else {
+            app.buttons["account-name-save"].tap()
+        }
         XCTAssertTrue(field.waitForNonExistence(timeout: 10), app.debugDescription)
         let renamed = app.buttons["Acme work"]
         XCTAssertTrue(renamed.waitForExistence(timeout: 10), app.debugDescription)
@@ -836,16 +844,18 @@ final class HarklightUITests: XCTestCase {
         return settings
     }
 
-    private func enterSignInCode(in app: XCUIApplication) {
+    private func enterSignInCode(in app: XCUIApplication, finishEditingBeforeTap: Bool = false) {
         let email = app.textFields["sign-in-email"]
         XCTAssertTrue(email.waitForExistence(timeout: 10), app.debugDescription)
         email.tap()
         email.typeText("reader@example.invalid")
+        if finishEditingBeforeTap { email.typeText("\n") }
         app.buttons["Email me a code"].tap()
         let code = app.secureTextFields["sign-in-code"]
         XCTAssertTrue(code.waitForExistence(timeout: 15), app.debugDescription)
         code.tap()
         code.typeText("12345678")
+        if finishEditingBeforeTap { code.typeText("\n") }
         app.buttons["Sign in"].tap()
     }
 
