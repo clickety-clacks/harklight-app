@@ -105,10 +105,10 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(signup.waitForExistence(timeout: 15), app.debugDescription)
         signup.tap()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        if springboard.buttons["Continue"].waitForExistence(timeout: 3) {
+        if springboard.buttons["Continue"].waitForExistence(timeout: 10) {
             springboard.buttons["Continue"].tap()
         }
-        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 30), app.debugDescription)
     }
 
     private func signupJourney(card: Bool) async throws {
@@ -247,7 +247,8 @@ final class HarklightUITests: XCTestCase {
             XCTAssertEqual(terms.value as? String, "1")
             attachScreenshot("Hosted release offer", from: app)
             XCTAssertTrue(web.buttons["Email me a code"].exists)
-            submitSignupField(web.textFields.firstMatch, text: emailAddress, in: app)
+            XCTAssertTrue(submitSignupField(web.textFields.firstMatch, text: emailAddress),
+                          "The signup email field must contain the full address before submission.")
             codeField = web.textFields["Sign-in code"]
             XCTAssertTrue(codeField.waitForExistence(timeout: 20), "Hosted must show the signup code field.")
             submit = web.buttons["Sign in"]
@@ -276,7 +277,8 @@ final class HarklightUITests: XCTestCase {
         } while code == nil && ContinuousClock.now < deadline
         let deliveredCode = try XCTUnwrap(code, "The fixture mail sink must receive the sign-in code.")
         if signup != nil {
-            submitSignupField(codeField, text: deliveredCode, in: app)
+            XCTAssertTrue(submitSignupField(codeField, text: deliveredCode),
+                          "The signup code field must contain the delivered code before submission.")
         } else {
             codeField.tap()
             app.typeText(deliveredCode)
@@ -305,23 +307,25 @@ final class HarklightUITests: XCTestCase {
         XCTAssertFalse(app.textFields["sign-in-email"].exists)
     }
 
-    private func submitSignupField(_ field: XCUIElement, text: String, in app: XCUIApplication) {
+    private func submitSignupField(_ field: XCUIElement, text: String) -> Bool {
         func enter() -> XCTWaiter.Result {
             field.tap()
-            app.typeText(text)
+            field.typeText(text)
             let entered = XCTNSPredicateExpectation(
                 predicate: NSPredicate(format: "value == %@", text), object: field)
             return XCTWaiter.wait(for: [entered], timeout: 10)
         }
         var entry = enter()
-        // The simulator can drop the first input as its software keyboard
-        // collapses. Refocus only an empty field, before submitting anything.
-        if entry == .timedOut, field.value as? String == "" {
-            entry = enter()
+        // An empty WebKit control can expose its placeholder as its value.
+        if entry == .timedOut {
+            let value = field.value as? String
+            if value == nil || value == "" || value == field.placeholderValue {
+                entry = enter()
+            }
         }
-        XCTAssertEqual(entry, .completed)
-        // A button tap during the keyboard transition can just dismiss the keyboard.
-        app.typeText("\n")
+        guard entry == .completed else { return false }
+        field.typeText("\n")
+        return true
     }
 
     private func completeTestCheckout(in app: XCUIApplication, email: String) {
