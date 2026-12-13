@@ -187,27 +187,28 @@ public final class ServerModelV2Projector: @unchecked Sendable {
     /// Supersedes names original message IDs; navigation uses cached item keys.
     private func updateReplacementKeys() {
         var targets: [RequestKey: [RequestKey]] = [:]
-        for request in requests.values {
-            if let originalID = request.originalPayload.uniqueValue(named: "message_id")?.stringValue {
+        for part in parts.values where part.item.shared == nil {
+            if let request = part.request,
+               let originalID = request.originalPayload.uniqueValue(named: "message_id")?.stringValue {
                 let originalKey = RequestKey(accountScope: request.key.accountScope,
                     senderID: request.key.senderID, messageID: originalID)
                 targets[originalKey, default: []].append(request.key)
             }
         }
         var replacements: [RequestKey: [RequestKey]] = [:]
-        for request in requests.values {
+        for part in parts.values where part.item.shared == nil {
+            guard let request = part.request else { continue }
             for originalID in request.supersedesMessageIDs {
                 let originalKey = RequestKey(accountScope: request.key.accountScope,
                     senderID: request.key.senderID, messageID: originalID)
-                for target in targets[originalKey] ?? [] {
+                for target in targets[originalKey] ?? [] where target != request.key {
                     replacements[target, default: []].append(request.key)
                 }
             }
         }
         for key in remoteStates.keys {
-            remoteStates[key]?.supersededByMessageKeys = replacements[key]?.sorted {
-                $0.messageID.rawValue < $1.messageID.rawValue
-            }
+            remoteStates[key]?.supersededByMessageKeys = remoteStates[key]?.state == .superseded
+                ? replacements[key]?.sorted { $0.messageID.rawValue < $1.messageID.rawValue } : nil
         }
     }
 
