@@ -51,8 +51,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     @AppStorage("harklight.fyi-list-account") private var restoredFYIAccount: Data?
     @AppStorage("harklight.fyi-list-replied") private var restoredFYIWasReplied = false
     @State private var checkedFYIRestoration = false
-    /// The open message, kept with this window so a relaunch reopens it.
-    @SceneStorage("harklight.open-message") private var openMessage: Data?
+    /// The open message, saved like the FYI-list restore so a relaunch
+    /// reopens it, including after the app is swiped away. Going back to the
+    /// list clears it.
+    @AppStorage("harklight.open-message") private var openMessage: Data?
     @State private var checkedOpenMessageRestoration = false
     @State private var inboxOrder = InboxOrder.priority
     private var selectedTab: InboxMessageTab { workspaceTab.messageTab }
@@ -527,7 +529,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         if let visibleDetailFocus { NativeFocusReporter.shared.selectionChanged(to: visibleDetailFocus) }
     }
 
-    /// Window state outlives a UI test's launch, so test launches start from
+    /// The saved message outlives a UI test's launch, so test launches start from
     /// their own fixture unless a journey asks to restore.
     private static var restoresOpenMessage: Bool {
         #if DEBUG

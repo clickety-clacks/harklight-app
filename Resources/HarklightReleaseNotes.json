@@ -839,7 +839,7 @@
           "id": "open-message-stays-open",
           "symbol": "envelope.open",
           "title": "Return to the message you were reading",
-          "detail": "The open message stays open when you switch to another app and back, even if iOS closed Harklight in the meantime. A notification or link you open still goes to its own message."
+          "detail": "The open message stays open when you switch to another app and back, and Harklight reopens it after the app is closed. A notification or link you open still goes to its own message."
         },
         {
           "id": "animated-fyi-density",

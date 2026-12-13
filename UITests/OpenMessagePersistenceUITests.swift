@@ -1,7 +1,8 @@
 import XCTest
 
 /// The message open on screen stays open when the person leaves the app and
-/// comes back, and reopens after the app is closed and relaunched. A
+/// comes back, and reopens after the app is closed, even on screen, and
+/// relaunched. After going back to the list, a relaunch shows the Inbox. A
 /// notification opened after that still goes to its own message.
 @MainActor
 final class OpenMessagePersistenceUITests: XCTestCase {
@@ -34,6 +35,44 @@ final class OpenMessagePersistenceUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         assertOpenMessage("Facilities desk", in: app, "Relaunch reopens the message that was open.")
+    }
+
+    func testRelaunchAfterTheAppIsClosedOnScreenReopensTheOpenMessage() throws {
+        // Swiping the app away closes it without the window saving its state.
+        let app = launch(["--reset-attention-fixture", "--harklight-ui-diagnostics"])
+        openMessage("request-row-facilities-01", in: app)
+        assertOpenMessage("Facilities desk", in: app)
+        app.terminate()
+
+        app.launchArguments = ["--attention-fixture", "--harklight-ui-diagnostics",
+                               "--harklight-test-restore-open-message"]
+        app.launch()
+        defer { app.terminate() }
+        assertOpenMessage("Facilities desk", in: app,
+                          "Relaunch after the app is closed reopens the message that was open.")
+    }
+
+    func testRelaunchAfterReturningToTheListShowsTheInbox() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else {
+            throw XCTSkip("Returning to the list with Back is the compact layout.")
+        }
+        let app = launch(["--reset-attention-fixture", "--harklight-ui-diagnostics"])
+        openMessage("request-row-facilities-01", in: app)
+        assertOpenMessage("Facilities desk", in: app)
+        let back = workspaceBackButton(in: app)
+        XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
+        back.tap()
+        let row = app.descendants(matching: .any)["request-row-facilities-01"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+        app.terminate()
+
+        app.launchArguments = ["--attention-fixture", "--harklight-ui-diagnostics",
+                               "--harklight-test-restore-open-message"]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(row.isHittable, "A message closed before relaunch stays closed. \(diagnostics(app))")
+        XCTAssertFalse(app.buttons["request-heading"].exists, diagnostics(app))
     }
 
     func testNotificationOpenedAfterRelaunchWinsOverTheRestoredMessage() throws {
