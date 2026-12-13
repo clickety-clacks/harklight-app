@@ -15,10 +15,12 @@ final class ConversationSampleUITests: XCTestCase {
         chat.tap()
         let history = app.scrollViews["conversation-history-scroll"].firstMatch
         XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
-        let existing = history.descendants(matching: .any)["conversation-turn-margin-existing"].firstMatch
+        let existing = history.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@",
+            "An existing message keeps its margins.")).firstMatch
         XCTAssertTrue(existing.waitForExistence(timeout: 5), app.debugDescription)
         capture("chat-insets-queued-existing-immediate", app)
-        assertChatInsets(existing.frame, in: history.frame)
+        let surface = app.popovers.firstMatch.exists ? app.popovers.firstMatch : history
+        XCTAssertEqual(existing.frame.minX - surface.frame.minX, 28, accuracy: 1)
         let composer = app.textViews["sample-chat-composer"].firstMatch
         XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
         composer.tap()
@@ -29,13 +31,34 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(pending.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(pending.staticTexts["Sending"].exists, app.debugDescription)
         capture("chat-insets-pending-send-immediate", app)
-        assertChatInsets(pending.frame, in: history.frame)
+        // Selectable text can extend a container's AX frame beyond its drawn
+        // leading edge. The nonselectable status starts 12 points inside it.
+        assertChatInsets(leading: pending.staticTexts["Sending"].frame.minX - surface.frame.minX - 12,
+                         trailing: surface.frame.maxX - pending.frame.maxX)
     }
 
-    private func assertChatInsets(_ card: CGRect, in viewport: CGRect,
+    func testSavedChatKeepsItsLeadingInsetOnOpeningWithoutScrolling() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-chat-insets", "--harklight-test-chat-insets-saved",
+                               "--harklight-test-chat-status-light"]
+        app.launch()
+        defer { app.terminate() }
+        let chat = app.buttons["Chat"].firstMatch
+        XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
+        chat.tap()
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
+        let text = history.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@",
+            "An existing message keeps its margins.")).firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 5), app.debugDescription)
+        let surface = app.popovers.firstMatch.exists ? app.popovers.firstMatch : history
+        capture("chat-insets-saved-opening-immediate", app)
+        XCTAssertEqual(text.frame.minX - surface.frame.minX, 28, accuracy: 1)
+    }
+
+    private func assertChatInsets(leading: CGFloat, trailing: CGFloat,
                                   file: StaticString = #filePath, line: UInt = #line) {
-        let leading = card.minX - viewport.minX
-        let trailing = viewport.maxX - card.maxX
         XCTAssertEqual(leading, trailing, accuracy: 1,
                        "Chat card margins must match before any scrolling: \(leading), \(trailing)",
                        file: file, line: line)

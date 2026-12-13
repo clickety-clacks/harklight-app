@@ -456,11 +456,17 @@ private struct ConversationInsetTestHost: View {
             var model = ServerModelV2()
             let item = #"{"item_id":"margin-item","rev":1,"sender":"margin-example","request_revision":1,"message":{"title":"Chat margin example"},"files":[],"seen":false,"chat":{"started":true,"available":true,"reply_rank_key":"a"},"rank":{"key":"a","section":"current"}}"#
             model.putForTesting(try APIItem(json: JSONValue.parse(Data(item.utf8))))
-            let entry = #"{"entry_id":"margin-existing","item_id":"margin-item","rev":2,"position":1,"kind":"reply","author":"origin","request_revision":1,"text":"An existing message keeps its margins."}"#
+            for index in 1...30 {
+                let earlier = #"{"entry_id":"margin-earlier-\#(index)","item_id":"margin-item","rev":\#(index + 1),"position":\#(index),"kind":"reply","author":"person","request_revision":1,"text":"Earlier message \#(index) keeps enough conversation history to exercise opening and scrolling to a turn."}"#
+                model.putForTesting(try APIEntry(json: JSONValue.parse(Data(earlier.utf8))))
+            }
+            let entry = #"{"entry_id":"margin-existing","item_id":"margin-item","rev":32,"position":31,"kind":"reply","author":"person","request_revision":1,"text":"An existing message keeps its margins. This longer message wraps across several lines in the chat popover before a new message is sent."}"#
             model.putForTesting(try APIEntry(json: JSONValue.parse(Data(entry.utf8))))
             try domain.restoreCachedServerState(
                 ServerModelV2Projection.cachedState(model, identity: context.identity), context: context)
-            self.store = try LivePresentationStore(store: domain, context: context)
+            self.store = ProcessInfo.processInfo.arguments.contains("--harklight-test-chat-insets-saved")
+                ? try LivePresentationStore(disconnectedStore: domain, context: context)
+                : try LivePresentationStore(store: domain, context: context)
             self.key = key
         } catch { preconditionFailure("Cannot prepare Chat margin example: \(error)") }
     }
@@ -472,7 +478,9 @@ private struct ConversationInsetTestHost: View {
                     ToolbarItem(placement: .primaryAction) {
                         DetailChatPopoverButton(isPresented: $showsChat, hasUnreadReply: false,
                             fillsScreen: true, open: { showsChat = true }) {
-                            ConversationPanel(store: store, key: key, sender: "Example sender", title: "Chat margin example")
+                            ConversationPanel(store: store, key: key, sender: "Example sender", title: "Chat margin example",
+                                initialScrollTarget: ConversationScrollTarget(serial: 1, request: key,
+                                    turnID: ExactText("margin-existing"), replySequence: nil))
                         }
                     }
                 }
