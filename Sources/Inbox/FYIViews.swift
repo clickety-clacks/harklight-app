@@ -475,9 +475,7 @@ struct FYIList: View {
                 ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) {
                     Button {
-                        withAnimation {
-                            compressMessages.toggle()
-                        }
+                        compressMessages.toggle()
                     } label: {
                         Image(uiImage: compressMessages ? FYIDigestDensityIcon.compressed : FYIDigestDensityIcon.full)
                     }
@@ -667,8 +665,10 @@ private struct FYIDigestMessageBody: View {
             .clipShape(TransitionClipShape(active: transitionHeight != nil))
             .onChange(of: lineLimit) { _, limit in
                 transitionGeneration += 1
-                if isVisible { transitionHeight = naturalHeight }
-                displayedLineLimit = limit
+                withTransaction(Transaction(animation: nil)) {
+                    if isVisible { transitionHeight = naturalHeight }
+                    displayedLineLimit = limit
+                }
             }
             .onAppear {
                 displayedLineLimit = lineLimit

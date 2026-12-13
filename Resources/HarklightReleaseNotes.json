@@ -839,7 +839,7 @@
           "id": "animated-fyi-density",
           "symbol": "text.alignleft",
           "title": "Smoothly resize FYI messages",
-          "detail": "FYI messages smoothly expand and collapse when you switch between full text and five-line previews."
+          "detail": "Compress Messages now smoothly expands and collapses FYI rows between full text and five-line previews."
         },
         {
           "id": "superseded-status-link",
