@@ -944,6 +944,7 @@ private struct NativeSignInPage<Content: View>: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
+        .ignoresSafeArea(sizeClass == .regular ? .keyboard : [], edges: .bottom)
         .foregroundStyle(.hkText)
         .background { Rectangle().fill(.hkBackground).ignoresSafeArea() }
         .tint(HarklightDesignSystem.palette(for: colorScheme).link)
