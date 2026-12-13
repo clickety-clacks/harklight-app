@@ -93,7 +93,7 @@ final class HarklightUITests: XCTestCase {
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         for _ in 0..<3 where app.buttons["Email me a code"].frame.maxY > keyboard.frame.minY {
-            app.scrollViews.firstMatch.swipeUp()
+            scrollSignInAboveKeyboard(in: app)
         }
         XCTAssertTrue(keyboard.exists)
         try await attachDeviceScreenshot("landscape-email-keyboard")
@@ -106,7 +106,7 @@ final class HarklightUITests: XCTestCase {
         code.tap()
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         for _ in 0..<3 where app.buttons["Sign in"].frame.maxY > keyboard.frame.minY {
-            app.scrollViews.firstMatch.swipeUp()
+            scrollSignInAboveKeyboard(in: app)
         }
         XCTAssertTrue(keyboard.exists)
         try await attachDeviceScreenshot("landscape-code-keyboard")
@@ -120,7 +120,7 @@ final class HarklightUITests: XCTestCase {
         code.tap()
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         for _ in 0..<3 where error.frame.maxY > keyboard.frame.minY {
-            app.scrollViews.firstMatch.swipeUp()
+            scrollSignInAboveKeyboard(in: app)
         }
         XCTAssertTrue(keyboard.exists, "The error can be read by scrolling while the keyboard stays open.")
         try await attachDeviceScreenshot("landscape-code-error-keyboard")
@@ -128,6 +128,17 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(emailVisible, "Email submission remains above the landscape keyboard.")
         XCTAssertTrue(codeVisible, "Code submission remains above the landscape keyboard.")
         XCTAssertTrue(errorVisible, "The code error remains above the landscape keyboard.")
+    }
+
+    private func scrollSignInAboveKeyboard(in app: XCUIApplication) {
+        let scroll = app.scrollViews.firstMatch.frame
+        let keyboard = app.keyboards.firstMatch.frame
+        // The accessibility scroll rectangle can include space covered by the keyboard.
+        let visibleBottom = min(scroll.maxY, keyboard.minY)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: scroll.midX, dy: scroll.minY + (visibleBottom - scroll.minY) * 0.65))
+        let end = origin.withOffset(CGVector(dx: scroll.midX, dy: scroll.minY + (visibleBottom - scroll.minY) * 0.2))
+        start.press(forDuration: 0.05, thenDragTo: end)
     }
 
     private func setSignInOrientation(_ orientation: UIDeviceOrientation, in app: XCUIApplication) async {
