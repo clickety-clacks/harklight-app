@@ -247,8 +247,20 @@ final class HarklightUITests: XCTestCase {
             terms.tap()
             XCTAssertEqual(terms.value as? String, "1")
             attachScreenshot("Hosted release offer", from: app)
-            XCTAssertTrue(web.buttons["Email me a code"].exists)
-            submitSignupEmail(emailAddress, in: app)
+            let requestCode = web.buttons["Email me a code"]
+            XCTAssertTrue(requestCode.exists)
+            let address = web.textFields.firstMatch
+            address.tap()
+            let introduction = app.staticTexts.matching(NSPredicate(
+                format: "label CONTAINS[c] %@", "sliding your finger")).firstMatch
+            if introduction.waitForExistence(timeout: 3) {
+                app.buttons["Continue"].tap()
+            }
+            guard pasteSignupValue(emailAddress, into: address, in: app) else {
+                attachScreenshot("Hosted release email entry", from: app)
+                return XCTFail("The signup email field must contain the full address before submission.")
+            }
+            requestCode.tap()
             codeField = web.textFields["Sign-in code"]
             XCTAssertTrue(codeField.waitForExistence(timeout: 20), "Hosted must show the signup code field.")
             submit = web.buttons["Sign in"]
@@ -277,13 +289,14 @@ final class HarklightUITests: XCTestCase {
         } while code == nil && ContinuousClock.now < deadline
         let deliveredCode = try XCTUnwrap(code, "The fixture mail sink must receive the sign-in code.")
         if signup != nil {
-            XCTAssertTrue(submitSignupCode(codeField, text: deliveredCode),
+            codeField.tap()
+            XCTAssertTrue(pasteSignupValue(deliveredCode, into: codeField, in: app),
                           "The signup code field must contain the delivered code before submission.")
         } else {
             codeField.tap()
             app.typeText(deliveredCode)
-            submit.tap()
         }
+        submit.tap()
         if signup == "card" {
             completeTestCheckout(in: app, email: emailAddress)
         }
@@ -307,56 +320,22 @@ final class HarklightUITests: XCTestCase {
         XCTAssertFalse(app.textFields["sign-in-email"].exists)
     }
 
-    private func submitSignupEmail(_ address: String, in app: XCUIApplication) {
-        // Enter the synthetic address in one edit. WebKit can drop keystrokes
-        // while the simulator keyboard is opening. Keep the code off the clipboard.
-        let field = app.webViews.textFields.firstMatch
-        UIPasteboard.general.string = address
-        field.tap()
-        // A fresh simulator can show the slide-to-type introduction in place
-        // of the keyboard on the first field focused in the browser.
-        let introduction = app.buttons["Continue"].firstMatch
-        if introduction.waitForExistence(timeout: 3) {
-            introduction.tap()
-        }
+    private func pasteSignupValue(_ text: String, into field: XCUIElement, in app: XCUIApplication) -> Bool {
+        // Only synthetic addresses and mail-sink codes from the isolated stack
+        // go on the disposable simulator’s clipboard. The auth sheet can drop typed keys.
+        UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: [.localOnly: true])
+        defer { UIPasteboard.general.items = [] }
         field.press(forDuration: 1)
         let paste = app.descendants(matching: .any).matching(NSPredicate(
             format: "label == %@ AND elementType IN %@", "Paste",
             [XCUIElement.ElementType.menuItem.rawValue, XCUIElement.ElementType.button.rawValue]
         )).firstMatch
-        guard paste.waitForExistence(timeout: 5) else {
-            attachScreenshot("Hosted release email menu", from: app)
-            return XCTFail("The signup email field must offer Paste.")
-        }
+        guard paste.waitForExistence(timeout: 5) else { return false }
         paste.tap()
-        let entered = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", address), object: field)
-        guard XCTWaiter.wait(for: [entered], timeout: 10) == .completed else {
-            attachScreenshot("Hosted release email entry", from: app)
-            return XCTFail("The signup email field must contain the full address before submission.")
-        }
-        field.typeText("\n")
-    }
-
-    private func submitSignupCode(_ field: XCUIElement, text: String) -> Bool {
-        func enter() -> XCTWaiter.Result {
-            field.tap()
-            field.typeText(text)
-            let entered = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "value == %@", text), object: field)
-            return XCTWaiter.wait(for: [entered], timeout: 10)
-        }
-        var entry = enter()
-        // An empty WebKit control can expose its placeholder as its value.
-        if entry == .timedOut {
-            let value = field.value as? String
-            if value == nil || value == "" || value == field.placeholderValue {
-                entry = enter()
-            }
-        }
-        guard entry == .completed else { return false }
-        field.typeText("\n")
-        return true
+        let entered = XCTNSPredicateExpectation(predicate: NSPredicate { value, _ in
+            (value as? XCUIElement)?.value as? String == text
+        }, object: field)
+        return XCTWaiter.wait(for: [entered], timeout: 10) == .completed
     }
 
     private func completeTestCheckout(in app: XCUIApplication, email: String) {
