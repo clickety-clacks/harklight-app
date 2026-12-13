@@ -570,7 +570,8 @@ struct NativeSharedSignInView: View {
                     code = ""
                 }
             }
-            .fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 44)
+            .fontWeight(.semibold).foregroundStyle(HarklightColor(token: .link))
+            .frame(maxWidth: .infinity, minHeight: 44)
         }
     }
 
@@ -911,6 +912,7 @@ private struct NativeSignInPage<Content: View>: View {
             ScrollView {
                 VStack(spacing: 26) {
                     Image("HarklightLockup")
+                        .renderingMode(.template)
                         .resizable().scaledToFit()
                         .frame(height: regular ? 40 : 36)
                         .accessibilityLabel("Harklight")
@@ -955,7 +957,7 @@ private struct NativeSignInSignup: View {
             Text("New to Harklight?").foregroundStyle(.hkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Button("Sign up", action: action)
-                .fontWeight(.semibold)
+                .fontWeight(.semibold).foregroundStyle(HarklightColor(token: .link))
                 .frame(minHeight: 44)
                 .accessibilityIdentifier("hosted-sign-up")
         }
@@ -1008,7 +1010,9 @@ private struct NativeSignInFooter<Content: View>: View {
     var body: some View {
         VStack(spacing: 8) {
             Divider()
-            content.font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+            content.font(.body.weight(.semibold))
+                .foregroundStyle(HarklightColor(token: .link))
+                .frame(maxWidth: .infinity, minHeight: 44)
         }
     }
 }
