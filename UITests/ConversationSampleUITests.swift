@@ -2029,10 +2029,7 @@ final class FocusURLFeedUITests: XCTestCase {
 
     func testWebShowWaitsWhileTypingAndReplacesTheOpenSafariPage() {
         let app = launchFeedHost()
-        let field = workspaceSearchField(in: app)
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.tap()
-        field.typeText("garden")
+        let field = typeInitialSearch(in: app)
         sendShow("web")
         let address = app.buttons["URL"]
         XCTAssertFalse(address.waitForExistence(timeout: 1), "The URL must wait while the editor is active.")
@@ -2048,8 +2045,22 @@ final class FocusURLFeedUITests: XCTestCase {
         XCTAssertTrue(done.exists, app.debugDescription)
         done.tap()
         XCTAssertTrue(address.waitForNonExistence(timeout: 5), "One tap must dismiss the only Safari sheet.")
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        XCTAssertEqual(field.value as? String, "garden")
+        typeIntoPreservedSearch(field)
+    }
+
+    func testSwipingDownTheSafariSheetRestoresEditableSearch() {
+        let app = launchFeedHost()
+        let field = typeInitialSearch(in: app)
+        sendShow("web")
+        let address = safariAddress("example.com", in: app)
+        XCTAssertTrue(address.waitForExistence(timeout: 10), app.debugDescription)
+
+        let grabber = address.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: -9))
+        let belowSheet = grabber.withOffset(CGVector(dx: 0, dy: app.frame.height * 0.65))
+        grabber.press(forDuration: 0.05, thenDragTo: belowSheet)
+        XCTAssertTrue(address.waitForNonExistence(timeout: 5), "The swipe must dismiss the Safari sheet.")
+        typeIntoPreservedSearch(field)
     }
 
     func testNonWebShowOpensSystemSettings() {
@@ -2058,6 +2069,22 @@ final class FocusURLFeedUITests: XCTestCase {
         XCTAssertNotEqual(settings.state, .runningForeground)
         sendShow("system")
         XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 10))
+    }
+
+    private func typeInitialSearch(in app: XCUIApplication) -> XCUIElement {
+        let field = workspaceSearchField(in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("garden")
+        return field
+    }
+
+    private func typeIntoPreservedSearch(_ field: XCUIElement) {
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "garden")
+        field.tap()
+        field.typeText(" beds")
+        XCTAssertEqual(field.value as? String, "garden beds")
     }
 
     private func safariAddress(_ domain: String, in app: XCUIApplication) -> XCUIElement {

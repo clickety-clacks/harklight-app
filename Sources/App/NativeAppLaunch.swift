@@ -877,6 +877,7 @@ final class NativeAppLaunch {
             while let presented = presenter.presentedViewController { presenter = presented }
             let sheet = PushedSafariSheet()
             sheet.modalPresentationStyle = .pageSheet
+            sheet.sheetPresentationController?.prefersGrabberVisible = true
             pushedSafariSheet = sheet
             pushedSafariIsTransitioning = true
             presenter.present(sheet, animated: true) { [weak self] in
