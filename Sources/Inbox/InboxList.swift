@@ -610,6 +610,7 @@ struct InboxThreadGroupRow: View {
         } label: {
             groupLabel
         }
+        .tint(tab.messageTab == .replied ? designPalette.secondary : designPalette.link)
         .id(group)
         .accessibilityIdentifier("inbox-thread-group-\(members[0].accessibilityID)")
         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
@@ -631,7 +632,7 @@ struct InboxThreadGroupRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(String(localized: "\(members.count) messages from \(sender)"))
                     .harklightType(.more)
-                    .foregroundStyle(designPalette.text)
+                    .foregroundStyle(tab.messageTab == .replied ? designPalette.secondary : designPalette.text)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
