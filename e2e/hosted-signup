@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Run one Hosted launch phase against this app checkout. See e2e/README.md."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+sys.dont_write_bytecode = True
+from lib.run import APP_BUNDLE, REPO, pick_simulator
+
+
+def export_screenshots(log, destination):
+    # Only retain screenshots attached explicitly by the journey. Automatic
+    # XCTest evidence can include codes and private sign-in URLs.
+    bundles = re.findall(r"^\s*(/.*?\.xcresult)\s*$", log, re.MULTILINE)
+    if not bundles:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(["xcrun", "xcresulttool", "export", "attachments", "--path", bundles[-1],
+                        "--output-path", tmp, "--filter", "Hosted release*"], check=True,
+                       stdout=subprocess.DEVNULL)
+        for case in json.loads((Path(tmp) / "manifest.json").read_text()):
+            for attachment in case["attachments"]:
+                name = attachment["suggestedHumanReadableName"].split("_")[0]
+                if name.startswith("Hosted release "):
+                    destination.mkdir(parents=True, exist_ok=True)
+                    (Path(tmp) / attachment["exportedFileName"]).replace(destination / (name + ".png"))
+
+
+def run_device(family, mode, hosted, output):
+    runtime, kind = pick_simulator(family)
+    device = subprocess.check_output(
+        ["xcrun", "simctl", "create", f"Harklight-{family}-{uuid4()}", kind, runtime],
+        text=True).strip()
+    try:
+        subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b"], check=True,
+                       stdout=subprocess.DEVNULL)
+        subprocess.run(["xcrun", "simctl", "keychain", device, "add-root-cert",
+                        hosted["site_ca_file"]], check=True)
+        email = (os.environ["HARKLIGHT_HOSTED_FIXTURE_EMAIL"] if mode == "invite"
+                 else f"ios-{uuid4().hex}@hosted-e2e.test")
+        fixture = dict(ORIGIN=hosted["site_url"], MAIL=hosted["mail_url"], EMAIL=email)
+        if mode == "invite":
+            fixture["QUESTION"] = os.environ["HARKLIGHT_HOSTED_FIXTURE_QUESTION"]
+        tests = ["testHostedEmailCodeAndColdRelaunchAgainstIsolatedStack"]
+        if mode != "invite":
+            tests.insert(0, "testPublicSignupAgainstIsolatedStack")
+            fixture["MODE"] = mode
+            fixture["TEST_CHECKOUT"] = os.getenv("HARKLIGHT_STRIPE_TEST_CHECKOUT", "")
+        for index, test in enumerate(tests):
+            if index:
+                subprocess.run(["xcrun", "simctl", "uninstall", device, APP_BUNDLE],
+                               check=True)
+            env = dict(os.environ, HARKLIGHT_SIMULATOR_ID=device,
+                       HARKLIGHT_ONLY_TESTING=f"HarklightUITests/HarklightUITests/{test}")
+            env.update({"TEST_RUNNER_HARKLIGHT_HOSTED_FIXTURE_" + k: v for k, v in fixture.items()})
+            log = output / f"{family}-{test}.log"
+            with log.open("w") as stream:
+                result = subprocess.run(["Scripts/verify.sh", "test"], cwd=REPO, env=env,
+                                        stdout=stream, stderr=subprocess.STDOUT)
+            text = log.read_text()
+            export_screenshots(text, output / family / test)
+            if result.returncode or not re.search(r"Test [Cc]ase .*" + test + r".* passed", text):
+                raise RuntimeError(f"{family} {test} did not pass. See {log}")
+            (output / f"{family}-{test}.passed").write_text(email)
+            print(f"PASS {family} {mode} {test} {email}", flush=True)
+    finally:
+        subprocess.run(["xcrun", "simctl", "shutdown", device], capture_output=True)
+        subprocess.run(["xcrun", "simctl", "delete", device], check=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("stack", type=Path)
+    parser.add_argument("mode", choices=["no_card", "card", "invite"])
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    hosted = json.loads(args.stack.read_text())["hosted"]
+    site = urlsplit(hosted["site_url"])
+    if site.scheme != "https" or site.hostname not in ("localhost", "127.0.0.1"):
+        parser.error("Use the local Hosted HTTPS fixture, forwarded if necessary.")
+    if args.mode == "invite" and not all(os.getenv("HARKLIGHT_HOSTED_FIXTURE_" + name)
+                                         for name in ("EMAIL", "QUESTION")):
+        parser.error("Invite requires HARKLIGHT_HOSTED_FIXTURE_EMAIL and HARKLIGHT_HOSTED_FIXTURE_QUESTION.")
+    args.output.mkdir(parents=True, exist_ok=True)
+    failed = False
+    for family in (["iPhone"] if args.mode == "invite" else ["iPhone", "iPad"]):
+        try:
+            run_device(family, args.mode, hosted, args.output)
+        except (RuntimeError, subprocess.CalledProcessError) as error:
+            print(error, file=sys.stderr)
+            failed = True
+    sys.exit(int(failed))
