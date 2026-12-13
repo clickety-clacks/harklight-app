@@ -181,6 +181,34 @@ public final class ServerModelV2Projector: @unchecked Sendable {
         if reordered || repliesChanged {
             replies = order.flatMap(\.replies)
         }
+        updateReplacementKeys()
+    }
+
+    /// Supersedes names original message IDs; navigation uses cached item keys.
+    private func updateReplacementKeys() {
+        var targets: [RequestKey: [RequestKey]] = [:]
+        for request in requests.values {
+            if let originalID = request.originalPayload.uniqueValue(named: "message_id")?.stringValue {
+                let originalKey = RequestKey(accountScope: request.key.accountScope,
+                    senderID: request.key.senderID, messageID: originalID)
+                targets[originalKey, default: []].append(request.key)
+            }
+        }
+        var replacements: [RequestKey: [RequestKey]] = [:]
+        for request in requests.values {
+            for originalID in request.supersedesMessageIDs {
+                let originalKey = RequestKey(accountScope: request.key.accountScope,
+                    senderID: request.key.senderID, messageID: originalID)
+                for target in targets[originalKey] ?? [] {
+                    replacements[target, default: []].append(request.key)
+                }
+            }
+        }
+        for key in remoteStates.keys {
+            remoteStates[key]?.supersededByMessageKeys = replacements[key]?.sorted {
+                $0.messageID.rawValue < $1.messageID.rawValue
+            }
+        }
     }
 
     private func reset(_ basis: Basis) {

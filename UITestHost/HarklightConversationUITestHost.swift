@@ -49,7 +49,9 @@ struct HarklightConversationUITestHost: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if ProcessInfo.processInfo.arguments.contains("--harklight-test-revised-answer") {
+                if ProcessInfo.processInfo.arguments.contains("--harklight-test-superseded-status") {
+                    SupersededStatusTestHost()
+                } else if ProcessInfo.processInfo.arguments.contains("--harklight-test-revised-answer") {
                     RevisedAnswerTestHost()
                 } else if ProcessInfo.processInfo.arguments.contains("--harklight-test-chat-scroll") {
                     ConversationScrollTestHost()
@@ -119,6 +121,52 @@ struct HarklightConversationUITestHost: App {
     }
 }
 
+
+
+@MainActor
+private struct SupersededStatusTestHost: View {
+    private let store: LivePresentationStore
+    private let key: RequestKey
+    @State private var samples = SampleLibrary()
+
+    init() {
+        do {
+            let arguments = ProcessInfo.processInfo.arguments
+            let context = ProfileContext(identity: ProfileIdentity(
+                trustedRelayAuthority: ExactText("local-test"),
+                personID: ExactText("local-reader"), deviceID: ExactText("local-device")),
+                transportMode: .relay)
+            let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+            let key = RequestKey(accountScope: context.identity.personID,
+                senderID: ExactText("status-link"), messageID: ExactText("original"))
+            var model = ServerModelV2()
+            func item(_ id: String, title: String, supersedes: String = "", terminal: String = "") throws -> APIItem {
+                let payload = #"{"item_id":"\#(id)","rev":1,"sender":"status-link","request_revision":1,"message":{"title":"\#(title)","message_id":"original-\#(id)"\#(supersedes)},"files":[],"seen":false,"chat":{"started":false,"reply_group":"earlier_chat_replies","reply_rank_key":"b"},"rank":{"key":"a","section":"current"}\#(terminal)}"#
+                return try APIItem(json: JSONValue.parse(Data(payload.utf8)))
+            }
+            model.putForTesting(try item("original", title: "Earlier message",
+                terminal: #","terminal":{"state":"superseded","at_ms":4}"#))
+            let ids = arguments.contains("--multiple-replacements")
+                ? ["replacement-z", "replacement-a"] : ["replacement-a"]
+            for id in ids {
+                model.putForTesting(try item(id, title: id,
+                    supersedes: #","supersedes":["original-original"]"#))
+            }
+            try domain.restoreCachedServerState(
+                ServerModelV2Projection.cachedState(model, identity: context.identity), context: context)
+
+            self.key = key
+            store = try LivePresentationStore(store: domain, context: context)
+        } catch {
+            preconditionFailure("Cannot prepare superseded-status test: \(error)")
+        }
+    }
+
+    var body: some View {
+        LiveContentView(store: store, samples: samples,
+            testNotificationNavigation: NativeInboxNavigation(serial: 1, request: key, opensChat: false))
+    }
+}
 
 @MainActor
 private struct RevisedAnswerTestHost: View {

@@ -661,8 +661,8 @@ private struct FYIDigestMessageBody: View {
                     }
                 }
             }
-            .modifier(TransitionClip(active: transitionHeight != nil))
             .frame(height: transitionHeight, alignment: .top)
+            .modifier(TransitionClip(active: transitionHeight != nil))
             .onChange(of: lineLimit) { _, limit in
                 if isVisible { transitionHeight = naturalHeight }
                 displayedLineLimit = limit
