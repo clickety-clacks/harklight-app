@@ -626,25 +626,66 @@ struct InboxRowActionButtons: View {
     }
 }
 
-/// Give the native text view's discrete line-limit change a SwiftUI height to animate.
+/// Pin height only while the line limit changes; ordinary layout stays intrinsic.
 private struct FYIDigestMessageBody: View {
     let text: String
     let foregroundColor: Color
     let onPlainTap: () -> Void
     let lineLimit: Int?
-    @State private var measuredHeight: CGFloat?
+    @State private var naturalHeight: CGFloat = 0
+    @State private var transitionHeight: CGFloat?
+    @State private var displayedLineLimit: Int?
+    @State private var isVisible = false
+
+    init(text: String, foregroundColor: Color, onPlainTap: @escaping () -> Void, lineLimit: Int?) {
+        self.text = text
+        self.foregroundColor = foregroundColor
+        self.onPlainTap = onPlainTap
+        self.lineLimit = lineLimit
+        _displayedLineLimit = State(initialValue: lineLimit)
+    }
 
     var body: some View {
         SystemDetectedMessageBody(text: text, foregroundColor: foregroundColor,
-                                  onPlainTap: onPlainTap, lineLimit: lineLimit)
+                                  onPlainTap: onPlainTap, lineLimit: displayedLineLimit)
             .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.height
-            } action: { height in
-                measuredHeight = height
+            .onGeometryChange(for: Measurement.self) { proxy in
+                Measurement(height: proxy.size.height, lineLimit: displayedLineLimit)
+            } action: { measurement in
+                naturalHeight = measurement.height
+                if transitionHeight != nil {
+                    withAnimation(.default, completionCriteria: .removed) {
+                        transitionHeight = measurement.height
+                    } completion: {
+                        transitionHeight = nil
+                    }
+                }
             }
-            .frame(height: measuredHeight, alignment: .top)
-            .clipped()
-            .animation(.default, value: measuredHeight)
+            .modifier(TransitionClip(active: transitionHeight != nil))
+            .frame(height: transitionHeight, alignment: .top)
+            .onChange(of: lineLimit) { _, limit in
+                if isVisible { transitionHeight = naturalHeight }
+                displayedLineLimit = limit
+            }
+            .onAppear {
+                displayedLineLimit = lineLimit
+                isVisible = true
+            }
+            .onDisappear {
+                isVisible = false
+                transitionHeight = nil
+            }
+    }
+
+    private struct Measurement: Equatable {
+        let height: CGFloat
+        let lineLimit: Int?
+    }
+
+    private struct TransitionClip: ViewModifier {
+        let active: Bool
+        func body(content: Content) -> some View {
+            if active { content.clipped() } else { content }
+        }
     }
 }
