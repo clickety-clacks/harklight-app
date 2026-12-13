@@ -537,9 +537,9 @@ struct FYIList: View {
                 }
             }
             if let body = item.bodyText {
-                SystemDetectedMessageBody(text: body, foregroundColor: foregroundColor,
-                                          onPlainTap: { open(item.key) },
-                                          lineLimit: !isReplied && compressMessages ? 5 : nil)
+                FYIDigestMessageBody(text: body, foregroundColor: foregroundColor,
+                                     onPlainTap: { open(item.key) },
+                                     lineLimit: !isReplied && compressMessages ? 5 : nil)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             // A confirmed Seen leaves no mark; sending, failed and Acknowledged stay.
@@ -623,6 +623,91 @@ struct InboxRowActionButtons: View {
                         .accessibilityIdentifier("progress-dismiss")
                 }
             }
+        }
+    }
+}
+
+/// Pin height only while the line limit changes; ordinary layout stays intrinsic.
+private struct FYIDigestMessageBody: View {
+    let text: String
+    let foregroundColor: Color
+    let onPlainTap: () -> Void
+    let lineLimit: Int?
+    @State private var naturalHeight: CGFloat = 0
+    @State private var transitionHeight: CGFloat?
+    @State private var displayedLineLimit: Int?
+    @State private var isVisible = false
+    @State private var transitionGeneration = 0
+
+    init(text: String, foregroundColor: Color, onPlainTap: @escaping () -> Void, lineLimit: Int?) {
+        self.text = text
+        self.foregroundColor = foregroundColor
+        self.onPlainTap = onPlainTap
+        self.lineLimit = lineLimit
+        _displayedLineLimit = State(initialValue: lineLimit)
+    }
+
+    var body: some View {
+        SystemDetectedMessageBody(text: text, foregroundColor: foregroundColor,
+                                  onPlainTap: onPlainTap, lineLimit: displayedLineLimit)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: Measurement.self) { proxy in
+                Measurement(height: proxy.size.height, lineLimit: displayedLineLimit)
+            } action: { measurement in
+                naturalHeight = measurement.height
+                if transitionHeight != nil {
+                    let generation = transitionGeneration
+                    withAnimation(.default, completionCriteria: .removed) {
+                        transitionHeight = measurement.height
+                    } completion: {
+                        if generation == transitionGeneration { transitionHeight = nil }
+                    }
+                }
+            }
+            .modifier(TransitionHeight(height: transitionHeight ?? naturalHeight,
+                                       active: transitionHeight != nil))
+            .onChange(of: lineLimit) { _, limit in
+                transitionGeneration += 1
+                withTransaction(Transaction(animation: nil)) {
+                    if isVisible { transitionHeight = naturalHeight }
+                    displayedLineLimit = limit
+                }
+            }
+            .onAppear {
+                displayedLineLimit = lineLimit
+                isVisible = true
+            }
+            .onDisappear {
+                isVisible = false
+                transitionHeight = nil
+            }
+    }
+
+    private struct Measurement: Equatable {
+        let height: CGFloat
+        let lineLimit: Int?
+    }
+
+    /// Recompute layout at each interpolated height so native List cells resize too.
+    private nonisolated struct TransitionHeight: AnimatableModifier {
+        var height: CGFloat
+        let active: Bool
+        var animatableData: CGFloat {
+            get { height }
+            set { height = newValue }
+        }
+        func body(content: Content) -> some View {
+            content.frame(height: active ? height : nil, alignment: .top)
+                .clipShape(TransitionClipShape(active: active))
+        }
+    }
+
+    private struct TransitionClipShape: Shape {
+        let active: Bool
+        func path(in rect: CGRect) -> Path {
+            // Leave room for native text-selection handles outside a settled body.
+            let outset = max(rect.width, rect.height)
+            return Path(active ? rect : rect.insetBy(dx: -outset, dy: -outset))
         }
     }
 }

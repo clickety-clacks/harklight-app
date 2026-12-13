@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "animated-fyi-density",
+          "symbol": "text.alignleft",
+          "title": "Smoothly resize FYI messages",
+          "detail": "Switching between full FYI text and five-line previews now smoothly resizes each message row."
+        },
+        {
           "id": "superseded-status-link",
           "symbol": "arrow.right",
           "title": "Follow superseded messages",
