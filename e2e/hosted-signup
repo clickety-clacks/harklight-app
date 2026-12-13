@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 sys.dont_write_bytecode = True
-from lib.run import APP_BUNDLE, REPO, pick_simulator
+from lib.run import APP_BUNDLE, REPO, pick_simulator, register_simulator
 
 
 def export_screenshots(log, destination):
@@ -40,6 +40,7 @@ def run_device(family, mode, hosted, output):
         ["xcrun", "simctl", "create", f"Harklight-{family}-{uuid4()}", kind, runtime],
         text=True).strip()
     try:
+        register_simulator(device)
         subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b"], check=True,
                        stdout=subprocess.DEVNULL)
         subprocess.run(["xcrun", "simctl", "keychain", device, "add-root-cert",
