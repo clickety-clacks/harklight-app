@@ -51,8 +51,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     @AppStorage("harklight.fyi-list-account") private var restoredFYIAccount: Data?
     @AppStorage("harklight.fyi-list-replied") private var restoredFYIWasReplied = false
     @State private var checkedFYIRestoration = false
-    /// The open message, kept with this window so a relaunch reopens it.
-    @SceneStorage("harklight.open-message") private var openMessage: Data?
+    /// The message on screen with its account, saved like the FYI-list restore
+    /// so a relaunch reopens it, including after the app is swiped away.
+    /// Going back to a list clears it.
+    @AppStorage("harklight.open-message") private var openMessage: Data?
     @State private var checkedOpenMessageRestoration = false
     @State private var inboxOrder = InboxOrder.priority
     private var selectedTab: InboxMessageTab { workspaceTab.messageTab }
@@ -527,7 +529,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         if let visibleDetailFocus { NativeFocusReporter.shared.selectionChanged(to: visibleDetailFocus) }
     }
 
-    /// Window state outlives a UI test's launch, so test launches start from
+    /// The saved message outlives a UI test's launch, so test launches start from
     /// their own fixture unless a journey asks to restore.
     private static var restoresOpenMessage: Bool {
         #if DEBUG
@@ -539,17 +541,68 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         #endif
     }
 
-    /// Reopens the message saved for this window, if it is still here and no
+    /// The message on screen for this account: an Inbox message, or a card
+    /// opened inside the FYI list, the Progress page or a related message.
+    private var visibleOpenMessage: SavedOpenMessage? {
+        guard let profile = fyiRestorationAccount, let selection else { return nil }
+        switch selection {
+        case .request: break
+        case .fyis, .progress: if relatedMessageNavigationPath.isEmpty { return nil }
+        case .sample, .notificationPending: return nil
+        }
+        return SavedOpenMessage(profile: profile, selection: selection,
+                                path: relatedMessageNavigationPath, tab: workspaceTab)
+    }
+
+    /// Saves what is on screen; a list clears it. Read-only archives leave the
+    /// account's saved message alone.
+    private func rememberOpenMessage() {
+        guard fyiRestorationAccount != nil else { return }
+        openMessage = visibleOpenMessage.flatMap { try? JSONEncoder().encode($0) }
+    }
+
+    /// Whether a saved step would show its message rather than a "not
+    /// available" screen, by the same rules as `navigationDestination`.
+    private func shows(_ target: RelatedMessageTarget) -> Bool {
+        guard let store = conversationStore else { return false }
+        switch target {
+        case let .fyi(key), let .progressBar(key):
+            return store.request(for: key) != nil && !store.isRetracted(key)
+        case let .supersedes(key), let .replacement(key):
+            return store.request(for: key) != nil
+        case let .supersedesLookup(replacement, originalID):
+            return store.cachedSupersedesTarget(originalID, relativeTo: replacement)
+                .map { store.request(for: $0) != nil } ?? false
+        }
+    }
+
+    /// Reopens the message saved for this account, if it is still here and no
     /// pushed page or link is being opened.
     private func restoreOpenMessage() -> Bool {
         UIDiagnostics.shared.record("inbox.openMessageRestore saved=\(openMessage != nil) " +
             "route=\(activeNotificationNavigation != nil) enabled=\(Self.restoresOpenMessage)")
-        guard Self.restoresOpenMessage, activeNotificationNavigation == nil, let openMessage,
-              let key = try? JSONDecoder().decode(RequestKey.self, from: openMessage),
-              currentItem(for: .request(key)) != nil else { return false }
-        let tab = InboxNotificationDestination(route: NativeInboxNavigation(serial: 0, request: key),
+        guard Self.restoresOpenMessage, activeNotificationNavigation == nil,
+              let profile = fyiRestorationAccount, let openMessage,
+              let saved = try? JSONDecoder().decode(SavedOpenMessage.self, from: openMessage),
+              saved.profile == profile,
+              let key = detailRequest(selection: saved.selection, path: saved.path),
+              conversationStore?.request(for: key) != nil,
+              saved.path.allSatisfy(shows) else { return false }
+        let tab: InboxWorkspaceTab
+        if case let .request(root) = saved.selection {
+            guard currentItem(for: saved.selection) != nil else { return false }
+            tab = InboxNotificationDestination(route: NativeInboxNavigation(serial: 0, request: root),
                                                rows: rows, usesFreeOrder: usesFreeOrder).workspaceTab
-        navigation.restoreOpenMessage(key, in: tab, context: navigationContext)
+        } else {
+            tab = saved.tab
+        }
+        navigation.restoreOpenMessage(saved, showing: key, in: tab, context: navigationContext)
+        // The split view resets the detail's path while it settles the new
+        // selection, so add the card once that is done, as closeDetailToList
+        // waits for its slide. Any navigation before then drops it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [navigation] in
+            navigation.installPendingRestoredPath()
+        }
         return true
     }
 
@@ -1104,7 +1157,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 checkedOpenMessageRestoration = true
                 if next == nil, restoreOpenMessage() { return }
             }
-            openMessage = if case let .request(key)? = next { try? JSONEncoder().encode(key) } else { nil }
+            rememberOpenMessage()
             preferredCompactColumn = next == nil ? .sidebar : .detail
             reportVisibleDetailFocus()
         }
@@ -1144,6 +1197,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         .onChange(of: relatedMessageNavigationPath) { oldPath, newPath in
             navigation.relatedPathDidChange(from: oldPath, to: newPath,
                 context: navigationContext, reportFocus: reportVisibleDetailFocus)
+            rememberOpenMessage()
         }
         // Archived presentations share the view and have no persistence key.
         .onChange(of: fyiRoutePresentation) { _, _ in
