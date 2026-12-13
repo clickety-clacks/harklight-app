@@ -678,7 +678,7 @@ private struct FYIDigestMessageBody: View {
                 let alreadyFull = displayedLineLimit == nil
                 withTransaction(Transaction(animation: nil)) {
                     if isVisible {
-                        transitionHeight = naturalHeight
+                        if transitionHeight == nil { transitionHeight = naturalHeight }
                         collapsePending = limit != nil
                         if limit == nil { displayedLineLimit = nil }
                     } else {
