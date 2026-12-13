@@ -103,7 +103,7 @@ The approved dark glass-control tint reference is #3d393f. Stock system glass co
 | warning (`warning` / `--tint-warn`) | #2a1d03 | #fcedd1 |
 | blocker, error (`error` / `--tint-error`) | #31170d | #ffe6da |
 
-CI (`ci_scripts/check_type_tints.py`) checks, per mode, that every pair of tints and each tint against `background` differ by OKLab ΔE ≥ 0.02, and that `text`, `secondary` and the type's own color reach 4.5:1 on every tint.
+CI (`ci_scripts/check_type_tints.py`) checks, per mode, that every pair of tints and each tint against `background`, `panel` and `chatBackground` differ by OKLab ΔE ≥ 0.02, and that `text`, `secondary` and the type's own color reach 4.5:1 on every tint.
 
 ### 4.3 Type
 
