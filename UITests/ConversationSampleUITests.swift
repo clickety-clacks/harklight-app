@@ -13,7 +13,8 @@ final class ConversationSampleUITests: XCTestCase {
 
     private func verifySupersededStatus(multiple: Bool) {
         continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-superseded-status"]
         if multiple { app.launchArguments.append("--multiple-replacements") }
@@ -34,6 +35,10 @@ final class ConversationSampleUITests: XCTestCase {
             XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
             XCTAssertTrue(second.exists)
             XCTAssertLessThan(first.frame.minY, second.frame.minY)
+            let choices = XCTAttachment(screenshot: app.screenshot())
+            choices.name = "superseding-choices"
+            choices.lifetime = .keepAlways
+            add(choices)
             first.tap()
         }
         let heading = app.buttons["request-heading"]

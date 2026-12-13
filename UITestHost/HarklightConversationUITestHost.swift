@@ -139,23 +139,21 @@ private struct SupersededStatusTestHost: View {
             let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
             let key = RequestKey(accountScope: context.identity.personID,
                 senderID: ExactText("status-link"), messageID: ExactText("original"))
-            let original = try JSONValue.parse(Data(#"{"title":"Earlier message"}"#.utf8))
-            try domain.apply(RelayEvent(sequence: 1,
-                body: .delivery(StoredRequest(key: key, originalPayload: original), .message)),
-                context: context)
+            var model = ServerModelV2()
+            func item(_ id: String, title: String, supersedes: String = "", terminal: String = "") throws -> APIItem {
+                let payload = #"{"item_id":"\#(id)","rev":1,"sender":"status-link","request_revision":1,"message":{"title":"\#(title)","message_id":"original-\#(id)"\#(supersedes)},"files":[],"seen":false,"chat":{"started":false,"reply_group":"earlier_chat_replies","reply_rank_key":"b"},"rank":{"key":"a","section":"current"}\#(terminal)}"#
+                return try APIItem(json: JSONValue.parse(Data(payload.utf8)))
+            }
+            model.putForTesting(try item("original", title: "Earlier message",
+                terminal: #","terminal":{"state":"superseded","at_ms":4}"#))
             let ids = arguments.contains("--multiple-replacements")
                 ? ["replacement-z", "replacement-a"] : ["replacement-a"]
-            for (index, id) in ids.enumerated() {
-                let replacementKey = RequestKey(accountScope: key.accountScope,
-                    senderID: key.senderID, messageID: ExactText(id))
-                let payload = try JSONValue.parse(Data(
-                    #"{"title":"\#(id)","supersedes":["original"]}"#.utf8))
-                try domain.apply(RelayEvent(sequence: UInt64(index * 2 + 2),
-                    body: .delivery(StoredRequest(key: replacementKey, originalPayload: payload), .message)),
-                    context: context)
-                try domain.apply(RelayEvent(sequence: UInt64(index * 2 + 3),
-                    body: .terminal(key, .superseded, nil)), context: context)
+            for id in ids {
+                model.putForTesting(try item(id, title: id,
+                    supersedes: #","supersedes":["original-original"]"#))
             }
+            try domain.restoreCachedServerState(
+                ServerModelV2Projection.cachedState(model, identity: context.identity), context: context)
 
             self.key = key
             store = try LivePresentationStore(store: domain, context: context)
