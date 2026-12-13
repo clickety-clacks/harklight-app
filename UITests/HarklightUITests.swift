@@ -438,7 +438,8 @@ final class HarklightUITests: XCTestCase {
             XCTAssertTrue(picker.waitForExistence(timeout: 15), app.debugDescription)
             picker.tap()
         }
-        saveAccountName(in: app)
+        // Allow the browser sheet to dismiss, as we do after Checkout.
+        saveAccountName(in: app, timeout: signup == "no_card" ? 60 : 20)
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 25), app.debugDescription)
         if let question {
             let row = app.descendants(matching: .any).matching(NSPredicate(
@@ -456,20 +457,25 @@ final class HarklightUITests: XCTestCase {
         let web = app.webViews
         let payment = web.buttons["Continue to payment"]
         XCTAssertTrue(payment.waitForExistence(timeout: 30))
-        attachScreenshot("Hosted release plan", from: app)
         let consent = web.switches.matching(NSPredicate(
             format: "label CONTAINS %@", "I agree to the recurring charges")).firstMatch
         XCTAssertTrue(consent.waitForExistence(timeout: 10))
         XCTAssertEqual(consent.value as? String, "0")
-        while consent.frame.midY > web.firstMatch.frame.maxY {
-            let before = consent.frame.midY
+        while payment.frame.maxY > web.firstMatch.frame.maxY {
+            let before = payment.frame.midY
             app.swipeUp()
-            if consent.frame.midY >= before { break }
+            if payment.frame.midY >= before { break }
         }
-        // WebKit can report an invalid activation point after scrolling the Terms.
-        consent.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertEqual(consent.value as? String, "1")
+        // The browser sheet keeps scrolling after the swipe finishes. Wait
+        // for the checkbox and its multiline label to settle before tapping.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        attachScreenshot("Hosted release plan", from: app)
+        let bounds = consent.frame
+        // WebKit reports an invalid switch activation point. Use the associated label.
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: bounds.midX, dy: bounds.midY)).tap()
         attachScreenshot("Hosted release consent", from: app)
+        XCTAssertEqual(consent.value as? String, "1")
         guard ProcessInfo.processInfo.environment["HARKLIGHT_HOSTED_FIXTURE_TEST_CHECKOUT"] == "1" else {
             return XCTFail("Stripe test Checkout is required for the card journey.")
         }
@@ -814,9 +820,10 @@ final class HarklightUITests: XCTestCase {
     /// replaces it, and saves it. Returns the saved name.
     @discardableResult
     private func saveAccountName(in app: XCUIApplication, expecting expected: String? = nil,
-                                 renameTo name: String? = nil, screenshot: String? = nil) -> String {
+                                 renameTo name: String? = nil, screenshot: String? = nil,
+                                 timeout: TimeInterval = 20) -> String {
         let field = app.textFields["account-name"]
-        XCTAssertTrue(field.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(field.waitForExistence(timeout: timeout), app.debugDescription)
         XCTAssertTrue(app.staticTexts["Name this account"].exists)
         let offered = field.value as? String ?? ""
         XCTAssertFalse(offered.isEmpty, "the name field starts with a default")
