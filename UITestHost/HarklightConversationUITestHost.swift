@@ -25,28 +25,6 @@ struct HarklightConversationUITestHost: App {
             do {
                 let fixture = try SampleFixtureDomain()
                 try fixture.populate()
-                if arguments.contains("--harklight-test-superseded-status") {
-                    let key = RequestKey(accountScope: fixture.context.identity.personID,
-                        senderID: ExactText("status-link"), messageID: ExactText("original"))
-                    let original = try JSONValue.parse(Data(#"{"title":"Earlier message"}"#.utf8))
-                    try fixture.domain.apply(RelayEvent(sequence: 1,
-                        body: .delivery(StoredRequest(key: key, originalPayload: original), .message)),
-                        context: fixture.context)
-                    let ids = arguments.contains("--multiple-replacements")
-                        ? ["replacement-z", "replacement-a"] : ["replacement-a"]
-                    for (index, id) in ids.enumerated() {
-                        let replacementKey = RequestKey(accountScope: key.accountScope,
-                            senderID: key.senderID, messageID: ExactText(id))
-                        let payload = try JSONValue.parse(Data(
-                            #"{"title":"\#(id)","supersedes":["original"]}"#.utf8))
-                        try fixture.domain.apply(RelayEvent(sequence: UInt64(index * 2 + 2),
-                            body: .delivery(StoredRequest(key: replacementKey, originalPayload: payload), .message)),
-                            context: fixture.context)
-                        try fixture.domain.apply(RelayEvent(sequence: UInt64(index * 2 + 3),
-                            body: .terminal(key, .superseded, nil)), context: fixture.context)
-                    }
-                    try fixture.viewModel.refreshFromDurableStore()
-                }
                 if arguments.contains("--harklight-test-inline-chat-sender") {
                     let message = SampleCatalog.messages.first { $0.id == "sample-information-0" }!
                     let key = fixture.key(for: message)
@@ -71,7 +49,9 @@ struct HarklightConversationUITestHost: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if ProcessInfo.processInfo.arguments.contains("--harklight-test-revised-answer") {
+                if ProcessInfo.processInfo.arguments.contains("--harklight-test-superseded-status") {
+                    SupersededStatusTestHost()
+                } else if ProcessInfo.processInfo.arguments.contains("--harklight-test-revised-answer") {
                     RevisedAnswerTestHost()
                 } else if ProcessInfo.processInfo.arguments.contains("--harklight-test-chat-scroll") {
                     ConversationScrollTestHost()
@@ -127,13 +107,6 @@ struct HarklightConversationUITestHost: App {
         guard !didPrepareNotificationFixture else { return }
         didPrepareNotificationFixture = true
 
-        if ProcessInfo.processInfo.arguments.contains("--harklight-test-superseded-status"),
-           let conversationFixture {
-            let key = RequestKey(accountScope: conversationFixture.context.identity.personID,
-                senderID: ExactText("status-link"), messageID: ExactText("original"))
-            testNotificationNavigation = NativeInboxNavigation(serial: 1, request: key, opensChat: false)
-            return
-        }
         guard ProcessInfo.processInfo.arguments.contains("--harklight-test-inline-chat-sender"),
               let conversationFixture else { return }
         let message = SampleCatalog.messages.first { $0.id == "sample-information-0" }!
@@ -148,6 +121,54 @@ struct HarklightConversationUITestHost: App {
     }
 }
 
+
+
+@MainActor
+private struct SupersededStatusTestHost: View {
+    private let store: LivePresentationStore
+    private let key: RequestKey
+    @State private var samples = SampleLibrary()
+
+    init() {
+        do {
+            let arguments = ProcessInfo.processInfo.arguments
+            let context = ProfileContext(identity: ProfileIdentity(
+                trustedRelayAuthority: ExactText("local-test"),
+                personID: ExactText("local-reader"), deviceID: ExactText("local-device")),
+                transportMode: .relay)
+            let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+            let key = RequestKey(accountScope: context.identity.personID,
+                senderID: ExactText("status-link"), messageID: ExactText("original"))
+            let original = try JSONValue.parse(Data(#"{"title":"Earlier message"}"#.utf8))
+            try domain.apply(RelayEvent(sequence: 1,
+                body: .delivery(StoredRequest(key: key, originalPayload: original), .message)),
+                context: context)
+            let ids = arguments.contains("--multiple-replacements")
+                ? ["replacement-z", "replacement-a"] : ["replacement-a"]
+            for (index, id) in ids.enumerated() {
+                let replacementKey = RequestKey(accountScope: key.accountScope,
+                    senderID: key.senderID, messageID: ExactText(id))
+                let payload = try JSONValue.parse(Data(
+                    #"{"title":"\#(id)","supersedes":["original"]}"#.utf8))
+                try domain.apply(RelayEvent(sequence: UInt64(index * 2 + 2),
+                    body: .delivery(StoredRequest(key: replacementKey, originalPayload: payload), .message)),
+                    context: context)
+                try domain.apply(RelayEvent(sequence: UInt64(index * 2 + 3),
+                    body: .terminal(key, .superseded, nil)), context: context)
+            }
+
+            self.key = key
+            store = try LivePresentationStore(store: domain, context: context)
+        } catch {
+            preconditionFailure("Cannot prepare superseded-status test: \(error)")
+        }
+    }
+
+    var body: some View {
+        LiveContentView(store: store, samples: samples,
+            testNotificationNavigation: NativeInboxNavigation(serial: 1, request: key, opensChat: false))
+    }
+}
 
 @MainActor
 private struct RevisedAnswerTestHost: View {

@@ -1048,7 +1048,7 @@ struct LiveRequestDetail: View {
                 RequestDetailLifecycleContent(
                     isCurrent: request.inboxStateIsCurrent,
                     lifecycleText: lifecycleStatusText,
-                    supersedingMessageKeys: lifecycleStatusText == String(localized: LiveLifecycleTitle(.superseded).label)
+                    supersedingMessageKeys: request.lifecycleStatus == .superseded
                         ? request.supersededByMessageKeys : [],
                     messageLabel: { store.relatedMessageLabel(for: $0, fallback: $1) },
                     replyText: lifecycleReplyText,
