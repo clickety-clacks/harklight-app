@@ -62,7 +62,8 @@ final class RetractionPresentationTests: XCTestCase {
         let model = ServerModelV2Store(fileURL: nil)
         let open = #"{"item_id":"request","sender":"agent-app","rev":1,"request_revision":1,"message":{"title":"Question"},"files":[],"seen":false,"chat":{"available":true,"started":true},"rank":{"key":"a","section":"current"}}"#
         try model.apply([.init(rev: 1, kind: "item", data: Data(open.utf8))], cursor: 1)
-        try model.open("request")
+        let emptyHistory = #"{"rev":1,"entries":[],"older":false}"#
+        try model.apply(APIEntriesPage(json: JSONValue.parse(Data(emptyHistory.utf8))), of: ExactText("request"))
         let reply = #"{"entry_id":"reply","item_id":"request","rev":2,"position":1,"kind":"reply","author":"origin","request_revision":1,"text":"Earlier Chat","files":[]}"#
         try model.apply([.init(rev: 2, kind: "entry", data: Data(reply.utf8))], cursor: 2)
         let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
