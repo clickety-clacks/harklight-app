@@ -4,6 +4,69 @@ import UIKit
 
 @MainActor
 final class ConversationSampleUITests: XCTestCase {
+    func testQueuedChatCardKeepsSymmetricInsetsWithoutScrolling() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-chat-insets", "--harklight-test-chat-status-light"]
+        app.launch()
+        defer { app.terminate() }
+        let chat = app.buttons["Chat"].firstMatch
+        XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
+        chat.tap()
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
+        let existing = history.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@",
+            "An existing message keeps its margins.")).firstMatch
+        XCTAssertTrue(existing.waitForExistence(timeout: 5), app.debugDescription)
+        capture("chat-insets-queued-existing-immediate", app)
+        let viewport = app.popovers.firstMatch.exists
+            ? app.popovers.firstMatch.frame : app.windows.firstMatch.frame
+        XCTAssertEqual(existing.frame.minX - viewport.minX, 28, accuracy: 1)
+        let composer = app.textViews["sample-chat-composer"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+        composer.tap()
+        composer.typeText("A pending message keeps its margins immediately.")
+        app.buttons["sample-chat-send"].tap()
+        let pending = history.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "conversation-pending-")).firstMatch
+        XCTAssertTrue(pending.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(pending.staticTexts["Sending"].exists, app.debugDescription)
+        capture("chat-insets-pending-send-immediate", app)
+        // Selectable text can extend a container's AX frame beyond its drawn
+        // leading edge. The nonselectable status starts 12 points inside it.
+        assertChatInsets(leading: pending.staticTexts["Sending"].frame.minX - viewport.minX - 12,
+                         trailing: viewport.maxX - pending.frame.maxX)
+    }
+
+    func testSavedChatKeepsItsLeadingInsetOnOpeningWithoutScrolling() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-chat-insets", "--harklight-test-chat-insets-saved",
+                               "--harklight-test-chat-status-light"]
+        app.launch()
+        defer { app.terminate() }
+        let chat = app.buttons["Chat"].firstMatch
+        XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
+        chat.tap()
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
+        let text = history.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@",
+            "An existing message keeps its margins.")).firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 5), app.debugDescription)
+        let viewport = app.popovers.firstMatch.exists
+            ? app.popovers.firstMatch.frame : app.windows.firstMatch.frame
+        capture("chat-insets-saved-opening-immediate", app)
+        XCTAssertEqual(text.frame.minX - viewport.minX, 28, accuracy: 1)
+    }
+
+    private func assertChatInsets(leading: CGFloat, trailing: CGFloat,
+                                  file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(leading, trailing, accuracy: 1,
+                       "Chat card margins must match before any scrolling: \(leading), \(trailing)",
+                       file: file, line: line)
+        XCTAssertEqual(leading, 16, accuracy: 1, file: file, line: line)
+    }
+
     func testSupersededStatusOpensReplacement() {
         verifySupersededStatus(multiple: false)
     }
@@ -97,6 +160,20 @@ final class ConversationSampleUITests: XCTestCase {
             format: "label BEGINSWITH %@", "Example coordinator"))
         XCTAssertTrue(namedHeadings.firstMatch.waitForExistence(timeout: 5),
                       "Inline Chat must use the visible sender name.\n\(app.debugDescription)")
+        let composer = app.textViews["sample-chat-composer"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+        composer.tap()
+        let sentBody = "A landscape Chat message keeps its leading margin immediately after Send, without scrolling the inline conversation column."
+        composer.typeText(sentBody)
+        app.buttons["sample-chat-send"].tap()
+        let sentText = history.staticTexts[sentBody].firstMatch
+        XCTAssertTrue(sentText.waitForExistence(timeout: 5), app.debugDescription)
+        // The composer controls are 12 points inside the inline panel. The
+        // card text is 16 points inside the panel plus its own 12-point inset.
+        let panelLeading = app.buttons["sample-chat-add-attachment"].frame.minX - 12
+        XCTAssertEqual(sentText.frame.minX - panelLeading, 28, accuracy: 1,
+                       "The inline message must retain its leading margin immediately after Send.")
+        capture("chat-insets-landscape-inline-send-immediate", app)
         // The landscape Chat action keeps the inline panel open. Portrait uses the popover path.
         XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue(history.waitForNonExistence(timeout: 5), app.debugDescription)

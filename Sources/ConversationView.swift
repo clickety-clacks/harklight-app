@@ -734,8 +734,8 @@ private struct ConversationHistoryContent: View, Equatable {
                     }
                 }
                 .scrollTargetLayout()
-                .padding(.horizontal)
             }
+            .padding(.horizontal, 16)
             // Room under the sheet's grabber, inside the history so a drag from
             // its top still reaches the chat's dismissal gesture.
             .contentMargins(.top, 20, for: .scrollContent)
