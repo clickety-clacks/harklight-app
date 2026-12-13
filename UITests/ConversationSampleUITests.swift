@@ -19,8 +19,9 @@ final class ConversationSampleUITests: XCTestCase {
             "An existing message keeps its margins.")).firstMatch
         XCTAssertTrue(existing.waitForExistence(timeout: 5), app.debugDescription)
         capture("chat-insets-queued-existing-immediate", app)
-        let surface = app.popovers.firstMatch.exists ? app.popovers.firstMatch : history
-        XCTAssertEqual(existing.frame.minX - surface.frame.minX, 28, accuracy: 1)
+        let viewport = app.popovers.firstMatch.exists
+            ? app.popovers.firstMatch.frame : app.windows.firstMatch.frame
+        XCTAssertEqual(existing.frame.minX - viewport.minX, 28, accuracy: 1)
         let composer = app.textViews["sample-chat-composer"].firstMatch
         XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
         composer.tap()
@@ -33,8 +34,8 @@ final class ConversationSampleUITests: XCTestCase {
         capture("chat-insets-pending-send-immediate", app)
         // Selectable text can extend a container's AX frame beyond its drawn
         // leading edge. The nonselectable status starts 12 points inside it.
-        assertChatInsets(leading: pending.staticTexts["Sending"].frame.minX - surface.frame.minX - 12,
-                         trailing: surface.frame.maxX - pending.frame.maxX)
+        assertChatInsets(leading: pending.staticTexts["Sending"].frame.minX - viewport.minX - 12,
+                         trailing: viewport.maxX - pending.frame.maxX)
     }
 
     func testSavedChatKeepsItsLeadingInsetOnOpeningWithoutScrolling() {
@@ -52,9 +53,10 @@ final class ConversationSampleUITests: XCTestCase {
         let text = history.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@",
             "An existing message keeps its margins.")).firstMatch
         XCTAssertTrue(text.waitForExistence(timeout: 5), app.debugDescription)
-        let surface = app.popovers.firstMatch.exists ? app.popovers.firstMatch : history
+        let viewport = app.popovers.firstMatch.exists
+            ? app.popovers.firstMatch.frame : app.windows.firstMatch.frame
         capture("chat-insets-saved-opening-immediate", app)
-        XCTAssertEqual(text.frame.minX - surface.frame.minX, 28, accuracy: 1)
+        XCTAssertEqual(text.frame.minX - viewport.minX, 28, accuracy: 1)
     }
 
     private func assertChatInsets(leading: CGFloat, trailing: CGFloat,
