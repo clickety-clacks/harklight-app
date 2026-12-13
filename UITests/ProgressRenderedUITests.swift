@@ -89,17 +89,15 @@ final class ProgressRenderedUITests: XCTestCase {
 
     func testProgressMoreMenuClearsOnlyCompletedBars() {
         let app = XCUIApplication()
-        app.launchArguments = ["--progress-rendered", "--progress-page"]
+        app.launchArguments = ["--progress-rendered", "--progress-page", "--progress-menu-controls"]
         app.launch()
-        let entry = app.buttons["inbox-progress"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 10))
-        entry.tap()
         let completed = app.descendants(matching: .any)["progress-bar-progress-1"].firstMatch
         XCTAssertTrue(completed.waitForExistence(timeout: 5))
         app.buttons["progress-more-actions"].tap()
         app.buttons["progress-clear-completed"].tap()
         XCTAssertTrue(completed.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["progress-bar-progress-0"].exists)
+        XCTAssertTrue(app.buttons["progress-more-actions"].waitForExistence(timeout: 5))
         app.buttons["progress-more-actions"].tap()
         XCTAssertFalse(app.buttons["progress-clear-completed"].isEnabled)
         capture("progress-cleared-completed", app)
@@ -123,11 +121,8 @@ final class ProgressRenderedUITests: XCTestCase {
 
     func testProgressMoreMenuMarksAllSeen() {
         let app = XCUIApplication()
-        app.launchArguments = ["--progress-rendered", "--progress-chat-projection", "--progress-page"]
+        app.launchArguments = ["--progress-rendered", "--progress-page", "--progress-menu-controls"]
         app.launch()
-        let entry = app.buttons["inbox-progress"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 10))
-        entry.tap()
         let menu = app.buttons["progress-more-actions"]
         XCTAssertTrue(menu.waitForExistence(timeout: 5))
         menu.tap()
@@ -137,6 +132,7 @@ final class ProgressRenderedUITests: XCTestCase {
         XCTAssertTrue(app.buttons["progress-clear-completed"].exists)
         capture("progress-more-menu", app)
         seen.tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
         menu.tap()
         XCTAssertFalse(seen.isEnabled)
     }
