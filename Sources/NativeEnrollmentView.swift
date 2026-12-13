@@ -1140,7 +1140,7 @@ private struct NativeSignInNotice: View {
     var body: some View {
         let palette = HarklightDesignSystem.palette(for: colorScheme)
         Label {
-            Text(message)
+            Text(message).fixedSize(horizontal: false, vertical: true)
         } icon: {
             Image(systemName: "exclamationmark.circle").foregroundStyle(palette.coral)
         }
