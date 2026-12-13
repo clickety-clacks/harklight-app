@@ -325,21 +325,27 @@ final class HarklightUITests: XCTestCase {
         // Stripe test data. Keep these edits on the disposable simulator.
         UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: [.localOnly: true])
         defer { UIPasteboard.general.items = [] }
-        // The iPad keyboard also has a Paste button that can open a tutorial.
-        // Use the text field's edit menu on both devices.
         let paste = app.menuItems["Paste"].firstMatch
-        if !paste.exists {
-            // Wait for the keyboard to finish moving the browser sheet.
-            guard field.wait(for: \.isHittable, toEqual: true, timeout: 5) else { return false }
+        if paste.exists {
+            paste.tap()
+        } else if field.wait(for: \.isHittable, toEqual: true, timeout: 5) {
             field.press(forDuration: 1)
+            if !paste.waitForExistence(timeout: 3) {
+                field.tap()
+                guard paste.waitForExistence(timeout: 5) else { return false }
+            }
+            paste.tap()
+        } else {
+            // The iPad sheet can move on focus and leave the field without
+            // a hit point. The keyboard's Paste still targets that field.
+            let shortcut = app.buttons["assistantPaste:forEvent:"].firstMatch
+            guard shortcut.exists && shortcut.isHittable else { return false }
+            shortcut.tap()
+            if app.staticTexts["Copy and Paste"].waitForExistence(timeout: 2) {
+                app.buttons["Continue"].tap()
+                shortcut.tap()
+            }
         }
-        if !paste.waitForExistence(timeout: 3) {
-            // A long press can leave just the insertion point. Tapping the
-            // focused field opens its edit menu in that state.
-            field.tap()
-            guard paste.waitForExistence(timeout: 5) else { return false }
-        }
-        paste.tap()
         let entered = XCTNSPredicateExpectation(predicate: NSPredicate { value, _ in
             guard let input = value as? XCUIElement, let actual = input.value as? String else { return false }
             guard formattedDigits else { return actual == text }
@@ -385,6 +391,24 @@ final class HarklightUITests: XCTestCase {
             format: "label CONTAINS %@ AND label CONTAINS %@", "$7/month on", "unless you cancel")).firstMatch
         XCTAssertTrue(disclosure.waitForExistence(timeout: 45))
         attachScreenshot("Hosted release Checkout", from: app)
+        // A field in the Stripe frame can be present below the keyboard.
+        // Scroll inside the sheet until the entire input is visible.
+        func reveal(_ input: XCUIElement) {
+            let keyboard = app.keyboards.firstMatch
+            while input.exists {
+                let sheet = web.firstMatch.frame
+                let bottom = keyboard.exists ? min(sheet.maxY, keyboard.frame.minY) : sheet.maxY
+                if input.frame.maxY <= bottom { break }
+                let middle = (sheet.minY + bottom) / 2
+                let before = input.frame.midY
+                let start = app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: sheet.midX, dy: (middle + bottom) / 2))
+                let distance = min(before - middle, middle - sheet.minY)
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance)),
+                            withVelocity: .slow, thenHoldForDuration: 0.3)
+                if input.frame.midY >= before { break }
+            }
+        }
         func fill(_ label: String, _ value: String, formattedDigits: Bool = false, line: UInt = #line) {
             let input = web.descendants(matching: .any).matching(NSPredicate(
                 format: "(label BEGINSWITH[c] %@ OR placeholderValue BEGINSWITH[c] %@) AND elementType IN %@",
@@ -392,6 +416,7 @@ final class HarklightUITests: XCTestCase {
                 [XCUIElement.ElementType.textField.rawValue, XCUIElement.ElementType.secureTextField.rawValue]
             )).firstMatch
             XCTAssertTrue(input.waitForExistence(timeout: 15), "Missing Checkout field: \(label)", line: line)
+            reveal(input)
             input.tap()
             XCTAssertTrue(pasteSignupValue(value, into: input, in: app, formattedDigits: formattedDigits),
                           "Checkout did not accept \(label).", line: line)
