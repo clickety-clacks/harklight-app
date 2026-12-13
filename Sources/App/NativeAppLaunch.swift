@@ -2657,13 +2657,28 @@ extension NativeAppLaunch {
 /// The outer page sheet stays on screen when Focus replaces its Safari page.
 /// Each Safari controller is presented inside that sheet's presentation context.
 private final class PushedSafariSheet: UIViewController, @preconcurrency SFSafariViewControllerDelegate {
+    private let browserContext = UIViewController()
     private var pendingURL: URL?
     private var isChangingPage = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        definesPresentationContext = true
+
+        // Keep the native grabber's touch area outside Safari's modal context
+        // so the sheet can still handle its system swipe-to-dismiss gesture.
+        browserContext.definesPresentationContext = true
+        addChild(browserContext)
+        let browserView = browserContext.view!
+        browserView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(browserView)
+        NSLayoutConstraint.activate([
+            browserView.topAnchor.constraint(equalTo: view.topAnchor, constant: 20),
+            browserView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            browserView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            browserView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        browserContext.didMove(toParent: self)
     }
 
     func show(_ url: URL) {
@@ -2674,7 +2689,7 @@ private final class PushedSafariSheet: UIViewController, @preconcurrency SFSafar
     private func applyPendingPage() {
         guard !isChangingPage, let url = pendingURL, !isBeingDismissed else { return }
         isChangingPage = true
-        if let safari = presentedViewController {
+        if let safari = browserContext.presentedViewController {
             // Safari takes its URL at initialization. The sheet remains presented
             // while we replace the modal controller whose context is this sheet.
             safari.dismiss(animated: false) { [weak self] in self?.finishedChangingPage() }
@@ -2684,7 +2699,7 @@ private final class PushedSafariSheet: UIViewController, @preconcurrency SFSafar
             safari.delegate = self
             safari.transitioningDelegate = nil
             safari.modalPresentationStyle = .overCurrentContext
-            present(safari, animated: false) { [weak self] in self?.finishedChangingPage() }
+            browserContext.present(safari, animated: false) { [weak self] in self?.finishedChangingPage() }
         }
     }
 
