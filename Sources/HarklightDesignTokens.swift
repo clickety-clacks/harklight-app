@@ -98,7 +98,7 @@ extension Color {
 }
 
 /// The app's one token source, decoded from Design/tokens.json: the
-/// revision 7 design's light and dark colors, type and shapes.
+/// revision 7 design's light colors, Plum black dark surfaces, type and shapes.
 struct HarklightDesignSource: Decodable, Sendable {
     let light: Appearance
     let dark: Appearance
