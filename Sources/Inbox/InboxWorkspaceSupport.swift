@@ -204,7 +204,7 @@ struct HarklightBrand: View {
     }
 }
 
-enum InboxSelection: Hashable {
+enum InboxSelection: Hashable, Codable {
     case request(RequestKey)
     case sample(String)
     case fyis
@@ -212,7 +212,7 @@ enum InboxSelection: Hashable {
     case notificationPending(UInt64)
 }
 
-enum RelatedMessageTarget: Hashable {
+enum RelatedMessageTarget: Hashable, Codable {
     case fyi(RequestKey)
     case progressBar(RequestKey)
     case supersedes(RequestKey)
@@ -293,7 +293,7 @@ struct InboxMailboxPicker: View {
     }
 }
 
-enum InboxWorkspaceTab: Hashable {
+enum InboxWorkspaceTab: Hashable, Codable {
     case inbox
     case replied
 
@@ -841,6 +841,15 @@ enum LastViewedRestorePlan {
     }
 }
 
+/// The message on screen, saved so a relaunch reopens it for the same account.
+/// A list with no message open is not saved.
+struct SavedOpenMessage: Codable, Equatable {
+    let profile: ProfileIdentity
+    let selection: InboxSelection
+    let path: [RelatedMessageTarget]
+    let tab: InboxWorkspaceTab
+}
+
 /// A return to the list belongs to the tab that requested it. Replacement
 /// navigation ends that return; coming back to the old tab cannot revive it.
 struct LastViewedRestoreSession {
@@ -1069,14 +1078,23 @@ final class InboxNavigationModel {
     /// Reopens the message that was open when the app was last closed. This is
     /// not a new open by the person, so it records no own open: a pushed page
     /// or link that arrives with or after the relaunch still replaces it.
-    func restoreOpenMessage(_ key: RequestKey, in tab: InboxWorkspaceTab,
-                            context: InboxNavigationContext) {
-        let next = InboxSelection.request(key)
+    func restoreOpenMessage(_ saved: SavedOpenMessage, showing key: RequestKey,
+                            in tab: InboxWorkspaceTab, context: InboxNavigationContext) {
         workspaceTab = tab
         listTabOnMessageEntry = selectedTab
         navigatedBetweenMessages = false
-        selection = next
-        selectionDidChange(from: nil, to: next, context: context)
+        selection = saved.selection
+        selectionDidChange(from: nil, to: saved.selection, context: context)
+        guard !saved.path.isEmpty else { return }
+        // A card opened inside a list or a related message: show it as a tab
+        // switch restores a path, without counting it as a new open.
+        let root: RequestKey? = if case let .request(rootKey) = saved.selection { rootKey } else { nil }
+        if root != key {
+            context.navigateMessage(root, key)
+            context.selectRequest(key)
+        }
+        restoringTabPath = true
+        relatedMessageNavigationPath = saved.path
     }
 
     func applyNotification(_ route: NativeInboxNavigation?,
