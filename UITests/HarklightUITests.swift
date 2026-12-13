@@ -196,6 +196,23 @@ final class HarklightUITests: XCTestCase {
               let mailURL = environment["HARKLIGHT_HOSTED_FIXTURE_MAIL"].flatMap(URL.init(string:)) else {
             throw XCTSkip("Requires the isolated Hosted stack and synthetic mail sink.")
         }
+        try await hostedJourney(origin: origin, emailAddress: emailAddress, mailURL: mailURL,
+                                question: environment["HARKLIGHT_HOSTED_FIXTURE_QUESTION"])
+    }
+
+    func testPublicSignupAgainstIsolatedStack() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let mode = environment["HARKLIGHT_HOSTED_FIXTURE_MODE"] else {
+            throw XCTSkip("Run with e2e/hosted-signup and an isolated Hosted stack.")
+        }
+        let origin = try XCTUnwrap(environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"])
+        let email = try XCTUnwrap(environment["HARKLIGHT_HOSTED_FIXTURE_EMAIL"])
+        let mail = try XCTUnwrap(environment["HARKLIGHT_HOSTED_FIXTURE_MAIL"].flatMap(URL.init(string:)))
+        try await hostedJourney(origin: origin, emailAddress: email, mailURL: mail, signup: mode)
+    }
+
+    private func hostedJourney(origin: String, emailAddress: String, mailURL: URL,
+                               signup: String? = nil, question: String? = nil) async throws {
         struct Mail: Decodable {
             let id: String
             let to: [String]
@@ -215,14 +232,35 @@ final class HarklightUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        let email = app.textFields["sign-in-email"]
-        XCTAssertTrue(email.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertFalse(app.textFields["Server"].exists)
-        email.tap()
-        email.typeText(emailAddress)
-        app.buttons["Email me a code"].tap()
-        let codeField = app.secureTextFields["sign-in-code"]
-        XCTAssertTrue(codeField.waitForExistence(timeout: 15), app.debugDescription)
+        let codeField: XCUIElement
+        let submit: XCUIElement
+        if let signup {
+            try openSignupBrowser(in: app)
+            let web = app.webViews
+            let offer = signup == "card" ? "Free for 15 days. Add a card to start your trial."
+                                         : "Free for 15 days. No card needed."
+            XCTAssertTrue(web.staticTexts[offer].waitForExistence(timeout: 20))
+            web.descendants(matching: .any).matching(
+                NSPredicate(format: "label BEGINSWITH %@", "I accept the Personal Terms")).firstMatch.tap()
+            attachScreenshot("Hosted release offer", from: app)
+            let address = web.textFields.firstMatch
+            address.tap()
+            app.typeText(emailAddress)
+            web.buttons["Email me a code"].tap()
+            submit = web.buttons["Sign in"]
+            XCTAssertTrue(submit.waitForExistence(timeout: 20))
+            codeField = web.textFields.firstMatch
+        } else {
+            let email = app.textFields["sign-in-email"]
+            XCTAssertTrue(email.waitForExistence(timeout: 10), app.debugDescription)
+            XCTAssertFalse(app.textFields["Server"].exists)
+            email.tap()
+            email.typeText(emailAddress)
+            app.buttons["Email me a code"].tap()
+            codeField = app.secureTextFields["sign-in-code"]
+            XCTAssertTrue(codeField.waitForExistence(timeout: 15), app.debugDescription)
+            submit = app.buttons["Sign in"]
+        }
 
         let deadline = ContinuousClock.now + .seconds(30)
         var code: String?
@@ -236,19 +274,82 @@ final class HarklightUITests: XCTestCase {
         } while code == nil && ContinuousClock.now < deadline
         let deliveredCode = try XCTUnwrap(code, "The fixture mail sink must receive the sign-in code.")
         codeField.tap()
-        codeField.typeText(deliveredCode)
-        app.buttons["Sign in"].tap()
-        if let account = environment["HARKLIGHT_HOSTED_FIXTURE_ACCOUNT"] {
+        app.typeText(deliveredCode)
+        submit.tap()
+        if signup == "card" {
+            completeTestCheckout(in: app, email: emailAddress)
+        }
+        if let account = ProcessInfo.processInfo.environment["HARKLIGHT_HOSTED_FIXTURE_ACCOUNT"] {
             let picker = app.buttons[account]
             XCTAssertTrue(picker.waitForExistence(timeout: 15), app.debugDescription)
             picker.tap()
         }
         saveAccountName(in: app)
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 25), app.debugDescription)
+        if let question {
+            let row = app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "request-row-", question)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 60), "The first agent question must reach the Inbox.")
+        }
+        attachScreenshot("Hosted release Inbox", from: app)
         app.terminate()
         app.launch()
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 25), app.debugDescription)
-        XCTAssertFalse(email.exists)
+        XCTAssertFalse(app.textFields["sign-in-email"].exists)
+    }
+
+    private func completeTestCheckout(in app: XCUIApplication, email: String) {
+        let web = app.webViews
+        let payment = web.buttons["Continue to payment"]
+        XCTAssertTrue(payment.waitForExistence(timeout: 30))
+        attachScreenshot("Hosted release plan", from: app)
+        let consent = web.switches.matching(NSPredicate(
+            format: "label CONTAINS %@", "I agree to the recurring charges")).firstMatch
+        XCTAssertTrue(consent.waitForExistence(timeout: 10))
+        XCTAssertEqual(consent.value as? String, "0")
+        while consent.frame.midY > web.firstMatch.frame.maxY {
+            let before = consent.frame.midY
+            app.swipeUp()
+            if consent.frame.midY >= before { break }
+        }
+        // WebKit can report an invalid activation point after scrolling the Terms.
+        consent.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertEqual(consent.value as? String, "1")
+        attachScreenshot("Hosted release consent", from: app)
+        guard ProcessInfo.processInfo.environment["HARKLIGHT_HOSTED_FIXTURE_TEST_CHECKOUT"] == "1" else {
+            return XCTFail("Stripe test Checkout is required for the card journey.")
+        }
+        payment.tap()
+
+        // These are Stripe's hosted Checkout controls inside the sign-in sheet.
+        let disclosure = web.staticTexts.matching(NSPredicate(
+            format: "label CONTAINS %@ AND label CONTAINS %@", "$7/month on", "unless you cancel")).firstMatch
+        XCTAssertTrue(disclosure.waitForExistence(timeout: 45))
+        attachScreenshot("Hosted release Checkout", from: app)
+        func fill(_ label: String, _ value: String) {
+            let input = web.descendants(matching: .any).matching(NSPredicate(
+                format: "label BEGINSWITH[c] %@ AND elementType IN %@", label,
+                [XCUIElement.ElementType.textField.rawValue, XCUIElement.ElementType.secureTextField.rawValue]
+            )).firstMatch
+            XCTAssertTrue(input.waitForExistence(timeout: 15), "Missing Checkout field: \(label)")
+            input.tap()
+            app.typeText(value)
+        }
+        fill("Email", email)
+        fill("Business name", "Harklight Trial Test")
+        fill("Card number", "4242424242424242")
+        fill("Expiration", "1234")
+        fill("Security code", "123")
+        fill("Full name", "Harklight Trial Test")
+        fill("Address", "354 Oyster Point Blvd")
+        fill("City", "South San Francisco")
+        web.buttons["State"].tap()
+        app.descendants(matching: .any)["California"].firstMatch.tap()
+        fill("ZIP code", "94080")
+        web.buttons.matching(NSPredicate(format: "label MATCHES[c] %@",
+                                         "Start trial.*|Subscribe.*")).firstMatch.tap()
+        XCTAssertTrue(app.textFields["account-name"].waitForExistence(timeout: 60),
+                      "Checkout must return to the app with a signed-in account.")
     }
 
     func testAccountShowsUpdateFromMinimumAndVersionRefusal() async throws {

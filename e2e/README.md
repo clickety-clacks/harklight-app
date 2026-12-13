@@ -108,7 +108,7 @@ package), fetches a released Agent and checks its digest, starts a stack, runs
 the leg and keeps `result.json` and the evidence. `upgrade_server_ref` and
 `previous_app_commit` run the upgrade journeys. The stack folder holds keys
 and is never uploaded. The full run starts the same legs from `harklight-e2e`.
-e2e runs are never a required check.
+This workflow is optional. The Hosted signup and sign-in check below is required before release.
 
 ### Hosted simulator journeys
 
@@ -126,3 +126,36 @@ Set `HARKLIGHT_HOSTED_FIXTURE_ACCOUNT` when the email flow offers an account
 picker. Run each device with an isolated mailbox and account fixture. Each
 leg writes its own result with the app, Hosted and Server revisions for
 the Hosted result merge.
+
+### Hosted signup and sign-in before release
+
+Run from the candidate app checkout with Xcode, XcodeGen, Python 3 and iOS
+27 or newer iPhone and iPad simulator runtimes. Use the isolated Hosted
+release stack with a synthetic mailbox. Set `STACK` to its JSON path and
+`OUT` to a private output directory. Logs and XCTest results may contain
+sign-in codes. The JSON must include `hosted.site_url` (loopback HTTPS),
+`hosted.site_ca_file` (local path) and `hosted.mail_url`. For a remote stack,
+forward both ports to the same local ports and copy the fixture CA locally.
+
+The Hosted suite owns the phase changes. Run one command per phase.
+
+1. After beta ends, open public signup with the 15-day no-card trial.
+   Run `e2e/hosted-signup "$STACK" no_card "$OUT/no_card"`.
+2. Switch to the 15-day card trial. Configure Stripe **test** Checkout and
+   test webhooks on the stack. Never supply Stripe keys to the app.
+   Run `HARKLIGHT_STRIPE_TEST_CHECKOUT=1 e2e/hosted-signup "$STACK" card "$OUT/card"`
+   only with that test configuration. Without it the test stops before
+   payment and fails.
+3. Approve a fresh invite, complete no-card signup and connect an agent.
+   Send its first question with a unique title and leave it unanswered.
+   Export `HARKLIGHT_HOSTED_FIXTURE_EMAIL` with the approved email address
+   and `HARKLIGHT_HOSTED_FIXTURE_QUESTION` with the title.
+   Run `e2e/hosted-signup "$STACK" invite "$OUT/invite"`.
+
+Both public phases require iPhone and iPad to start from Sign up, verify
+email, finish any required test Checkout, return to the app and reopen Inbox
+after a cold launch. Each then reinstalls the app and signs in to the same
+account with a fresh email code. The invite phase requires the approved
+account's iPhone Inbox to show the matching request. Every selected test
+must pass. A skip or a stop on the payment page fails the run. Use the
+printed addresses for Hosted trial and Server session readbacks.
