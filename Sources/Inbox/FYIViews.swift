@@ -246,6 +246,7 @@ struct FYIInboxRow: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let palette = HarklightDesignSystem.palette(for: colorScheme)
         let latest = presentation.latest
         let colors = HarklightDesignSystem.source.fyiDigest
         let importance = presentation.importance
@@ -270,7 +271,7 @@ struct FYIInboxRow: View {
                 if let summary {
                     Text(MessageMarkdown.attributed(summary))
                         .harklightType(.fyiDigestPreview, scalesWithMessageText: true)
-                        .foregroundStyle(Color(harklightToken: colors.preview))
+                        .foregroundStyle(showsUnseenBadge ? Color(harklightToken: colors.preview) : palette.secondary)
                         .lineLimit(4)
                         .allowsHitTesting(false)
                 } else if let latest {
@@ -281,17 +282,17 @@ struct FYIInboxRow: View {
                     if let preview = latest.bodyText, !preview.isEmpty {
                         Text(MessageMarkdown.attributed(preview))
                             .harklightType(.fyiDigestPreview, scalesWithMessageText: true)
-                            .foregroundStyle(Color(harklightToken: colors.preview))
+                            .foregroundStyle(showsUnseenBadge ? Color(harklightToken: colors.preview) : palette.secondary)
                             .lineLimit(4)
                             .allowsHitTesting(false)
                     }
                 }
             }
             .padding(HarklightDesignSystem.shape(.fyiDigestPadding))
-            .foregroundStyle(Color(harklightToken: colors.foreground))
-            .tint(Color(harklightToken: colors.foreground))
+            .foregroundStyle(showsUnseenBadge ? Color(harklightToken: colors.foreground) : palette.secondary)
+            .tint(showsUnseenBadge ? Color(harklightToken: colors.foreground) : palette.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(harklightToken: colors.background), in: RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.fyiDigestRadius)))
+            .background(showsUnseenBadge ? Color(harklightToken: colors.background) : palette.field), in: RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.fyiDigestRadius))
             .contentShape(RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.fyiDigestRadius)))
         }
         .buttonStyle(.plain)
@@ -306,7 +307,7 @@ struct FYIInboxRow: View {
             if importance.hasBlocker {
                 HStack(alignment: .firstTextBaseline, spacing: HarklightDesignSystem.shape(.rowPriorityFlagGap)) {
                     Image(systemName: MessageIconRole.fyiBlocker.token.sfSymbol)
-                        .foregroundStyle(palette.typeColor(.warning))
+                        .foregroundStyle(showsUnseenBadge ? palette.typeColor(.warning) : palette.secondary)
                         .accessibilityHidden(true)
                     Text("Blocker")
                 }
@@ -342,8 +343,8 @@ struct FYIInboxRow: View {
         return Image(systemName: "chevron.right")
             .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.fyiDigestDisclosureSymbolSize), weight: .medium, relativeTo: .caption)
             .frame(width: disclosureSize, height: disclosureSize)
-            .background(Color(harklightToken: colors.disclosureBackground), in: Circle())
-            .overlay(Circle().strokeBorder(Color(harklightToken: colors.disclosureBorder), lineWidth: HarklightDesignSystem.shape(.lineWidth)))
+            .background(showsUnseenBadge ? Color(harklightToken: colors.disclosureBackground) : HarklightDesignSystem.palette(for: colorScheme).field), in: Circle()
+            .overlay(Circle().strokeBorder(showsUnseenBadge ? Color(harklightToken: colors.disclosureBorder) : HarklightDesignSystem.palette(for: colorScheme).line), lineWidth: HarklightDesignSystem.shape(.lineWidth))
             .accessibilityHidden(true)
     }
 }
@@ -446,7 +447,7 @@ struct FYIList: View {
         AnimatedInboxRows(rows: projection.sorted(order), rollbackKeys: projection.rollbackKeys,
                           requestKeys: { [$0.id] }) { shown, shrinking in
             List(shown) { item in
-                fyiRow(item, foregroundColor: palette.text)
+                fyiRow(item, foregroundColor: isReplied ? palette.secondary : palette.text)
                     .inboxRowMotion(shrinking: shrinking.contains(item.id))
             }
             .harklightListSurface()
@@ -524,13 +525,13 @@ struct FYIList: View {
                 MessageHeading(sender: item.senderLine, initials: item.displayInitials,
                                title: item.title, createdAt: item.postedAt,
                                messageType: item.resolvedMessageType,
-                               metadata: item.messageMetadata, inFYIList: true)
+                               metadata: item.messageMetadata, inFYIList: true, isRepliedFYI: isReplied)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture { open(item.key) }
                 if item.showsUnseenMark {
                     // Centered on the sender line.
-                    UnseenDot()
+                    UnseenDot(isReplied: isReplied)
                         .frame(height: HarklightDesignSystem.shape(.rowInitials))
                 }
             }
@@ -563,7 +564,8 @@ struct FYIList: View {
                 .contentShape(Rectangle())
                 .onTapGesture { open(item.key) }
         }
-        .foregroundStyle(.hkText)
+        .foregroundStyle(foregroundColor)
+        .tint(isReplied ? foregroundColor : HarklightDesignSystem.palette(for: colorScheme).link)
         .accessibilityAction { open(item.key) }
         .accessibilityIdentifier("fyi-row-\(item.key.messageID.rawValue)")
         .swipeActions(edge: .leading, allowsFullSwipe: markViewed != nil) {

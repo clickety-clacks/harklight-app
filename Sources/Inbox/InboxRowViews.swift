@@ -50,6 +50,7 @@ private struct InboxRowSurface: ViewModifier {
     let priority: InboxPriorityDisplay?
     /// The open message's type when this row is the open one.
     let openType: HarklightMessageType?
+    var isReplied = false
     @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
@@ -64,20 +65,20 @@ private struct InboxRowSurface: ViewModifier {
             .contentShape(Rectangle())
             .background {
                 if let decoration {
-                    Rectangle().fill(decoration.fill)
+                    Rectangle().fill(isReplied ? palette.field : decoration.fill)
                 } else if let treatment {
-                    Rectangle().fill(treatment.washColor)
+                    Rectangle().fill(isReplied ? palette.field : treatment.washColor)
                 }
             }
             .overlay(alignment: .leading) {
                 if let decoration {
-                    Rectangle().fill(decoration.bar)
+                    Rectangle().fill(isReplied ? palette.secondary : decoration.bar)
                         .frame(width: InboxRowSelectionDecoration.barWidth)
                         .frame(maxHeight: .infinity)
                         .accessibilityHidden(true)
                         .allowsHitTesting(false)
                 } else if let treatment {
-                    Rectangle().fill(treatment.edgeColor)
+                    Rectangle().fill(isReplied ? palette.line : treatment.edgeColor)
                         .frame(width: HarklightDesignSystem.shape(.priorityEdge))
                         .frame(maxHeight: .infinity)
                         .accessibilityHidden(true)
@@ -96,13 +97,14 @@ private struct InboxRowSurface: ViewModifier {
 
 extension View {
     func inboxRowSurface(priority: InboxPriorityDisplay?,
-                                     openType: HarklightMessageType?) -> some View {
-        modifier(InboxRowSurface(priority: priority, openType: openType))
+                                     openType: HarklightMessageType?, isReplied: Bool = false) -> some View {
+        modifier(InboxRowSurface(priority: priority, openType: openType, isReplied: isReplied))
     }
 }
 
 struct InboxSubmissionProgressMark: View {
     let progress: InboxRowSubmissionProgress
+    var isReplied = false
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -120,12 +122,12 @@ struct InboxSubmissionProgressMark: View {
                 Label(detail, systemImage: "exclamationmark.circle")
                     .labelStyle(.titleAndIcon)
                     .harklightType(.rowTime)
-                    .foregroundStyle(palette.coral)
+                    .foregroundStyle(isReplied ? palette.secondary : palette.coral)
                     .accessibilityIdentifier("inbox-not-sent")
             } else {
                 Image(systemName: "exclamationmark.circle")
                     .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowSubmissionFailureSymbolSize), weight: .semibold, relativeTo: .caption)
-                    .foregroundStyle(palette.coral)
+                    .foregroundStyle(isReplied ? palette.secondary : palette.coral)
                     .accessibilityLabel("Did not send")
                     .accessibilityIdentifier("inbox-not-sent")
             }
@@ -158,11 +160,11 @@ private struct InboxRowMark: View {
             }
         }
         .applying(CGAffineTransform(scaleX: glyphScale, y: glyphScale))
-        .stroke(Color(harklightToken: answered ? palette.inboxRow.answeredInk : palette.inboxRow.requestInk),
+        .stroke(Color(harklightToken: answered ? palette.color.secondary : palette.inboxRow.requestInk),
                 style: StrokeStyle(lineWidth: HarklightDesignSystem.shape(.rowActionGlyphStroke), lineCap: .round, lineJoin: .round))
         .frame(width: glyphSize, height: glyphSize)
         .frame(width: tileSize, height: tileSize)
-        .background(Color(harklightToken: answered ? palette.inboxRow.answeredFill : palette.inboxRow.requestFill),
+        .background(Color(harklightToken: answered ? palette.color.field : palette.inboxRow.requestFill),
                     in: RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.rowActionTileRadius)))
         .accessibilityHidden(true)
     }
@@ -172,11 +174,12 @@ private struct InboxRowMark: View {
 /// away once the item is seen. VoiceOver reads it as "Unseen" in the row.
 struct UnseenDot: View {
     var label: Text = Text("Unseen")
+    var isReplied = false
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Circle()
-            .fill(HarklightDesignSystem.palette(for: colorScheme).link)
+            .fill(isReplied ? HarklightDesignSystem.palette(for: colorScheme).secondary : HarklightDesignSystem.palette(for: colorScheme).link)
             .frame(width: 7, height: 7)
             .accessibilityLabel(label)
             .accessibilityIdentifier("unseen-dot")
@@ -194,6 +197,9 @@ struct InboxRowContent: View {
     private var palette: HarklightDesignSource.Appearance {
         HarklightDesignSystem.palette(for: colorScheme)
     }
+
+    private var isReplied: Bool { messageTab == .replied }
+    private var titleColor: Color { isReplied ? palette.secondary : palette.text }
 
     private var messageType: HarklightMessageType { row.resolvedMessageType }
     private var iconRole: MessageIconRole { row.messageMetadata.iconRole(for: messageType) }
@@ -215,7 +221,7 @@ struct InboxRowContent: View {
         if row.isRetracted {
             Text("Retracted")
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(palette.text)
+                .foregroundStyle(titleColor)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)
                 .overlay(Capsule().strokeBorder(palette.line, lineWidth: 1))
@@ -224,14 +230,14 @@ struct InboxRowContent: View {
         if row.hasDeliveryWarning {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.coral)
+                .foregroundStyle(isReplied ? palette.secondary : palette.coral)
                 .accessibilityLabel("Response not delivered")
                 .accessibilityIdentifier("inbox-response-delivery-warning")
         }
         if row.hasMessageLoadWarning {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.coral)
+                .foregroundStyle(isReplied ? palette.secondary : palette.coral)
                 .accessibilityLabel("Message could not be loaded and was skipped")
                 .accessibilityIdentifier("inbox-message-load-warning")
         }
@@ -241,13 +247,13 @@ struct InboxRowContent: View {
     private var titleTrailingStatus: some View {
         let statusSize = HarklightDesignSystem.shape(.rowStatusFrameSize) * accessoryScale
         if let progress = row.submissionProgress {
-            InboxSubmissionProgressMark(progress: progress)
+            InboxSubmissionProgressMark(progress: progress, isReplied: isReplied)
         }
         if row.showsUnseenMark {
             // An unread Chat keeps its existing spoken wording.
             UnseenDot(label: row.isUnseenItem && row.chatUnread == true
                       ? Text("Unseen, Unread conversation")
-                      : row.isUnseenItem ? Text("Unseen") : Text("Unread conversation"))
+                      : row.isUnseenItem ? Text("Unseen") : Text("Unread conversation"), isReplied: isReplied)
         }
         // Acknowledging is an answer, so it keeps its checkmark; Seen itself has no mark.
         if row.usesAcknowledgement && !row.isProgress &&
@@ -255,7 +261,7 @@ struct InboxRowContent: View {
             Image(systemName: "checkmark")
                 .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowStatusSymbolSize), weight: .semibold, relativeTo: .caption)
                 .frame(width: statusSize, height: statusSize)
-                .foregroundStyle(palette.teal)
+                .foregroundStyle(isReplied ? palette.secondary : palette.teal)
                 .accessibilityLabel("Acknowledged")
         }
     }
@@ -277,7 +283,7 @@ struct InboxRowContent: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .harklightType(.priorityLine)
-                    .foregroundStyle(palette.text)
+                    .foregroundStyle(titleColor)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text(level.title))
                     .accessibilityIdentifier("inbox-priority-\(level.rawValue)")
@@ -353,7 +359,7 @@ struct InboxRowContent: View {
                     } else {
                         Image(systemName: iconRole.token.sfSymbol)
                             .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowTypeSymbolSize), weight: .regular, relativeTo: .caption)
-                            .foregroundStyle(palette.typeColor(messageType))
+                            .foregroundStyle(isReplied ? palette.secondary : palette.typeColor(messageType))
                             .frame(width: messageTab == nil ? nil : symbolColumn)
                             .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + HarklightDesignSystem.shape(.rowTypeBaselineOffset) }
                             .accessibilityHidden(true)
@@ -365,8 +371,8 @@ struct InboxRowContent: View {
                         let title = Text(MessageMarkdown.attributed(row.title))
                         title
                             .harklightType(messageTab == nil ? .rowTitle : .inboxMessageTitle, scalesWithMessageText: true)
-                            .foregroundStyle(palette.text)
-                            .tint(palette.text)
+                            .foregroundStyle(titleColor)
+                            .tint(titleColor)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityLabel(row.messageMetadata.accessibilityTitle(title))
                         titleTrailingStatus
@@ -400,9 +406,9 @@ struct InboxRowContent: View {
         }
         .padding(.horizontal, HarklightDesignSystem.shape(.rowHorizontalPadding))
         .padding(.vertical, HarklightDesignSystem.shape(.rowVerticalPadding))
-        .foregroundStyle(palette.text)
+        .foregroundStyle(titleColor)
         .inboxRowSurface(priority: priorityMarkerLevel,
-                         openType: selected ? messageType : nil)
+                         openType: selected ? messageType : nil, isReplied: isReplied)
         .accessibilityElement(children: .combine)
     }
 }

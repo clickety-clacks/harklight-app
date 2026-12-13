@@ -11,6 +11,50 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
+    func testRepliedListLowerContrastInLightAndDark() {
+        continueAfterFailure = false
+        let originalAppearance = XCUIDevice.shared.appearance
+        defer { XCUIDevice.shared.appearance = originalAppearance }
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCUIDevice.shared.orientation = .landscapeLeft
+        }
+        for appearance in ["light", "dark"] {
+            XCUIDevice.shared.appearance = appearance == "dark" ? .dark : .light
+            let app = XCUIApplication()
+            app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
+            app.launch()
+            let original = app.descendants(matching: .any)["request-row-review-01"].firstMatch
+            XCTAssertTrue(original.waitForExistence(timeout: 10))
+            XCTAssertTrue(workspaceTab("Inbox", in: app).isSelected)
+            capture("contrast-\(appearance)-inbox", app)
+            original.tap()
+            let choice = app.buttons["Cover A"]
+            XCTAssertTrue(choice.waitForExistence(timeout: 5))
+            choice.tap()
+            app.buttons["request-finish"].tap()
+            showList(app)
+            selectMessageTab("Replied", in: app)
+            XCTAssertTrue(workspaceTab("Replied", in: app).isSelected)
+            XCTAssertTrue(original.waitForExistence(timeout: 5))
+            XCTAssertTrue(original.isHittable)
+            capture("contrast-\(appearance)-replied", app)
+            app.terminate()
+
+            app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-garden-seen",
+                                   "--harklight-test-fyi-tab-switch"]
+            app.launch()
+            selectMessageTab("Replied", in: app)
+            let card = app.buttons["replied-fyi"]
+            XCTAssertTrue(card.waitForExistence(timeout: 5))
+            capture("contrast-\(appearance)-replied-fyi-card", app)
+            card.tap()
+            let list = app.collectionViews["fyi-list"]
+            XCTAssertTrue(fyiHeading("Community garden", in: list).waitForExistence(timeout: 5))
+            capture("contrast-\(appearance)-replied-fyis", app)
+            app.terminate()
+        }
+    }
+
     func testMessageTextSizeUpdatesListAndDetailAndPersists() {
         if UIDevice.current.userInterfaceIdiom == .pad {
             XCUIDevice.shared.orientation = .landscapeLeft

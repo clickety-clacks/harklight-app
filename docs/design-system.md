@@ -156,6 +156,10 @@ THE prioritized list row SHALL show, top to bottom: the initials circle, sender 
 
 *Check*: "Production deploy failed" shows a coral wash, a 2 pt coral left edge and "Urgent" under the title. The Lisbon row shows a filled amber flag. "Your week ahead" after Seen shows a teal check. Each row's body stops at two lines, and in dark each time reads #dee4d9.
 
+Replied uses the same row layout with a quieter treatment: titles, bodies and marks use `secondary`; action tiles and priority/selection fills use neutral `field`, with `line` priority edges and a `secondary` selection bar. The Seen FYIs card and the Replied FYI list use the same neutral treatment. Inbox and open message details keep their existing colors. All colors remain at full opacity; no new token is needed.
+
+Measured WCAG contrast for `secondary` on `background` is **8.69:1 light** and **13.42:1 dark**. On `field` composited over `background`, it is **9.29:1 light** and **12.10:1 dark**; even two stacked field fills (an initials badge on a neutral row/card) give **9.38:1 light** and **10.78:1 dark**. On `panel`, the FYI list surface, it is **9.40:1 light** and **11.33:1 dark**.
+
 ### C4. Open message [A2], [A3]
 
 Today: `MessageCardSurface`, `LiveRequestDetail`, `MessageHeading`, `MessageChoiceLabel`.

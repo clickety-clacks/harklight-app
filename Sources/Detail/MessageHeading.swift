@@ -18,6 +18,7 @@ struct MessageHeading: View {
     var messageType: HarklightMessageType = .request
     var metadata = MessageMetadataPresentation()
     var inFYIList = false
+    var isRepliedFYI = false
     var detail: Detail? = nil
     @ScaledMetric(relativeTo: .caption) private var badgeScale: CGFloat = 1
     @Environment(\.colorScheme) private var colorScheme
@@ -58,11 +59,11 @@ struct MessageHeading: View {
         HStack(alignment: .firstTextBaseline, spacing: inFYIList ? HarklightDesignSystem.shape(.fyiListTitleSymbolGap) : 14) {
             Image(systemName: metadata.iconRole(for: messageType).token.sfSymbol)
                 .harklightScaledSystemFont(size: inFYIList ? HarklightDesignSystem.shape(.fyiListTitleSymbolSize) : 22, weight: .medium, relativeTo: .headline)
-                .foregroundStyle(palette.typeColor(messageType))
+                .foregroundStyle(isRepliedFYI ? palette.secondary : palette.typeColor(messageType))
                 .accessibilityHidden(true)
             titleText
                 .harklightType(inFYIList ? .inboxMessageTitle : .messageTitle, scalesWithMessageText: true)
-                .foregroundStyle(palette.text)
+                .foregroundStyle(isRepliedFYI ? palette.secondary : palette.text)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel(metadata.accessibilityTitle(titleText))
         }
