@@ -1066,6 +1066,19 @@ final class InboxNavigationModel {
         navigate(from: selection, to: .request(parent), context: context)
     }
 
+    /// Reopens the message that was open when the app was last closed. This is
+    /// not a new open by the person, so it records no own open: a pushed page
+    /// or link that arrives with or after the relaunch still replaces it.
+    func restoreOpenMessage(_ key: RequestKey, in tab: InboxWorkspaceTab,
+                            context: InboxNavigationContext) {
+        let next = InboxSelection.request(key)
+        workspaceTab = tab
+        listTabOnMessageEntry = selectedTab
+        navigatedBetweenMessages = false
+        selection = next
+        selectionDidChange(from: nil, to: next, context: context)
+    }
+
     func applyNotification(_ route: NativeInboxNavigation?,
                            context: InboxNotificationNavigationContext) {
         guard let route,

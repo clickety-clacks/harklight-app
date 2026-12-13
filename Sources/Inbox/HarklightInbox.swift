@@ -51,6 +51,9 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     @AppStorage("harklight.fyi-list-account") private var restoredFYIAccount: Data?
     @AppStorage("harklight.fyi-list-replied") private var restoredFYIWasReplied = false
     @State private var checkedFYIRestoration = false
+    /// The open message, kept with this window so a relaunch reopens it.
+    @SceneStorage("harklight.open-message") private var openMessage: Data?
+    @State private var checkedOpenMessageRestoration = false
     @State private var inboxOrder = InboxOrder.priority
     private var selectedTab: InboxMessageTab { workspaceTab.messageTab }
     @State private var windowSize: CGSize?
@@ -522,6 +525,32 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
 
     private func reportVisibleDetailFocus() {
         if let visibleDetailFocus { NativeFocusReporter.shared.selectionChanged(to: visibleDetailFocus) }
+    }
+
+    /// Window state outlives a UI test's launch, so test launches start from
+    /// their own fixture unless a journey asks to restore.
+    private static var restoresOpenMessage: Bool {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.contains("--harklight-test-restore-open-message") ||
+            !arguments.contains { $0.hasPrefix("--") }
+        #else
+        return true
+        #endif
+    }
+
+    /// Reopens the message saved for this window, if it is still here and no
+    /// pushed page or link is being opened.
+    private func restoreOpenMessage() -> Bool {
+        UIDiagnostics.shared.record("inbox.openMessageRestore saved=\(openMessage != nil) " +
+            "route=\(activeNotificationNavigation != nil) enabled=\(Self.restoresOpenMessage)")
+        guard Self.restoresOpenMessage, activeNotificationNavigation == nil, let openMessage,
+              let key = try? JSONDecoder().decode(RequestKey.self, from: openMessage),
+              currentItem(for: .request(key)) != nil else { return false }
+        let tab = InboxNotificationDestination(route: NativeInboxNavigation(serial: 0, request: key),
+                                               rows: rows, usesFreeOrder: usesFreeOrder).workspaceTab
+        navigation.restoreOpenMessage(key, in: tab, context: navigationContext)
+        return true
     }
 
     private func rememberFYIRestoration(from previous: InboxSelection?) {
@@ -1071,6 +1100,11 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             navigation.applyNotification(route, context: notificationNavigationContext)
         }
         .onChange(of: selection, initial: true) { _, next in
+            if !checkedOpenMessageRestoration {
+                checkedOpenMessageRestoration = true
+                if next == nil, restoreOpenMessage() { return }
+            }
+            openMessage = if case let .request(key)? = next { try? JSONEncoder().encode(key) } else { nil }
             preferredCompactColumn = next == nil ? .sidebar : .detail
             reportVisibleDetailFocus()
         }
