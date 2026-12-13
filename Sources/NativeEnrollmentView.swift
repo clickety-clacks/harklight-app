@@ -905,6 +905,7 @@ private struct NativeSignInPage<Content: View>: View {
     @ViewBuilder let content: Content
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var keyboardViewportHeight: CGFloat?
 
     var body: some View {
         GeometryReader { geometry in
@@ -937,12 +938,63 @@ private struct NativeSignInPage<Content: View>: View {
                 .frame(maxWidth: .infinity, minHeight: geometry.size.height,
                        alignment: regular ? .center : .top)
             }
-            .scrollDismissesKeyboard(.interactively)
+            // Preserve the card's position while giving the scroll view a viewport above the keyboard.
+            .frame(height: regular ? (keyboardViewportHeight ?? geometry.size.height) : geometry.size.height, alignment: .top)
+            .scrollDismissesKeyboard(regular ? .never : .interactively)
+            .background(alignment: .top) {
+                if regular {
+                    NativeSignInKeyboardViewport(height: $keyboardViewportHeight)
+                        .frame(height: geometry.size.height)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
         }
         .ignoresSafeArea(sizeClass == .regular ? .keyboard : [], edges: .bottom)
         .foregroundStyle(.hkText)
         .background { Rectangle().fill(.hkBackground).ignoresSafeArea() }
         .tint(HarklightDesignSystem.palette(for: colorScheme).link)
+    }
+}
+
+/// UIKit supplies the visible viewport even when a keyboard was already open as a step appeared.
+private struct NativeSignInKeyboardViewport: UIViewRepresentable {
+    @Binding var height: CGFloat?
+
+    func makeUIView(context: Context) -> NativeSignInKeyboardViewportView {
+        NativeSignInKeyboardViewportView()
+    }
+
+    func updateUIView(_ view: NativeSignInKeyboardViewportView, context: Context) {
+        view.onHeight = { height = $0 }
+    }
+}
+
+private final class NativeSignInKeyboardViewportView: UIView {
+    var onHeight: ((CGFloat) -> Void)?
+    private let viewport = UIView()
+    private var previousHeight: CGFloat?
+
+    init() {
+        super.init(frame: .zero)
+        viewport.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(viewport)
+        NSLayoutConstraint.activate([
+            viewport.topAnchor.constraint(equalTo: topAnchor),
+            viewport.leadingAnchor.constraint(equalTo: leadingAnchor),
+            viewport.trailingAnchor.constraint(equalTo: trailingAnchor),
+            viewport.bottomAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let height = viewport.bounds.height
+        guard previousHeight != height else { return }
+        previousHeight = height
+        DispatchQueue.main.async { [weak self] in self?.onHeight?(height) }
     }
 }
 
