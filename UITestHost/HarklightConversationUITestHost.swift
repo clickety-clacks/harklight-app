@@ -454,7 +454,7 @@ private struct ConversationInsetTestHost: View {
             let key = RequestKey(accountScope: context.identity.personID,
                 senderID: ExactText("margin-example"), messageID: ExactText("margin-item"))
             var model = ServerModelV2()
-            let item = #"{"item_id":"margin-item","rev":1,"sender":"margin-example","request_revision":1,"message":{"title":"Chat margin example"},"files":[],"seen":false,"chat":{"started":true,"available":true},"rank":{"key":"a","section":"current"}}"#
+            let item = #"{"item_id":"margin-item","rev":1,"sender":"margin-example","request_revision":1,"message":{"title":"Chat margin example"},"files":[],"seen":false,"chat":{"started":true,"available":true,"reply_rank_key":"a"},"rank":{"key":"a","section":"current"}}"#
             model.putForTesting(try APIItem(json: JSONValue.parse(Data(item.utf8))))
             let entry = #"{"entry_id":"margin-existing","item_id":"margin-item","rev":2,"position":1,"kind":"reply","author":"origin","request_revision":1,"text":"An existing message keeps its margins."}"#
             model.putForTesting(try APIEntry(json: JSONValue.parse(Data(entry.utf8))))
