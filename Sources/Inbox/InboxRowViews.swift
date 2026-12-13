@@ -104,7 +104,6 @@ extension View {
 
 struct InboxSubmissionProgressMark: View {
     let progress: InboxRowSubmissionProgress
-    var isReplied = false
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -122,12 +121,12 @@ struct InboxSubmissionProgressMark: View {
                 Label(detail, systemImage: "exclamationmark.circle")
                     .labelStyle(.titleAndIcon)
                     .harklightType(.rowTime)
-                    .foregroundStyle(isReplied ? palette.secondary : palette.coral)
+                    .foregroundStyle(palette.coral)
                     .accessibilityIdentifier("inbox-not-sent")
             } else {
                 Image(systemName: "exclamationmark.circle")
                     .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowSubmissionFailureSymbolSize), weight: .semibold, relativeTo: .caption)
-                    .foregroundStyle(isReplied ? palette.secondary : palette.coral)
+                    .foregroundStyle(palette.coral)
                     .accessibilityLabel("Did not send")
                     .accessibilityIdentifier("inbox-not-sent")
             }
@@ -230,14 +229,14 @@ struct InboxRowContent: View {
         if row.hasDeliveryWarning {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(isReplied ? palette.secondary : palette.coral)
+                .foregroundStyle(palette.coral)
                 .accessibilityLabel("Response not delivered")
                 .accessibilityIdentifier("inbox-response-delivery-warning")
         }
         if row.hasMessageLoadWarning {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(isReplied ? palette.secondary : palette.coral)
+                .foregroundStyle(palette.coral)
                 .accessibilityLabel("Message could not be loaded and was skipped")
                 .accessibilityIdentifier("inbox-message-load-warning")
         }
@@ -247,7 +246,7 @@ struct InboxRowContent: View {
     private var titleTrailingStatus: some View {
         let statusSize = HarklightDesignSystem.shape(.rowStatusFrameSize) * accessoryScale
         if let progress = row.submissionProgress {
-            InboxSubmissionProgressMark(progress: progress, isReplied: isReplied)
+            InboxSubmissionProgressMark(progress: progress)
         }
         if row.showsUnseenMark {
             // An unread Chat keeps its existing spoken wording.

@@ -308,7 +308,7 @@ struct FYIInboxRow: View {
             if importance.hasBlocker {
                 HStack(alignment: .firstTextBaseline, spacing: HarklightDesignSystem.shape(.rowPriorityFlagGap)) {
                     Image(systemName: MessageIconRole.fyiBlocker.token.sfSymbol)
-                        .foregroundStyle(showsUnseenBadge ? palette.typeColor(.warning) : palette.secondary)
+                        .foregroundStyle(palette.typeColor(.warning))
                         .accessibilityHidden(true)
                     Text("Blocker")
                 }
