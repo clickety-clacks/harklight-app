@@ -10,6 +10,72 @@ final class HarklightUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
+    /// Opt-in visual evidence for the approved sign-in flow; uses only the local TLS fixture.
+    func testCaptureApprovedSignInScreens() async throws {
+        guard ProcessInfo.processInfo.environment["HARKLIGHT_CAPTURE_SIGNIN"] == "1" else {
+            throw XCTSkip("Run explicitly to capture sign-in design evidence.")
+        }
+        let host = try SignInLoopbackHost(personID: "sample-account", offersAccountChoice: true,
+                                           interruptFirstRedemption: true, captureMethods: true)
+        defer { host.close() }
+        let app = try await launchSignup(host)
+        defer { app.terminate() }
+        XCTAssertTrue(app.textFields["sign-in-email"].waitForExistence(timeout: 10))
+        attachScreenshot("01-sign-in", from: app)
+        app.buttons["Email me a code"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.textFields["sign-in-email"].typeText("you@example.com")
+        app.buttons["Email me a code"].tap()
+        let code = app.secureTextFields["sign-in-code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 10))
+        // Tap the heading to dismiss the email keyboard before the empty code capture.
+        app.staticTexts["Enter your sign-in code"].tap()
+        attachScreenshot("02-email-code", from: app)
+        code.tap()
+        code.typeText("12345678")
+        app.buttons["Sign in"].tap()
+        XCTAssertTrue(app.buttons["Home account"].waitForExistence(timeout: 10))
+        attachScreenshot("03-choose-account", from: app)
+        app.buttons["Home account"].tap()
+        XCTAssertTrue(app.buttons["Try again"].waitForExistence(timeout: 15))
+        attachScreenshot("04-opening-account-retry", from: app)
+        app.buttons["Sign-in options"].tap()
+        app.buttons["Sign in to a Server"].tap()
+        let server = app.textFields["sign-in-server"]
+        XCTAssertTrue(server.waitForExistence(timeout: 10))
+        attachScreenshot("05-server-address", from: app)
+        server.tap()
+        server.typeText("https://localhost:\(host.portForCapture)")
+        app.buttons["Continue"].tap()
+        XCTAssertTrue(app.secureTextFields["sign-in-code"].waitForExistence(timeout: 10))
+        attachScreenshot("06-server-code", from: app)
+        app.buttons["Change server"].tap()
+        app.buttons["Sign-in options"].tap()
+        app.buttons["Sign in with an invite"].tap()
+        XCTAssertTrue(app.secureTextFields["Invitation link"].waitForExistence(timeout: 10))
+        attachScreenshot("07-invitation", from: app)
+        app.terminate()
+
+        let signup = try SignInLoopbackHost(personID: "sample-signup", signupMode: 1)
+        defer { signup.close() }
+        let signupApp = try await launchSignup(signup)
+        defer { signupApp.terminate() }
+        XCTAssertTrue(signupApp.buttons["hosted-sign-up"].waitForExistence(timeout: 15))
+        attachScreenshot("08-signup-offered", from: signupApp)
+        try openSignupBrowser(in: signupApp)
+        attachScreenshot("09-signup-sheet", from: signupApp)
+        signupApp.buttons["Cancel"].tap()
+        signupApp.terminate()
+        signupApp.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        signupApp.launch()
+        let signupButton = signupApp.buttons["hosted-sign-up"]
+        XCTAssertTrue(signupButton.waitForExistence(timeout: 15))
+        for _ in 0..<6 where !signupButton.isHittable { signupApp.swipeUp() }
+        XCTAssertTrue(signupButton.isHittable, "Signup stays reachable at the largest accessibility text size.")
+        XCTAssertTrue(signupApp.staticTexts["New to Harklight?"].exists)
+        attachScreenshot("10-signup-accessibility", from: signupApp)
+    }
+
     func testRealSessionSignInAndColdRelaunchOpenInbox() async throws {
         let namespace = "Harklight.sign-in-ui." + UUID().uuidString
         let host = try SignInLoopbackHost(personID: namespace)
@@ -1777,10 +1843,12 @@ final class HarklightUITests: XCTestCase {
 private final class SignInLoopbackHost: @unchecked Sendable {
     private let queue = DispatchQueue(label: "sign-in-ui-host")
     private let listener: NWListener
+    var portForCapture: UInt16 { listener.port!.rawValue }
     private let personID: String
     private let displayName: String?
     private let email: String?
     private let deviceID: String
+    private let captureMethods: Bool
     private let offersAccountChoice: Bool
     private let interruptFirstRedemption: Bool
     private let signupMode: Int?
@@ -1825,7 +1893,8 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     var openedFeeds: Int { lock.withLock { feeds } }
 
     init(personID: String, displayName: String? = nil, email: String? = nil, deviceID: String = "ui-device",
-         offersAccountChoice: Bool = false, interruptFirstRedemption: Bool = false, signupMode: Int? = nil) throws {
+         offersAccountChoice: Bool = false, interruptFirstRedemption: Bool = false, signupMode: Int? = nil, captureMethods: Bool = false) throws {
+        self.captureMethods = captureMethods
         self.signupMode = signupMode
         self.personID = personID
         self.displayName = displayName
@@ -1926,6 +1995,8 @@ private final class SignInLoopbackHost: @unchecked Sendable {
         let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
         var response: [String: Any]
         switch path {
+        case "/v2/auth/methods" where captureMethods:
+            response = ["methods": ["email_code", "owner_code", "passkey"]]
         case "/v2/auth/transactions":
             let reference = lock.withLock {
                 if signupMode != nil {
