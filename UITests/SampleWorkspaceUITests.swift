@@ -21,7 +21,9 @@ final class SampleWorkspaceUITests: XCTestCase {
         for appearance in ["light", "dark"] {
             XCUIDevice.shared.appearance = appearance == "dark" ? .dark : .light
             let app = XCUIApplication()
-            app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
+            app.launchEnvironment["HARKLIGHT_MESSAGE_KIND_TEST_APPEARANCE"] = appearance
+            app.launchArguments = ["--reset-attention-fixture", "--harklight-samples",
+                                   "--harklight-message-kind-acceptance"]
             app.launch()
             let original = app.descendants(matching: .any)["request-row-review-01"].firstMatch
             XCTAssertTrue(original.waitForExistence(timeout: 10))
@@ -41,8 +43,13 @@ final class SampleWorkspaceUITests: XCTestCase {
             app.terminate()
 
             app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-garden-seen",
-                                   "--harklight-test-fyi-tab-switch"]
+                                   "--harklight-test-fyi-tab-switch", "--harklight-message-kind-acceptance"]
             app.launch()
+            // The FYI fixture can restore its list directly on compact screens.
+            if UIDevice.current.userInterfaceIdiom == .phone,
+               app.buttons["fyi-sort"].waitForExistence(timeout: 5) {
+                workspaceBackButton(in: app).tap()
+            }
             selectMessageTab("Replied", in: app)
             let card = app.buttons["replied-fyi"]
             XCTAssertTrue(card.waitForExistence(timeout: 5))
