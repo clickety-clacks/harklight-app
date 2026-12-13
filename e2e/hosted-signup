@@ -83,8 +83,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     hosted = json.loads(args.stack.read_text())["hosted"]
     site = urlsplit(hosted["site_url"])
-    if site.scheme != "https" or site.hostname not in ("localhost", "127.0.0.1"):
-        parser.error("Use the local Hosted HTTPS fixture, forwarded if necessary.")
+    # An invalid or non-HTTPS test origin falls back to production in the app.
+    if site.scheme != "https" or not site.hostname or site.hostname == "app.harklight.net":
+        parser.error("Use the isolated Hosted HTTPS fixture.")
     if args.mode == "invite" and not all(os.getenv("HARKLIGHT_HOSTED_FIXTURE_" + name)
                                          for name in ("EMAIL", "QUESTION")):
         parser.error("Invite requires HARKLIGHT_HOSTED_FIXTURE_EMAIL and HARKLIGHT_HOSTED_FIXTURE_QUESTION.")
