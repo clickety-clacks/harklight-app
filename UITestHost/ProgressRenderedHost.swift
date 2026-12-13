@@ -137,7 +137,8 @@ struct ProgressRenderedHost: View {
             "item_id": id, "rev": savedReply ? 2 : 1, "sender": "studio", "request_revision": 1,
             "next_update_due_at_ms": due, "progress_updated_at_ms": updated,
             "message": message, "files": [], "seen": false,
-            "chat": ["available": !process, "started": savedReply],
+            "chat": ["available": !process, "started": savedReply,
+                     "closed": ProcessInfo.processInfo.arguments.contains("--progress-chat-closed")],
             "rank": ["key": id, "section": "current"],
         ]
         try projection.apply([.init(rev: UInt64(index + 1), kind: "item",

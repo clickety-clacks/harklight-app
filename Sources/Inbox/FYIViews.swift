@@ -472,6 +472,7 @@ struct FYIList: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !isReplied {
+                ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) {
                     Button {
                         compressMessages.toggle()

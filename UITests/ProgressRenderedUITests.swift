@@ -64,9 +64,11 @@ final class ProgressRenderedUITests: XCTestCase {
             XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
             let latest = app.staticTexts["progress-latest-progress-0"]
             XCTAssertEqual(latest.label, "Preparing the generated studio handoff.")
+            app.buttons["progress-more-actions"].tap()
             XCTAssertTrue(app.buttons["progress-clear-completed"].exists)
             XCTAssertFalse(app.buttons["progress-mark-all-seen"].exists,
                            "A Server without synced Seen keeps the legacy Progress actions.")
+            app.tap()
             let second = app.descendants(matching: .any)["progress-bar-progress-2"].firstMatch
             XCTAssertTrue(second.exists, app.debugDescription)
             let urgent = app.descendants(matching: .any)["progress-bar-progress-3"].firstMatch
@@ -83,6 +85,60 @@ final class ProgressRenderedUITests: XCTestCase {
             capture("progress-page-\(mode)", app)
             app.terminate()
         }
+    }
+
+    func testProgressMoreMenuClearsOnlyCompletedBars() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--progress-rendered", "--progress-page"]
+        app.launch()
+        let entry = app.buttons["inbox-progress"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        entry.tap()
+        let completed = app.descendants(matching: .any)["progress-bar-progress-1"].firstMatch
+        XCTAssertTrue(completed.waitForExistence(timeout: 5))
+        app.buttons["progress-more-actions"].tap()
+        app.buttons["progress-clear-completed"].tap()
+        XCTAssertTrue(completed.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["progress-bar-progress-0"].exists)
+        app.buttons["progress-more-actions"].tap()
+        XCTAssertFalse(app.buttons["progress-clear-completed"].isEnabled)
+        capture("progress-cleared-completed", app)
+    }
+
+    func testClosedProgressKeepsChatButtonAndSavedHistory() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--progress-rendered", "--progress-chat-projection", "--progress-chat-closed"]
+        app.launch()
+        let row = app.descendants(matching: .any)["progress-row-progress-0"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        let chat = app.buttons["Chat"]
+        XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
+        capture("closed-progress-chat-button", app)
+        chat.tap()
+        XCTAssertTrue(app.staticTexts["conversation-turn-reply-0"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.textViews["sample-chat-composer"].exists)
+        capture("closed-progress-chat-history", app)
+    }
+
+    func testProgressMoreMenuMarksAllSeen() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--progress-rendered", "--progress-chat-projection", "--progress-page"]
+        app.launch()
+        let entry = app.buttons["inbox-progress"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        entry.tap()
+        let menu = app.buttons["progress-more-actions"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        let seen = app.buttons["progress-mark-all-seen"]
+        XCTAssertTrue(seen.waitForExistence(timeout: 5))
+        XCTAssertTrue(seen.isEnabled)
+        XCTAssertTrue(app.buttons["progress-clear-completed"].exists)
+        capture("progress-more-menu", app)
+        seen.tap()
+        menu.tap()
+        XCTAssertFalse(seen.isEnabled)
     }
 
     func testProgressPageBarOpensItsDetailAndChat() {

@@ -222,7 +222,7 @@ struct ProgressMessageDetail: View {
                         .accessibilityIdentifier("progress-detail-dismiss")
                 }
             }
-            if offersChat {
+            if !request.isProcessNotice {
                 ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) { chatButton }
             }
@@ -251,12 +251,6 @@ struct ProgressMessageDetail: View {
         .guardsChatPopoverNavigation(whilePresented: chatPresented)
         .task(id: offersChat) {
             if !offersChat { _ = await store.loadDiscussionOnOpen(request.key) }
-        }
-        .onChange(of: offersChat) { _, allowed in
-            if !allowed {
-                chatPresented = false
-                cancelChatOpenAwaitingSettle()
-            }
         }
         .onChange(of: context.chatTargetFallsBackToMessage) { _, fallsBack in
             if fallsBack {
@@ -343,7 +337,7 @@ struct ProgressMessageDetail: View {
             chatPresented = true
         } panel: {
             ConversationPanel(store: store, key: request.key, sender: sender, title: title,
-                initialScrollTarget: chatScrollTarget)
+                initialScrollTarget: chatScrollTarget, showsSavedHistoryOnly: !offersChat)
                 .onAppear { context.notificationChatRouteDidOpen?() }
                 .onDisappear { chatScrollTarget = nil }
         }

@@ -745,6 +745,10 @@ final class SampleWorkspaceUITests: XCTestCase {
         }
 
         assertCompression(false)
+        let toolbar = app.toolbars.containing(.button, identifier: "fyi-compress-messages").firstMatch
+        XCTAssertTrue(toolbar.exists)
+        XCTAssertGreaterThan(toggle.frame.midX, toolbar.frame.midX,
+                             "The density toggle sits at the trailing edge of the bottom bar.")
         let fullHeight = body.frame.height
         let fullIcon = captureIcon("Full text icon, five horizontal lines")
 

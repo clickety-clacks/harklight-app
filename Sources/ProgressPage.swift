@@ -285,22 +285,27 @@ struct ProgressPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                if let markAllSeen {
-                    Button {
-                        markAllSeen(bars.filter { $0.viewed == false })
-                    } label: {
-                        Label("Mark All Seen", systemImage: "eye")
+                Menu {
+                    if let markAllSeen {
+                        Button {
+                            markAllSeen(bars.filter { $0.viewed == false })
+                        } label: {
+                            Label("Mark All Seen", systemImage: "eye")
+                        }
+                        .disabled(!bars.contains { $0.viewed == false })
+                        .accessibilityIdentifier("progress-mark-all-seen")
                     }
-                    .disabled(!bars.contains { $0.viewed == false })
-                    .accessibilityIdentifier("progress-mark-all-seen")
-                }
-                Button("Clear Completed") {
-                    for row in bars where row.canDismissProgress && row.progress?.snapshot?.percent == 100 {
-                        clear(row)
+                    Button("Clear Completed") {
+                        for row in bars where row.canDismissProgress && row.progress?.snapshot?.percent == 100 {
+                            clear(row)
+                        }
                     }
+                    .disabled(!bars.contains { $0.canDismissProgress && $0.progress?.snapshot?.percent == 100 })
+                    .accessibilityIdentifier("progress-clear-completed")
+                } label: {
+                    Label("More", systemImage: "ellipsis")
                 }
-                .disabled(!bars.contains { $0.canDismissProgress && $0.progress?.snapshot?.percent == 100 })
-                .accessibilityIdentifier("progress-clear-completed")
+                .accessibilityIdentifier("progress-more-actions")
             }
         }
         .accessibilityIdentifier("progress-page")

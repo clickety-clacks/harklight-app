@@ -6,6 +6,12 @@
       "testFlightBuildNumber": 144,
       "highlights": [
         {
+          "id": "progress-menu-and-chat",
+          "symbol": "ellipsis",
+          "title": "Keep message controls within reach",
+          "detail": "Progress puts Mark All Seen and Clear Completed in the More menu. The FYI text-size control sits at the bottom right, and Progress Chat stays available to read closed conversations."
+        },
+        {
           "id": "superseded-chat-history",
           "symbol": "bubble.left.and.bubble.right",
           "title": "Read chats after a request is replaced",
