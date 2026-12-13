@@ -2055,10 +2055,11 @@ final class FocusURLFeedUITests: XCTestCase {
         let address = safariAddress("example.com", in: app)
         XCTAssertTrue(address.waitForExistence(timeout: 10), app.debugDescription)
 
-        let grabber = address.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
-            .withOffset(CGVector(dx: 0, dy: -9))
-        let belowSheet = grabber.withOffset(CGVector(dx: 0, dy: app.frame.height * 0.65))
-        grabber.press(forDuration: 0.05, thenDragTo: belowSheet)
+        let grabber = app.buttons["Sheet Grabber"].firstMatch
+        XCTAssertTrue(grabber.isHittable, app.debugDescription)
+        let start = grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let belowSheet = start.withOffset(CGVector(dx: 0, dy: app.frame.height * 0.60))
+        start.press(forDuration: 0.05, thenDragTo: belowSheet)
         XCTAssertTrue(address.waitForNonExistence(timeout: 5), "The swipe must dismiss the Safari sheet.")
         typeIntoPreservedSearch(field)
     }
