@@ -842,6 +842,12 @@
           "detail": "The open message stays open when you switch to another app and back, and Harklight reopens it after the app is closed. A notification or link you open still goes to its own message."
         },
         {
+          "id": "sign-in-error-wraps",
+          "symbol": "exclamationmark.circle",
+          "title": "Read the whole sign-in error",
+          "detail": "A sign-in error shows its full message on iPad in landscape with the keyboard up, instead of cutting it off after one line."
+        },
+        {
           "id": "animated-fyi-density",
           "symbol": "text.alignleft",
           "title": "Smoothly resize FYI messages",
