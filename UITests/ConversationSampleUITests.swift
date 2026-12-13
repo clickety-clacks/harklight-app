@@ -160,6 +160,20 @@ final class ConversationSampleUITests: XCTestCase {
             format: "label BEGINSWITH %@", "Example coordinator"))
         XCTAssertTrue(namedHeadings.firstMatch.waitForExistence(timeout: 5),
                       "Inline Chat must use the visible sender name.\n\(app.debugDescription)")
+        let composer = app.textViews["sample-chat-composer"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+        composer.tap()
+        let sentBody = "A landscape Chat message keeps its leading margin immediately after Send, without scrolling the inline conversation column."
+        composer.typeText(sentBody)
+        app.buttons["sample-chat-send"].tap()
+        let sentText = history.staticTexts[sentBody].firstMatch
+        XCTAssertTrue(sentText.waitForExistence(timeout: 5), app.debugDescription)
+        // The composer controls are 12 points inside the inline panel. The
+        // card text is 16 points inside the panel plus its own 12-point inset.
+        let panelLeading = app.buttons["sample-chat-add-attachment"].frame.minX - 12
+        XCTAssertEqual(sentText.frame.minX - panelLeading, 28, accuracy: 1,
+                       "The inline message must retain its leading margin immediately after Send.")
+        capture("chat-insets-landscape-inline-send-immediate", app)
         // The landscape Chat action keeps the inline panel open. Portrait uses the popover path.
         XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue(history.waitForNonExistence(timeout: 5), app.debugDescription)
