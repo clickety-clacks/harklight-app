@@ -159,6 +159,12 @@ public enum IntentDisposition: Equatable, Codable, Sendable {
     case repairRequired
 }
 
+public enum AgentExitRetraction {
+    public static let reason = "asking_agent_exited"
+    public static let status = "Retracted — asking agent exited."
+    public static let replyRefusal = "The asking agent exited, so this conversation can't receive new replies."
+}
+
 public enum V2AnswerTerminalRefusal: String, Codable, Sendable {
     case alreadyAnswered
     case alreadyRetracted
@@ -194,6 +200,7 @@ public struct Submission: Equatable, Codable, Sendable {
     public let contentFingerprint: String
     public var disposition: IntentDisposition
     public internal(set) var v2TerminalRefusal: V2AnswerTerminalRefusal? = nil
+    public internal(set) var refusedByAgentExit: Bool? = nil
 
     public var isNoComment: Bool { answerKind == .noComment }
 

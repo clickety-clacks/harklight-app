@@ -75,6 +75,16 @@ public enum TypedInputRecord: Equatable, Codable, Sendable {
     /// A listed choice with the person's non-empty note (`features.choice_notes`),
     /// answered as `choice` plus `comment`.
     case compatibilityChoiceNote(action: ExactText, note: ExactText)
+
+    var writtenText: ExactText? {
+        switch self {
+        case let .responseText(_, _, text), let .text(_, text), let .compatibilityText(_, text),
+             let .compatibilityChoiceNote(_, text), let .responseNote(_, _, text):
+            return text.rawValue.isEmpty ? nil : text
+        default:
+            return nil
+        }
+    }
 }
 
 public struct SubmitIntent: Equatable, Sendable {
@@ -357,6 +367,10 @@ public struct PresentedRequest: Equatable, Sendable {
     /// after the sender retracted the request. This narrow presentation fact
     /// survives account-terminal projections that hide the full local receipt.
     public let ownAnswerWasRefusedByRetraction: Bool
+    /// The exact written content of a reply refused because the asking agent exited.
+    /// Nil means there was no such refusal. A refused choice may contain no text.
+    public let agentExitRefusedAnswerText: [ExactText]?
+    public var ownAnswerWasRefusedByAgentExit: Bool { agentExitRefusedAnswerText != nil }
     public let lifecycleStatus: AppLifecycleStatus
     public let receiptFacts: ReceiptPresentationFacts?
     public let intentReceipt: IntentReceipt?
@@ -445,6 +459,7 @@ public struct PresentedRequest: Equatable, Sendable {
                 acceptedOwnAnswer: RequestDraft? = nil,
                 failedAnswer: RequestDraft? = nil,
                 ownAnswerWasRefusedByRetraction: Bool = false,
+                agentExitRefusedAnswerText: [ExactText]? = nil,
                 lifecycleStatus: AppLifecycleStatus,
                 receiptFacts: ReceiptPresentationFacts?,
                 intentReceipt: IntentReceipt?,
@@ -497,6 +512,7 @@ public struct PresentedRequest: Equatable, Sendable {
         self.acceptedOwnAnswer = acceptedOwnAnswer
         self.failedAnswer = failedAnswer
         self.ownAnswerWasRefusedByRetraction = ownAnswerWasRefusedByRetraction
+        self.agentExitRefusedAnswerText = agentExitRefusedAnswerText
         self.lifecycleStatus = lifecycleStatus
         self.receiptFacts = receiptFacts
         self.intentReceipt = intentReceipt
@@ -1192,6 +1208,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                            submittedRevision: submittedRevision,
                                            currentRevision: currentRevision)
             }.sorted { $0.currentRevision < $1.currentRevision }.last
+            let agentExitRefusal = requestIntents.first { $0.refusedByAgentExit == true }
             let request = try present(projectedRequest,
                         acceptanceOrder: item.order,
                         draft: currentDraft,
@@ -1200,6 +1217,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                         session: session,
                         remote: snapshot.remoteStates[item.request.key],
                         submission: submission,
+                        agentExitRefusal: agentExitRefusal,
                         failedSubmission: failedSubmission,
                         selector: selectors?[item.request.key],
                         requestRevision: presentedRevision,
@@ -1379,6 +1397,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                          session: RequestSession?,
                          remote authoritativeRemote: RemoteRequestState?,
                          submission: Submission?,
+                         agentExitRefusal: Submission? = nil,
                          failedSubmission: Submission? = nil,
                          selector: BoundDocumentSelector?,
                          requestRevision: UInt64 = 1,
@@ -1397,7 +1416,8 @@ public final class AttentionDomainPort: @unchecked Sendable {
                          inboxReplyPriorities: [UInt64: InboxMessagePriority] = [:],
                          inboxReplyScores: [UInt64: Double] = [:],
                          onUnprojectableScene: () -> Void = {}) throws -> PresentedRequest {
-        let refusal = submission?.v2TerminalRefusal
+        let refusal = agentExitRefusal?.v2TerminalRefusal ?? submission?.v2TerminalRefusal
+        let refusedByAgentExit = agentExitRefusal != nil
         var remote = authoritativeRemote
         if let refusal, remote?.state == nil {
             var confirmed = remote ?? RemoteRequestState()
@@ -1430,7 +1450,8 @@ public final class AttentionDomainPort: @unchecked Sendable {
                 let evidenceLabel = terminal == .noComment
                     ? "The sender recorded your No comment answer."
                     : "The server’s request status and your answer’s outcome are shown separately."
-                receiptFacts = ReceiptPresentationFacts(evidenceLabel: refusal?.evidence ?? evidenceLabel,
+                receiptFacts = ReceiptPresentationFacts(
+                    evidenceLabel: refusedByAgentExit ? AgentExitRetraction.replyRefusal : refusal?.evidence ?? evidenceLabel,
                     ownOutcome: refusal != nil ? .refused : (hasAcceptedIntent ? .accepted : .unconfirmed),
                     originalOperationUncertainty: refusal == nil && !hasAcceptedIntent)
             } else if let submission {
@@ -1509,7 +1530,8 @@ public final class AttentionDomainPort: @unchecked Sendable {
                 return try present(StoredRequest(key: request.key, originalPayload: .object(readable))
                                        .assigningAcceptanceOrder(acceptanceOrder).assigningVia(request.via),
                                    acceptanceOrder: acceptanceOrder, draft: draft, deliveredFiles: [], rules: rules,
-                                   session: session, remote: remote, submission: submission, selector: selector,
+                                   session: session, remote: remote, submission: submission,
+                                   agentExitRefusal: agentExitRefusal, selector: selector,
                                    requestRevision: requestRevision, inboxStateIsCurrent: inboxStateIsCurrent,
                                    inboxViewEntry: inboxViewEntry, inboxReplyPriorities: inboxReplyPriorities,
                                    inboxReplyScores: inboxReplyScores)
@@ -1582,6 +1604,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                 acceptedOwnAnswer: acceptedOwnAnswer(for: submission, interface: interface),
                                 failedAnswer: submittedAnswer(for: failedSubmission, interface: interface),
                                 ownAnswerWasRefusedByRetraction: ownAnswerWasRefusedByRetraction,
+                                agentExitRefusedAnswerText: agentExitRefusal?.typedInputs.compactMap(\.writtenText),
                                 lifecycleStatus: status,
                                 receiptFacts: hasAccountTerminal && refusal == nil ? nil : receiptFacts,
                                 intentReceipt: hasAccountTerminal ? nil : submission.map { receipt($0, context: context) },

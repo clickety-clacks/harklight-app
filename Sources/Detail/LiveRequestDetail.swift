@@ -9,6 +9,7 @@ struct LiveRequestDetail: View {
         let conversationRevision: UInt64?
         let hasAcceptedUpdate: Bool
         let isRetracted: Bool
+        let isAgentExitRetracted: Bool
         let retractionLabel: String
         let conversationIndicator: Bool?
         let shared: APISharedItem?
@@ -207,6 +208,7 @@ struct LiveRequestDetail: View {
         let retractionTimestamp = thread?.retraction?.retractedAtMilliseconds
             ?? thread?.reportedRetractedAtMilliseconds
             ?? retractionOutcome
+        let isAgentExitRetracted = thread?.isAgentExitRetracted == true || request.ownAnswerWasRefusedByAgentExit
         let label = retractionTimestamp.map {
             "Retracted · " + Date(timeIntervalSince1970: Double($0) / 1_000)
                 .formatted(date: .abbreviated, time: .shortened)
@@ -214,8 +216,9 @@ struct LiveRequestDetail: View {
         return StorePresentationSnapshot(
             conversationRevision: thread?.currentRevision,
             hasAcceptedUpdate: thread?.acceptedUpdates.isEmpty == false,
-            isRetracted: thread?.isRetracted == true || retractionOutcome != nil,
-            retractionLabel: label,
+            isRetracted: isAgentExitRetracted || thread?.isRetracted == true || retractionOutcome != nil,
+            isAgentExitRetracted: isAgentExitRetracted,
+            retractionLabel: isAgentExitRetracted ? AgentExitRetraction.status : label,
             conversationIndicator: thread.map { $0.hasUnreadAgentReply },
             shared: thread?.shared,
             sharedAnswerStatusText: thread?.sharedAnswerStatusText)
@@ -837,12 +840,19 @@ struct LiveRequestDetail: View {
                 identifier: "request-no-comment-status",
                 accessibilityValue: "Completed", symbolName: "checkmark", showsSentMark: true)
         }
+        if let saved = request.agentExitRefusedAnswerText, !saved.isEmpty {
+            return AnswerConfirmationCard(title: "Saved answer",
+                answer: saved.map(\.rawValue).joined(separator: "\n\n"),
+                identifier: "request-agent-exit-saved-answer",
+                accessibilityValue: "Not sent", symbolName: nil)
+        }
         // Sending and failed sends show in the control that sent them
         // (submissionPhase), not as separate Pending or Not accepted cards.
         return nil
     }
 
     private var lifecycleStatusText: String? {
+        if storePresentationSnapshot.isAgentExitRetracted { return AgentExitRetraction.status }
         guard request.inboxStateIsCurrent else { return nil }
         if storePresentationSnapshot.isRetracted { return storePresentationSnapshot.retractionLabel }
         if let answerStatus = storePresentationSnapshot.sharedAnswerStatusText { return answerStatus }
@@ -979,7 +989,10 @@ struct LiveRequestDetail: View {
                     secondaryTextColor: detailColors.secondary,
                     messageTextColor: detailColors.text,
                     messageBackgroundColor: detailColors.tint)
-                if storePresentationSnapshot.isRetracted {
+                if request.ownAnswerWasRefusedByAgentExit {
+                    Text(verbatim: AgentExitRetraction.replyRefusal)
+                        .font(.caption).foregroundStyle(detailColors.secondary)
+                } else if storePresentationSnapshot.isRetracted && !storePresentationSnapshot.isAgentExitRetracted {
                     Text("The sender retracted this request. Saved work and its original delivery status are retained; no further answer will be sent.")
                         .font(.caption).foregroundStyle(detailColors.secondary)
                 }
@@ -997,7 +1010,8 @@ struct LiveRequestDetail: View {
                 if let answerConfirmation {
                     answerConfirmation
                     if showsAnsweredConfirmation || showsNoCommentConfirmation { closingScene }
-                } else if case let .compatibility(actions) = request.projection,
+                } else if !storePresentationSnapshot.isAgentExitRetracted,
+                          case let .compatibility(actions) = request.projection,
                           let seenStatus = request.informationalSeenStatus {
                     if let reason = submissionDisplay.reasonLine {
                         submissionReasonLine(reason)
@@ -1014,7 +1028,7 @@ struct LiveRequestDetail: View {
                             finishSeenAction(action.id, returnToList: returnToListIfSinglePane)
                         })
                     .environment(\.harklightSubmissionDisplay, submissionDisplay)
-                } else {
+                } else if !storePresentationSnapshot.isAgentExitRetracted {
                     if let reason = submissionDisplay.reasonLine {
                         submissionReasonLine(reason)
                     }
@@ -1046,7 +1060,7 @@ struct LiveRequestDetail: View {
                     .disabled(submissionDisplay.isSendingAny)
                 }
                 RequestDetailLifecycleContent(
-                    isCurrent: request.inboxStateIsCurrent,
+                    isCurrent: request.inboxStateIsCurrent || storePresentationSnapshot.isAgentExitRetracted,
                     lifecycleText: lifecycleStatusText,
                     replyText: lifecycleReplyText,
                     seenStatus: lifecycleSeenStatus,
@@ -1145,7 +1159,7 @@ struct LiveRequestDetail: View {
             // The action check stays in place once it cannot apply (completed,
             // answered or superseded), shown greyed out rather than removed.
             ToolbarItem(placement: .confirmationAction) {
-                if hidesProgressAcknowledgement {
+                if hidesProgressAcknowledgement || storePresentationSnapshot.isAgentExitRetracted {
                     EmptyView()
                 } else if isSupersedesReadOnly {
                     if request.informationalSeenStatus != nil {
@@ -1580,7 +1594,8 @@ struct LiveRequestDetail: View {
     private var chatButton: some View {
         DetailChatPopoverButton(isPresented: $detailState.chatPresented,
                                 hasUnreadReply: conversationIndicator == true,
-                                fillsScreen: chatFillsScreen) {
+                                fillsScreen: chatFillsScreen,
+                                showsHistory: storePresentationSnapshot.isAgentExitRetracted) {
             if localExample == nil {
                 activatePassivePushContent()
                 NativePushedViewCoordinator.shared.recordOwnOpen()

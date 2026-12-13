@@ -516,6 +516,7 @@ public struct ConversationThread: Equatable, Codable, Sendable {
     public var retraction: ConversationRetraction?
     /// Retraction time a delivery or inbox snapshot reported before the retraction turn arrived.
     public var reportedRetractedAtMilliseconds: UInt64?
+    public var reportedAgentExitRetraction: Bool?
     public var uploadGroups: [UUID: ConversationUploadGroup]?
     public var uploadCleanups: [UUID: ConversationUploadCleanup]?
     /// The account-wide read position reported by the server.
@@ -615,13 +616,22 @@ public struct ConversationThread: Equatable, Codable, Sendable {
         return true
     }
 
-    public var isRetracted: Bool { retraction != nil || reportedRetractedAtMilliseconds != nil }
+    public var isAgentExitRetracted: Bool {
+        reportedAgentExitRetraction == true || queuedMessages?.contains {
+            if case let .rejected(reason) = $0.disposition { return reason.rawValue == AgentExitRetraction.reason }
+            return false
+        } == true
+    }
+
+    public var isRetracted: Bool {
+        retraction != nil || reportedRetractedAtMilliseconds != nil || isAgentExitRetracted
+    }
 
     /// Answering the request ends its answer flow, not its separate Chat.
     public var allowsDiscussion: Bool { allowsDiscussion(at: Date()) }
 
     public func allowsDiscussion(at now: Date) -> Bool {
-        if hasNoConversation == true || v2ChatAvailabilityUnconfirmed == true || isProcessNotice { return false }
+        if isAgentExitRetracted || hasNoConversation == true || v2ChatAvailabilityUnconfirmed == true || isProcessNotice { return false }
         if isChatClosed(at: now) { return false }
         if let shared { return shared.chatWritable && !isRetracted }
         if chatNeverCloses == true { return true }
@@ -636,7 +646,8 @@ public struct ConversationThread: Equatable, Codable, Sendable {
     public var isComposerOpen: Bool { isComposerOpen(at: Date()) }
 
     public func isComposerOpen(at now: Date) -> Bool {
-        guard hasNoConversation != true, v2ChatAvailabilityUnconfirmed != true, !isProcessNotice else { return false }
+        guard !isAgentExitRetracted, hasNoConversation != true,
+              v2ChatAvailabilityUnconfirmed != true, !isProcessNotice else { return false }
         if isChatClosed(at: now) { return false }
         if shared != nil { return allowsDiscussion(at: now) }
         return chatNeverCloses == true || (terminal == nil && allowsDiscussion(at: now))
@@ -791,6 +802,7 @@ public struct ConversationThread: Equatable, Codable, Sendable {
         seed.listeningSupport = listeningSupport
         seed.terminal = terminal
         seed.reportedRetractedAtMilliseconds = reportedRetractedAtMilliseconds
+        seed.reportedAgentExitRetraction = reportedAgentExitRetraction
         seed.turns = turns.filter { $0.conversationSequence == nil }
         for turn in seed.turns { seed.facts[turn.id] = ConversationTurnFacts() }
         if let terminalTurn, seed.turns.contains(where: { $0.id == terminalTurn }) {

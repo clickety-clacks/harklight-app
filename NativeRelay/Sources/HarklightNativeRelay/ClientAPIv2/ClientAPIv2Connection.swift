@@ -118,7 +118,8 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         self.modelWriter = modelWriter
         let writer = PublishingSyncWriter(inner: modelWriter, publish: { relay.connection?.publishModel() })
         let outcomes = PublishingOutcomes(inner: ServerModelOutboxOutcomes(store: model, onRejected: { entry, error in
-            relay.connection?.recordReply(entry, disposition: .rejected(ExactText(error.token.rawValue)))
+            let replyRefusal = error.isAgentExitRetraction ? AgentExitRetraction.reason : error.token.rawValue
+            relay.connection?.recordReply(entry, disposition: .rejected(ExactText(replyRefusal)))
             if entry.operation == "priority_levels" {
                 await relay.connection?.rejectPriorityLevels(entry, error: error)
             } else if entry.operation == "alerts", error.status == 412 {
@@ -226,7 +227,12 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     func replyIsCurrent(_ entry: OutboxEntry) -> Bool {
         guard entry.operation == "reply", !Self.isReconciling(entry),
               let itemID = entry.resourceID else { return true }
-        return !lock.withLock { refusedChatItems.contains(ExactText(itemID)) }
+        let id = ExactText(itemID)
+        if model.snapshot.items[id]?.terminal?.isAgentExitRetraction == true {
+            recordReply(entry, disposition: .rejected(ExactText(AgentExitRetraction.reason)))
+            return false
+        }
+        return !lock.withLock { refusedChatItems.contains(id) }
     }
 
     private func confirmForOutbox(_ itemID: ExactText) {
@@ -236,7 +242,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             let eligibility = try? await self.confirmChatEligibility(itemID)
             self.lock.withLock { _ = self.confirmingChatItems.remove(itemID) }
             // Accepting sends it; refusing lets the outbox drop it.
-            if eligibility == .accepts || eligibility == .refuses {
+            if let eligibility, eligibility != .unknown {
                 await self.outbox.wake(operation: "reply")
             }
         }
@@ -248,7 +254,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         entry.outcomeUnknown || entry.attempts > 0
     }
 
-    enum ChatEligibility: Equatable { case accepts, refuses, unknown }
+    enum ChatEligibility: Equatable { case accepts, refuses, agentExited, unknown }
 
     /// New Chat waits for this: a fresh server read that says the item takes
     /// Chat. A read that still omits availability leaves the item unknown.
@@ -267,7 +273,9 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         let item = result.item
         if (try? model.apply(result, generation: model.syncPosition.generation)) != nil { publishModel() }
         let eligibility: ChatEligibility
-        if let item, Self.acceptsChat(item) {
+        if item?.terminal?.isAgentExitRetraction == true {
+            eligibility = .agentExited
+        } else if let item, Self.acceptsChat(item) {
             eligibility = item.chat.available == true ? .accepts : .unknown
         } else {
             eligibility = .refuses
@@ -280,7 +288,8 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     }
 
     static func acceptsChat(_ item: APIItem) -> Bool {
-        !item.isProcessNotice && item.chat.available != false && item.shared?.chatWritable != false
+        item.terminal?.isAgentExitRetraction != true && !item.isProcessNotice &&
+            item.chat.available != false && item.shared?.chatWritable != false
     }
 
     private var canSendInCurrentScope: Bool {
@@ -797,6 +806,8 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                             let reason: String
                             if case .retainedAttachmentUnavailable? = error as? ConversationError {
                                 reason = "attachment_unavailable"
+                            } else if case .agentExited? = error as? QueuedReplyError {
+                                reason = AgentExitRetraction.reason
                             } else if case .uploadCapExceeded? = error as? ConversationError {
                                 reason = APIErrorToken.payloadTooLarge.rawValue
                             } else {
@@ -863,7 +874,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         }
     }
 
-    public enum QueuedReplyError: Error { case attachmentsUnavailable }
+    public enum QueuedReplyError: Error { case attachmentsUnavailable, agentExited }
 
     public func submitQueuedReply(_ message: ConversationDraft, retryRefused: Bool = true) async throws {
         guard let operation = message.operationID,
@@ -878,6 +889,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             switch try await confirmChatEligibility(itemID) {
             case .accepts: break
             case .refuses: throw ConversationError.closed
+            case .agentExited: throw QueuedReplyError.agentExited
             // Not a refusal: keep the message queued and try again later.
             case .unknown: throw ChatEligibilityUnconfirmed()
             }
@@ -1538,7 +1550,7 @@ extension ClientAPIv2Connection {
         case .alreadyAnswered, .alreadyRetracted:
             let terminal: V2AnswerTerminalRefusal = error.token == .alreadyAnswered ? .alreadyAnswered : .alreadyRetracted
             try repository.recordAnswerRefusedClosed(intent, operationID: operationID, v2Terminal: terminal,
-                                                      context: context)
+                                                      refusedByAgentExit: error.isAgentExitRetraction, context: context)
             if error.token == .alreadyAnswered,
                let itemID = try repository.lookupIntent(intent, context: context)?.requestKey.messageID,
                model.snapshot.items[itemID]?.shared != nil {

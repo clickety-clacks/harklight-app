@@ -1334,6 +1334,7 @@ public final class ClientRepository: @unchecked Sendable {
                                           operationID: UUID,
                                           requestNotFound: Bool = false,
                                           v2Terminal: V2AnswerTerminalRefusal? = nil,
+                                          refusedByAgentExit: Bool = false,
                                           context suppliedContext: ProfileContext) throws {
         writerLock.lock()
         defer { writerLock.unlock() }
@@ -1348,10 +1349,13 @@ public final class ClientRepository: @unchecked Sendable {
         switch intent.disposition {
         case .pending, .lost: intent.disposition = requestNotFound ? .refusedNotFound : .refusedClosed
         case .refusedClosed, .refusedNotFound:
-            guard let v2Terminal, intent.v2TerminalRefusal != v2Terminal else { return }
+            guard let v2Terminal,
+                  intent.v2TerminalRefusal != v2Terminal ||
+                      (refusedByAgentExit && intent.refusedByAgentExit != true) else { return }
         default: throw AttentionStoreError.intentConflict
         }
         intent.v2TerminalRefusal = v2Terminal
+        if refusedByAgentExit { intent.refusedByAgentExit = true }
         var next = state
         next.intents[intentID] = intent
         next.outboxOrder.removeAll { $0 == intentID }
@@ -4659,13 +4663,7 @@ private struct PreviousProtocolInput: Codable {
     var unsentText: [ExactText] {
         let typedAnswers = answers.values.flatMap { answer -> [ExactText] in
             if case .accepted = answer.disposition { return [] }
-            return answer.typedInputs.compactMap {
-                switch $0 {
-                case let .responseText(_, _, text), let .text(_, text), let .compatibilityText(_, text),
-                     let .compatibilityChoiceNote(_, text), let .responseNote(_, _, text): text
-                default: nil
-                }
-            }
+            return answer.typedInputs.compactMap(\.writtenText)
         }
         return uniqueUnsentText(answerDrafts.values.flatMap(\.textContents)
             + conversations.values.flatMap(\.unsentText) + typedAnswers)

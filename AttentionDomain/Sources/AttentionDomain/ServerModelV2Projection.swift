@@ -94,6 +94,7 @@ public enum ServerModelV2Projection {
         if item.chat.available == nil { thread.v2ChatAvailabilityUnconfirmed = true }
         if item.terminal?.state == "retracted" {
             thread.reportedRetractedAtMilliseconds = item.terminal?.atMs
+            thread.reportedAgentExitRetraction = item.terminal?.isAgentExitRetraction
         }
         if let availability = item.availability {
             thread.availability = Self.availability(availability)

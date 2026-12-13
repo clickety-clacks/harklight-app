@@ -40,6 +40,7 @@ struct InboxRequestRow: Identifiable {
     var hasDeliveryWarning = false
     var hasMessageLoadWarning = false
     var isRetracted = false
+    var isAgentExitRetracted = false
     var chatUnread: Bool? = nil
     var sharedUnreadChatCount: Int? = nil
     var isSharedAnswerSettled = false

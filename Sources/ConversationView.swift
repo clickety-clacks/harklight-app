@@ -206,9 +206,8 @@ struct ConversationPanel: View {
                         ? [] : ConversationPendingSubmission.rows(in: thread),
                     request: request, sender: sender,
                     local: store.isLocalExample,
-                    terminalLabel: thread.terminal.map {
-                        thread.isRetracted ? store.retractionLabel(key) : "Request \($0.rawValue)"
-                    },
+                    terminalLabel: thread.isRetracted || request?.ownAnswerWasRefusedByAgentExit == true
+                        ? store.retractionLabel(key) : thread.terminal.map { "Request \($0.rawValue)" },
                     hasNotAcceptedCardForRetainedAnswer: hasNotAcceptedCard,
                     initialScrollTarget: initialScrollTarget,
                     historyLoaded: store.isLocalExample || store.isReadOnly || loadedHistoryKey == key,
@@ -225,7 +224,7 @@ struct ConversationPanel: View {
                 if let error = store.conversationError(for: key, revision: revision) {
                     Text(error).font(.caption).foregroundStyle(.hkSecondary).padding(.horizontal)
                 }
-                if !showsSavedHistoryOnly && thread.isComposerOpen {
+                if !showsSavedHistoryOnly && thread.isComposerOpen && request?.ownAnswerWasRefusedByAgentExit != true {
                     if let message = store.conversationUnavailableMessage {
                         Text(message)
                             .font(.callout)
@@ -707,7 +706,7 @@ private struct ConversationHistoryContent: View, Equatable {
                     }
                     ForEach(pendingSubmissions) { pending in
                         ConversationPendingSubmissionView(submission: pending, timestamps: timestamps,
-                            isClosed: !thread.isComposerOpen,
+                            isClosed: !thread.isComposerOpen || request?.ownAnswerWasRefusedByAgentExit == true,
                             retryEnabled: pending.isQueued
                                 ? store.canRetryQueuedChatMessage(pending.id, for: key)
                                 : store.canSendDiscussion(for: key) && !store.isSendingDiscussion(for: key, revision: pending.revision),
@@ -1015,6 +1014,7 @@ enum ConversationDraftPresentationText {
     static func rejectionMessage(_ reason: ExactText) -> String {
         switch reason.rawValue {
         case "closed": "This request was already closed. Your message is saved."
+        case AgentExitRetraction.reason: AgentExitRetraction.replyRefusal
         case "already_closed": "Chat closed. Your message is saved."
         case "not_found": "This request is no longer available. Your message is saved."
         case "forbidden": "The server did not allow this message. Your message is saved."

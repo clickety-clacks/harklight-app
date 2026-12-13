@@ -151,7 +151,12 @@ public struct APITerminal: Equatable, Codable, Sendable {
     /// What the person chose on a UI/1 answer (`features.ui1_selections`).
     public var selections: [UI1Selection]? = nil
 
+    public var retractionReason: ExactText? = nil
+
     public var isNoComment: Bool { answer?.kind == "no_comment" }
+    public var isAgentExitRetraction: Bool {
+        state == "retracted" && retractionReason?.rawValue == AgentExitRetraction.reason
+    }
 }
 
 public struct APIOriginResult: Equatable, Codable, Sendable {
@@ -540,6 +545,7 @@ extension APITerminal {
         speaker = try reader.optionalObject("speaker").map(APISpeaker.init)
         answerID = try reader.optionalString("answer_id")
         selections = UI1Selection.list(reader.raw("selections"))
+        retractionReason = try reader.optionalString("retraction_cause")
     }
 }
 

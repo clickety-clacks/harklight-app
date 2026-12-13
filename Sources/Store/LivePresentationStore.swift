@@ -426,7 +426,8 @@ final class LivePresentationStore {
     }
     func canEditDiscussionDraft(for key: RequestKey) -> Bool {
         _ = chatCloseTime
-        guard !isReadOnly, request(for: key)?.isProcessNotice != true,
+        let request = request(for: key)
+        guard !isReadOnly, request?.isProcessNotice != true, request?.ownAnswerWasRefusedByAgentExit != true,
               let thread = conversationThreads[key] else { return false }
         return thread.isComposerOpen
     }
@@ -459,8 +460,9 @@ final class LivePresentationStore {
 
     func canSendDiscussion(for key: RequestKey) -> Bool {
         _ = chatCloseTime
+        let request = request(for: key)
         guard (canSendToCurrentServer || isLocalExample) && !isReadOnly,
-              request(for: key)?.isProcessNotice != true,
+              request?.isProcessNotice != true, request?.ownAnswerWasRefusedByAgentExit != true,
               let thread = conversationThreads[key],
               thread.isComposerOpen else { return false }
         return thread.drafts[thread.currentRevision]?.isPermanentlyRefused != true
@@ -927,6 +929,8 @@ final class LivePresentationStore {
 
 
     func retractionLabel(_ key: RequestKey) -> String {
+        if conversationThreads[key]?.isAgentExitRetracted == true ||
+            request(for: key)?.ownAnswerWasRefusedByAgentExit == true { return AgentExitRetraction.status }
         guard let date = retractionDate(key) else { return "Retracted" }
         return "Retracted · " + date.formatted(date: .abbreviated, time: .shortened)
     }
@@ -1362,6 +1366,10 @@ final class LivePresentationStore {
             guard canSendToCurrentServer || isLocalExample,
                   let thread = try attentionStore.conversationSnapshot(context: profileContext).threads[key] else {
                 throw ConversationError.missingRequest
+            }
+            if thread.isAgentExitRetracted || request(for: key)?.ownAnswerWasRefusedByAgentExit == true {
+                setConversationError(AgentExitRetraction.replyRefusal, for: key)
+                return
             }
             guard thread.isComposerOpen,
                   thread.drafts[revision]?.isPermanentlyRefused != true else { throw ConversationError.closed }
@@ -1997,6 +2005,7 @@ final class LivePresentationStore {
         let retracted = isRetracted(request)
         if retracted, clearedRetractions.contains(request.key) { return nil }
         let thread = conversation(for: request.key)
+        let agentExitRetracted = thread?.isAgentExitRetracted == true || request.ownAnswerWasRefusedByAgentExit
         let sharedAnswerSettled = thread?.shared != nil &&
             (thread?.terminal == .answered || thread?.terminal == .noComment)
         let hasKnownDeliveryFailure = failedResponseWarning(for: request) != nil
@@ -2084,6 +2093,7 @@ final class LivePresentationStore {
             hasDeliveryWarning: hasDeliveryWarning,
             hasMessageLoadWarning: hasMessageLoadWarning,
             isRetracted: retracted,
+            isAgentExitRetracted: agentExitRetracted,
             chatUnread: listChatUnread(request.key),
             sharedUnreadChatCount: thread?.unreadSharedChatCount,
             isSharedAnswerSettled: sharedAnswerSettled,
@@ -2175,7 +2185,7 @@ final class LivePresentationStore {
     }
 
     private static func isRetracted(_ request: PresentedRequest, thread: ConversationThread?) -> Bool {
-        if thread?.isRetracted == true { return true }
+        if thread?.isRetracted == true || request.ownAnswerWasRefusedByAgentExit { return true }
         if let outcome = request.intentReceipt?.relayOutcome,
            case .refusedByRetraction = outcome { return true }
         return false
@@ -2183,6 +2193,9 @@ final class LivePresentationStore {
 
     private func retractionLabel(for request: PresentedRequest) -> String {
         let thread = conversationThreads[request.key]
+        if thread?.isAgentExitRetracted == true || request.ownAnswerWasRefusedByAgentExit {
+            return AgentExitRetraction.status
+        }
         let timestamp = thread?.retraction?.retractedAtMilliseconds ?? thread?.reportedRetractedAtMilliseconds ?? {
             guard let outcome = request.intentReceipt?.relayOutcome,
                   case let .refusedByRetraction(retractedAtMilliseconds) = outcome else { return nil }

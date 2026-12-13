@@ -1,3 +1,4 @@
+import AttentionDomain
 import Foundation
 
 // The Harklight client API (r2): resources over parallel HTTPS and one change
@@ -132,15 +133,18 @@ public struct APIError: Error, Equatable, Sendable {
     public let requestID: String?
     public let retryAfter: TimeInterval?
     public let field: String?
+    public let isAgentExitRetraction: Bool
     public let isAccountSearch: Bool
 
     public init(status: Int, token: APIErrorToken, retryable: Bool, requestID: String?,
-                retryAfter: TimeInterval? = nil, field: String? = nil, isAccountSearch: Bool = false) {
+                retryAfter: TimeInterval? = nil, field: String? = nil, isAccountSearch: Bool = false,
+                isAgentExitRetraction: Bool = false) {
         self.status = status
         self.token = token
         self.retryable = token == .internalError ? false : retryable
         self.requestID = requestID
         self.field = field
+        self.isAgentExitRetraction = isAgentExitRetraction
         self.retryAfter = token == .internalError ? nil : retryAfter
         self.isAccountSearch = isAccountSearch
     }
@@ -157,7 +161,9 @@ public struct APIError: Error, Equatable, Sendable {
         let bodyRequestID = object?["request_id"] as? String
         self.init(status: status, token: token, retryable: retryable,
                   requestID: requestID ?? bodyRequestID, retryAfter: retryAfter,
-                  field: object?["field"] as? String, isAccountSearch: isAccountSearch)
+                  field: object?["field"] as? String, isAccountSearch: isAccountSearch,
+                  isAgentExitRetraction: status == 409 && token == .alreadyRetracted &&
+                      object?["reason"] as? String == AgentExitRetraction.reason)
     }
 
     var requiresAppUpdate: Bool { status == 426 && token == .appUpdateRequired }

@@ -446,17 +446,19 @@ final class SavedV2ItemActionTests: XCTestCase {
     }
 
     func testTerminalAnswerRefusalsCloseTheRowWithoutAFeedUpdate() async throws {
-        let scenarios: [(APIErrorToken, AppLifecycleStatus, String)] = [
-            (.alreadyRetracted, .cleared, "The sender retracted this message."),
-            (.alreadyAnswered, .answered, "This request was already answered.")
+        let scenarios: [(body: String, status: AppLifecycleStatus, evidence: String, agentExit: Bool)] = [
+            (#"{"error":"already_retracted","retryable":false}"#, .cleared, "The sender retracted this message.", false),
+            (#"{"error":"already_retracted","reason":"asking_agent_exited","retryable":false}"#, .cleared,
+             "The asking agent exited, so this conversation can't receive new replies.", true),
+            (#"{"error":"already_answered","retryable":false}"#, .answered, "This request was already answered.", false)
         ]
-        for (token, status, evidence) in scenarios {
+        for (body, status, evidence, agentExit) in scenarios {
             let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
                 personID: ExactText("person"), deviceID: ExactText("device"))
             let context = ProfileContext(identity: identity, transportMode: .relay)
             let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
             let server = FakeClientAPIServer()
-            server.nextWriteFailures = [APIError(status: 409, token: token, retryable: false, requestID: "closed")]
+            server.nextWriteFailures = [APIError(status: 409, body: Data(body.utf8), requestID: "closed", retryAfter: nil)]
             let connection = try ClientAPIv2Connection(transport: server, repository: repository, context: context,
                 directory: nil, errors: RecordingErrorLogV2())
             let message = #"{"title":"Question","answer_ui":{"schema":"attention-client.actions/1","actions":[{"id":"ok","label":"OK","kind":"value","value":true}]}}"#
@@ -478,7 +480,9 @@ final class SavedV2ItemActionTests: XCTestCase {
             XCTAssertEqual(shown.lifecycleStatus, status)
             XCTAssertEqual(shown.receiptFacts?.evidenceLabel, evidence)
             XCTAssertEqual(shown.receiptFacts?.ownOutcome, .refused)
-            XCTAssertEqual(shown.ownAnswerWasRefusedByRetraction, token == .alreadyRetracted)
+            XCTAssertEqual(shown.ownAnswerWasRefusedByRetraction, status == .cleared)
+            XCTAssertEqual(shown.ownAnswerWasRefusedByAgentExit, agentExit)
+            XCTAssertNotNil(try repository.lookupIntent(receipt.intentID, context: context))
             XCTAssertEqual(connection.model.heldCursor, 1)
             XCTAssertEqual(server.received.map(\.path), ["/v2/items/i/answer"])
         }
