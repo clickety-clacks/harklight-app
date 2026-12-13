@@ -246,11 +246,17 @@ final class HarklightUITests: XCTestCase {
             let address = web.textFields.firstMatch
             address.tap()
             app.typeText(emailAddress)
-            web.buttons["Email me a code"].tap()
-            submit = web.buttons["Sign in"]
-            XCTAssertTrue(submit.waitForExistence(timeout: 20))
+            // WebKit can still report an empty field after typeText returns.
+            let entered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", emailAddress),
+                                                     object: address)
+            XCTAssertEqual(XCTWaiter.wait(for: [entered], timeout: 10), .completed)
+            XCTAssertTrue(web.buttons["Email me a code"].exists)
+            // Submit from the focused field so the keyboard cannot obscure the button.
+            app.typeText("\n")
             codeField = web.textFields["Sign-in code"]
-            XCTAssertTrue(codeField.waitForExistence(timeout: 15), "Hosted must show the signup code field.")
+            XCTAssertTrue(codeField.waitForExistence(timeout: 20), "Hosted must show the signup code field.")
+            submit = web.buttons["Sign in"]
+            XCTAssertTrue(submit.waitForExistence(timeout: 15))
         } else {
             let email = app.textFields["sign-in-email"]
             XCTAssertTrue(email.waitForExistence(timeout: 10), app.debugDescription)

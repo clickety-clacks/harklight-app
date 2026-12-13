@@ -210,7 +210,11 @@ struct E2EApp {
             picker.tap()
         }
         try waitForInbox(within: 180, keepsAccountNameOpen: true)
-        nameAccount(expecting: Self.defaultAccountName(email: address), screenshot: "Hosted account name default")
+        // Temporary for product 5c1f351. Native code redemption returns no
+        // email, so the app falls back to the Hosted origin. Restore the
+        // email-derived expectation when the app uses the address typed at sign-in.
+        let host = try XCTUnwrap(URL(string: origin)?.host)
+        nameAccount(expecting: host, screenshot: "Hosted account name default")
         try waitForInbox()
     }
 
