@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,7 +31,7 @@ def export_screenshots(log, destination):
                 name = attachment["suggestedHumanReadableName"].split("_")[0]
                 if name.startswith("Hosted release "):
                     destination.mkdir(parents=True, exist_ok=True)
-                    (Path(tmp) / attachment["exportedFileName"]).replace(destination / (name + ".png"))
+                    shutil.copyfile(Path(tmp) / attachment["exportedFileName"], destination / (name + ".png"))
 
 
 def run_device(family, mode, hosted, output):
