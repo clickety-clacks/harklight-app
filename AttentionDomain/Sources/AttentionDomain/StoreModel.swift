@@ -159,15 +159,23 @@ public enum IntentDisposition: Equatable, Codable, Sendable {
     case repairRequired
 }
 
+public enum AgentExitRetraction {
+    public static let reason = "asking_agent_exited"
+    public static let status = "Retracted — asking agent exited."
+    public static let replyRefusal = "The asking agent exited, so this conversation can't receive new replies."
+}
+
 public enum V2AnswerTerminalRefusal: String, Codable, Sendable {
     case alreadyAnswered
     case alreadyRetracted
+    case askingAgentExited
 
     var terminal: TerminalState { self == .alreadyAnswered ? .answered : .cleared }
     var evidence: String {
         switch self {
         case .alreadyAnswered: "This request was already answered."
         case .alreadyRetracted: "The sender retracted this message."
+        case .askingAgentExited: AgentExitRetraction.replyRefusal
         }
     }
 }

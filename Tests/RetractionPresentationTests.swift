@@ -53,6 +53,37 @@ final class RetractionPresentationTests: XCTestCase {
         XCTAssertTrue(relaunched.expiredRetractionSearchRows.contains { $0.key == key })
         XCTAssertTrue(relaunched.conversation(for: key)?.isRetracted == true)
         XCTAssertEqual(relaunched.retractionDate(key), timestamp)
+        XCTAssertTrue(relaunched.conversation(for: key)?.isComposerOpen == true)
+        XCTAssertTrue(relaunched.retractionLabel(key).hasPrefix("Retracted · "))
+    }
+
+    func testExitRetractionClosesChatAndKeepsHistoryAndDraft() throws {
+        let context = profile()
+        let model = ServerModelV2Store(fileURL: nil)
+        let open = #"{"item_id":"request","sender":"agent-app","rev":1,"request_revision":1,"message":{"title":"Question"},"files":[],"seen":false,"chat":{"available":true,"started":true},"rank":{"key":"a","section":"current"}}"#
+        try model.apply([.init(rev: 1, kind: "item", data: Data(open.utf8))], cursor: 1)
+        try model.open("request")
+        let reply = #"{"entry_id":"reply","item_id":"request","rev":2,"position":1,"kind":"reply","author":"origin","request_revision":1,"text":"Earlier Chat","files":[]}"#
+        try model.apply([.init(rev: 2, kind: "entry", data: Data(reply.utf8))], cursor: 2)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        try repository.restoreCachedServerState(
+            ServerModelV2Projection.cachedState(model.snapshot, identity: context.identity), context: context)
+        let key = ServerModelV2Projection.key(for: ExactText("request"), sender: ExactText("agent-app"),
+                                              identity: context.identity)
+        let binding = ConversationBinding(request: key, revision: 1)
+        try repository.saveConversationDraft(
+            ConversationDraft(binding: binding, text: ExactText("Unsent draft")), context: context)
+        let retracted = String(open.dropLast()).replacingOccurrences(of: #""rev":1"#, with: #""rev":3"#)
+            + #","terminal":{"state":"retracted","at_ms":\#(Self.retractedAt),"retraction_cause":"asking_agent_exited"}}"#
+        try model.apply([.init(rev: 3, kind: "item", data: Data(retracted.utf8))], cursor: 3)
+        try repository.restoreCachedServerState(
+            ServerModelV2Projection.cachedState(model.snapshot, identity: context.identity), context: context)
+        let presentation = try LivePresentationStore(store: repository, context: context)
+        let thread = try XCTUnwrap(presentation.conversation(for: key))
+        XCTAssertEqual(presentation.retractionLabel(key), "Retracted — asking agent exited.")
+        XCTAssertFalse(thread.isComposerOpen)
+        XCTAssertEqual(thread.turns.first?.text, ExactText("Earlier Chat"))
+        XCTAssertEqual(thread.drafts[1]?.text, ExactText("Unsent draft"))
     }
 
     func testDisconnectedRetractionDoesNotPresentLocalAttemptAsServerAnswer() throws {

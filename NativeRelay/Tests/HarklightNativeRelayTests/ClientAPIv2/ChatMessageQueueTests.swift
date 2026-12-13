@@ -415,6 +415,32 @@ final class ChatMessageQueueTests: XCTestCase {
         XCTAssertFalse(connection.replyMayLeave(staged))
     }
 
+    func testAgentExitRefusesAStaleChatWriteAndKeepsItsText() async throws {
+        let (repository, context, binding) = try repository(v2: true)
+        try type("unsent Chat", repository, binding, context)
+        let message = try repository.queueChatMessage(binding, context: context)
+        let server = FakeClientAPIServer()
+        server.inboxItems = [V2Fixture.item("i", rev: 1, rankKey: "a")]
+        let refusal = #"{"error":"already_retracted","reason":"asking_agent_exited","retryable":false}"#
+        server.nextWriteFailures = [APIError(status: 409, body: Data(refusal.utf8),
+                                             requestID: "exit", retryAfter: nil)]
+        let connection = try ClientAPIv2Connection(transport: server, repository: repository,
+            context: context, directory: nil, errors: RecordingErrorLogV2())
+        try await connection.submitQueuedReply(message)
+        let rejected = ConversationDraft.Disposition.rejected(ExactText("asking_agent_exited"))
+        let deadline = ContinuousClock.now + .seconds(2)
+        while try repository.queuedChatMessages(context: context).first?.disposition != rejected,
+              ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let thread = try XCTUnwrap(repository.conversationSnapshot(context: context).threads[binding.request])
+        XCTAssertEqual(thread.queuedMessages?.first?.text, ExactText("unsent Chat"))
+        XCTAssertEqual(thread.queuedMessages?.first?.disposition, rejected)
+        XCTAssertTrue(thread.isAgentExitRetracted)
+        XCTAssertFalse(thread.isComposerOpen)
+        XCTAssertEqual(server.received.filter { $0.method == .post }.map(\.path), ["/v2/items/i/replies"])
+    }
+
     func testOneMessagesOutcomeLeavesTheOthersAlone() throws {
         let (repository, context, binding) = try repository(v2: true)
         var ids: [UUID] = []

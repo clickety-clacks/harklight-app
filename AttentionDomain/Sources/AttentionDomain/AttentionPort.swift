@@ -357,6 +357,7 @@ public struct PresentedRequest: Equatable, Sendable {
     /// after the sender retracted the request. This narrow presentation fact
     /// survives account-terminal projections that hide the full local receipt.
     public let ownAnswerWasRefusedByRetraction: Bool
+    public let ownAnswerWasRefusedByAgentExit: Bool
     public let lifecycleStatus: AppLifecycleStatus
     public let receiptFacts: ReceiptPresentationFacts?
     public let intentReceipt: IntentReceipt?
@@ -445,6 +446,7 @@ public struct PresentedRequest: Equatable, Sendable {
                 acceptedOwnAnswer: RequestDraft? = nil,
                 failedAnswer: RequestDraft? = nil,
                 ownAnswerWasRefusedByRetraction: Bool = false,
+                ownAnswerWasRefusedByAgentExit: Bool = false,
                 lifecycleStatus: AppLifecycleStatus,
                 receiptFacts: ReceiptPresentationFacts?,
                 intentReceipt: IntentReceipt?,
@@ -497,6 +499,7 @@ public struct PresentedRequest: Equatable, Sendable {
         self.acceptedOwnAnswer = acceptedOwnAnswer
         self.failedAnswer = failedAnswer
         self.ownAnswerWasRefusedByRetraction = ownAnswerWasRefusedByRetraction
+        self.ownAnswerWasRefusedByAgentExit = ownAnswerWasRefusedByAgentExit
         self.lifecycleStatus = lifecycleStatus
         self.receiptFacts = receiptFacts
         self.intentReceipt = intentReceipt
@@ -1459,7 +1462,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
 
         let projection: AdmittedRequestProjection
         let hasAccountTerminal = remote?.state != nil
-        var ownAnswerWasRefusedByRetraction = refusal == .alreadyRetracted
+        var ownAnswerWasRefusedByRetraction = refusal == .alreadyRetracted || refusal == .askingAgentExited
         if let submission, case .refusedByRetraction = submission.disposition {
             ownAnswerWasRefusedByRetraction = true
         }
@@ -1582,6 +1585,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                 acceptedOwnAnswer: acceptedOwnAnswer(for: submission, interface: interface),
                                 failedAnswer: submittedAnswer(for: failedSubmission, interface: interface),
                                 ownAnswerWasRefusedByRetraction: ownAnswerWasRefusedByRetraction,
+                                ownAnswerWasRefusedByAgentExit: refusal == .askingAgentExited,
                                 lifecycleStatus: status,
                                 receiptFacts: hasAccountTerminal && refusal == nil ? nil : receiptFacts,
                                 intentReceipt: hasAccountTerminal ? nil : submission.map { receipt($0, context: context) },

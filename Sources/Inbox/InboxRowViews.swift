@@ -213,7 +213,7 @@ struct InboxRowContent: View {
     @ViewBuilder
     private var leadingAccessories: some View {
         if row.isRetracted {
-            Text("Retracted")
+            Text(verbatim: row.isAgentExitRetracted ? AgentExitRetraction.status : "Retracted")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(palette.text)
                 .padding(.horizontal, 7)

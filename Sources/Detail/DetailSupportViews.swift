@@ -203,6 +203,7 @@ struct DetailChatPopoverButton<Panel: View>: View {
     /// a few lines above the keyboard, so Chat adapts to a full-height sheet
     /// there and closes with the standard swipe down. See ChatPresentationLayout.
     var fillsScreen = false
+    var showsHistory = false
     let open: () -> Void
     @ViewBuilder let panel: () -> Panel
     @Environment(\.colorScheme) private var colorScheme
@@ -210,13 +211,14 @@ struct DetailChatPopoverButton<Panel: View>: View {
     var body: some View {
         let color = HarklightDesignSystem.palette(for: colorScheme).text
         Button(action: open) {
-            Label("Chat", systemImage: "bubble.left")
+            Label(showsHistory ? "Conversation history" : "Chat",
+                  systemImage: showsHistory ? "clock.arrow.circlepath" : "bubble.left")
                 .labelStyle(.iconOnly)
                 .foregroundStyle(color)
         }
         .tint(color)
         .badge(hasUnreadReply ? 1 : 0)
-        .accessibilityLabel("Chat")
+        .accessibilityLabel(showsHistory ? "Conversation history" : "Chat")
         .accessibilityHint(hasUnreadReply ? "Unread conversation" : "")
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             DetailChatPresentedPanel(isPresented: $isPresented,
