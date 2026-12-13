@@ -337,7 +337,9 @@ struct ProgressMessageDetail: View {
             chatPresented = true
         } panel: {
             ConversationPanel(store: store, key: request.key, sender: sender, title: title,
-                initialScrollTarget: chatScrollTarget, showsSavedHistoryOnly: !offersChat)
+                initialScrollTarget: chatScrollTarget,
+                discussionUnavailableReason: context.isSupersedesTarget || request.lifecycleStatus == .superseded
+                    ? ConversationPanelText.supersededReadOnlyReason : nil)
                 .onAppear { context.notificationChatRouteDidOpen?() }
                 .onDisappear { chatScrollTarget = nil }
         }
