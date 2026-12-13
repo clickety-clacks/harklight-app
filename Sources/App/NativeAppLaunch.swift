@@ -145,7 +145,7 @@ final class NativeAppLaunch {
     private(set) var notificationNavigation: NativeInboxNavigation?
     private(set) var notificationNavigationMessage: String?
     private(set) var pushedViewUnavailableMessage: String?
-    @ObservationIgnored private weak var pushedSafari: SFSafariViewController?
+    @ObservationIgnored private weak var pushedSafariSheet: PushedSafariSheet?
     private enum PushedSafariAction {
         case open(URL)
         case dismiss
@@ -859,40 +859,36 @@ final class NativeAppLaunch {
         refreshPushedSafari()
     }
 
-    private func refreshPushedSafari(animated: Bool = true) {
+    private func refreshPushedSafari() {
         guard !pushedSafariIsTransitioning, let action = pendingPushedSafariAction else { return }
         pendingPushedSafariAction = nil
-        if let safari = pushedSafari, safari.presentingViewController != nil {
-            let replacing: Bool
+        if let sheet = pushedSafariSheet, let presenter = sheet.presentingViewController {
             switch action {
-            case .open:
-                pendingPushedSafariAction = action
-                replacing = true
+            case let .open(url):
+                sheet.show(url)
             case .dismiss:
-                replacing = false
-            }
-            pushedSafari = nil
-            pushedSafariIsTransitioning = true
-            safari.dismiss(animated: !replacing) { [weak self] in
-                // Safari's URL is set at initialization. Replace its controller
-                // without a second sheet opening animation.
-                self?.finishPushedSafariTransition(animateNextPresentation: !replacing)
+                pushedSafariSheet = nil
+                pushedSafariIsTransitioning = true
+                presenter.dismiss(animated: true) { [weak self] in self?.finishPushedSafariTransition() }
             }
         } else if case let .open(url) = action {
             guard var presenter = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
                 .first(where: { $0.activationState == .foregroundActive })?.keyWindow?.rootViewController else { return }
             while let presented = presenter.presentedViewController { presenter = presented }
-            let safari = SFSafariViewController(url: url)
-            safari.modalPresentationStyle = .pageSheet
-            pushedSafari = safari
+            let sheet = PushedSafariSheet()
+            sheet.modalPresentationStyle = .pageSheet
+            pushedSafariSheet = sheet
             pushedSafariIsTransitioning = true
-            presenter.present(safari, animated: animated) { [weak self] in self?.finishPushedSafariTransition() }
+            presenter.present(sheet, animated: true) { [weak self] in
+                sheet.show(url)
+                self?.finishPushedSafariTransition()
+            }
         }
     }
 
-    private func finishPushedSafariTransition(animateNextPresentation: Bool = true) {
+    private func finishPushedSafariTransition() {
         pushedSafariIsTransitioning = false
-        refreshPushedSafari(animated: animateNextPresentation)
+        refreshPushedSafari()
     }
 
     func dismissPushedViewUnavailableMessage() {
@@ -2656,3 +2652,47 @@ extension NativeAppLaunch {
     }
 }
 #endif
+
+/// The outer page sheet stays on screen when Focus replaces its Safari page.
+/// Each Safari controller is presented inside that sheet's presentation context.
+private final class PushedSafariSheet: UIViewController, SFSafariViewControllerDelegate {
+    private var pendingURL: URL?
+    private var isChangingPage = false
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        definesPresentationContext = true
+    }
+
+    func show(_ url: URL) {
+        pendingURL = url
+        applyPendingPage()
+    }
+
+    private func applyPendingPage() {
+        guard !isChangingPage, let url = pendingURL, !isBeingDismissed else { return }
+        isChangingPage = true
+        if let safari = presentedViewController {
+            // Safari takes its URL at initialization. The sheet remains presented
+            // while we replace the modal controller whose context is this sheet.
+            safari.dismiss(animated: false) { [weak self] in self?.finishedChangingPage() }
+        } else {
+            pendingURL = nil
+            let safari = SFSafariViewController(url: url)
+            safari.delegate = self
+            safari.transitioningDelegate = nil
+            safari.modalPresentationStyle = .overCurrentContext
+            present(safari, animated: false) { [weak self] in self?.finishedChangingPage() }
+        }
+    }
+
+    private func finishedChangingPage() {
+        isChangingPage = false
+        applyPendingPage()
+    }
+
+    func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+        presentingViewController?.dismiss(animated: true)
+    }
+}

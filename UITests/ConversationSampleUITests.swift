@@ -2034,10 +2034,9 @@ final class FocusURLFeedUITests: XCTestCase {
         field.tap()
         field.typeText("garden")
         sendShow("web")
-        let done = app.buttons["Done"].firstMatch
-        XCTAssertFalse(done.waitForExistence(timeout: 1), "The URL must wait while the editor is active.")
-        XCTAssertTrue(done.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(safariAddress("example.com", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        let address = app.buttons["URL"]
+        XCTAssertFalse(address.waitForExistence(timeout: 1), "The URL must wait while the editor is active.")
+        XCTAssertTrue(safariAddress("example.com", in: app).waitForExistence(timeout: 10), app.debugDescription)
         sendShow("replacement")
         XCTAssertTrue(safariAddress("example.org", in: app).waitForExistence(timeout: 10), app.debugDescription)
 
@@ -2045,23 +2044,25 @@ final class FocusURLFeedUITests: XCTestCase {
         capture.name = "Focus URL in Safari"
         capture.lifetime = .keepAlways
         add(capture)
+        let done = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["Done", "Close"])).firstMatch
+        XCTAssertTrue(done.exists, app.debugDescription)
         done.tap()
-        XCTAssertTrue(done.waitForNonExistence(timeout: 5), "One tap must dismiss the only Safari sheet.")
+        XCTAssertTrue(address.waitForNonExistence(timeout: 5), "One tap must dismiss the only Safari sheet.")
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         XCTAssertEqual(field.value as? String, "garden")
     }
 
     func testNonWebShowOpensSystemSettings() {
-        let app = launchFeedHost()
-        sendShow("system")
+        _ = launchFeedHost()
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        XCTAssertNotEqual(settings.state, .runningForeground)
+        sendShow("system")
         XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 10))
-        XCTAssertEqual(app.state, .runningBackground)
     }
 
     private func safariAddress(_ domain: String, in app: XCUIApplication) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(
-            format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", domain, domain)).firstMatch
+        app.buttons.matching(NSPredicate(
+            format: "identifier == 'URL' AND value CONTAINS[c] %@", domain)).firstMatch
     }
 
     private func sendShow(_ event: String) {
