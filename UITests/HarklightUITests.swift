@@ -240,19 +240,14 @@ final class HarklightUITests: XCTestCase {
             let offer = signup == "card" ? "Free for 15 days. Add a card to start your trial."
                                          : "Free for 15 days. No card needed."
             XCTAssertTrue(web.staticTexts[offer].waitForExistence(timeout: 20))
-            web.descendants(matching: .any).matching(
-                NSPredicate(format: "label BEGINSWITH %@", "I accept the Personal Terms")).firstMatch.tap()
+            let terms = web.switches.matching(
+                NSPredicate(format: "label BEGINSWITH %@", "I accept the Personal Terms")).firstMatch
+            XCTAssertTrue(terms.waitForExistence(timeout: 10))
+            terms.tap()
+            XCTAssertEqual(terms.value as? String, "1")
             attachScreenshot("Hosted release offer", from: app)
-            let address = web.textFields.firstMatch
-            address.tap()
-            app.typeText(emailAddress)
-            // WebKit can still report an empty field after typeText returns.
-            let entered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", emailAddress),
-                                                     object: address)
-            XCTAssertEqual(XCTWaiter.wait(for: [entered], timeout: 10), .completed)
             XCTAssertTrue(web.buttons["Email me a code"].exists)
-            // Submit from the focused field so the keyboard cannot obscure the button.
-            app.typeText("\n")
+            submitSignupField(web.textFields.firstMatch, text: emailAddress, in: app)
             codeField = web.textFields["Sign-in code"]
             XCTAssertTrue(codeField.waitForExistence(timeout: 20), "Hosted must show the signup code field.")
             submit = web.buttons["Sign in"]
@@ -280,9 +275,13 @@ final class HarklightUITests: XCTestCase {
             if code == nil { try await Task.sleep(for: .milliseconds(400)) }
         } while code == nil && ContinuousClock.now < deadline
         let deliveredCode = try XCTUnwrap(code, "The fixture mail sink must receive the sign-in code.")
-        codeField.tap()
-        app.typeText(deliveredCode)
-        submit.tap()
+        if signup != nil {
+            submitSignupField(codeField, text: deliveredCode, in: app)
+        } else {
+            codeField.tap()
+            app.typeText(deliveredCode)
+            submit.tap()
+        }
         if signup == "card" {
             completeTestCheckout(in: app, email: emailAddress)
         }
@@ -304,6 +303,25 @@ final class HarklightUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 25), app.debugDescription)
         XCTAssertFalse(app.textFields["sign-in-email"].exists)
+    }
+
+    private func submitSignupField(_ field: XCUIElement, text: String, in app: XCUIApplication) {
+        func enter() -> XCTWaiter.Result {
+            field.tap()
+            app.typeText(text)
+            let entered = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "value == %@", text), object: field)
+            return XCTWaiter.wait(for: [entered], timeout: 10)
+        }
+        var entry = enter()
+        // The simulator can drop the first input as its software keyboard
+        // collapses. Refocus only an empty field, before submitting anything.
+        if entry == .timedOut, field.value as? String == "" {
+            entry = enter()
+        }
+        XCTAssertEqual(entry, .completed)
+        // A button tap during the keyboard transition can just dismiss the keyboard.
+        app.typeText("\n")
     }
 
     private func completeTestCheckout(in app: XCUIApplication, email: String) {
