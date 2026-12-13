@@ -450,6 +450,7 @@ struct FYIList: View {
                     .inboxRowMotion(shrinking: shrinking.contains(item.id))
             }
             .harklightListSurface()
+            .animation(.default, value: compressMessages)
         }
         .overlay {
             if items.isEmpty {
