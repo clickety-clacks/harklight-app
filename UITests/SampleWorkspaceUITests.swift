@@ -43,6 +43,11 @@ final class SampleWorkspaceUITests: XCTestCase {
             app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-garden-seen",
                                    "--harklight-test-fyi-tab-switch"]
             app.launch()
+            // The FYI fixture can restore its list directly on compact screens.
+            if UIDevice.current.userInterfaceIdiom == .phone,
+               app.buttons["fyi-sort"].waitForExistence(timeout: 5) {
+                workspaceBackButton(in: app).tap()
+            }
             selectMessageTab("Replied", in: app)
             let card = app.buttons["replied-fyi"]
             XCTAssertTrue(card.waitForExistence(timeout: 5))
