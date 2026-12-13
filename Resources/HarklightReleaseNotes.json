@@ -6,12 +6,6 @@
       "testFlightBuildNumber": 144,
       "highlights": [
         {
-          "id": "animated-fyi-density",
-          "symbol": "text.alignleft",
-          "title": "Smoothly resize FYI messages",
-          "detail": "FYI messages now expand and shrink smoothly when you toggle Compress Messages."
-        },
-        {
           "id": "superseded-chat-history",
           "symbol": "bubble.left.and.bubble.right",
           "title": "Read chats after a request is replaced",
@@ -841,6 +835,12 @@
       "marketingVersion": "0.2.0",
       "testFlightBuildNumber": null,
       "highlights": [
+        {
+          "id": "animated-fyi-density",
+          "symbol": "text.alignleft",
+          "title": "Smoothly resize FYI messages",
+          "detail": "FYI messages now expand and shrink smoothly when you toggle Compress Messages."
+        },
         {
           "id": "progress-menu-and-chat",
           "symbol": "ellipsis",
