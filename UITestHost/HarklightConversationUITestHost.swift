@@ -335,7 +335,7 @@ private struct FocusURLFeedHost: View {
     @State private var fixture: FocusURLFeedFixture?
 
     var body: some View {
-        Group {
+        ZStack {
             if let fixture {
                 LiveContentView(store: fixture.store, samples: SampleLibrary(), launch: fixture.launch)
             }
