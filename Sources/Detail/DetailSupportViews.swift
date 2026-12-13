@@ -131,6 +131,8 @@ struct RequestDetailMetadata: View {
 struct RequestDetailLifecycleContent: View {
     let isCurrent: Bool
     let lifecycleText: String?
+    let supersedingMessageKeys: [RequestKey]
+    let messageLabel: (RequestKey, String) -> String
     let replyText: String?
     let seenStatus: InformationalSeenStatus?
     let localOperationStatus: String?
@@ -143,8 +145,10 @@ struct RequestDetailLifecycleContent: View {
         Group {
             if isCurrent {
                 if let lifecycleText {
-                    Text(lifecycleText)
-                        .font(.caption).foregroundStyle(secondaryTextColor)
+                    SupersededLifecycleStatus(text: lifecycleText,
+                        replacementKeys: supersedingMessageKeys, messageLabel: messageLabel,
+                        secondaryTextColor: secondaryTextColor)
+                        .font(.caption)
                         .accessibilityIdentifier("request-lifecycle-status")
                 }
                 if let replyText {
@@ -572,5 +576,33 @@ struct DetailMessageWarningsMenu: View {
         .tint(HarklightColor(token: .coral))
         .accessibilityLabel("Message warnings")
         .accessibilityIdentifier("request-message-warnings")
+    }
+}
+
+/// Uses the same destinations and ordering as the Replaced by section.
+struct SupersededLifecycleStatus: View {
+    let text: String
+    let replacementKeys: [RequestKey]
+    let messageLabel: (RequestKey, String) -> String
+    let secondaryTextColor: Color
+
+    var body: some View {
+        if replacementKeys.count == 1, let key = replacementKeys.first {
+            NavigationLink(value: RelatedMessageTarget.replacement(key)) {
+                Text(text)
+            }
+        } else if replacementKeys.count > 1 {
+            Menu {
+                ForEach(ReplacedByMessagesSection.orderedReplacementKeys(replacementKeys), id: \.self) { key in
+                    NavigationLink(value: RelatedMessageTarget.replacement(key)) {
+                        Text(messageLabel(key, String(localized: "Replacement message")))
+                    }
+                }
+            } label: {
+                Text(text)
+            }
+        } else {
+            Text(text).foregroundStyle(secondaryTextColor)
+        }
     }
 }

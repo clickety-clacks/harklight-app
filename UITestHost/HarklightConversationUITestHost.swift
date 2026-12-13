@@ -25,6 +25,28 @@ struct HarklightConversationUITestHost: App {
             do {
                 let fixture = try SampleFixtureDomain()
                 try fixture.populate()
+                if arguments.contains("--harklight-test-superseded-status") {
+                    let key = RequestKey(accountScope: fixture.context.identity.personID,
+                        senderID: ExactText("status-link"), messageID: ExactText("original"))
+                    let original = try JSONValue.parse(Data(#"{"title":"Earlier message"}"#.utf8))
+                    try fixture.domain.apply(RelayEvent(sequence: 1,
+                        body: .delivery(StoredRequest(key: key, originalPayload: original), .message)),
+                        context: fixture.context)
+                    let ids = arguments.contains("--multiple-replacements")
+                        ? ["replacement-z", "replacement-a"] : ["replacement-a"]
+                    for (index, id) in ids.enumerated() {
+                        let replacementKey = RequestKey(accountScope: key.accountScope,
+                            senderID: key.senderID, messageID: ExactText(id))
+                        let payload = try JSONValue.parse(Data(
+                            #"{"title":"\#(id)","supersedes":["original"]}"#.utf8))
+                        try fixture.domain.apply(RelayEvent(sequence: UInt64(index * 2 + 2),
+                            body: .delivery(StoredRequest(key: replacementKey, originalPayload: payload), .message)),
+                            context: fixture.context)
+                        try fixture.domain.apply(RelayEvent(sequence: UInt64(index * 2 + 3),
+                            body: .terminal(key, .superseded, nil)), context: fixture.context)
+                    }
+                    try fixture.viewModel.refreshFromDurableStore()
+                }
                 if arguments.contains("--harklight-test-inline-chat-sender") {
                     let message = SampleCatalog.messages.first { $0.id == "sample-information-0" }!
                     let key = fixture.key(for: message)
@@ -105,6 +127,13 @@ struct HarklightConversationUITestHost: App {
         guard !didPrepareNotificationFixture else { return }
         didPrepareNotificationFixture = true
 
+        if ProcessInfo.processInfo.arguments.contains("--harklight-test-superseded-status"),
+           let conversationFixture {
+            let key = RequestKey(accountScope: conversationFixture.context.identity.personID,
+                senderID: ExactText("status-link"), messageID: ExactText("original"))
+            testNotificationNavigation = NativeInboxNavigation(serial: 1, request: key, opensChat: false)
+            return
+        }
         guard ProcessInfo.processInfo.arguments.contains("--harklight-test-inline-chat-sender"),
               let conversationFixture else { return }
         let message = SampleCatalog.messages.first { $0.id == "sample-information-0" }!

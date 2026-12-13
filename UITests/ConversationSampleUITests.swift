@@ -3,6 +3,49 @@ import UIKit
 
 @MainActor
 final class ConversationSampleUITests: XCTestCase {
+    func testSupersededStatusOpensReplacement() {
+        verifySupersededStatus(multiple: false)
+    }
+
+    func testSupersededStatusOffersOrderedReplacements() {
+        verifySupersededStatus(multiple: true)
+    }
+
+    private func verifySupersededStatus(multiple: Bool) {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-superseded-status"]
+        if multiple { app.launchArguments.append("--multiple-replacements") }
+        app.launch()
+        let status = app.buttons["request-lifecycle-status"]
+        XCTAssertTrue(status.waitForExistence(timeout: 15), app.debugDescription)
+        let scroll = app.scrollViews["message-card-scroll"].firstMatch
+        for _ in 0..<6 where !status.isHittable { scroll.swipeUp() }
+        XCTAssertEqual(status.label, "Superseded")
+        let before = XCTAttachment(screenshot: app.screenshot())
+        before.name = multiple ? "superseded-multiple" : "superseded-single"
+        before.lifetime = .keepAlways
+        add(before)
+        status.tap()
+        if multiple {
+            let first = app.buttons["replacement-a"].firstMatch
+            let second = app.buttons["replacement-z"].firstMatch
+            XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(second.exists)
+            XCTAssertLessThan(first.frame.minY, second.frame.minY)
+            first.tap()
+        }
+        let heading = app.buttons["request-heading"]
+        let destination = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@", "replacement-a"), object: heading)
+        XCTAssertEqual(XCTWaiter.wait(for: [destination], timeout: 10), .completed, app.debugDescription)
+        let after = XCTAttachment(screenshot: app.screenshot())
+        after.name = "superseding-message"
+        after.lifetime = .keepAlways
+        add(after)
+    }
+
     func testSenderRevisionPreservesEarlierAnswerAboveTheRevisedForm() {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-revised-answer"]
