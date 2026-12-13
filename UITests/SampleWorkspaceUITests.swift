@@ -679,6 +679,29 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(sort.waitForExistence(timeout: 10), "The FYI list should reopen for the same account.")
     }
 
+    func testFYIDensityToggleSitsAtTrailingBottomEdge() {
+        XCUIDevice.shared.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-digest-compression",
+                               "--harklight-test-reset-digest-compression"]
+        app.launch()
+        defer { app.terminate() }
+        openFYIListIfNeeded(app)
+        let toggle = app.buttons["fyi-compress-messages"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        let toolbar = app.toolbars.containing(.button, identifier: "fyi-compress-messages").firstMatch
+        XCTAssertTrue(toolbar.exists)
+        XCTAssertGreaterThan(toggle.frame.midX, toolbar.frame.midX,
+                             "The density toggle sits at the trailing edge of the bottom bar.")
+        XCTAssertEqual(toggle.label, "Compress Messages, Off")
+        capture("fyi-density-trailing-full", app)
+        toggle.tap()
+        XCTAssertEqual(toggle.label, "Compress Messages, On")
+        capture("fyi-density-trailing-compressed", app)
+        toggle.tap()
+        XCTAssertEqual(toggle.label, "Compress Messages, Off")
+    }
+
     func testFYIDigestCompressesWrappedMessageToFiveLinesAndRestoresIt() {
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
@@ -745,10 +768,6 @@ final class SampleWorkspaceUITests: XCTestCase {
         }
 
         assertCompression(false)
-        let toolbar = app.toolbars.containing(.button, identifier: "fyi-compress-messages").firstMatch
-        XCTAssertTrue(toolbar.exists)
-        XCTAssertGreaterThan(toggle.frame.midX, toolbar.frame.midX,
-                             "The density toggle sits at the trailing edge of the bottom bar.")
         let fullHeight = body.frame.height
         let fullIcon = captureIcon("Full text icon, five horizontal lines")
 
