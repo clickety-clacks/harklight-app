@@ -1548,14 +1548,9 @@ extension ClientAPIv2Connection {
                                                      context: context)
             return
         case .alreadyAnswered, .alreadyRetracted:
-            let terminal: V2AnswerTerminalRefusal
-            if error.isAgentExitRetraction {
-                terminal = .askingAgentExited
-            } else {
-                terminal = error.token == .alreadyAnswered ? .alreadyAnswered : .alreadyRetracted
-            }
+            let terminal: V2AnswerTerminalRefusal = error.token == .alreadyAnswered ? .alreadyAnswered : .alreadyRetracted
             try repository.recordAnswerRefusedClosed(intent, operationID: operationID, v2Terminal: terminal,
-                                                      context: context)
+                                                      refusedByAgentExit: error.isAgentExitRetraction, context: context)
             if error.token == .alreadyAnswered,
                let itemID = try repository.lookupIntent(intent, context: context)?.requestKey.messageID,
                model.snapshot.items[itemID]?.shared != nil {

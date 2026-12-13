@@ -168,14 +168,12 @@ public enum AgentExitRetraction {
 public enum V2AnswerTerminalRefusal: String, Codable, Sendable {
     case alreadyAnswered
     case alreadyRetracted
-    case askingAgentExited
 
     var terminal: TerminalState { self == .alreadyAnswered ? .answered : .cleared }
     var evidence: String {
         switch self {
         case .alreadyAnswered: "This request was already answered."
         case .alreadyRetracted: "The sender retracted this message."
-        case .askingAgentExited: AgentExitRetraction.replyRefusal
         }
     }
 }
@@ -202,6 +200,7 @@ public struct Submission: Equatable, Codable, Sendable {
     public let contentFingerprint: String
     public var disposition: IntentDisposition
     public internal(set) var v2TerminalRefusal: V2AnswerTerminalRefusal? = nil
+    public internal(set) var refusedByAgentExit: Bool? = nil
 
     public var isNoComment: Bool { answerKind == .noComment }
 
