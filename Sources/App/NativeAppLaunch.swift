@@ -859,7 +859,7 @@ final class NativeAppLaunch {
         refreshPushedSafari()
     }
 
-    private func refreshPushedSafari() {
+    private func refreshPushedSafari(animated: Bool = true) {
         guard !pushedSafariIsTransitioning, let action = pendingPushedSafariAction else { return }
         pendingPushedSafariAction = nil
         if let safari = pushedSafari, safari.presentingViewController != nil {
@@ -873,21 +873,26 @@ final class NativeAppLaunch {
             }
             pushedSafari = nil
             pushedSafariIsTransitioning = true
-            safari.dismiss(animated: !replacing) { [weak self] in self?.finishPushedSafariTransition() }
+            safari.dismiss(animated: !replacing) { [weak self] in
+                // Safari's URL is set at initialization. Replace its controller
+                // without a second sheet opening animation.
+                self?.finishPushedSafariTransition(animateNextPresentation: !replacing)
+            }
         } else if case let .open(url) = action {
             guard var presenter = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
                 .first(where: { $0.activationState == .foregroundActive })?.keyWindow?.rootViewController else { return }
             while let presented = presenter.presentedViewController { presenter = presented }
             let safari = SFSafariViewController(url: url)
+            safari.modalPresentationStyle = .pageSheet
             pushedSafari = safari
             pushedSafariIsTransitioning = true
-            presenter.present(safari, animated: true) { [weak self] in self?.finishPushedSafariTransition() }
+            presenter.present(safari, animated: animated) { [weak self] in self?.finishPushedSafariTransition() }
         }
     }
 
-    private func finishPushedSafariTransition() {
+    private func finishPushedSafariTransition(animateNextPresentation: Bool = true) {
         pushedSafariIsTransitioning = false
-        refreshPushedSafari()
+        refreshPushedSafari(animated: animateNextPresentation)
     }
 
     func dismissPushedViewUnavailableMessage() {

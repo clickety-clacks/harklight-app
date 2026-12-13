@@ -2027,7 +2027,7 @@ final class FocusURLFeedUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    func testWebShowWaitsWhileTypingAndDoneReturnsToSearch() {
+    func testWebShowWaitsWhileTypingAndReplacesTheOpenSafariPage() {
         let app = launchFeedHost()
         let field = workspaceSearchField(in: app)
         XCTAssertTrue(field.waitForExistence(timeout: 5))
@@ -2037,12 +2037,16 @@ final class FocusURLFeedUITests: XCTestCase {
         let done = app.buttons["Done"].firstMatch
         XCTAssertFalse(done.waitForExistence(timeout: 1), "The URL must wait while the editor is active.")
         XCTAssertTrue(done.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(safariAddress("example.com", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        sendShow("replacement")
+        XCTAssertTrue(safariAddress("example.org", in: app).waitForExistence(timeout: 10), app.debugDescription)
 
         let capture = XCTAttachment(screenshot: app.screenshot())
         capture.name = "Focus URL in Safari"
         capture.lifetime = .keepAlways
         add(capture)
         done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5), "One tap must dismiss the only Safari sheet.")
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         XCTAssertEqual(field.value as? String, "garden")
     }
@@ -2053,6 +2057,11 @@ final class FocusURLFeedUITests: XCTestCase {
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 10))
         XCTAssertEqual(app.state, .runningBackground)
+    }
+
+    private func safariAddress(_ domain: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(
+            format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", domain, domain)).firstMatch
     }
 
     private func sendShow(_ event: String) {

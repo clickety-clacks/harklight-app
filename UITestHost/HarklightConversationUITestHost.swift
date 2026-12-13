@@ -388,7 +388,7 @@ private final class FocusURLFeedTransport: ClientAPITransport {
         self.deviceID = deviceID
         self.systemURL = systemURL
         let center = CFNotificationCenterGetDarwinNotifyCenter()
-        for event in ["web", "system"] {
+        for event in ["web", "replacement", "system"] {
             let name = "co.clicketyclacks.harklight-test.focus-url.\(event)" as CFString
             // The runner signals a feed event without tapping the app or disturbing editor focus.
             CFNotificationCenterAddObserver(center, Unmanaged.passUnretained(self).toOpaque(),
@@ -406,7 +406,12 @@ private final class FocusURLFeedTransport: ClientAPITransport {
     }
 
     private func pushShow(named name: String) {
-        let url = name.hasSuffix(".web") ? "https://example.com" : systemURL
+        let url: String
+        switch name.split(separator: ".").last {
+        case "web": url = "https://example.com"
+        case "replacement": url = "https://example.org"
+        default: url = systemURL
+        }
         let data = Data(#"{"show_id":"\#(UUID().uuidString)","device_id":"\#(deviceID)","target":"url","url":"\#(url)","held_ms":0}"#.utf8)
         events.continuation.yield(.show(data))
     }

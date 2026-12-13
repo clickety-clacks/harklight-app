@@ -851,7 +851,7 @@
           "id": "focus-show-url",
           "symbol": "safari",
           "title": "Open links sent through Focus",
-          "detail": "Web links an agent shows open in Safari inside Harklight. Tap Done to return to the screen you were on. Other links open through the system."
+          "detail": "Web links an agent shows open in a Safari sheet inside Harklight. Each new web link replaces the current page. Tap Done to return to the screen you were on. Other links open through the system."
         },
         {
           "id": "superseded-status-link",
