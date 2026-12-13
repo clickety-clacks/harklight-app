@@ -686,7 +686,7 @@ private struct FYIDigestMessageBody: View {
     }
 
     /// Recompute layout at each interpolated height so native List cells resize too.
-    private struct TransitionHeight: AnimatableModifier {
+    private nonisolated struct TransitionHeight: AnimatableModifier {
         var height: CGFloat
         let active: Bool
         var animatableData: CGFloat {
