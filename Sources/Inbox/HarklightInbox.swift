@@ -561,6 +561,21 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         openMessage = visibleOpenMessage.flatMap { try? JSONEncoder().encode($0) }
     }
 
+    /// Whether a saved step would show its message rather than a "not
+    /// available" screen, by the same rules as `navigationDestination`.
+    private func shows(_ target: RelatedMessageTarget) -> Bool {
+        guard let store = conversationStore else { return false }
+        switch target {
+        case let .fyi(key), let .progressBar(key):
+            return store.request(for: key) != nil && !store.isRetracted(key)
+        case let .supersedes(key), let .replacement(key):
+            return store.request(for: key) != nil
+        case let .supersedesLookup(replacement, originalID):
+            return store.cachedSupersedesTarget(originalID, relativeTo: replacement)
+                .map { store.request(for: $0) != nil } ?? false
+        }
+    }
+
     /// Reopens the message saved for this account, if it is still here and no
     /// pushed page or link is being opened.
     private func restoreOpenMessage() -> Bool {
@@ -571,7 +586,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
               let saved = try? JSONDecoder().decode(SavedOpenMessage.self, from: openMessage),
               saved.profile == profile,
               let key = detailRequest(selection: saved.selection, path: saved.path),
-              conversationStore?.request(for: key) != nil else { return false }
+              conversationStore?.request(for: key) != nil,
+              saved.path.allSatisfy(shows) else { return false }
         let tab: InboxWorkspaceTab
         if case let .request(root) = saved.selection {
             guard currentItem(for: saved.selection) != nil else { return false }
