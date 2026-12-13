@@ -724,8 +724,8 @@ struct ReplacedByMessagesSection: View {
     let messageLabel: (RequestKey, String) -> String
     let secondaryTextColor: Color
 
-    private var orderedReplacementKeys: [RequestKey] {
-        replacementKeys.sorted {
+    static func orderedReplacementKeys(_ keys: [RequestKey]) -> [RequestKey] {
+        keys.sorted {
             if $0.senderID.rawValue != $1.senderID.rawValue {
                 return $0.senderID.rawValue < $1.senderID.rawValue
             }
@@ -739,7 +739,7 @@ struct ReplacedByMessagesSection: View {
                 Text("Replaced by")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(secondaryTextColor)
-                ForEach(orderedReplacementKeys, id: \.self) { replacementKey in
+                ForEach(Self.orderedReplacementKeys(replacementKeys), id: \.self) { replacementKey in
                     NavigationLink(value: RelatedMessageTarget.replacement(replacementKey)) {
                         Text(messageLabel(replacementKey, String(localized: "Replacement message")))
                             .font(.subheadline)

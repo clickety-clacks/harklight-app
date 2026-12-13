@@ -1,6 +1,18 @@
 {
   "entries": [
     {
+      "id": "superseded-message-navigation",
+      "marketingVersion": "0.2.0",
+      "highlights": [
+        {
+          "id": "superseded-status-link",
+          "symbol": "arrow.right",
+          "title": "Open the replacement message",
+          "detail": "Tap Superseded on a message to open the message that replaced it."
+        }
+      ]
+    },
+    {
       "id": "post-139-inbox-and-chat-updates",
       "marketingVersion": "0.1.0",
       "testFlightBuildNumber": 144,
