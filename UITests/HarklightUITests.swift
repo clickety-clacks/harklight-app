@@ -849,9 +849,11 @@ final class HarklightUITests: XCTestCase {
         app.buttons["Sign in"].tap()
     }
 
-    func testSignedOutFormStartsNeutral() throws {
-        let app = XCUIApplication()
-        app.launch()
+    func testSignedOutFormStartsNeutral() async throws {
+        let host = try SignInLoopbackHost(personID: "sample-neutral-sign-in")
+        defer { host.close() }
+        let app = try await launchSignup(host)
+        defer { app.terminate() }
         XCTAssertTrue(app.staticTexts["Sign in"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.textFields["sign-in-email"].exists)
         XCTAssertTrue(app.buttons["Email me a code"].exists)
