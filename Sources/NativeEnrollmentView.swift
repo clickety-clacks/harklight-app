@@ -410,46 +410,63 @@ struct NativeSharedSignInView: View {
                 NativeSignInPage(title: "Sign in") {
                     emailForm
                         .task { await prepareSignup() }
-                    if canResumeSignIn {
-                        Button("Continue previous sign-in") { run(resumeSignIn) }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Other ways to sign in")
+                            .font(.footnote).foregroundStyle(.hkSecondary).padding(.leading, 4)
+                        VStack(spacing: 0) {
+                            if canResumeSignIn {
+                                NativeSignInOption("Continue previous sign-in", detail: "Pick up where you left off", symbol: "arrow.clockwise") { run(resumeSignIn) }
+                                Divider()
+                            }
+                            NativeSignInOption("Sign in to a Server", detail: "A Server you or your team hosts", symbol: "server.rack") {
+                                focus = nil
+                                step = .standalone
+                            }
+                            Divider()
+                            NativeSignInOption("Sign in with an invite", detail: "Paste an invitation link", symbol: "ticket") {
+                                focus = nil
+                                step = .invitation
+                            }
+                            if !addingAccount, !launch.signedInAccounts.isEmpty {
+                                Divider()
+                                NativeSignInOption("Switch account", detail: UIDevice.current.userInterfaceIdiom == .pad ? "Already signed in on this iPad" : "Already signed in on this iPhone", symbol: "person.crop.circle") { showingAccounts = true }
+                            }
+                        }
+                        .background(.hkGroup, in: RoundedRectangle(cornerRadius: 24))
+                        .overlay { RoundedRectangle(cornerRadius: 24).stroke(.hkLine, lineWidth: 1) }
                     }
-                    if !addingAccount { recoveryOptions }
-                    Spacer(minLength: 20)
-                    Divider()
-                    Button {
-                        focus = nil
-                        step = .standalone
-                    } label: {
-                        Label("Sign in to a Server", systemImage: "server.rack")
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 8)
+                    if signupURL != nil {
+                        HStack(spacing: 6) {
+                            Text("New to Harklight?").foregroundStyle(.hkSecondary)
+                            Button("Sign up") { passkeyTask = run(signUp) }
+                                .fontWeight(.semibold)
+                                .accessibilityIdentifier("hosted-sign-up")
+                        }
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                     }
-                    .buttonStyle(.borderless)
-                    Button {
-                        focus = nil
-                        step = .invitation
-                    } label: {
-                        Label("Sign in with an invite", systemImage: "ticket")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .buttonStyle(.borderless)
                 }
             case .code:
                 NativeSignInPage(title: "Enter your sign-in code") {
-                    backButton
                     codeForm
+                    NativeSignInFooter { backButton }
                 }
             case let .account(accounts):
                 NativeSignInPage(title: "Choose an account") {
-                    backButton
-                    ForEach(accounts) { account in
-                        Button(account.label) {
-                            run {
-                                guard let attempt else { throw URLError(.badServerResponse) }
-                                try await advance(attempt.choose(account))
+                    VStack(spacing: 0) {
+                        ForEach(accounts) { account in
+                            NativeSignInOption(account.label, detail: nil, symbol: "person.crop.circle") {
+                                run {
+                                    guard let attempt else { throw URLError(.badServerResponse) }
+                                    try await advance(attempt.choose(account))
+                                }
                             }
+                            if account.id != accounts.last?.id { Divider() }
                         }
-                        .buttonStyle(.bordered)
                     }
+                    .background(.hkGroup, in: RoundedRectangle(cornerRadius: 24))
+                    NativeSignInFooter { backButton }
                     status
                 }
             case .finishing:
@@ -458,8 +475,8 @@ struct NativeSharedSignInView: View {
                         ProgressView("Opening your account…")
                     } else {
                         primary("Try again") { run(finish) }
-                        backButton
                         status
+                        NativeSignInFooter { backButton }
                     }
                 }
             case .standalone:
@@ -497,56 +514,62 @@ struct NativeSharedSignInView: View {
 
     private var emailForm: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Email address").font(.subheadline.weight(.semibold))
-            TextField("you@example.com", text: $email)
+            Text("Email address").font(.footnote.weight(.semibold)).foregroundStyle(.hkSecondary)
+            TextField("you@example.com", text: $email, prompt: Text("you@example.com").foregroundStyle(HarklightColor(token: .placeholder)))
                 .accessibilityLabel("Email address")
                 .accessibilityIdentifier("sign-in-email")
                 .keyboardType(.emailAddress)
                 .textContentType(.emailAddress)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .textFieldStyle(.roundedBorder)
+                .modifier(NativeSignInField(focused: focus == .email))
                 .focused($focus, equals: .email)
-            primary("Email me a code") { run(requestCode) }
-                .disabled(email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            primary("Email me a code") {
+                if email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { focus = .email }
+                else { run(requestCode) }
+            }
+            status
             if passkeyAvailable {
+                HStack(spacing: 14) {
+                    Rectangle().fill(.hkLine).frame(height: 1)
+                    Text("or").font(.footnote).foregroundStyle(.hkSecondary)
+                    Rectangle().fill(.hkLine).frame(height: 1)
+                }.padding(.vertical, 4)
                 Button {
                     passkeyTask = run {
                         defer { passkeyTask = nil }
                         try await signInWithPasskey()
                     }
                 } label: {
-                    Text("Use a passkey").frame(maxWidth: .infinity)
+                    Label("Use a passkey", systemImage: "person.badge.key")
+                        .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(NativeSignInButtonStyle(outlined: true))
             }
-            if signupURL != nil {
-                Button("Sign up") { passkeyTask = run(signUp) }
-                    .frame(maxWidth: .infinity)
-                    .accessibilityIdentifier("hosted-sign-up")
-            }
-            status
         }
     }
 
     private var codeForm: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("If you can sign in with that address, we’ll email you a code.")
-                .foregroundStyle(.hkSecondary)
-            Text("Sign-in code").font(.subheadline.weight(.semibold))
-            SecureField("Sign-in code", text: $code)
+                .font(.subheadline).multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity).foregroundStyle(.hkSecondary)
+                .padding(.bottom, 14)
+            Text("Sign-in code").font(.footnote.weight(.semibold)).foregroundStyle(.hkSecondary)
+            SecureField("Sign-in code", text: $code, prompt: Text("Sign-in code").foregroundStyle(HarklightColor(token: .placeholder)))
                 .accessibilityIdentifier("sign-in-code")
                 .keyboardType(.numberPad)
                 .textContentType(.oneTimeCode)
-                .textFieldStyle(.roundedBorder)
+                .modifier(NativeSignInField(focused: focus == .code))
                 .focused($focus, equals: .code)
             primary("Sign in") {
+                if code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { focus = .code; return }
                 run {
                     guard let attempt else { throw URLError(.badServerResponse) }
                     try await advance(attempt.verify(code.trimmingCharacters(in: .whitespacesAndNewlines)))
                 }
             }
-            .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            status
             Button("Send a new code") {
                 run {
                     guard let attempt else { throw URLError(.badServerResponse) }
@@ -554,13 +577,7 @@ struct NativeSharedSignInView: View {
                     code = ""
                 }
             }
-            status
-        }
-    }
-
-    @ViewBuilder private var recoveryOptions: some View {
-        if !launch.signedInAccounts.isEmpty {
-            Button("Switch account") { showingAccounts = true }
+            .fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 44)
         }
     }
 
@@ -571,7 +588,7 @@ struct NativeSharedSignInView: View {
 
     @ViewBuilder private var status: some View {
         if let message {
-            Text(message).font(.footnote)
+            NativeSignInNotice(message: message)
             if launch.diagnostics.hasEvents {
                 ShareLink(item: launch.diagnostics.shareText) {
                     Label("Share diagnostic history", systemImage: "square.and.arrow.up")
@@ -585,7 +602,7 @@ struct NativeSharedSignInView: View {
         Button(action: action) {
             Text(title).frame(maxWidth: .infinity)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(NativeSignInButtonStyle())
     }
 
     private func prepareSignup() async {
@@ -731,6 +748,8 @@ private struct NativeStandaloneSignInView: View {
     let close: () -> Void
     let onSignIn: () -> Void
 
+    @FocusState private var field: Field?
+    private enum Field { case server, code }
     @State private var server = ""
     @State private var origin: URL?
     @State private var code = ""
@@ -740,16 +759,16 @@ private struct NativeStandaloneSignInView: View {
 
     var body: some View {
         NativeSignInPage(title: origin == nil ? "Sign in to a Server" : "Enter your sign-in code") {
-            Button(action: goBack) { Label(origin == nil ? "Sign-in options" : "Change server",
-                                          systemImage: "chevron.left") }
-                .buttonStyle(.borderless)
             if let origin {
                 codeForm(for: origin)
             } else {
                 serverForm
             }
             if let message {
-                Text(message).font(.footnote)
+                NativeSignInNotice(message: message)
+            }
+            NativeSignInFooter {
+                Button(action: goBack) { Label(origin == nil ? "Sign-in options" : "Change server", systemImage: "chevron.left") }
             }
         }
         .disabled(operation != nil)
@@ -761,38 +780,48 @@ private struct NativeStandaloneSignInView: View {
             Text("Enter the HTTPS address you use to open your server’s dashboard.")
                 .foregroundStyle(.hkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("HTTPS dashboard address").font(.subheadline.weight(.semibold))
-            TextField("https://harklight.example.com", text: $server)
+            Text("HTTPS dashboard address").font(.footnote.weight(.semibold)).foregroundStyle(.hkSecondary)
+            TextField("https://harklight.example.com", text: $server, prompt: Text("https://harklight.example.com").foregroundStyle(HarklightColor(token: .placeholder)))
                 .accessibilityLabel("HTTPS dashboard address")
                 .accessibilityIdentifier("sign-in-server")
+                .focused($field, equals: .server)
                 .keyboardType(.URL)
                 .textContentType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .textFieldStyle(.roundedBorder)
-            primary("Continue") { run(discover) }
-                .disabled(server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .modifier(NativeSignInField(focused: field == .server))
+            primary("Continue") {
+                if server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { field = .server }
+                else { run(discover) }
+            }
         }
     }
 
     private func codeForm(for origin: URL) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(origin.absoluteString)
+            Label(origin.absoluteString, systemImage: "server.rack")
+                .font(.subheadline)
+                .padding(.horizontal, 14).padding(.vertical, 7)
+                .background(.hkGroup, in: Capsule())
+                .frame(maxWidth: .infinity)
                 .foregroundStyle(.hkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("sign-in-server-destination")
             Text("Enter the one-time sign-in code issued by the owner of this server.")
                 .foregroundStyle(.hkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("One-time sign-in code").font(.subheadline.weight(.semibold))
-            SecureField("One-time sign-in code", text: $code)
+            Text("One-time sign-in code").font(.footnote.weight(.semibold)).foregroundStyle(.hkSecondary)
+            SecureField("One-time sign-in code", text: $code, prompt: Text("One-time sign-in code").foregroundStyle(HarklightColor(token: .placeholder)))
                 .accessibilityIdentifier("sign-in-code")
+                .focused($field, equals: .code)
                 .textContentType(.oneTimeCode)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .textFieldStyle(.roundedBorder)
-            primary("Sign in") { run { try await signIn(to: origin) } }
-                .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .modifier(NativeSignInField(focused: field == .code))
+            primary("Sign in") {
+                if code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { field = .code }
+                else { run { try await signIn(to: origin) } }
+            }
             if canResumeSignIn {
                 Button("Continue previous sign-in") { run { try await resumeSignIn(at: origin) } }
             }
@@ -801,7 +830,7 @@ private struct NativeStandaloneSignInView: View {
 
     private func primary(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
         Button(action: action) { Text(title).frame(maxWidth: .infinity) }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(NativeSignInButtonStyle())
     }
 
     private func goBack() {
@@ -876,34 +905,150 @@ private struct NativeStandaloneSignInView: View {
     }
 }
 
-/// The sign-in steps share the same brand, reading width, and background.
+/// The sign-in steps share the approved compact layout and regular-width card.
 private struct NativeSignInPage<Content: View>: View {
     let title: LocalizedStringKey
     @ViewBuilder let content: Content
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         GeometryReader { geometry in
+            let regular = sizeClass == .regular && geometry.size.width >= 600
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(spacing: 26) {
                     Image("HarklightLockup")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: HarklightDesignSystem.shape(.brandHeaderWidth))
+                        .resizable().scaledToFit()
+                        .frame(height: regular ? 40 : 36)
                         .accessibilityLabel("Harklight")
-                    Text(title).font(.largeTitle.bold())
-                        .accessibilityAddTraits(.isHeader)
-                    content
+                    VStack(spacing: 26) {
+                        NativeSignInHeading(title: title)
+                        VStack(alignment: .leading, spacing: 20) { content }
+                    }
+                    .padding(.horizontal, regular ? 36 : 0)
+                    .padding(.top, regular ? 32 : 0)
+                    .padding(.bottom, regular ? 36 : 0)
+                    .background {
+                        if regular {
+                            RoundedRectangle(cornerRadius: 24).fill(.hkPanel)
+                                .overlay { RoundedRectangle(cornerRadius: 24).stroke(.hkLine, lineWidth: 1) }
+                        }
+                    }
                 }
-                .padding(24)
-                .frame(maxWidth: 430, alignment: .leading)
-                .frame(minHeight: geometry.size.height, alignment: .topLeading)
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: regular ? 440 : 480)
+                .padding(.horizontal, 24)
+                .padding(.top, regular ? 28 : 36)
+                .padding(.bottom, regular ? 96 : 24)
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height,
+                       alignment: regular ? .center : .top)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .foregroundStyle(.hkText)
         .background { Rectangle().fill(.hkBackground).ignoresSafeArea() }
         .tint(HarklightDesignSystem.palette(for: colorScheme).link)
+    }
+}
+
+private struct NativeSignInHeading: View {
+    let title: LocalizedStringKey
+    var body: some View {
+        Text(title).harklightType(.screenTitle)
+            .multilineTextAlignment(.center).frame(maxWidth: .infinity)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct NativeSignInOption: View {
+    let title: String
+    let detail: String?
+    let symbol: String
+    let action: () -> Void
+
+    init(_ title: String, detail: String?, symbol: String, action: @escaping () -> Void) {
+        self.title = title; self.detail = detail; self.symbol = symbol; self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol).font(.title3).foregroundStyle(.hkSecondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.callout).foregroundStyle(.hkText)
+                    if let detail { Text(detail).font(.footnote).foregroundStyle(.hkSecondary) }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.hkSecondary)
+            }
+            .padding(.horizontal, 18).padding(.vertical, 10)
+            .frame(minHeight: 62)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityHint(detail ?? "")
+    }
+}
+
+private struct NativeSignInFooter<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View {
+        VStack(spacing: 8) {
+            Divider()
+            content.font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+        }
+    }
+}
+
+private struct NativeSignInField: ViewModifier {
+    var focused = false
+    @Environment(\.colorScheme) private var colorScheme
+    func body(content: Content) -> some View {
+        let palette = HarklightDesignSystem.palette(for: colorScheme)
+        content
+            .textFieldStyle(.plain)
+            .padding(.horizontal, 16).padding(.vertical, 14)
+            .frame(minHeight: HarklightDesignSystem.shape(.signInControlHeight))
+            .background(.hkField, in: RoundedRectangle(cornerRadius: 12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(focused ? palette.link : palette.fieldLine, lineWidth: focused ? 2 : 1)
+            }
+    }
+}
+
+private struct NativeSignInButtonStyle: ButtonStyle {
+    var outlined = false
+    @Environment(\.colorScheme) private var colorScheme
+    func makeBody(configuration: Configuration) -> some View {
+        let palette = HarklightDesignSystem.palette(for: colorScheme)
+        configuration.label
+            .font(.body.weight(.semibold))
+            .padding(.horizontal, 16).padding(.vertical, 14)
+            .frame(maxWidth: .infinity, minHeight: HarklightDesignSystem.shape(.signInControlHeight))
+            .foregroundStyle(outlined ? palette.link : palette.onAccent)
+            .background {
+                Capsule().fill(outlined ? Color.clear : palette.accentFill)
+            }
+            .overlay {
+                Capsule().stroke(outlined ? palette.link : Color.clear, lineWidth: outlined ? 1.5 : 1)
+            }
+            .opacity(configuration.isPressed ? 0.75 : 1)
+    }
+}
+
+private struct NativeSignInNotice: View {
+    let message: String
+    @Environment(\.colorScheme) private var colorScheme
+    var body: some View {
+        let palette = HarklightDesignSystem.palette(for: colorScheme)
+        Label {
+            Text(message)
+        } icon: {
+            Image(systemName: "exclamationmark.circle").foregroundStyle(palette.coral)
+        }
+            .font(.footnote).padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.typeTint(.error), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
@@ -914,38 +1059,41 @@ struct NativeSignInInvitationEntry: View {
     let close: () -> Void
 
     @Environment(\.openURL) private var openURL
+    @FocusState private var invitationFocused: Bool
     @State private var invitation = ""
     @State private var message: String?
     @State private var hostedSignIn: HostedSignInPresentation?
 
     var body: some View {
         NativeSignInPage(title: "Sign in with an invite") {
-            Button(action: close) { Label("Sign-in options", systemImage: "chevron.left") }
-                .buttonStyle(.borderless)
             if addingAccount {
                 Text("Paste the full phone invitation from the owner of the account you want to add.")
                     .foregroundStyle(.hkSecondary)
             }
             VStack(alignment: .leading, spacing: 8) {
-                Text("Invitation link").font(.subheadline.weight(.semibold))
-                SecureField("Paste the full link", text: $invitation)
+                Text("Invitation link").font(.footnote.weight(.semibold)).foregroundStyle(.hkSecondary)
+                SecureField("Paste the full link", text: $invitation, prompt: Text("Paste the full link").foregroundStyle(HarklightColor(token: .placeholder)))
                     .textContentType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
-                    .textFieldStyle(.roundedBorder)
+                    .focused($invitationFocused)
+                    .modifier(NativeSignInField(focused: invitationFocused))
                     .accessibilityLabel("Invitation link")
             }
-            Button(action: continueWithInvitation) {
+            Button {
+                if invitation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { invitationFocused = true }
+                else { continueWithInvitation() }
+            } label: {
                 Label("Check invitation", systemImage: "arrow.right")
                     .labelStyle(.titleAndIcon)
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(invitation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .buttonStyle(NativeSignInButtonStyle())
             .accessibilityIdentifier("sign-in-invitation-continue")
-            if let message {
-                Text(message).font(.footnote)
+            if let message { NativeSignInNotice(message: message) }
+            NativeSignInFooter {
+                Button(action: close) { Label("Sign-in options", systemImage: "chevron.left") }
             }
         }
         .sheet(item: $hostedSignIn) { pending in

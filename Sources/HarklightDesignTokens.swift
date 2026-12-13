@@ -123,6 +123,8 @@ struct HarklightDesignSource: Decodable, Sendable {
         let label: String
         let line: String
         let raised: String
+        let fieldLine: String
+        let placeholder: String
         let field: String
         let panel: String
         let chatBackground: String
@@ -178,6 +180,8 @@ struct HarklightDesignSource: Decodable, Sendable {
         var label: Color { Color(harklightToken: color.label) }
         var line: Color { Color(harklightToken: color.line) }
         var raised: Color { Color(harklightToken: color.raised) }
+        var fieldLine: Color { Color(harklightToken: color.fieldLine) }
+        var placeholder: Color { Color(harklightToken: color.placeholder) }
         var field: Color { Color(harklightToken: color.field) }
         var panel: Color { Color(harklightToken: color.panel) }
         var chatBackground: Color { Color(harklightToken: color.chatBackground) }
@@ -247,6 +251,7 @@ struct HarklightDesignSource: Decodable, Sendable {
 }
 
 enum HarklightShape: String, CaseIterable, Sendable {
+    case signInControlHeight
     case card
     case small
     case settingsGroup
@@ -398,7 +403,7 @@ extension HarklightDesignSource.Appearance {
 /// views can use tokens wherever a shape style is accepted.
 struct HarklightColor: ShapeStyle {
     enum Token: Sendable {
-        case background, text, secondary, label, line, raised, field, panel, chatBackground, group
+        case background, text, secondary, label, line, raised, field, fieldLine, placeholder, panel, chatBackground, group
         case amber, teal, sky, violet, coral, onBeam, inverse, onInverse, accentFill, onAccent, link
     }
 
@@ -413,6 +418,8 @@ struct HarklightColor: ShapeStyle {
         case .label: palette.label
         case .line: palette.line
         case .raised: palette.raised
+        case .fieldLine: palette.fieldLine
+        case .placeholder: palette.placeholder
         case .field: palette.field
         case .panel: palette.panel
         case .chatBackground: palette.chatBackground

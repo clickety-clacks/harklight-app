@@ -35,6 +35,7 @@ extension EnvironmentValues {
 /// and scale with Dynamic Type.
 enum HarklightTextStyle: String, CaseIterable, Sendable {
     case brand
+    case screenTitle
     case rowTitle
     case inboxMessageTitle
     case rowByline
