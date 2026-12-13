@@ -475,7 +475,9 @@ struct FYIList: View {
                 ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) {
                     Button {
-                        compressMessages.toggle()
+                        withAnimation {
+                            compressMessages.toggle()
+                        }
                     } label: {
                         Image(uiImage: compressMessages ? FYIDigestDensityIcon.compressed : FYIDigestDensityIcon.full)
                     }
