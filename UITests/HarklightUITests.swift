@@ -2,6 +2,7 @@ import XCTest
 import UIKit
 import Network
 import Security
+import CryptoKit
 import AttentionDomain
 
 @MainActor
@@ -492,11 +493,20 @@ final class HarklightUITests: XCTestCase {
         let origin = try XCTUnwrap(environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"])
         let email = try XCTUnwrap(environment["HARKLIGHT_HOSTED_FIXTURE_EMAIL"])
         let mail = try XCTUnwrap(environment["HARKLIGHT_HOSTED_FIXTURE_MAIL"].flatMap(URL.init(string:)))
-        try await hostedJourney(origin: origin, emailAddress: email, mailURL: mail, signup: mode)
+        if mode == "card_date" {
+            let fixtureOrigin = URL(string: origin).flatMap { url in
+                url.scheme == "https" && url.host != nil && url.host != "app.harklight.net" ? url : nil
+            }
+            try await hostedJourney(origin: origin, emailAddress: email, mailURL: mail, signup: "card",
+                                    checkoutDateFixture: try XCTUnwrap(fixtureOrigin, "Requires isolated Hosted HTTPS."))
+        } else {
+            try await hostedJourney(origin: origin, emailAddress: email, mailURL: mail, signup: mode)
+        }
     }
 
     private func hostedJourney(origin: String, emailAddress: String, mailURL: URL,
-                               signup: String? = nil, question: String? = nil) async throws {
+                               signup: String? = nil, question: String? = nil,
+                               checkoutDateFixture: URL? = nil) async throws {
         struct Mail: Decodable {
             let id: String
             let to: [String]
@@ -568,6 +578,10 @@ final class HarklightUITests: XCTestCase {
             app.typeText(deliveredCode)
             submit.tap()
         }
+        if let checkoutDateFixture {
+            try await verifyCheckoutDateBeforeSubmission(in: app, fixture: checkoutDateFixture, email: emailAddress)
+            return
+        }
         if signup == "card" {
             try completeTestCheckout(in: app, email: emailAddress)
         }
@@ -591,40 +605,85 @@ final class HarklightUITests: XCTestCase {
         XCTAssertFalse(app.textFields["sign-in-email"].exists)
     }
 
-    // The Hosted report keeps only the failing source location. Attribute
-    // shared helper failures to the individual field at the call site.
     private func submitSignupField(_ field: XCUIElement, text: String, stage: String, in app: XCUIApplication,
                                    file: StaticString = #filePath, line: UInt = #line) throws {
-        try XCTContext.runActivity(named: "Hosted signup: \(stage) entry") { _ in
-            _ = try XCTUnwrap(field.waitForExistence(timeout: 10) ? field : nil,
-                              "Hosted signup \(stage) field did not appear.", file: file, line: line)
-            let visibleField = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            func enter() -> XCTWaiter.Result {
-                visibleField.tap()
-                app.typeText(text)
-                let entered = XCTNSPredicateExpectation(
-                    predicate: NSPredicate(format: "value == %@", text), object: field)
-                return XCTWaiter.wait(for: [entered], timeout: 10)
-            }
+        try enterHostedField(field, text: text, stage: stage, in: app, file: file, line: line)
+        // Return acts on the field we just verified, even during the keyboard transition.
+        app.typeText("\n")
+    }
 
-            var entry = enter()
-            if entry == .timedOut, let observed = field.value as? String,
-               observed.isEmpty || observed == field.placeholderValue {
-                // WebKit can expose its placeholder as the value of an empty field.
-                entry = enter()
+    private func requireHostedField(_ condition: Bool, stage: String, category: String,
+                                    file: StaticString = #filePath, line: UInt = #line) throws {
+        _ = try XCTUnwrap(condition ? true : nil, "Hosted field [\(stage)] [\(category)]",
+                          file: file, line: line)
+    }
+
+    private func enterHostedField(_ field: XCUIElement, text: String, stage: String, in app: XCUIApplication,
+                                  file: StaticString = #filePath, line: UInt = #line) throws {
+        func require(_ condition: Bool, _ category: String) throws {
+            try requireHostedField(condition, stage: stage, category: category, file: file, line: line)
+        }
+        func observedText() -> String? {
+            guard field.exists, let value = field.value as? String else { return nil }
+            return value == field.placeholderValue ? "" : value
+        }
+        func readText(_ observed: String?) throws -> String {
+            try XCTUnwrap(observed, "Hosted field [\(stage)] [unreadable]", file: file, line: line)
+        }
+        func mismatch(_ observed: String, expected: String) -> String {
+            if observed.isEmpty { return "empty" }
+            return expected.hasPrefix(observed) ? "prefix" : "other-mismatch"
+        }
+
+        try require(field.waitForExistence(timeout: 15), "missing")
+        // A hit at the visible center avoids WebKit's sometimes offscreen activation point.
+        try require(field.isHittable, "not-hittable")
+        let center = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.tap()
+        try require(app.keyboards.firstMatch.waitForExistence(timeout: 5), "keyboard-missing")
+        let readable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in observedText() != nil },
+                                                 object: nil)
+        _ = XCTWaiter.wait(for: [readable], timeout: 5)
+        let initial = try readText(observedText())
+        if initial == text { return }
+        try require(initial.isEmpty, mismatch(initial, expected: text))
+
+        // Read back each part on the intended element before typing further. If
+        // WebKit accepted a prefix, append the missing suffix once in the same
+        // editing session. A second tap could move the insertion point.
+        var expected = ""
+        var remaining = text[...]
+        while !remaining.isEmpty {
+            let part = remaining.prefix(8)
+            expected += part
+            remaining = remaining.dropFirst(part.count)
+            let target = expected
+            for _ in 0..<2 {
+                let observed = try readText(observedText())
+                if observed == target { break }
+                try require(target.hasPrefix(observed), "other-mismatch")
+                try require(app.keyboards.firstMatch.exists, "keyboard-missing")
+                app.typeText(String(target.dropFirst(observed.count)))
+                let updated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    observedText() == target
+                }, object: nil)
+                if XCTWaiter.wait(for: [updated], timeout: 2) == .completed { break }
             }
-            _ = try XCTUnwrap(entry == .completed ? field : nil,
-                              "Hosted signup \(stage) field did not reflect the exact input (wait: \(entry.rawValue)).",
-                              file: file, line: line)
-            // A button tap during the keyboard transition can just dismiss the keyboard.
-            app.typeText("\n")
+            let observed = try readText(observedText())
+            try require(observed == target, mismatch(observed, expected: target))
         }
     }
 
-    private func completeTestCheckout(in app: XCUIApplication, email: String) throws {
+    private func openTestCheckout(in app: XCUIApplication, checkCandidateDisclosure: Bool = false) throws -> XCUIElementQuery {
         let web = app.webViews
         let payment = web.buttons["Continue to payment"]
         XCTAssertTrue(payment.waitForExistence(timeout: 30))
+        if checkCandidateDisclosure {
+            let disclosure = web.staticTexts.matching(NSPredicate(
+                format: "label CONTAINS %@ AND label CONTAINS %@ AND label CONTAINS %@",
+                "USD 7", "at each renewal until you cancel", "Cancel plan")).firstMatch
+            XCTAssertTrue(disclosure.waitForExistence(timeout: 15))
+        }
         let consent = web.switches.matching(NSPredicate(
             format: "label CONTAINS %@", "I agree to the recurring charges")).firstMatch
         XCTAssertTrue(consent.waitForExistence(timeout: 10))
@@ -644,11 +703,59 @@ final class HarklightUITests: XCTestCase {
             .withOffset(CGVector(dx: bounds.midX, dy: bounds.midY)).tap()
         attachScreenshot("Hosted release consent", from: app)
         XCTAssertEqual(consent.value as? String, "1")
-        guard ProcessInfo.processInfo.environment["HARKLIGHT_HOSTED_FIXTURE_TEST_CHECKOUT"] == "1" else {
-            return XCTFail("Stripe test Checkout is required for the card journey.")
-        }
+        _ = try XCTUnwrap(ProcessInfo.processInfo.environment["HARKLIGHT_HOSTED_FIXTURE_TEST_CHECKOUT"] == "1"
+            ? true : nil, "Stripe test Checkout is required for the card journey.")
         payment.tap()
+        return web
+    }
 
+    private func verifyCheckoutDateBeforeSubmission(in app: XCUIApplication, fixture: URL, email: String) async throws {
+        let web = try openTestCheckout(in: app, checkCandidateDisclosure: true)
+        let note = web.staticTexts.matching(NSPredicate(
+            format: "label CONTAINS %@ AND label CONTAINS %@ AND label CONTAINS %@",
+            "$7/month", "when your free trial ends", "unless you cancel")).firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 45), "Checkout must show the candidate price and cancellation note.")
+        let nativeStartingLine = web.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "Then $7.00 per month starting")).firstMatch
+        XCTAssertTrue(nativeStartingLine.waitForExistence(timeout: 20), "Stripe must show a native recurring-charge date.")
+        let cutoffEpoch = try await checkoutFixtureCutoff(origin: fixture, email: email)
+        let cutoff = Date(timeIntervalSince1970: TimeInterval(cutoffEpoch))
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = .current
+        formatter.dateFormat = "MMMM d, yyyy"
+        let expected = "Then $7.00 per month starting " + formatter.string(from: cutoff)
+        let nativeDate = web.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", expected)).firstMatch
+        _ = try XCTUnwrap(nativeDate.waitForExistence(timeout: 20) ? nativeDate : nil,
+                          "Stripe must show the expected local trial cutoff date before submission.")
+        XCTAssertTrue(web.firstMatch.frame.intersection(app.windows.firstMatch.frame).contains(nativeDate.frame),
+                      "Stripe's local trial date must be visible in Checkout.")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let readback = "Hosted Checkout date verified: \(formatter.string(from: cutoff))"
+            + " timezone=\(formatter.timeZone.identifier) cutoff=\(cutoffEpoch)"
+        XCTContext.runActivity(named: readback) { _ in }
+    }
+
+    private func checkoutFixtureCutoff(origin: URL, email: String) async throws -> Int64 {
+        struct Readback: Decodable {
+            let cutoff: Int64
+        }
+        let digest = SHA256.hash(data: Data(email.lowercased().utf8)).map { String(format: "%02x", $0) }.joined()
+        let endpoint = origin.appending(path: "account/e2e-checkout-cutoff").appendingPathComponent(digest)
+        // Do not surface networking or decoding errors that could include the fixture URL or response.
+        let result = try? await URLSession.shared.data(for: URLRequest(url: endpoint, timeoutInterval: 15))
+        let readback = result.flatMap { data, response -> Readback? in
+            guard (response as? HTTPURLResponse)?.statusCode == 200, response.url == endpoint else { return nil }
+            return try? JSONDecoder().decode(Readback.self, from: data)
+        }
+        let cutoff = readback.map(\.cutoff).flatMap { $0 > 0 ? $0 : nil }
+        return try XCTUnwrap(cutoff, "The fixture must report one successful Sandbox session cutoff.")
+    }
+
+    private func completeTestCheckout(in app: XCUIApplication, email: String) throws {
+        let web = try openTestCheckout(in: app)
         // These are Stripe's hosted Checkout controls inside the sign-in sheet.
         let disclosure = web.staticTexts.matching(NSPredicate(
             format: "label CONTAINS %@ AND label CONTAINS %@", "$7/month on", "unless you cancel")).firstMatch
