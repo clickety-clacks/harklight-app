@@ -3140,7 +3140,8 @@ public final class ClientRepository: @unchecked Sendable {
            acceptedOperation == operation {
             var submissions = next.pendingConversations[request]?.localSubmissions ?? [:]
             submissions[entryID] = ConversationLocalSubmission(
-                operationID: operation, submittedAt: queue[index].submittedAt)
+                operationID: operation, submittedAt: queue[index].submittedAt,
+                originalFiles: queue[index].files.isEmpty ? nil : queue[index].files)
             next.pendingConversations[request]?.localSubmissions = submissions
         }
         try commit(next)
@@ -3165,6 +3166,25 @@ public final class ClientRepository: @unchecked Sendable {
             try commit(next)
             return
         }
+    }
+
+    /// Cancellation is offered only while the durable uploader still owns the
+    /// operation, before it hands the reply to the transport outbox.
+    public func recordQueuedUploadCancellation(_ operation: UUID, in request: RequestKey,
+                                               allowed: Bool, context suppliedContext: ProfileContext) throws {
+        writerLock.lock()
+        defer { writerLock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
+        try validate(suppliedContext)
+        try validate(request, in: context.identity)
+        var next = state
+        guard var queue = next.pendingConversations[request]?.queuedMessages,
+              let index = queue.firstIndex(where: { $0.operationID == operation }),
+              queue[index].canCancelUpload != allowed else { return }
+        queue[index].canCancelUpload = allowed
+        next.pendingConversations[request]?.queuedMessages = queue
+        try commit(next)
     }
 
     public func recordQueuedFileUpload(_ operation: UUID, in request: RequestKey,
@@ -4399,7 +4419,8 @@ private struct ClientSessionState {
             }
             if let entryID {
                 submissions[entryID] = ConversationLocalSubmission(
-                    operationID: operation, submittedAt: message.submittedAt)
+                    operationID: operation, submittedAt: message.submittedAt,
+                    originalFiles: message.files.isEmpty ? nil : message.files)
             }
         }
         return submissions.isEmpty ? nil : submissions

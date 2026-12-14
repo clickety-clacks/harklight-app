@@ -341,6 +341,8 @@ public struct ConversationDraft: Equatable, Codable, Sendable {
     public var lastEditedAt: Date?
     public var fileUploadStates: [ExactText: ConversationFileUploadState]? = nil
     public var isSending: Bool = false
+    /// Reported by the upload journal; unavailable until its actual phase is read.
+    public var canCancelUpload: Bool = false
 
     // Activity must not replay as running after a cold launch. The uploader
     // restores its durable handles and reports their actual state on resume.
@@ -504,10 +506,13 @@ private func conversationValidationRejection(
 public struct ConversationLocalSubmission: Equatable, Codable, Sendable {
     public let operationID: UUID
     public let submittedAt: Date?
+    /// References to the already retained account files, in frozen submission order.
+    public let originalFiles: [ConversationFile]?
 
-    public init(operationID: UUID, submittedAt: Date?) {
+    public init(operationID: UUID, submittedAt: Date?, originalFiles: [ConversationFile]? = nil) {
         self.operationID = operationID
         self.submittedAt = submittedAt
+        self.originalFiles = originalFiles
     }
 }
 

@@ -45,11 +45,15 @@ actor QueuedReplyUploads {
         }
     }
 
+    func cancellationAllowed(_ operation: UUID) -> Bool { groups[operation]?.handedOff != true }
+
     func prepare(_ message: ConversationDraft, operation: UUID, cap: APIUploadCap?,
                  stillQueued: @Sendable () throws -> Bool = { true },
-                 progress: @Sendable (ExactText, ConversationFileUploadState) -> Void = { _, _ in }) async throws -> [UploadHandle] {
+                 progress: @Sendable (ExactText, ConversationFileUploadState) -> Void = { _, _ in },
+                 cancellation: @Sendable (Bool) -> Void = { _ in }) async throws -> [UploadHandle] {
         guard working.insert(operation).inserted else { throw ConversationError.pendingSubmission }
         defer { working.remove(operation) }
+        cancellation(groups[operation]?.handedOff != true)
         if let prior = groups[operation] {
             guard prior.item == message.binding.request.messageID,
                   prior.uploads.map(\.file) == message.files else { throw ConversationError.conflict }

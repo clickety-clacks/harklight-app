@@ -269,6 +269,10 @@ final class IOS03ChatTests: XCTestCase {
         let request = try agent.send("request", title: "Chat image retry", extra: ["--reply"])
         let device = E2EApp()
         device.app.launchEnvironment["HARKLIGHT_TEST_FAIL_SECOND_UPLOAD"] = "1"
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/")
+        let itemPath = try XCTUnwrap(request.itemID.addingPercentEncoding(withAllowedCharacters: allowed))
+        device.app.launchEnvironment["HARKLIGHT_TEST_HELD_REPLY_PATH"] = "/v2/items/\(itemPath)/replies"
         device.launch()
         defer { device.app.terminate() }
         try device.join(driver: driver, invitation: try driver.invitation(), deviceName: "Chat images \(driver.run)")
@@ -299,6 +303,20 @@ final class IOS03ChatTests: XCTestCase {
         let retry = card.buttons["conversation-pending-retry"]
         XCTAssertTrue(retry.waitForExistence(timeout: 15))
         XCTAssertEqual(retry.label, "Retry upload")
+        XCTAssertTrue(card.buttons["conversation-pending-cancel-upload"].exists,
+                      "Edit remains available while a failed upload has not handed off the reply")
+        let imageRows = card.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "conversation-attachment-"))
+        let imageIDs = imageRows.allElementsBoundByIndex.map(\.identifier)
+        XCTAssertEqual(imageIDs.count, 2)
+        func assertImages() throws {
+            XCTAssertEqual(cards.allElementsBoundByIndex.map(\.identifier), [cardID])
+            XCTAssertEqual(imageRows.allElementsBoundByIndex.map(\.identifier), imageIDs)
+            for name in names { XCTAssertTrue(card.staticTexts[name].exists) }
+            try eventually("both original image previews remain available") {
+                imageIDs.allSatisfy { card.buttons[$0].value as? String == "Image preview available" }
+            }
+        }
+        try assertImages()
         let before = try agent.run(["message-entries", "--item-id", request.itemID])
         XCTAssertFalse((before.json?["entries"] as? [[String: Any]] ?? []).contains {
             $0["text"] as? String == "Keep both pictures and these words"
@@ -309,6 +327,21 @@ final class IOS03ChatTests: XCTestCase {
             allow.value as? String == "firstConfirmed=true;firstAttempts=1;allowed=true"
         }
         device.tapScrolling(retry)
+        let release = app.buttons["chat-test-release-response"]
+        XCTAssertTrue(release.waitForExistence(timeout: E2EApp.timeout))
+        XCTAssertFalse(app.buttons["conversation-pending-cancel-upload"].exists,
+                       "an uploaded reply cannot be cancelled after its POST handoff")
+        let held = try XCTUnwrap(release.value as? String).split(separator: "|", maxSplits: 1).map(String.init)
+        XCTAssertEqual(held.count, 2)
+        XCTAssertEqual(cardID, "conversation-card-local-operation-" + (held.first ?? "").lowercased())
+        let entry = try XCTUnwrap(held.last)
+        try eventually("the image reply is confirmed by feed while its POST response is held") {
+            card.descendants(matching: .any)["conversation-turn-" + entry].exists
+        }
+        try assertImages()
+        device.attachScreen("chat-images-feed-before-post")
+        release.tap()
+        try eventually("the image POST response is released") { !release.exists }
         var committed: [[String: Any]] = []
         try eventually("one complete reply reaches the real Server after explicit retry") {
             let read = try agent.run(["message-entries", "--item-id", request.itemID])
@@ -325,7 +358,21 @@ final class IOS03ChatTests: XCTestCase {
         XCTAssertEqual(cards.allElementsBoundByIndex.map(\.identifier), [cardID])
         XCTAssertTrue(card.staticTexts["Keep both pictures and these words"].exists)
         for name in names { XCTAssertTrue(card.staticTexts[name].exists) }
+        try assertImages()
         device.attachScreen("chat-images-both-saved-after-retry")
+        device.closeChat()
+        device.tapScrolling(app.buttons["Chat"].firstMatch)
+        XCTAssertTrue(app.scrollViews["conversation-history-scroll"].waitForExistence(timeout: 15))
+        try assertImages()
+        device.attachScreen("chat-images-reopened")
+        app.terminate()
+        device.launch()
+        try device.open(titled: request.title)
+        device.tapScrolling(app.buttons["Chat"].firstMatch)
+        XCTAssertTrue(app.scrollViews["conversation-history-scroll"].waitForExistence(timeout: 15))
+        try assertImages()
+        XCTAssertTrue(card.staticTexts["Keep both pictures and these words"].exists)
+        device.attachScreen("chat-images-cold-relaunch")
     }
 
     /// The entry id of the person's chat with this text, from `message-entries`.

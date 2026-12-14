@@ -1701,9 +1701,12 @@ extension ConversationPresentationTests {
             let store = try LivePresentationStore(store: domain, context: context)
             let key = RequestKey(accountScope: identity.personID, senderID: ExactText("agent-app"), messageID: ExactText("v2"))
             let binding = ConversationBinding(request: key, revision: 1)
+            let original = ConversationFile(id: ExactText("retained-image"), name: ExactText("photo.png"),
+                byteCount: 99, sha256: ExactText(String(repeating: "a", count: 64)),
+                content: .localFile(ExactText("retained/photo.png")))
             var sent: [ConversationDraft] = []
             for _ in 0..<2 {
-                XCTAssertTrue(store.updateConversation(for: key, revision: 1, text: "identical", files: []))
+                XCTAssertTrue(store.updateConversation(for: key, revision: 1, text: "identical", files: [original]))
                 sent.append(try domain.queueChatMessage(binding, context: context))
                 try store.refreshFromDurableStore()
             }
@@ -1749,9 +1752,9 @@ extension ConversationPresentationTests {
             try publish(to: restarted)
             let thread = try XCTUnwrap(restarted.conversationSnapshot(context: context).threads[key])
             XCTAssertEqual(thread.localSubmissions?[ExactText("first")],
-                ConversationLocalSubmission(operationID: first, submittedAt: sent[0].submittedAt))
+                ConversationLocalSubmission(operationID: first, submittedAt: sent[0].submittedAt, originalFiles: [original]))
             XCTAssertEqual(thread.localSubmissions?[ExactText("second")],
-                ConversationLocalSubmission(operationID: second, submittedAt: sent[1].submittedAt))
+                ConversationLocalSubmission(operationID: second, submittedAt: sent[1].submittedAt, originalFiles: [original]))
             XCTAssertNil(thread.localSubmissions?[ExactText("other")])
             XCTAssertEqual(thread.turns.count, 3)
         }

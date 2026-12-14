@@ -982,6 +982,9 @@ private final class ConversationTranscriptMemo {
         turns = thread.turns
         self.pending = pending
         submissions = thread.localSubmissions
+        for submission in (submissions ?? [:]).values {
+            if let files = submission.originalFiles { originalFiles[submission.operationID] = files }
+        }
         for message in pending where originalFiles[message.id] == nil {
             originalFiles[message.id] = message.files
         }
@@ -1050,6 +1053,7 @@ struct ConversationPendingSubmission: Identifiable, Equatable {
     var submittedAt: Date?
     var fileUploadStates: [ExactText: ConversationFileUploadState]?
     var isSending = false
+    var canCancelUpload = false
 
     static func rows(in thread: ConversationThread) -> [Self] {
         let replayedOperations = Set(thread.turns.filter(\.isOwnTurn).compactMap(\.operationID))
@@ -1073,7 +1077,8 @@ struct ConversationPendingSubmission: Identifiable, Equatable {
             return Self(id: operation, revision: draft.binding.revision, text: draft.text,
                         files: draft.files, disposition: draft.disposition,
                         isQueued: queuedOperations.contains(operation) && draft.operationID == operation,
-                        submittedAt: draft.submittedAt, fileUploadStates: draft.fileUploadStates, isSending: draft.isSending)
+                        submittedAt: draft.submittedAt, fileUploadStates: draft.fileUploadStates, isSending: draft.isSending,
+                        canCancelUpload: draft.canCancelUpload)
         }
     }
 }
@@ -1125,13 +1130,15 @@ private struct ConversationPendingSubmissionView: View {
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("conversation-pending-retry")
                 }
-                Button { Task { await actions.cancelUpload() } } label: {
-                    Label(submission.fileUploadStates?.values.contains(.failed) == true ? "Edit" : "Cancel upload",
-                          systemImage: submission.fileUploadStates?.values.contains(.failed) == true ? "pencil" : "xmark")
-                        .frame(minHeight: 50)
+                if submission.canCancelUpload {
+                    Button { Task { await actions.cancelUpload() } } label: {
+                        Label(submission.fileUploadStates?.values.contains(.failed) == true ? "Edit" : "Cancel upload",
+                              systemImage: submission.fileUploadStates?.values.contains(.failed) == true ? "pencil" : "xmark")
+                            .frame(minHeight: 50)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("conversation-pending-cancel-upload")
                 }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("conversation-pending-cancel-upload")
             }
             if submission.isQueued, case .outcomeUnknown = submission.disposition {
                 ErrorLogContextBanner(surface: .item(clientOperationID: submission.id))
@@ -2171,6 +2178,7 @@ private struct ConversationTurnView: View {
     var pending: ConversationPendingSubmission? = nil
     var attachments: [ConversationTranscriptAttachment] = []
     var thumbnailStorage: ConversationFileStorage? = nil
+    @State private var availablePreviews: Set<ExactText> = []
     var isUnread = false
     var pendingActions: ConversationPendingActions? = nil
     @Environment(\.chatUsesPresentationCorners) private var usesPresentationCorners
@@ -2257,7 +2265,10 @@ private struct ConversationTurnView: View {
                 let file = attachment.file
                 Button { inspect(file, turn.binding.revision) } label: {
                     HStack(spacing: 10) {
-                        ConversationAttachmentThumbnail(file: attachment.preview, local: local, storage: thumbnailStorage)
+                        ConversationAttachmentThumbnail(file: attachment.preview, local: local, storage: thumbnailStorage) { available in
+                            if available { availablePreviews.insert(attachment.preview.id) }
+                            else { availablePreviews.remove(attachment.preview.id) }
+                        }
                         VStack(alignment: .leading, spacing: 3) {
                             Text(file.name.rawValue)
                             Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: file.byteCount), countStyle: .file))
@@ -2266,6 +2277,8 @@ private struct ConversationTurnView: View {
                     }
                 }
                 .font(.caption).buttonStyle(.plain)
+                .accessibilityIdentifier("conversation-attachment-" + attachment.id.rawValue)
+                .accessibilityValue(availablePreviews.contains(attachment.preview.id) ? "Image preview available" : "")
                 if let pending {
                     ConversationFileUploadCaption(file: file, state: pending.fileUploadStates?[file.id] ?? .waiting,
                         completed: pending.fileUploadStates?.values.filter { $0 == .uploaded }.count ?? 0,
@@ -2493,6 +2506,7 @@ private struct ConversationAttachmentThumbnail: View {
     let file: ConversationFile
     let local: Bool
     var storage: ConversationFileStorage? = nil
+    var previewAvailable: (Bool) -> Void = { _ in }
 
     @State private var thumbnail: UIImage?
     @State private var loadedFile: ConversationFile?
@@ -2512,6 +2526,7 @@ private struct ConversationAttachmentThumbnail: View {
         Group {
             if loadedFile == file, let image = thumbnail {
                 Image(uiImage: image).resizable().scaledToFill()
+                    .accessibilityIdentifier("conversation-thumbnail-" + file.id.rawValue)
             } else if local && (file.name.rawValue.hasPrefix("Photo") || file.name.rawValue.hasPrefix("Camera")) {
                 SamplePicture(name: "harbor")
             } else {
@@ -2532,6 +2547,7 @@ private struct ConversationAttachmentThumbnail: View {
             guard !Task.isCancelled else { return }
             thumbnail = image
             loadedFile = source
+            previewAvailable(image != nil)
         }
         .frame(width: 72, height: 48)
         .background(.hkField, in: shape)

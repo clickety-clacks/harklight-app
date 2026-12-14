@@ -882,6 +882,18 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     public func submitQueuedReply(_ message: ConversationDraft, retryRefused: Bool = true) async throws {
         guard let operation = message.operationID,
               message.binding.request.accountScope == context.identity.personID else { return }
+        let cancellation: @Sendable (Bool) -> Void = { [repository, context, onPublished] allowed in
+            do {
+                try repository.recordQueuedUploadCancellation(operation, in: message.binding.request,
+                    allowed: allowed, context: context)
+                onPublished()
+            } catch {
+                // A retired profile or cancelled operation no longer owns this UI.
+            }
+        }
+        if !message.files.isEmpty, let replyUploads {
+            cancellation(await replyUploads.cancellationAllowed(operation))
+        }
         let itemID = message.binding.request.messageID
         // Work that has never been sent confirms, from a fresh read of the
         // item, that it takes Chat, including work restored into the outbox
@@ -919,6 +931,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             let pending = await outbox.pending
             let failed = await outbox.failedWrites
             if let saved = (pending + failed).first(where: { $0.id == operation }) {
+                cancellation(false)
                 if retryRefused, usesDeviceSessions, let replyUploads,
                    saved.failure?.status == 400,
                    saved.failure?.token == APIErrorToken.invalidField.rawValue,
@@ -928,8 +941,9 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                     }
                     try await replyUploads.replaceRejectedHandles(operation, handles: frozen.files)
                     let refreshed = try await replyUploads.prepare(message, operation: operation,
-                        cap: presentation.uploadCap, stillQueued: stillQueued, progress: progress)
+                        cap: presentation.uploadCap, stillQueued: stillQueued, progress: progress, cancellation: cancellation)
                     guard try await replyUploads.handOff(operation, stillQueued: stillQueued) else { return }
+                    cancellation(false)
                     let replacement = ClientAPIWrites.reply(itemID: message.binding.request.messageID,
                                                           text: ExactText(frozen.text), fileIDs: refreshed)
                     try await outbox.replaceRejectedReplyFiles(operation, with: replacement.write)
@@ -946,9 +960,10 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 }
             }
             handles = try await replyUploads.prepare(message, operation: operation, cap: presentation.uploadCap,
-                                                      stillQueued: stillQueued, progress: progress)
+                                                      stillQueued: stillQueued, progress: progress, cancellation: cancellation)
             try Task.checkCancellation()
             guard try await replyUploads.handOff(operation, stillQueued: stillQueued) else { return }
+            cancellation(false)
         }
         let reply = ClientAPIWrites.reply(itemID: message.binding.request.messageID, text: message.text, fileIDs: handles)
         try await outbox.submit(target: reply.target, operation: reply.operation, write: reply.write,
