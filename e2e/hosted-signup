@@ -77,7 +77,14 @@ def run_device(family, mode, hosted, output):
                 if mode == "card_date":
                     failure = re.search(r"\b(\w+\.swift:\d+)(?::\d+)?: error:", text)
                     location = f" at {failure.group(1)}" if failure else ""
-                    raise RuntimeError(f"{family} Checkout date readback failed{location}.")
+                    # Report only the fixed signup stage and category, without the test log.
+                    field = re.search(
+                        r": error: [^\r\n]*?Hosted field \[(email|code)\] "
+                        r"\[(missing|not-hittable|keyboard-missing|unreadable|empty|prefix|other-mismatch)\]",
+                        text,
+                    )
+                    category = f" ({field[1]}: {field[2]})" if field else ""
+                    raise RuntimeError(f"{family} Checkout date readback failed{location}{category}.")
                 raise RuntimeError(f"{family} {test} did not pass. See {log}")
             if mode == "card_date":
                 date_readback = re.search(
