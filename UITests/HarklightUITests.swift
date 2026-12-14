@@ -556,10 +556,11 @@ final class HarklightUITests: XCTestCase {
         try XCTContext.runActivity(named: "Hosted signup: \(stage) entry") { _ in
             _ = try XCTUnwrap(field.waitForExistence(timeout: 10) ? field : nil,
                               "Hosted signup \(stage) field did not appear.", file: file, line: line)
-            let visibleField = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             func enter() -> XCTWaiter.Result {
-                visibleField.tap()
-                app.typeText(text)
+                // Use the element interaction so XCTest can scroll the WebView
+                // to the field and require keyboard focus on that field.
+                field.tap()
+                field.typeText(text)
                 let entered = XCTNSPredicateExpectation(
                     predicate: NSPredicate(format: "value == %@", text), object: field)
                 return XCTWaiter.wait(for: [entered], timeout: 10)
