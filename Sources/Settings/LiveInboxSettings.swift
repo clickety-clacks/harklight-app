@@ -167,16 +167,7 @@ struct LiveInboxSettings: View {
                             }
                         }
                         if let record, record.isApproved {
-                            let title = record.savedAccountName ?? record.serverDisplayName ?? record.host
-                            NavigationLink("Connect an agent") {
-                                if let origin = record.signedInOrigin {
-                                    NativeAgentSetupView(
-                                        account: NativeAgentSetupAccount(title: title, origin: origin),
-                                        done: { dismiss() })
-                                } else {
-                                    NativeAgentSetupDashboardView(accountTitle: title, done: { dismiss() })
-                                }
-                            }
+                            connectAgentRow(for: record)
                         }
                         if let launch, launch.hasDeviceSession {
                             Button("Connections") { showingDevices = true }
@@ -433,6 +424,26 @@ struct LiveInboxSettings: View {
         .buttonStyle(.borderless)
         .accessibilityLabel("Actions for \(target.name)")
         .disabled(isDeletingAccount || switchingAccount)
+    }
+
+    @ViewBuilder
+    private func connectAgentRow(for record: NativeEnrollmentRecord) -> some View {
+        let title = record.savedAccountName ?? record.serverDisplayName ?? record.host
+        if let origin = record.signedInOrigin,
+           NativeHostedOrigin.matches(origin) {
+            Link("Connect an agent", destination: NativeAgentSetupAccount(title: title, origin: origin).webSetup)
+                .accessibilityIdentifier("settings-connect-agent")
+        } else {
+            NavigationLink("Connect an agent") {
+                if let origin = record.signedInOrigin {
+                    NativeAgentSetupView(account: NativeAgentSetupAccount(title: title, origin: origin),
+                                         done: { dismiss() })
+                } else {
+                    NativeAgentSetupDashboardView(accountTitle: title, done: { dismiss() })
+                }
+            }
+            .accessibilityIdentifier("settings-connect-agent")
+        }
     }
 
     private func hostedAccountDeletionURL(for account: NativeEnrollmentRecord) -> URL? {
