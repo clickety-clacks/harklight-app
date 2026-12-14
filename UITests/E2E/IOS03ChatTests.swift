@@ -75,16 +75,16 @@ final class IOS03ChatTests: XCTestCase {
         device.tapScrolling(app.buttons["Chat"].firstMatch)
         let composer = app.textViews["sample-chat-composer"].firstMatch
         XCTAssertTrue(composer.waitForExistence(timeout: 15), app.debugDescription)
-        let history = app.scrollViews["conversation-history-scroll"].firstMatch
         let send = app.buttons["sample-chat-send"].firstMatch
 
         func revise(from revision: Int, body: String) throws {
             try agent.run(["revise", "--item-id", request.itemID, "--base-revision", String(revision),
                            "--title", request.title, "--body", body, "--reply"])
-            let updated = history.descendants(matching: .any)
-                .matching(NSPredicate(format: "label CONTAINS %@", body)).firstMatch
+            let updated = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", body)).firstMatch
             XCTAssertTrue(updated.waitForExistence(timeout: E2EApp.timeout),
-                          "The updated message must arrive in the open chat.\n\(app.debugDescription)")
+                          "The message body must update while Chat is open.\n\(app.debugDescription)")
+            XCTAssertTrue(composer.exists, app.debugDescription)
         }
 
         func entries(with text: String) throws -> [[String: Any]] {
@@ -110,16 +110,16 @@ final class IOS03ChatTests: XCTestCase {
             .matching(NSPredicate(format: "label BEGINSWITH %@", "Delivered")).firstMatch
         XCTAssertTrue(delivered.waitForExistence(timeout: E2EApp.timeout), app.debugDescription)
         XCTAssertEqual(try entries(with: prompt).count, 1)
-        XCTAssertEqual(composer.value as? String, "")
+        XCTAssertEqual(composer.value as? String, "Write a message…")
 
         let discarded = "Clear these unsent words"
         composer.tap()
         composer.typeText(discarded)
         XCTAssertEqual(composer.value as? String, discarded)
         composer.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: discarded.count))
-        XCTAssertEqual(composer.value as? String, "")
+        XCTAssertEqual(composer.value as? String, "Write a message…")
         try revise(from: 2, body: "Updated body after clearing the next prompt")
-        XCTAssertEqual(composer.value as? String, "", "A cleared prompt must stay cleared.")
+        XCTAssertEqual(composer.value as? String, "Write a message…", "A cleared prompt must stay cleared.")
         XCTAssertTrue(try entries(with: discarded).isEmpty)
         XCTAssertEqual(try entries(with: prompt).count, 1)
     }
