@@ -609,9 +609,16 @@ final class HarklightUITests: XCTestCase {
         func require(_ condition: Bool, _ category: String) throws {
             try requireHostedField(condition, stage: stage, category: category, file: file, line: line)
         }
-        func observedText() -> String {
-            guard let value = field.value as? String, value != field.placeholderValue else { return "" }
-            return value
+        func observedText() -> String? {
+            guard field.exists, let value = field.value as? String else { return nil }
+            return value == field.placeholderValue ? "" : value
+        }
+        func readText(_ observed: String?) throws -> String {
+            try XCTUnwrap(observed, "Hosted field [\(stage)] [unreadable]", file: file, line: line)
+        }
+        func mismatch(_ observed: String, expected: String) -> String {
+            if observed.isEmpty { return "empty" }
+            return expected.hasPrefix(observed) ? "prefix" : "other-mismatch"
         }
 
         try require(field.waitForExistence(timeout: 15), "missing")
@@ -620,31 +627,36 @@ final class HarklightUITests: XCTestCase {
         let center = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         center.tap()
         try require(app.keyboards.firstMatch.waitForExistence(timeout: 5), "keyboard-missing")
+        let readable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in observedText() != nil },
+                                                 object: nil)
+        _ = XCTWaiter.wait(for: [readable], timeout: 5)
+        let initial = try readText(observedText())
+        if initial == text { return }
+        try require(initial.isEmpty, mismatch(initial, expected: text))
 
         // Read back each part on the intended element before typing further. If
-        // WebKit only accepted a prefix, retry its missing suffix once.
+        // WebKit accepted a prefix, append the missing suffix once in the same
+        // editing session. A second tap could move the insertion point.
         var expected = ""
         var remaining = text[...]
         while !remaining.isEmpty {
             let part = remaining.prefix(8)
             expected += part
             remaining = remaining.dropFirst(part.count)
-            for attempt in 0..<2 {
-                let observed = observedText()
-                if observed == expected { break }
-                try require(expected.hasPrefix(observed), "other-mismatch")
-                if attempt == 1 { center.tap() }
-                field.typeText(String(expected.dropFirst(observed.count)))
+            let target = expected
+            for _ in 0..<2 {
+                let observed = try readText(observedText())
+                if observed == target { break }
+                try require(target.hasPrefix(observed), "other-mismatch")
+                try require(app.keyboards.firstMatch.exists, "keyboard-missing")
+                app.typeText(String(target.dropFirst(observed.count)))
                 let updated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                    observedText() == expected
+                    observedText() == target
                 }, object: nil)
                 if XCTWaiter.wait(for: [updated], timeout: 2) == .completed { break }
             }
-            let observed = observedText()
-            if observed != expected {
-                let category = observed.isEmpty ? "empty" : expected.hasPrefix(observed) ? "prefix" : "other-mismatch"
-                try require(false, category)
-            }
+            let observed = try readText(observedText())
+            try require(observed == target, mismatch(observed, expected: target))
         }
     }
 
@@ -706,14 +718,17 @@ final class HarklightUITests: XCTestCase {
         if !selectedUS.evaluate(with: country) {
             country.tap()
             let wheel = app.pickerWheels.firstMatch
-            if wheel.exists {
+            let option = app.descendants(matching: .any)["United States"].firstMatch
+            let actionable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                (wheel.exists && wheel.isHittable) || (option.exists && option.isHittable)
+            }, object: nil)
+            try requireHostedField(XCTWaiter.wait(for: [actionable], timeout: 10) == .completed,
+                                   stage: "checkout-country", category: "not-hittable")
+            if wheel.exists && wheel.isHittable {
                 wheel.adjust(toPickerWheelValue: "United States")
                 let done = app.keyboards.buttons["Done"].firstMatch
                 if done.exists && done.isHittable { done.tap() }
             } else {
-                let option = app.descendants(matching: .any)["United States"].firstMatch
-                try requireHostedField(option.waitForExistence(timeout: 10),
-                                       stage: "checkout-country", category: "missing")
                 option.tap()
             }
         }
