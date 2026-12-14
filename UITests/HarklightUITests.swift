@@ -617,33 +617,60 @@ final class HarklightUITests: XCTestCase {
         XCTAssertFalse(app.textFields["sign-in-email"].exists)
     }
 
-    // The Hosted report keeps only the failing source location. Attribute
-    // shared helper failures to the individual field at the call site.
     private func submitSignupField(_ field: XCUIElement, text: String, stage: String, in app: XCUIApplication,
                                    file: StaticString = #filePath, line: UInt = #line) throws {
-        try XCTContext.runActivity(named: "Hosted signup: \(stage) entry") { _ in
-            _ = try XCTUnwrap(field.waitForExistence(timeout: 10) ? field : nil,
-                              "Hosted signup \(stage) field did not appear.", file: file, line: line)
-            let visibleField = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            func enter() -> XCTWaiter.Result {
-                visibleField.tap()
-                app.typeText(text)
-                let entered = XCTNSPredicateExpectation(
-                    predicate: NSPredicate(format: "value == %@", text), object: field)
-                return XCTWaiter.wait(for: [entered], timeout: 10)
-            }
+        try enterHostedField(field, text: text, stage: stage, in: app, file: file, line: line)
+        // Return acts on the field we just verified, even during the keyboard transition.
+        app.typeText("\n")
+    }
 
-            var entry = enter()
-            if entry == .timedOut, let observed = field.value as? String,
-               observed.isEmpty || observed == field.placeholderValue {
-                // WebKit can expose its placeholder as the value of an empty field.
-                entry = enter()
+    private func requireHostedField(_ condition: Bool, stage: String, category: String,
+                                    file: StaticString = #filePath, line: UInt = #line) throws {
+        _ = try XCTUnwrap(condition ? true : nil, "Hosted field [\(stage)] [\(category)]",
+                          file: file, line: line)
+    }
+
+    private func enterHostedField(_ field: XCUIElement, text: String, stage: String, in app: XCUIApplication,
+                                  file: StaticString = #filePath, line: UInt = #line) throws {
+        func require(_ condition: Bool, _ category: String) throws {
+            try requireHostedField(condition, stage: stage, category: category, file: file, line: line)
+        }
+        func observedText() -> String {
+            guard let value = field.value as? String, value != field.placeholderValue else { return "" }
+            return value
+        }
+
+        try require(field.waitForExistence(timeout: 15), "missing")
+        // A hit at the visible center avoids WebKit's sometimes offscreen activation point.
+        try require(field.isHittable, "not-hittable")
+        let center = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.tap()
+        try require(app.keyboards.firstMatch.waitForExistence(timeout: 5), "keyboard-missing")
+
+        // Read back each part on the intended element before typing further. If
+        // WebKit only accepted a prefix, retry its missing suffix once.
+        var expected = ""
+        var remaining = text[...]
+        while !remaining.isEmpty {
+            let part = remaining.prefix(8)
+            expected += part
+            remaining = remaining.dropFirst(part.count)
+            for attempt in 0..<2 {
+                let observed = observedText()
+                if observed == expected { break }
+                try require(expected.hasPrefix(observed), "other-mismatch")
+                if attempt == 1 { center.tap() }
+                field.typeText(String(expected.dropFirst(observed.count)))
+                let updated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    observedText() == expected
+                }, object: nil)
+                if XCTWaiter.wait(for: [updated], timeout: 2) == .completed { break }
             }
-            _ = try XCTUnwrap(entry == .completed ? field : nil,
-                              "Hosted signup \(stage) field did not reflect the exact input (wait: \(entry.rawValue)).",
-                              file: file, line: line)
-            // A button tap during the keyboard transition can just dismiss the keyboard.
-            app.typeText("\n")
+            let observed = observedText()
+            if observed != expected {
+                let category = observed.isEmpty ? "empty" : expected.hasPrefix(observed) ? "prefix" : "other-mismatch"
+                try require(false, category)
+            }
         }
     }
 
@@ -696,7 +723,39 @@ final class HarklightUITests: XCTestCase {
         try fill("Expiration", "1234")
         try fill("Security code", "123")
         try fill("Full name", "Harklight Trial Test")
-        try fill("Address", "354 Oyster Point Blvd")
+        let country = web.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH[c] %@ OR identifier == %@", "Country or region", "Country or region"
+        )).firstMatch
+        try requireHostedField(country.waitForExistence(timeout: 15), stage: "checkout-country", category: "missing")
+        let selectedUS = NSPredicate(format: "value == %@ OR label == %@ OR label == %@",
+                                     "United States", "United States", "Country or region, United States")
+        if !selectedUS.evaluate(with: country) {
+            country.tap()
+            let wheel = app.pickerWheels.firstMatch
+            if wheel.exists {
+                wheel.adjust(toPickerWheelValue: "United States")
+                let done = app.keyboards.buttons["Done"].firstMatch
+                if done.exists && done.isHittable { done.tap() }
+            } else {
+                let option = app.descendants(matching: .any)["United States"].firstMatch
+                try requireHostedField(option.waitForExistence(timeout: 10),
+                                       stage: "checkout-country", category: "missing")
+                option.tap()
+            }
+        }
+        let countrySelected = XCTNSPredicateExpectation(predicate: selectedUS, object: country)
+        try requireHostedField(XCTWaiter.wait(for: [countrySelected], timeout: 10) == .completed,
+                               stage: "checkout-country", category: "other-mismatch")
+
+        let address = web.textFields["Address"].firstMatch
+        // Let XCTest scroll an offscreen field into view before using its visible center.
+        if address.waitForExistence(timeout: 15), !address.isHittable { address.tap() }
+        try enterHostedField(address, text: "354 Oyster Point Blvd", stage: "checkout-address", in: app)
+        let city = web.textFields["City"].firstMatch
+        let cityReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND enabled == true"),
+                                                  object: city)
+        try requireHostedField(XCTWaiter.wait(for: [cityReady], timeout: 15) == .completed,
+                               stage: "checkout-city", category: "missing")
         try fill("City", "South San Francisco")
         web.buttons["State"].tap()
         app.descendants(matching: .any)["California"].firstMatch.tap()

@@ -34,6 +34,16 @@ def export_screenshots(log, destination):
                     shutil.copyfile(Path(tmp) / attachment["exportedFileName"], destination / (name + ".png"))
 
 
+def export_field_failure(log, destination):
+    # Retain only the fixed stage and category, never XCTest text or field values.
+    failure = re.search(
+        r": error: .*?Hosted field \[(email|code|checkout-country|checkout-address|checkout-city)\] "
+        r"\[(missing|not-hittable|keyboard-missing|empty|prefix|other-mismatch)\]", log)
+    if failure:
+        destination.mkdir(parents=True, exist_ok=True)
+        (destination / "field-entry-failure.txt").write_text(f"{failure[1]}: {failure[2]}\n")
+
+
 def run_device(family, mode, hosted, output):
     runtime, kind = pick_simulator(family)
     device = subprocess.check_output(
@@ -67,7 +77,9 @@ def run_device(family, mode, hosted, output):
                 result = subprocess.run(["Scripts/verify.sh", "test"], cwd=REPO, env=env,
                                         stdout=stream, stderr=subprocess.STDOUT)
             text = log.read_text()
-            export_screenshots(text, output / family / test)
+            evidence = output / family / test
+            export_field_failure(text, evidence)
+            export_screenshots(text, evidence)
             if result.returncode or not re.search(r"Test [Cc]ase .*" + test + r".* passed", text):
                 raise RuntimeError(f"{family} {test} did not pass. See {log}")
             (output / f"{family}-{test}.passed").write_text(email)
