@@ -2876,6 +2876,44 @@ public final class ClientRepository: @unchecked Sendable {
         return draft
     }
 
+    /// Carries editable prompt text forward in the same live Chat. The
+    /// revision change must not move any attachments or submitted intent.
+    public func carryConversationDraftText(_ text: ExactText, from previous: ConversationBinding,
+                                           to current: ConversationBinding,
+                                           context suppliedContext: ProfileContext) throws -> Bool {
+        writerLock.lock()
+        defer { writerLock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
+        try validate(suppliedContext)
+        try validate(current.request, in: context.identity)
+        guard previous.request == current.request, previous.revision < current.revision,
+              !text.rawValue.isEmpty else { return false }
+        var next = state
+        guard var conversation = next.conversation,
+              var thread = conversation.threads[current.request],
+              thread.currentRevision == current.revision, thread.chatNeverCloses == true,
+              thread.isComposerOpen else { return false }
+        var source = thread.drafts[previous.revision] ?? ConversationDraft(binding: previous)
+        var destination = thread.drafts[current.revision] ?? ConversationDraft(binding: current)
+        guard case .saved = source.disposition, case .saved = destination.disposition,
+              destination.text.rawValue.isEmpty else { return false }
+
+        destination.text = text
+        destination.lastEditedAt = source.text == text ? source.lastEditedAt : Date()
+        source.text = ExactText("")
+        if source.files.isEmpty {
+            thread.drafts.removeValue(forKey: previous.revision)
+        } else {
+            thread.drafts[previous.revision] = source
+        }
+        thread.drafts[current.revision] = destination
+        conversation.threads[current.request] = thread
+        next.conversation = conversation
+        try commit(next)
+        return true
+    }
+
     /// Records that Chat has shown the request's latest agent reply.
     @discardableResult
     public func markConversationRead(_ request: RequestKey,

@@ -1228,6 +1228,29 @@ final class LivePresentationStore {
         }
     }
 
+    func carryConversationDraftText(_ text: String, from previous: ConversationBinding,
+                                    to current: ConversationBinding) -> Bool {
+        guard !isReadOnly else { return false }
+        do {
+            let carried = try conversationDraftWrites.immediate(previous) {
+                try conversationDraftWrites.immediate(current) {
+                    try attentionStore.carryConversationDraftText(ExactText(text), from: previous,
+                                                                  to: current, context: profileContext)
+                }
+            }
+            guard carried else { return false }
+            clearConversationTextOverride(previous)
+            clearConversationTextOverride(current)
+            pendingConversationTextByBinding.removeValue(forKey: previous)
+            do { try refreshFromDurableStore() }
+            catch { diagnose(.localStore, .projectionRefresh, .failed, error: error, request: current.request) }
+            return true
+        } catch {
+            diagnose(.localStore, .draftSave, .failed, error: error, request: current.request, revision: current.revision)
+            return false
+        }
+    }
+
     /// Saves typed Chat text after a pause in typing, away from the main actor.
     /// Encoding the saved-actions file and flushing it to disk takes long
     /// enough to stall typing, so only the result is applied here. Returns

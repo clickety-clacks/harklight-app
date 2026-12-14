@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "keep-chat-draft-on-message-update",
+          "symbol": "text.bubble",
+          "title": "Keep typing when a message updates",
+          "detail": "An unsent Chat prompt stays in the composer when the message it belongs to is updated."
+        },
+        {
           "id": "delete-hosted-account",
           "symbol": "arrow.up.right.square",
           "title": "Request deletion of your Hosted account",

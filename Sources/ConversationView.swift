@@ -1060,6 +1060,7 @@ final class ConversationComposerTextSession {
     var textEditRevision: UInt64 = 0
     var savedText = ""
     var stagedBinding: ConversationBinding?
+    var stagedIdentity: ProfileIdentity?
     @ObservationIgnored var textSaveTask: Task<Void, Never>?
     // Pause saves still writing, per draft. Until they finish, matching the
     // last saved text proves nothing: a different in-flight text could land.
@@ -1385,13 +1386,24 @@ private struct ConversationComposer: View {
             refreshUnsentPrompts()
         }
         .onChange(of: ConversationBinding(request: key, revision: revision), initial: true) { _, binding in
-            refreshUnsentPrompts()
-            if let stagedBinding = textSession.stagedBinding, stagedBinding != binding {
+            textSession.textSaveTask?.cancel()
+            let identity = store.notificationContext.identity
+            if let stagedBinding = textSession.stagedBinding, stagedBinding != binding,
+               textSession.stagedIdentity == identity {
                 store.endConversationImports(for: stagedBinding.request, revision: stagedBinding.revision)
+                if stagedBinding.request == binding.request,
+                   !textSession.stagedText.isEmpty,
+                   store.carryConversationDraftText(textSession.stagedText, from: stagedBinding, to: binding) {
+                    textSession.stagedBinding = binding
+                    textSession.savedText = textSession.stagedText
+                    refreshUnsentPrompts()
+                    return
+                }
                 _ = persistStagedText()
             }
-            textSession.textSaveTask?.cancel()
             textSession.stagedBinding = binding
+            textSession.stagedIdentity = identity
+            refreshUnsentPrompts()
             let current = store.conversationDraft(for: binding.request, revision: binding.revision)
             if let unsaved = store.unsavedConversationText(for: binding) {
                 textSession.stagedText = unsaved
