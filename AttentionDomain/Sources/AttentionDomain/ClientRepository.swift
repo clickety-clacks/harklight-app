@@ -3184,7 +3184,12 @@ public final class ClientRepository: @unchecked Sendable {
               queue[index].canCancelUpload != allowed else { return }
         queue[index].canCancelUpload = allowed
         next.pendingConversations[request]?.queuedMessages = queue
-        try commit(next)
+        // This flag is deliberately excluded from Codable. Publish it in
+        // memory so a failed disk write cannot leave a stale Cancel action
+        // after the uploader has durably handed off the operation.
+        next.revision = state.revision &+ 1
+        state = next
+        for observer in Array(changeObservers.values) { observer.yield(state.revision) }
     }
 
     public func recordQueuedFileUpload(_ operation: UUID, in request: RequestKey,

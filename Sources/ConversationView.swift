@@ -1552,7 +1552,7 @@ private struct ConversationComposer: View {
                     .accessibilityIdentifier("chat-unsent-prompts")
                 }
 #if DEBUG
-                if ChatUploadTestFault.shared.enabled {
+                if ChatUploadTestFault.shared.seedsImages {
                     Button("Add test images") {
                         guard persistStagedText() else { return }
                         let images = [UIColor.systemRed, UIColor.systemBlue].compactMap { color in

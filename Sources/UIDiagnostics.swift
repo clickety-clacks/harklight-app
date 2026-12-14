@@ -151,6 +151,9 @@ final class ChatUploadTestFault {
     private(set) var firstAttempts = 0
     var allowsSecond = false
     @ObservationIgnored private var keys: [UUID] = []
+    @ObservationIgnored let seedsImages = ProcessInfo.processInfo.arguments.contains("--harklight-test-real-sign-in") &&
+        (ProcessInfo.processInfo.environment["HARKLIGHT_TEST_SEED_IMAGES"] == "1" ||
+         ProcessInfo.processInfo.environment["HARKLIGHT_TEST_FAIL_SECOND_UPLOAD"] == "1")
     @ObservationIgnored let enabled = ProcessInfo.processInfo.arguments.contains("--harklight-test-real-sign-in") &&
         ProcessInfo.processInfo.environment["HARKLIGHT_TEST_FAIL_SECOND_UPLOAD"] == "1"
 

@@ -385,6 +385,7 @@ final class IOS03ChatTests: XCTestCase {
         let agent = try driver.enrollAgent("chat-cancel")
         let request = try agent.send("request", title: "Cancel queued images", extra: ["--reply"])
         let device = E2EApp()
+        device.app.launchEnvironment["HARKLIGHT_TEST_SEED_IMAGES"] = "1"
         var allowed = CharacterSet.urlPathAllowed
         allowed.remove(charactersIn: "/")
         let path = try XCTUnwrap(request.itemID.addingPercentEncoding(withAllowedCharacters: allowed))
