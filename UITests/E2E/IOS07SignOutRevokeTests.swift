@@ -1034,9 +1034,9 @@ final class IOS07SignOutRevokeTests: XCTestCase {
         XCTAssertFalse(phone.inboxReady.exists, "no Inbox once signed out")
         phone.attachScreen("signed-out")
 
+        print("Hosted auth diagnostic: ios07 relaunch")
         app.terminate()
         phone.launch()
-        print("Hosted auth diagnostic: ios07 relaunch")
         XCTAssertTrue(phone.welcome.waitForExistence(timeout: E2EApp.timeout), "a cold relaunch stays signed out")
         XCTAssertFalse(phone.inboxReady.exists, "no Inbox after relaunch")
     }
