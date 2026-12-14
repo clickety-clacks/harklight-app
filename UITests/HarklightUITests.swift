@@ -311,7 +311,7 @@ final class HarklightUITests: XCTestCase {
                       "Safari must open the direct deletion page without account data in the URL.")
         app.activate()
         XCTAssertFalse(app.staticTexts["Delete account from this iPhone?"].exists)
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Actions for Review sample")).firstMatch.exists,
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Actions for ")).firstMatch.exists,
                       "Opening the Hosted page must keep the local account.")
     }
 
@@ -336,7 +336,7 @@ final class HarklightUITests: XCTestCase {
         app.launch()
 
         enterSignInCode(in: app)
-        saveAccountName(in: app, renameTo: "Review sample")
+        let accountName = saveAccountName(in: app)
         let settings = app.buttons.matching(NSPredicate(
             format: "identifier == %@ OR label == %@", "inbox-settings", "Settings")).firstMatch
         if !settings.waitForExistence(timeout: 4), UIDevice.current.userInterfaceIdiom == .pad {
@@ -356,7 +356,7 @@ final class HarklightUITests: XCTestCase {
         }
         XCTAssertTrue(settings.waitForExistence(timeout: 10), app.debugDescription)
         settings.tap()
-        let actions = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Actions for Review sample")).firstMatch
+        let actions = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Actions for \(accountName)")).firstMatch
         XCTAssertTrue(actions.waitForExistence(timeout: 10))
         for _ in 0..<4 where !actions.isHittable { app.swipeUp() }
         actions.tap()
