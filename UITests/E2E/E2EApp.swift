@@ -334,8 +334,23 @@ struct E2EApp {
         } else if app.popovers.firstMatch.exists {
             // The history is inset inside the popover; tapping just left of
             // history can still hit Chat. Use the largest exposed backdrop.
-            let window = app.frame
-            let panel = app.popovers.firstMatch.frame.intersection(window)
+            let host = app.windows.containing(.scrollView, identifier: history.identifier).firstMatch
+            guard host.exists else {
+                XCTFail("no app window contains Chat; popover=\(app.popovers.firstMatch.frame)")
+                return
+            }
+            let window = host.frame
+            let popover = host.popovers.firstMatch.frame
+            let panel = popover.intersection(window)
+            let geometry = "window=\(window), popover=\(popover), intersection=\(panel)"
+            func usable(_ frame: CGRect) -> Bool {
+                frame.width > 0 && frame.height > 0
+                    && [frame.minX, frame.minY, frame.maxX, frame.maxY, frame.width, frame.height].allSatisfy(\.isFinite)
+            }
+            guard usable(window), usable(popover), usable(panel) else {
+                XCTFail("invalid Chat dismissal geometry: \(geometry)")
+                return
+            }
             let regions = [
                 CGRect(x: window.minX, y: window.minY, width: window.width, height: panel.minY - window.minY),
                 CGRect(x: window.minX, y: panel.maxY, width: window.width, height: window.maxY - panel.maxY),
@@ -343,10 +358,10 @@ struct E2EApp {
                 CGRect(x: panel.maxX, y: panel.minY, width: window.maxX - panel.maxX, height: panel.height)
             ]
             if let backdrop = regions.filter({ !$0.isEmpty }).max(by: { $0.width * $0.height < $1.width * $1.height }) {
-                app.coordinate(withNormalizedOffset: .zero)
+                host.coordinate(withNormalizedOffset: .zero)
                     .withOffset(CGVector(dx: backdrop.midX - window.minX, dy: backdrop.midY - window.minY)).tap()
             } else {
-                XCTFail("the Chat popover has no exposed dismissal backdrop")
+                XCTFail("the Chat popover has no exposed dismissal backdrop: \(geometry)")
             }
         } else {
             // No dismiss region exposed: tap just left of the popover, over the message list.
