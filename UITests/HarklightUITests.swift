@@ -337,8 +337,24 @@ final class HarklightUITests: XCTestCase {
 
         enterSignInCode(in: app)
         saveAccountName(in: app, renameTo: "Review sample")
-        let settings = app.buttons["inbox-settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 20))
+        let settings = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label == %@", "inbox-settings", "Settings")).firstMatch
+        if !settings.waitForExistence(timeout: 4), UIDevice.current.userInterfaceIdiom == .pad {
+            let sidebar = app.buttons["Show Sidebar"].firstMatch
+            if sidebar.exists && sidebar.isHittable { sidebar.tap() }
+            if !settings.waitForExistence(timeout: 5) {
+                let more = app.descendants(matching: .any).matching(NSPredicate(
+                    format: "identifier CONTAINS[c] %@ OR label IN %@",
+                    "Overflow", ["More", "More Options"])).firstMatch
+                if more.exists && more.isHittable {
+                    more.tap()
+                } else {
+                    // The portrait iPad sidebar can render More without an accessibility identifier.
+                    app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.213, dy: 0.046)).tap()
+                }
+            }
+        }
+        XCTAssertTrue(settings.waitForExistence(timeout: 10), app.debugDescription)
         settings.tap()
         let actions = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Actions for Review sample")).firstMatch
         XCTAssertTrue(actions.waitForExistence(timeout: 10))
