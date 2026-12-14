@@ -46,7 +46,8 @@ actor QueuedReplyUploads {
     }
 
     func prepare(_ message: ConversationDraft, operation: UUID, cap: APIUploadCap?,
-                 stillQueued: @Sendable () throws -> Bool = { true }) async throws -> [UploadHandle] {
+                 stillQueued: @Sendable () throws -> Bool = { true },
+                 progress: @Sendable (ExactText, ConversationFileUploadState) -> Void = { _, _ in }) async throws -> [UploadHandle] {
         guard working.insert(operation).inserted else { throw ConversationError.pendingSubmission }
         defer { working.remove(operation) }
         if let prior = groups[operation] {
@@ -54,6 +55,7 @@ actor QueuedReplyUploads {
                   prior.uploads.map(\.file) == message.files else { throw ConversationError.conflict }
         } else {
             if case let .bytes(limit) = cap, let file = message.files.first(where: { $0.byteCount > limit }) {
+                progress(file.id, .failed)
                 throw ConversationError.uploadCapExceeded(file: file.name, cap: limit)
             }
             let uploads = message.files.map { file in
@@ -67,39 +69,48 @@ actor QueuedReplyUploads {
         guard var group = groups[operation] else { throw ConversationError.missingRequest }
         var handles: [UploadHandle] = []
         for index in group.uploads.indices {
-            try Task.checkCancellation()
-            guard try stillQueued() else { throw ConversationError.missingRequest }
-            if let handle = group.uploads[index].handle {
-                guard group.uploads[index].receiptMatches != false else { throw ConversationError.fileMismatch }
-                handles.append(handle)
-                continue
-            }
-            let input = group.uploads[index]
-            let url: URL
             do {
-                url = try source(input.file)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                throw ConversationError.retainedAttachmentUnavailable
-            }
-            group.uploads[index].attempted = true
-            try save(group, for: operation)
-            let created: APIFileCreated
-            do {
-                created = try await upload(input, from: url)
-            } catch let error as APIError where error.isPermanent {
-                group.uploads[index].attempted = false
+                try Task.checkCancellation()
+                guard try stillQueued() else { throw ConversationError.missingRequest }
+                if let handle = group.uploads[index].handle {
+                    guard group.uploads[index].receiptMatches != false else { throw ConversationError.fileMismatch }
+                    handles.append(handle)
+                    progress(group.uploads[index].file.id, .uploaded)
+                    continue
+                }
+                let input = group.uploads[index]
+                progress(input.file.id, .preparing)
+                let url: URL
+                do {
+                    url = try source(input.file)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    throw ConversationError.retainedAttachmentUnavailable
+                }
+                group.uploads[index].attempted = true
                 try save(group, for: operation)
+                progress(input.file.id, .uploading)
+                let created: APIFileCreated
+                do {
+                    created = try await upload(input, from: url)
+                } catch let error as APIError where error.isPermanent {
+                    group.uploads[index].attempted = false
+                    try save(group, for: operation)
+                    throw error
+                }
+                group.uploads[index].handle = created.handle
+                let matches = created.name == input.file.name && created.size == input.file.byteCount &&
+                    ExactText(created.sha256) == input.file.sha256
+                group.uploads[index].receiptMatches = matches
+                try save(group, for: operation)
+                guard matches else { throw ConversationError.fileMismatch }
+                handles.append(created.handle)
+                progress(input.file.id, .uploaded)
+            } catch {
+                progress(group.uploads[index].file.id, Task.isCancelled ? .waiting : .failed)
                 throw error
             }
-            group.uploads[index].handle = created.handle
-            let matches = created.name == input.file.name && created.size == input.file.byteCount &&
-                ExactText(created.sha256) == input.file.sha256
-            group.uploads[index].receiptMatches = matches
-            try save(group, for: operation)
-            guard matches else { throw ConversationError.fileMismatch }
-            handles.append(created.handle)
         }
         return handles
     }

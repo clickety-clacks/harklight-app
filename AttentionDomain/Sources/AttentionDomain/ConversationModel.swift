@@ -320,6 +320,12 @@ public struct UnsentConversationPrompt: Hashable, Sendable {
     public let timestamp: Date?
 }
 
+/// Transient activity from the actual file staging operation, never a guess
+/// from message receipt or elapsed time. Confirmed handles live in the uploader.
+public enum ConversationFileUploadState: String, Equatable, Sendable {
+    case preparing, uploading, uploaded, failed, waiting
+}
+
 public struct ConversationDraft: Equatable, Codable, Sendable {
     public let binding: ConversationBinding
     public var text: ExactText
@@ -333,6 +339,14 @@ public struct ConversationDraft: Equatable, Codable, Sendable {
     public var submittedAt: Date?
     /// Missing on drafts saved before the app recorded their edit time.
     public var lastEditedAt: Date?
+    public var fileUploadStates: [ExactText: ConversationFileUploadState]? = nil
+    public var isSending: Bool = false
+
+    // Activity must not replay as running after a cold launch. The uploader
+    // restores its durable handles and reports their actual state on resume.
+    private enum CodingKeys: String, CodingKey {
+        case binding, text, files, disposition, operationID, wireFrame, submittedAt, lastEditedAt
+    }
 
     /// The original request cannot accept another attempt after these
     /// authoritative refusals. Keep its text available without resending it.
@@ -485,6 +499,18 @@ private func conversationValidationRejection(
         guardID: guardID, eventKind: eventKind, facts: facts))
 }
 
+/// Local presentation identity established by an exact operation/entry receipt.
+/// This is not delivery evidence and never participates in transport retry.
+public struct ConversationLocalSubmission: Equatable, Codable, Sendable {
+    public let operationID: UUID
+    public let submittedAt: Date?
+
+    public init(operationID: UUID, submittedAt: Date?) {
+        self.operationID = operationID
+        self.submittedAt = submittedAt
+    }
+}
+
 public struct ConversationThread: Equatable, Codable, Sendable {
     public let request: RequestKey
     public var sessionHandle: ExactText
@@ -535,6 +561,9 @@ public struct ConversationThread: Equatable, Codable, Sendable {
     /// own operation, queued in send order with its own id, while the composer
     /// stays free for the next one. Optional so saved state stays readable.
     public var queuedMessages: [ConversationDraft]?
+    /// Account/thread-scoped identity and original time for messages sent here.
+    /// Optional for compatibility with saved threads from earlier versions.
+    public var localSubmissions: [ExactText: ConversationLocalSubmission]?
     /// Client API v2 (round 13): the item was sent without a session, so it
     /// has no conversation and chat is not offered at all. Optional so
     /// existing saved state stays readable.

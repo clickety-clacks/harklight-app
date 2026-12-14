@@ -293,10 +293,10 @@ final class ConversationPresentationTests: XCTestCase {
                 conversationAgentName: "Studio", nowMilliseconds: 10,
                 personFeed: true, handoffCaptions: thread.handoffCaptions == true)
         }
-        XCTAssertEqual(try caption(thread(store)), .delivered,
+        XCTAssertEqual(try caption(thread(store)), .awaitingPickup,
                        "A cached served turn must not turn Sending before its contract projection is refreshed.")
         let offline = ServerModelV2Store(fileURL: url)
-        XCTAssertEqual(try caption(thread(offline)), .delivered)
+        XCTAssertEqual(try caption(thread(offline)), .awaitingPickup)
         try offline.apply([page(#"{"delivered":true,"legacy_caption":true}"#)], of: ExactText("item"), complete: false)
         XCTAssertEqual(offline.snapshot.entries[ExactText("item")]?[ExactText("sent")]?.delivery?.legacyCaption, true,
                        "The entries route must upgrade a cached projection even at the same revision.")
@@ -322,28 +322,28 @@ final class ConversationPresentationTests: XCTestCase {
             sessionHandle: ExactText("item"), text: ExactText("Hello"), kind: .discussion)
         let cases: [(String, ConversationSentChatStatusPresentation.Delivery)] = [
             // Server 0.2.21 migration projection, with no legacy_caption or outcome.
-            (#"{"delivered":true,"acted":false,"receipt_expected":false}"#, .noCaption),
-            (#"{"delivered":true,"receipt_expected":false,"legacy_caption":true}"#, .noCaption),
-            (#"{"delivered":true,"receipt_expected":false,"agent_seen":true}"#, .deliveredAck),
-            (#"{"delivered":true,"receipt_expected":false,"ack2_expected":false,"listener_received":true}"#, .deliveredAck),
-            (#"{"delivered":true,"receipt_expected":false,"outcome":"not_handed","reason":"Try later"}"#, .notDelivered("Try later")),
-            (#"{"delivered":true,"receipt_expected":false,"outcome":"handed","rerouted":true,"agent":"Release"}"#, .deliveredTo("Release")),
-            (#"{"delivered":true,"acted":true}"#, .sending),
-            (#"{"delivered":true,"ack2_expected":null}"#, .sending),
-            (#"{"delivered":true,"ack2_expected":true}"#, .sending),
-            (#"{"delivered":true,"ack2_expected":false}"#, .sending),
-            (#"{"delivered":true,"ack2_expected":false,"listener_received":false}"#, .sending),
-            (#"{"delivered":true,"ack2_expected":false,"listener_received":true}"#, .deliveredAck),
-            (#"{"delivered":true,"listener_received":true}"#, .sending),
-            (#"{"delivered":true,"legacy_caption":true}"#, .delivered),
-            (#"{"delivered":true,"legacy_caption":false}"#, .sending),
-            (#"{"delivered":true,"legacy_caption":null}"#, .sending),
-            (#"{"delivered":false,"acted":true}"#, .sent),
-            (#"{"delivered":true,"outcome":"not_handed","acted":true,"agent_seen":true}"#, .deliveredAck),
-            (#"{"delivered":true,"outcome":"not_handed","acted":true,"agent_acted":true}"#, .deliveredAck),
-            (#"{"delivered":true,"outcome":"not_handed","acted":true,"legacy_caption":true}"#, .notDelivered("")),
-            (#"{"delivered":true,"outcome":"not_handed","reason":"Try later"}"#, .notDelivered("Try later")),
-            (#"{"delivered":true,"outcome":"handed","rerouted":true,"agent":"Release"}"#, .deliveredTo("Release"))
+            (#"{"delivered":true,"acted":false,"receipt_expected":false}"#, .saved),
+            (#"{"delivered":true,"receipt_expected":false,"legacy_caption":true}"#, .saved),
+            (#"{"delivered":true,"receipt_expected":false,"agent_seen":true}"#, .seenBy(nil)),
+            (#"{"delivered":true,"receipt_expected":false,"ack2_expected":false,"listener_received":true}"#, .receivedBy(nil)),
+            (#"{"delivered":true,"receipt_expected":false,"outcome":"not_handed","reason":"Try later"}"#, .handoffFailed(nil)),
+            (#"{"delivered":true,"receipt_expected":false,"outcome":"handed","rerouted":true,"agent":"Release"}"#, .pickedUpBy("Release")),
+            (#"{"delivered":true,"acted":true}"#, .awaitingPickup),
+            (#"{"delivered":true,"ack2_expected":null}"#, .awaitingPickup),
+            (#"{"delivered":true,"ack2_expected":true}"#, .awaitingPickup),
+            (#"{"delivered":true,"ack2_expected":false}"#, .awaitingPickup),
+            (#"{"delivered":true,"ack2_expected":false,"listener_received":false}"#, .awaitingPickup),
+            (#"{"delivered":true,"ack2_expected":false,"listener_received":true}"#, .receivedBy(nil)),
+            (#"{"delivered":true,"listener_received":true}"#, .receivedBy(nil)),
+            (#"{"delivered":true,"legacy_caption":true}"#, .awaitingPickup),
+            (#"{"delivered":true,"legacy_caption":false}"#, .awaitingPickup),
+            (#"{"delivered":true,"legacy_caption":null}"#, .awaitingPickup),
+            (#"{"delivered":false,"acted":true}"#, .saved),
+            (#"{"delivered":true,"outcome":"not_handed","acted":true,"agent_seen":true}"#, .seenBy(nil)),
+            (#"{"delivered":true,"outcome":"not_handed","acted":true,"agent_acted":true}"#, .actedBy(nil)),
+            (#"{"delivered":true,"outcome":"not_handed","acted":true,"legacy_caption":true}"#, .handoffFailed(nil)),
+            (#"{"delivered":true,"outcome":"not_handed","reason":"Try later"}"#, .handoffFailed(nil)),
+            (#"{"delivered":true,"outcome":"handed","rerouted":true,"agent":"Release"}"#, .pickedUpBy("Release"))
         ]
         for (wire, expected) in cases {
             let delivery = try XCTUnwrap(APIEntry(json: receiptJSON(wire)).delivery)
@@ -365,7 +365,7 @@ final class ConversationPresentationTests: XCTestCase {
             if delivery.outcome == "not_handed" {
                 XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: turn, facts: facts,
                     hasReply: true, conversationAgentName: "Studio", nowMilliseconds: 9_000_000,
-                    personFeed: true, handoffCaptions: true), .deliveredAck)
+                    personFeed: true, handoffCaptions: true), .repliedBy(nil))
                 XCTAssertEqual(facts.personDelivery?.outcome, "not_handed", "A reply never rewrites the receipt.")
             }
         }
@@ -386,8 +386,8 @@ final class ConversationPresentationTests: XCTestCase {
             inReplyTo: turn.id, contentRedacted: true, kind: .reply))
         XCTAssertFalse(ConversationSentChatStatusPresentation.replyTargets(in: thread).contains(turn.id))
         thread.handoffCaptions = false
-        XCTAssertTrue(ConversationSentChatStatusPresentation.replyTargets(in: thread).contains(turn.id),
-                      "Feature off preserves the existing reply matching behavior.")
+        XCTAssertFalse(ConversationSentChatStatusPresentation.replyTargets(in: thread).contains(turn.id),
+                       "Withdrawn and Server-authored entries never prove an agent replied.")
         thread.handoffCaptions = true
         thread.turns.append(reply(.origin, to: "sent"))
         XCTAssertTrue(ConversationSentChatStatusPresentation.replyTargets(in: thread).contains(turn.id))
@@ -399,7 +399,8 @@ final class ConversationPresentationTests: XCTestCase {
             XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: turn, facts: served,
                 availability: availability, hasReply: false, conversationAgentName: "Studio",
                 nowMilliseconds: 9_000_000, personFeed: true, handoffCaptions: true),
-                state == .gone || state == .unsupported(reason: ExactText("old")) ? .noOneWillGetThis : .sending)
+                state == .gone || state == .unsupported(reason: ExactText("old")) ? .saved :
+                    (state == .notListening(lastDetachedAt: nil) ? .waitingFor("Studio") : .awaitingPickup))
         }
     }
 
@@ -429,20 +430,20 @@ final class ConversationPresentationTests: XCTestCase {
                 conversationAgentName: "Studio", nowMilliseconds: 10,
                 personFeed: thread.chatNeverCloses == true, handoffCaptions: thread.handoffCaptions == true)
         }
-        XCTAssertEqual(try caption(projected(presentation)), .delivered)
+        XCTAssertEqual(try caption(projected(presentation)), .awaitingPickup)
         presentation.apply(supporting)
-        XCTAssertEqual(try caption(projected(presentation)), .sending)
+        XCTAssertEqual(try caption(projected(presentation)), .awaitingPickup)
         let saved = ServerModelV2Presentation(savedMe: supporting)
-        XCTAssertEqual(try caption(projected(saved)), .sending)
+        XCTAssertEqual(try caption(projected(saved)), .awaitingPickup)
         let oldEntry = try receiptJSON(#"{"delivered":true,"legacy_caption":true}"#, rev: 3)
         try model.apply([.init(rev: 3, kind: "entry", data: Data(oldEntry.jsonString.utf8))], cursor: 3)
         let history = try projected(saved)
-        XCTAssertEqual(try caption(history), .delivered)
+        XCTAssertEqual(try caption(history), .awaitingPickup)
         let historyTurn = try XCTUnwrap(history.turns.first)
         XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: historyTurn,
             facts: try XCTUnwrap(history.facts[historyTurn.id]),
             availability: .init(state: .gone), hasReply: false, conversationAgentName: "Studio",
-            nowMilliseconds: 10, personFeed: true, handoffCaptions: true), .delivered)
+            nowMilliseconds: 10, personFeed: true, handoffCaptions: true), .saved)
         // A second account/Server connection gets only its own /me, not a global switch.
         let other = ServerModelV2Presentation(savedMe: older)
         XCTAssertFalse(try XCTUnwrap(projected(other).handoffCaptions))
@@ -516,15 +517,15 @@ final class ConversationPresentationTests: XCTestCase {
         try apply(#"{"delivered":true,"acted":true}"#, rev: 2, to: store)
         let old = ServerModelV2Store(fileURL: url)
         XCTAssertEqual(old.snapshot.orderedEntries(of: ExactText("item")).count, 1)
-        XCTAssertEqual(try receiptStatus(thread(old)), .delivered)
+        XCTAssertEqual(try receiptStatus(thread(old)), .awaitingPickup)
         try old.setHandoffCaptionsEnabled(true)
         try apply(#"{"delivered":true,"acted":false,"receipt_expected":false}"#, rev: 3, to: old)
         var migrated = try thread(ServerModelV2Store(fileURL: url))
-        XCTAssertEqual(try receiptStatus(migrated), .noCaption)
-        XCTAssertEqual(try receiptStatus(migrated, availability: .init(state: .gone)), .noOneWillGetThis)
+        XCTAssertEqual(try receiptStatus(migrated), .saved)
+        XCTAssertEqual(try receiptStatus(migrated, availability: .init(state: .gone)), .saved)
         let sent = try XCTUnwrap(migrated.turns.first)
         migrated.handoffCaptions = false
-        XCTAssertEqual(try receiptStatus(migrated), .noCaption, "The explicit marker can be cached before /me.")
+        XCTAssertEqual(try receiptStatus(migrated), .saved, "The explicit marker can be cached before /me.")
         migrated.turns.append(ConversationTurn(id: ExactText("server"), binding: sent.binding,
             author: .server, sessionHandle: sent.sessionHandle, text: ExactText("Server event"),
             inReplyTo: sent.id, kind: .reply))
@@ -533,19 +534,19 @@ final class ConversationPresentationTests: XCTestCase {
             author: .origin, sessionHandle: sent.sessionHandle, text: ExactText("Agent reply"),
             inReplyTo: sent.id, kind: .reply))
         let hasReply = ConversationSentChatStatusPresentation.replyTargets(in: migrated).contains(sent.id)
-        XCTAssertEqual(try receiptStatus(migrated, hasReply: hasReply), .deliveredAck)
+        XCTAssertEqual(try receiptStatus(migrated, hasReply: hasReply), .repliedBy(nil))
         try apply(#"{"delivered":true,"acted":true,"outcome":"not_handed","reason":"Agent unavailable","agent":"Studio"}"#, rev: 4, to: old)
         let negative = try thread(old)
         XCTAssertEqual(negative.facts[ExactText("sent")]?.deliveryAck2,
             .notHanded(atMilliseconds: 10, reason: ExactText("Agent unavailable"),
                        acknowledgerSystem: nil, acknowledgerAgent: ExactText("Studio")))
         XCTAssertNil(negative.facts[ExactText("sent")]?.actedBy)
-        XCTAssertEqual(try receiptStatus(negative), .notDelivered("Agent unavailable"))
+        XCTAssertEqual(try receiptStatus(negative), .handoffFailed("Studio"))
         let reopened = ServerModelV2Store(fileURL: url)
-        XCTAssertEqual(try receiptStatus(thread(reopened)), .notDelivered("Agent unavailable"))
+        XCTAssertEqual(try receiptStatus(thread(reopened)), .handoffFailed("Studio"))
         try apply(#"{"delivered":true,"outcome":"handed","agent":"Release","rerouted":true,"receipt_expected":false}"#, rev: 5, to: reopened)
-        XCTAssertEqual(try receiptStatus(thread(reopened)), .deliveredTo("Release"))
-        XCTAssertEqual(try receiptStatus(thread(ServerModelV2Store(fileURL: url))), .deliveredTo("Release"))
+        XCTAssertEqual(try receiptStatus(thread(reopened)), .pickedUpBy("Release"))
+        XCTAssertEqual(try receiptStatus(thread(ServerModelV2Store(fileURL: url))), .pickedUpBy("Release"))
         XCTAssertEqual(reopened.snapshot.orderedEntries(of: ExactText("item")).count, 1)
         let rows = ServerModelV2Projection.cachedState(reopened.snapshot, identity: identity).inboxView?.listItems
         XCTAssertEqual(rows?.map(\.kind), [.message], "Handoff changes do not manufacture an inbox reply row.")
@@ -566,35 +567,35 @@ final class ConversationPresentationTests: XCTestCase {
                 availability: availability, hasReply: reply, conversationAgentName: "Studio",
                 nowMilliseconds: 10, personFeed: personFeed, handoffCaptions: personFeed)
         }
-        XCTAssertEqual(status(), .notDelivered("Try later"))
+        XCTAssertEqual(status(), .handoffFailed(nil))
         XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: turn, facts: facts,
             hasReply: false, conversationAgentName: "Studio", nowMilliseconds: 10,
-            personFeed: true, handoffCaptions: false), .delivered,
-            "Feature off ignores outcome captions as well as the new evidence fields.")
+            personFeed: true, handoffCaptions: false), .handoffFailed(nil),
+            "An explicit failed handoff remains visible regardless of the historical caption feature.")
         for state: ConversationAvailability in [.gone, .unsupported(reason: ExactText("old"))] {
             let availability = ConversationAvailabilityObservation(state: state)
-            XCTAssertEqual(status(availability), .noOneWillGetThis)
-            XCTAssertEqual(status(availability, reply: true), .deliveredAck)
+            XCTAssertEqual(status(availability), .handoffFailed(nil))
+            XCTAssertEqual(status(availability, reply: true), .repliedBy(nil))
         }
-        XCTAssertEqual(status(personFeed: false), .deliveredAck)
+        XCTAssertEqual(status(personFeed: false), .handoffFailed(nil), "An explicit failed handoff outranks a device receipt.")
         facts.deliveryAck2 = .notHanded(atMilliseconds: 10, reason: ExactText(""),
             acknowledgerSystem: nil, acknowledgerAgent: nil)
-        XCTAssertEqual(status(), .notDelivered(""))
+        XCTAssertEqual(status(), .handoffFailed(nil))
         XCTAssertEqual(ConversationSentChatStatusPresentation.failureCaption(""), "Not delivered")
         let reason = "**bold** [link](https://example.test) _text_ <tag>"
         XCTAssertEqual(ConversationSentChatStatusPresentation.failureCaption(reason), "Not delivered: " + reason)
         for rerouted in [false, true] {
             facts.deliveryAck2 = .handed(atMilliseconds: 10, rerouted: rerouted,
                 acknowledgerSystem: nil, acknowledgerAgent: ExactText("Release"))
-            XCTAssertEqual(status(), rerouted ? .deliveredTo("Release") : .deliveredAck)
+            XCTAssertEqual(status(), .pickedUpBy("Release"))
         }
         XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: turn, facts: facts,
             hasReply: false, conversationAgentName: "Studio", nowMilliseconds: 10,
-            personFeed: true, handoffCaptions: false), .delivered)
+            personFeed: true, handoffCaptions: false), .pickedUpBy("Release"))
         facts.deliveryAck2 = nil
         facts.delivered = false
         facts.actedBy = ExactText("action")
-        XCTAssertEqual(status(), .sent, "Acted is never evidence of handoff on the person feed.")
+        XCTAssertEqual(status(), .saved, "Acted is never evidence of handoff on the person feed.")
     }
 
     func testFailedComposerSaveKeepsTheLatestTextAvailableForRetryInThisSession() throws {
@@ -846,75 +847,75 @@ final class ConversationPresentationTests: XCTestCase {
         }
 
         let unacknowledged = ConversationTurnFacts(acceptedAtMilliseconds: 40_000)
-        XCTAssertEqual(status(unacknowledged, availability: listening, now: 159_999), .sending)
-        XCTAssertEqual(status(unacknowledged, availability: listening, now: 160_000), .sending)
-        XCTAssertEqual(status(unacknowledged, availability: listening, now: 9_000_000), .sending,
-                       "An unreported ACK1 stays Sending; elapsed time does not synthesize a stall.")
-        XCTAssertEqual(status(unacknowledged, availability: notListening, now: 40_001), .noListenerPickedThisUp)
+        XCTAssertEqual(status(unacknowledged, availability: listening, now: 159_999), .saved)
+        XCTAssertEqual(status(unacknowledged, availability: listening, now: 160_000), .saved)
+        XCTAssertEqual(status(unacknowledged, availability: listening, now: 9_000_000), .saved,
+                       "An unreported ACK1 stays saved; elapsed time does not synthesize a stall.")
+        XCTAssertEqual(status(unacknowledged, availability: notListening, now: 40_001), .waitingFor("Studio"))
         XCTAssertEqual(status(unacknowledged, availability: notListening, now: 9_000_000),
-                       .noListenerPickedThisUp,
+                       .waitingFor("Studio"),
                        "The first-stage caption comes from the latest Server availability, not age.")
 
         var waiting = unacknowledged
         waiting.deliveryAck1 = .listenerReceived(atMilliseconds: 40_000, ack2Expected: true,
             acknowledgerSystem: ExactText("Tightbeam"), acknowledgerAgent: nil)
-        XCTAssertEqual(status(waiting, availability: notListening, now: 159_999), .sending)
-        XCTAssertEqual(status(waiting, availability: notListening, now: 160_000), .sending,
+        XCTAssertEqual(status(waiting, availability: notListening, now: 159_999), .receivedBy(nil))
+        XCTAssertEqual(status(waiting, availability: notListening, now: 160_000), .receivedBy(nil),
                        "An ACK1-to-ACK2 wait stays quiet, even if availability is now not-listening.")
-        XCTAssertEqual(status(waiting, availability: notListening, now: 9_000_000), .sending,
-                       "A supported listener remains Sending until the Server reports ACK2.")
-        XCTAssertEqual(status(waiting, availability: gone, now: 160_000), .noOneWillGetThis)
+        XCTAssertEqual(status(waiting, availability: notListening, now: 9_000_000), .receivedBy(nil),
+                       "A listener receipt remains distinct from agent pickup.")
+        XCTAssertEqual(status(waiting, availability: gone, now: 160_000), .receivedBy(nil))
 
         var incapable = waiting
         incapable.deliveryAck1 = .listenerReceived(atMilliseconds: 40_000, ack2Expected: false,
             acknowledgerSystem: ExactText("Harklight Agent"), acknowledgerAgent: nil)
-        XCTAssertEqual(status(incapable, availability: gone, now: 9_000_000), .deliveredAck,
-                       "ACK1 is final when the listener declared that ACK2 is unsupported.")
+        XCTAssertEqual(status(incapable, availability: gone, now: 9_000_000), .receivedBy(nil),
+                       "An explicit receipt proves only receipt on the agent device.")
 
         var handed = unacknowledged
         handed.deliveryAck2 = .handed(atMilliseconds: 50_000, rerouted: false,
             acknowledgerSystem: ExactText("Tightbeam"), acknowledgerAgent: ExactText("Release"))
-        XCTAssertEqual(status(handed, availability: gone, now: 9_000_000), .deliveredAck,
+        XCTAssertEqual(status(handed, availability: gone, now: 9_000_000), .pickedUpBy("Release"),
                        "rerouted is authoritative; the Client never compares agent names.")
         handed.deliveryAck2 = .handed(atMilliseconds: 50_000, rerouted: true,
             acknowledgerSystem: ExactText("Tightbeam"), acknowledgerAgent: ExactText("Release"))
-        XCTAssertEqual(status(handed, availability: gone, now: 9_000_000), .deliveredTo("Release"))
+        XCTAssertEqual(status(handed, availability: gone, now: 9_000_000), .pickedUpBy("Release"))
         handed.deliveryAck2 = .handed(atMilliseconds: 50_000, rerouted: true,
             acknowledgerSystem: ExactText("Tightbeam"), acknowledgerAgent: nil)
-        XCTAssertEqual(status(handed, availability: listening, now: 9_000_000), .deliveredAck,
-                       "A rerouted ACK without an agent name keeps the plain Delivered caption.")
+        XCTAssertEqual(status(handed, availability: listening, now: 9_000_000), .pickedUpBy(nil),
+                       "A nameless handoff keeps a generic agent caption.")
 
         var notHanded = unacknowledged
         notHanded.deliveryAck2 = .notHanded(atMilliseconds: 50_000,
             reason: ExactText("Receiving system could not hand off the message."),
             acknowledgerSystem: ExactText("Harklight Agent"), acknowledgerAgent: nil)
         XCTAssertEqual(status(notHanded, availability: listening, now: 60_000),
-                       .notDelivered("Receiving system could not hand off the message."))
+                       .handoffFailed(nil))
         XCTAssertEqual(status(notHanded, availability: listening, now: 9_000_000),
-                       .notDelivered("Receiving system could not hand off the message."),
+                       .handoffFailed(nil),
                        "A reported negative ACK2 reason remains the source of the failure caption.")
-        XCTAssertEqual(status(notHanded, availability: gone, now: 60_000), .noOneWillGetThis)
+        XCTAssertEqual(status(notHanded, availability: gone, now: 60_000), .handoffFailed(nil))
         notHanded.delivered = true
-        XCTAssertEqual(status(notHanded, availability: gone, now: 60_000), .deliveredAck,
-                       "A Seen receipt outranks the delivery-ack and availability captions.")
+        XCTAssertEqual(status(notHanded, availability: gone, now: 60_000), .handoffFailed(nil),
+                       "A device receipt does not erase the explicit failed handoff.")
         notHanded.delivered = false
         notHanded.actedBy = ExactText("action")
-        XCTAssertEqual(status(notHanded, availability: listening, now: 60_000), .deliveredAck)
+        XCTAssertEqual(status(notHanded, availability: listening, now: 60_000), .actedBy("action"))
         notHanded.actedBy = nil
-        XCTAssertEqual(status(notHanded, availability: listening, hasReply: true, now: 60_000), .deliveredAck)
+        XCTAssertEqual(status(notHanded, availability: listening, hasReply: true, now: 60_000), .repliedBy(nil))
 
         let legacyTurn = ConversationTurn(id: chat.id, binding: binding, author: .person,
             sessionHandle: chat.sessionHandle, text: chat.text, kind: .discussion)
         XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: legacyTurn,
             facts: unacknowledged, availability: listening, hasReply: false,
-            conversationAgentName: "Studio", nowMilliseconds: 160_000), .sent,
+            conversationAgentName: "Studio", nowMilliseconds: 160_000), .saved,
             "An older Server keeps its current caption instead of showing a missing-ACK1 stall.")
         var markerlessButAcknowledged = unacknowledged
         markerlessButAcknowledged.deliveryAck1 = .listenerReceived(atMilliseconds: 155_000,
             ack2Expected: true, acknowledgerSystem: ExactText("Tightbeam"), acknowledgerAgent: nil)
         XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: legacyTurn,
             facts: markerlessButAcknowledged, availability: listening, hasReply: false,
-            conversationAgentName: "Studio", nowMilliseconds: 159_999), .sending,
+            conversationAgentName: "Studio", nowMilliseconds: 159_999), .receivedBy(nil),
             "An explicit ACK fact is usable even if a historical discussion lacks the marker.")
         let noComment = ConversationTurn(id: ExactText("no-comment"), binding: binding,
             author: .person, sessionHandle: chat.sessionHandle, text: ExactText("No comment"),
@@ -1675,5 +1676,84 @@ extension ConversationPresentationTests {
         XCTAssertNil(live.conversationError(for: second, revision: 1))
         XCTAssertTrue(live.updateConversation(for: second, revision: 1, text: "Still independent"))
         XCTAssertEqual(live.conversationError(for: first, revision: 1), sendNotice)
+    }
+}
+
+
+extension ConversationPresentationTests {
+    func testIdenticalQueuedMessagesReconcileOnlyByOperationOrExactPostEntryAndSurviveRestart() throws {
+        for hasOperationField in [false, true] {
+            let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+                personID: ExactText("person"), deviceID: ExactText("device"))
+            let context = ProfileContext(identity: identity, transportMode: .relay)
+            let persistence = MemoryPendingActionPersistence()
+            let domain = try ClientRepository(context: context, persistence: persistence)
+            let item = #"{"item_id":"v2","rev":1,"sender":"agent-app","request_revision":1,"message":{"title":"Q"},"files":[],"seen":false,"chat":{"available":true,"started":true},"rank":{"key":"a","section":"current"}}"#
+            let model = ServerModelV2Store(fileURL: nil)
+            try model.apply([.init(rev: 1, kind: "item", data: Data(item.utf8))], cursor: 1)
+            // Opening Chat reads its entries before accepting subsequent feed entries.
+            try model.apply(APIEntriesPage(json: JSONValue.parse(Data(#"{"rev":1,"entries":[],"older":false}"#.utf8))),
+                            of: ExactText("v2"))
+            func publish(to repository: ClientRepository) throws {
+                try repository.restoreCachedServerState(ServerModelV2Projection.cachedState(model.snapshot, identity: identity), context: context)
+            }
+            try publish(to: domain)
+            let store = try LivePresentationStore(store: domain, context: context)
+            let key = RequestKey(accountScope: identity.personID, senderID: ExactText("agent-app"), messageID: ExactText("v2"))
+            let binding = ConversationBinding(request: key, revision: 1)
+            var sent: [ConversationDraft] = []
+            for _ in 0..<2 {
+                XCTAssertTrue(store.updateConversation(for: key, revision: 1, text: "identical", files: []))
+                sent.append(try domain.queueChatMessage(binding, context: context))
+                try store.refreshFromDurableStore()
+            }
+            let first = try XCTUnwrap(sent[0].operationID)
+            let second = try XCTUnwrap(sent[1].operationID)
+            XCTAssertNotEqual(first, second)
+            func entry(_ id: String, operation: UUID, position: Int, otherPerson: Bool = false) throws -> JSONValue {
+                var wire: [String: Any] = ["entry_id": id, "item_id": "v2", "rev": position + 1,
+                    "position": position, "kind": "reply", "author": "person", "request_revision": 1,
+                    "text": "identical", "at_ms": 123456]
+                if hasOperationField { wire["client_operation_id"] = operation.uuidString.lowercased() }
+                if otherPerson { wire["speaker"] = ["kind": "person", "id": "other-person", "display_name": "Other"] }
+                let json = try JSONValue.parse(JSONSerialization.data(withJSONObject: wire))
+                let decoded = try APIEntry(json: json)
+                XCTAssertEqual(try JSONDecoder().decode(APIEntry.self, from: JSONEncoder().encode(decoded)), decoded)
+                return json
+            }
+            func feed(_ value: JSONValue) throws {
+                let rev = try APIEntry(json: value).rev
+                try model.apply([.init(rev: rev, kind: "entry", data: Data(value.jsonString.utf8))], cursor: rev)
+            }
+            // Another person's equal text is never one of this account's sends.
+            try feed(try entry("other", operation: first, position: 1, otherPerson: true))
+            try publish(to: domain)
+            XCTAssertEqual(try domain.queuedChatMessages(context: context).count, 2)
+            // Deliver the second operation's echo before either POST result.
+            try feed(try entry("second", operation: second, position: 2))
+            try publish(to: domain)
+            let beforePost = try domain.queuedChatMessages(context: context).compactMap(\.operationID)
+            XCTAssertEqual(beforePost, hasOperationField ? [first] : [first, second],
+                "An older payload cannot join a provisional message by equal text or time.")
+            try domain.recordQueuedChatMessage(second, in: key,
+                disposition: .acceptedPendingReplay(operation: second, turn: ExactText("second")), context: context)
+            try publish(to: domain)
+            XCTAssertEqual(try domain.queuedChatMessages(context: context).compactMap(\.operationID), [first])
+            // The first POST result precedes its echo; it keeps the original card.
+            try domain.recordQueuedChatMessage(first, in: key,
+                disposition: .acceptedPendingReplay(operation: first, turn: ExactText("first")), context: context)
+            try feed(try entry("first", operation: first, position: 3))
+            try publish(to: domain)
+            XCTAssertTrue(try domain.queuedChatMessages(context: context).isEmpty)
+            let restarted = try ClientRepository(context: context, persistence: persistence)
+            try publish(to: restarted)
+            let thread = try XCTUnwrap(restarted.conversationSnapshot(context: context).threads[key])
+            XCTAssertEqual(thread.localSubmissions?[ExactText("first")],
+                ConversationLocalSubmission(operationID: first, submittedAt: sent[0].submittedAt))
+            XCTAssertEqual(thread.localSubmissions?[ExactText("second")],
+                ConversationLocalSubmission(operationID: second, submittedAt: sent[1].submittedAt))
+            XCTAssertNil(thread.localSubmissions?[ExactText("other")])
+            XCTAssertEqual(thread.turns.count, 3)
+        }
     }
 }

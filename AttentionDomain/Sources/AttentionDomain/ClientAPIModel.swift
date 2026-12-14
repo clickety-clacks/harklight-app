@@ -310,6 +310,9 @@ public struct APIEntry: Equatable, Codable, Sendable {
     /// The proven connection an agent-, connector- or Harklight-authored entry
     /// came through. Person-authored entries and older Servers omit it.
     public var via: APIVia? = nil
+    /// Original Idempotency-Key, emitted only for the originating authenticated
+    /// client. Older entries and other clients omit it.
+    public var clientOperationID: ExactText? = nil
 }
 
 public struct APICounts: Equatable, Codable, Sendable {
@@ -624,6 +627,7 @@ extension APIEntry {
         text = try reader.optionalString("text")
         files = try APIFileRef.list(reader.array("files"), "entry.files")
         inReplyTo = try reader.optionalString("in_reply_to")
+        clientOperationID = try reader.optionalString("client_operation_id")
         state = try reader.optionalString("state")?.rawValue
         terminal = try reader.optionalObject("terminal").map(APITerminal.init)
         availability = try reader.optionalObject("availability").map(APIAvailability.init)

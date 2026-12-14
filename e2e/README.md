@@ -81,7 +81,7 @@ local stand-in for Apple (`lib/apns_sink.mjs`) the Server sends to. They need
 |---|---|
 | IOS-01 join by invitation, owner approves, inbox, cold relaunch; a signed-in phone and an invited device reopen their account after an unreadable store | `enroll` |
 | IOS-02 answer: choice with note, Other, Seen, No comment; each in Replied | `answer` |
-| IOS-03 chat with a picture and delivery status | `chat`, `files` |
+| IOS-03 chat with a picture, explicit receipts, identical queued messages retaining their cards, and a second-image upload failure with reuse of the first upload | `chat`, `files` |
 | IOS-04 progress to dismissal; supersede and retract | `fyi-progress` |
 | IOS-05 inbox order, badge, history paging, search | `inbox` |
 | IOS-06 a second device stays in step; Seen from either swipe and the toolbar; a replacement keeps the earlier chat read-only | `feed` |
@@ -177,3 +177,7 @@ account with a fresh email code. The invite phase requires the approved
 account's iPhone Inbox to show the matching request. Every selected test
 must pass. A skip or a stop on the payment page fails the run. Use the
 printed addresses for Hosted trial and Server session readbacks.
+
+The Chat receipt journey wraps only its isolated authenticated test transport to hold the first committed reply response while feed/readback continue. Same-item sends remain serialized: a second identical message stays queued until release. The image-failure journey imports two generated PNGs through the normal importer, forwards the first upload to the fixture Server, and rejects only the second until explicit test recovery. It checks retained text/files, explicit Retry upload, one committed reply, and no repeated first upload. Neither control is present without the DEBUG real-sign-in test flags. The `chat` selection also includes the existing replacement/read-only and cold-relaunch journey.
+
+For a named layout comparison, `HARKLIGHT_E2E_SIMULATOR_TYPE` selects an exact installed simulator device-type identifier within the suite’s device family. The runner still creates and cleans up its own simulator, uses the newest available supported runtime for that type, and fails if the requested type is unavailable. Without it, selection is unchanged.

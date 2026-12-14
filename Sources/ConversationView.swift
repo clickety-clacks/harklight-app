@@ -232,7 +232,13 @@ struct ConversationPanel: View {
                 if let error = store.conversationError(for: key, revision: revision) {
                     Text(error).font(.caption).foregroundStyle(.hkSecondary).padding(.horizontal)
                 }
-                if !showsSavedHistoryOnly && thread.isComposerOpen {
+                if showsSavedHistoryOnly || !thread.isComposerOpen || store.isReadOnly {
+                    Label(thread.isComposerOpen ? "Read only" : "Chat closed · Read only", systemImage: "lock")
+                        .font(.caption).foregroundStyle(.hkSecondary)
+                        .padding(.horizontal, 16).padding(.vertical, 8)
+                        .accessibilityIdentifier("conversation-availability")
+                }
+                if !showsSavedHistoryOnly && thread.isComposerOpen && !store.isReadOnly {
                     if let message = store.conversationUnavailableMessage {
                         Text(message)
                             .font(.callout)
@@ -246,7 +252,7 @@ struct ConversationPanel: View {
                             .padding(.horizontal)
                             .accessibilityIdentifier("conversation-read-only-reason")
                     } else if !store.isReadOnly {
-                        ConversationComposer(store: store, key: key, revision: revision,
+                        ConversationComposer(store: store, key: key, revision: revision, agentName: sender,
                             inspect: { file, fileRevision in
                                 fileError = nil
                                 inspectedFile = file
@@ -316,6 +322,7 @@ struct ConversationPanel: View {
         .accessibilityAction(.escape) { dismissChat() }
         .accessibilityAction(named: "Dismiss chat") { dismissChat() }
         .uiDiagnostics("conversation-ui-diagnostics", store.uiDiagnosticSummary(for: key, revision: revision))
+        .chatReplyResponseTestControls()
         .sheet(item: $inspectedFile) { file in
             NavigationStack {
                 Form {
@@ -324,10 +331,15 @@ struct ConversationPanel: View {
                     Text("SHA-256").font(.headline)
                     Text(file.sha256.rawValue).font(.caption.monospaced()).textSelection(.enabled)
                     if !store.isLocalExample {
-                        Button(openingFile ? "Opening…" : (store.isReadOnly ? "Open saved file" : "Open file")) {
+                        Button {
                             openingFile = true
                             fileError = nil
                             fileOpenRequest = UUID()
+                        } label: {
+                            HStack(spacing: 6) {
+                                if openingFile { ConversationActivitySymbol() }
+                                Text(openingFile ? "Downloading…" : (fileError != nil ? "Retry download" : (store.isReadOnly ? "Open saved file" : "Open file")))
+                            }.frame(minHeight: 50)
                         }.disabled(openingFile || (store.isReadOnly && !store.hasCachedConversationPreview(file)))
                         if store.isReadOnly && !store.hasCachedConversationPreview(file) {
                             Text("This file is not saved locally on this phone. The archive will not download it.")
@@ -543,6 +555,7 @@ private struct ConversationHistoryContent: View, Equatable {
     let dynamicTypeSize: DynamicTypeSize
     let messageTextSize: MessageTextSize
     let inspect: (ConversationFile, UInt64) -> Void
+    @State private var transcript = ConversationTranscriptMemo()
     @State private var visibleAgentReplyTurnIDs = Set<ExactText>()
     @State private var focusTurnTracker = NativeFocusVisibleTurnTracker()
     @State private var focusScrollSampling = NativeFocusScrollSampling()
@@ -591,8 +604,7 @@ private struct ConversationHistoryContent: View, Equatable {
     }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        // Read cursors change as replies cross the visibility threshold, but
-        // they do not change any content rendered by this transcript subtree.
+        // The account read cursor controls the incoming reply’s New mark.
         lhs.store === rhs.store &&
         lhs.key == rhs.key &&
         lhs.revision == rhs.revision &&
@@ -601,6 +613,8 @@ private struct ConversationHistoryContent: View, Equatable {
         lhs.thread.turns == rhs.thread.turns &&
         lhs.pendingSubmissions == rhs.pendingSubmissions &&
         lhs.thread.facts == rhs.thread.facts &&
+        lhs.thread.localSubmissions == rhs.thread.localSubmissions &&
+        lhs.thread.accountReadThroughConversationSequence == rhs.thread.accountReadThroughConversationSequence &&
         lhs.thread.handoffCaptions == rhs.thread.handoffCaptions &&
         lhs.thread.answerDrafts == rhs.thread.answerDrafts &&
         lhs.thread.latestReportedAvailabilityObservation == rhs.thread.latestReportedAvailabilityObservation &&
@@ -662,6 +676,7 @@ private struct ConversationHistoryContent: View, Equatable {
     }
 
     private var history: some View {
+        let rows = transcript.rows(thread: thread, pending: pendingSubmissions)
         let textByTurnID = Dictionary(
             thread.turns.map { ($0.id, $0.text.rawValue) },
             uniquingKeysWith: { first, _ in first })
@@ -680,59 +695,73 @@ private struct ConversationHistoryContent: View, Equatable {
                             HistoricalAnswerDraftView(request: earlier, store: store, retracted: thread.isRetracted)
                         }.accessibilityIdentifier("conversation-earlier-answer")
                     }
-                    ForEach(thread.turns) { turn in
-                        ConversationTurnView(turn: turn, facts: thread.facts[turn.id] ?? ConversationTurnFacts(),
+                    ForEach(rows) { row in
+                        VStack(spacing: 0) {
+                        ConversationTurnView(turn: row.turn, facts: thread.facts[row.turn.id] ?? ConversationTurnFacts(),
                             timestamps: timestamps,
                             sender: sender, local: local,
                             personFeed: thread.chatNeverCloses == true,
                             handoffCaptions: thread.handoffCaptions == true,
                             availability: thread.latestReportedAvailabilityObservation,
-                            hasReply: replyTargetIDs.contains(turn.id),
-                            replyContext: turn.inReplyTo.flatMap { textByTurnID[$0] },
-                            retracted: thread.isRetracted && thread.terminalTurn == turn.id,
-                            inspect: inspect)
-                            .id(turn.id)
+                            hasReply: replyTargetIDs.contains(row.turn.id),
+                            replyContext: row.turn.inReplyTo.flatMap { textByTurnID[$0] },
+                            retracted: thread.isRetracted && thread.terminalTurn == row.turn.id,
+                            inspect: inspect,
+                            submittedAt: row.submittedAt,
+                            pending: row.pending,
+                            attachments: row.attachments,
+                            thumbnailStorage: store.conversationThumbnailStorage,
+                            isUnread: row.turn.isIncomingReply && (row.turn.conversationSequence.map {
+                                $0 > (thread.accountReadThroughConversationSequence ?? 0)
+                            } ?? false),
+                            pendingActions: ConversationPendingActions(
+                                isClosed: !thread.isComposerOpen,
+                                waitingForConnection: !local && store.connectionWarning != nil,
+                                retryEnabled: row.pending.map { pending in
+                                    pending.isQueued ? store.canRetryQueuedChatMessage(pending.id, for: key)
+                                        : store.canSendDiscussion(for: key) && !store.isSendingDiscussion(for: key, revision: pending.revision)
+                                } ?? false,
+                                editEnabled: store.canEditDiscussionDraft(for: key),
+                                retry: {
+                                    guard let pending = row.pending else { return }
+                                    if pending.isQueued { store.retryQueuedChatMessage(pending.id, for: key) }
+                                    else { store.sendDiscussion(for: key, revision: pending.revision) }
+                                },
+                                edit: {
+                                    guard let pending = row.pending else { return }
+                                    if pending.isQueued { store.editQueuedChatMessage(pending.id, for: key) }
+                                    else { store.editRejectedDiscussion(for: key, revision: pending.revision) }
+                                },
+                                cancelUpload: {
+                                    guard let pending = row.pending else { return }
+                                    await store.cancelQueuedAttachmentReply(pending.id, for: key)
+                                },
+                                checkAgain: { await store.checkAcceptedDiscussion(for: key) }))
+                        }
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("conversation-card-" + row.id.rawValue)
+                            .id(row.id)
                             .background {
-                                if focusScrollSampling.shouldMeasureTurnFrames {
+                                if focusScrollSampling.shouldMeasureTurnFrames, row.pending == nil {
                                     GeometryReader { geometry in
                                         Color.clear.preference(
                                             key: FocusVisibleGeometryKey.self,
                                             value: FocusVisibleGeometry(
-                                                frames: [turn.id.rawValue: geometry.frame(in: .global)]))
+                                                frames: [row.turn.id.rawValue: geometry.frame(in: .global)]))
                                     }
                                 }
                             }
                             .onScrollVisibilityChange(threshold: 0.5) { isVisible in
-                                guard turn.isIncomingReply else { return }
+                                guard row.pending == nil, row.turn.isIncomingReply else { return }
                                 if isVisible {
-                                    visibleAgentReplyTurnIDs.insert(turn.id)
+                                    visibleAgentReplyTurnIDs.insert(row.turn.id)
                                     NativePushedViewCoordinator.shared.performReadIfContentIsActive(for: key) {
-                                        store.markConversationRead(key, through: turn.id)
+                                        store.markConversationRead(key, through: row.turn.id)
                                     }
                                 } else {
-                                    visibleAgentReplyTurnIDs.remove(turn.id)
+                                    visibleAgentReplyTurnIDs.remove(row.turn.id)
                                 }
                             }
-                    }
-                    ForEach(pendingSubmissions) { pending in
-                        ConversationPendingSubmissionView(submission: pending, timestamps: timestamps,
-                            isClosed: !thread.isComposerOpen,
-                            retryEnabled: pending.isQueued
-                                ? store.canRetryQueuedChatMessage(pending.id, for: key)
-                                : store.canSendDiscussion(for: key) && !store.isSendingDiscussion(for: key, revision: pending.revision),
-                            editEnabled: store.canEditDiscussionDraft(for: key),
-                            retry: {
-                                if pending.isQueued { store.retryQueuedChatMessage(pending.id, for: key) }
-                                else { store.sendDiscussion(for: key, revision: pending.revision) }
-                            },
-                            edit: {
-                                if pending.isQueued { store.editQueuedChatMessage(pending.id, for: key) }
-                                else { store.editRejectedDiscussion(for: key, revision: pending.revision) }
-                            },
-                            cancelUpload: { await store.cancelQueuedAttachmentReply(pending.id, for: key) },
-                            checkAgain: { await store.checkAcceptedDiscussion(for: key) },
-                            inspect: { file in inspect(file, pending.revision) })
-                        .id(pending.id)
                     }
                     if let terminalLabel {
                         Label(terminalLabel, systemImage: "checkmark.circle")
@@ -833,8 +862,8 @@ private struct ConversationHistoryContent: View, Equatable {
                     scrollPosition.scrollTo(edge: .bottom)
                     return
                 }
-                guard openingPosition.permitsArrivalScroll(afterLoadedHistory: historyLoaded) else { return }
-                scrollForArrival(ids.last, proxy: proxy)
+                // Removing a pending entry is a receipt update, not an arrival.
+                // The same presentation row is already in place.
             }
             .onChange(of: initialScrollTarget, initial: true) { _, target in
                 let matchingTarget = target.flatMap { $0.request == key ? $0 : nil }
@@ -843,8 +872,14 @@ private struct ConversationHistoryContent: View, Equatable {
                 applyPosition(openingPosition.resolve(in: visibleHistory, fallback: saved), proxy: proxy)
             }
             .onChange(of: visibleHistory) { previous, current in
-                applyPosition(openingPosition.historyChanged(from: previous, to: current,
-                    fallback: viewingPosition.turnID, localExample: local), proxy: proxy)
+                let move = openingPosition.historyChanged(from: previous, to: current,
+                    fallback: viewingPosition.turnID, localExample: local)
+                switch move {
+                case .ownSend(let entry), .newest(let entry):
+                    if thread.localSubmissions?[entry] != nil { return }
+                default: break
+                }
+                applyPosition(move, proxy: proxy)
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { saveViewingPosition(in: turnIDs) }
@@ -864,20 +899,20 @@ private struct ConversationHistoryContent: View, Equatable {
 
     private func applyPosition(_ move: ConversationOpeningPosition.Move?, proxy: ScrollViewProxy) {
         switch move {
-        case .target(let turn): proxy.scrollTo(turn, anchor: .center)
-        case .restore(let turn): proxy.scrollTo(turn, anchor: .top)
+        case .target(let turn): proxy.scrollTo(transcript.presentationID(for: turn), anchor: .center)
+        case .restore(let turn): proxy.scrollTo(transcript.presentationID(for: turn), anchor: .top)
         case .initialNewest, .ownSend:
             // A bound edge survives the lazy layout (including a rotation rebuild);
             // an immediate proxy jump can precede it.
             scrollPosition.scrollTo(edge: .bottom)
-        case .newest(let turn): scrollForArrival(turn, proxy: proxy)
+        case .newest(let turn): scrollForArrival(transcript.presentationID(for: turn), proxy: proxy)
         case nil: break
         }
     }
 
     private func saveViewingPosition(in turnIDs: Set<ExactText>) {
         guard !openingPosition.hasPendingPosition,
-              let visibleTurnID = scrollPosition.viewID(type: ExactText.self) ??
+              let visibleTurnID = scrollPosition.viewID(type: ExactText.self).flatMap(transcript.entryID(for:)) ??
                   (scrollPosition.edge == .bottom ? thread.turns.last?.id : nil),
               turnIDs.contains(visibleTurnID) else { return }
         viewingPosition.save(visibleTurnID)
@@ -907,6 +942,101 @@ private struct ConversationHistoryContent: View, Equatable {
     }
 }
 
+/// One presentation row survives the handoff from local work to a Server entry.
+/// A pending turn is a rendering value only; it is never written to server history.
+private struct ConversationTranscriptAttachment: Identifiable {
+    let id: ExactText
+    let file: ConversationFile
+    let preview: ConversationFile
+}
+
+private struct ConversationTranscriptRow: Identifiable {
+    let id: ExactText
+    let turn: ConversationTurn
+    let pending: ConversationPendingSubmission?
+    let submittedAt: Date?
+    let attachments: [ConversationTranscriptAttachment]
+
+    static func operationID(_ operation: UUID) -> ExactText {
+        ExactText("local-operation-" + operation.uuidString.lowercased())
+    }
+}
+
+/// Non-observed projection cache. Receipt-only changes don't rebuild ordering.
+/// Existing cards keep their positions when the corresponding entry arrives;
+/// newly hydrated history is inserted relative to the known Server neighbors.
+private final class ConversationTranscriptMemo {
+    private var turns: [ConversationTurn] = []
+    private var pending: [ConversationPendingSubmission] = []
+    private var submissions: [ExactText: ConversationLocalSubmission]?
+    private var cached: [ConversationTranscriptRow] = []
+    private var presentationByEntry: [ExactText: ExactText] = [:]
+    private var entryByPresentation: [ExactText: ExactText] = [:]
+    private var originalFiles: [UUID: [ConversationFile]] = [:]
+
+    func presentationID(for entry: ExactText) -> ExactText { presentationByEntry[entry] ?? entry }
+    func entryID(for presentation: ExactText) -> ExactText? { entryByPresentation[presentation] }
+
+    func rows(thread: ConversationThread, pending: [ConversationPendingSubmission]) -> [ConversationTranscriptRow] {
+        guard turns != thread.turns || self.pending != pending || submissions != thread.localSubmissions else { return cached }
+        turns = thread.turns
+        self.pending = pending
+        submissions = thread.localSubmissions
+        for message in pending where originalFiles[message.id] == nil {
+            originalFiles[message.id] = message.files
+        }
+        var candidates = turns.map { turn in
+            let local = turn.isOwnTurn ? submissions?[turn.id] : nil
+            let operation = local?.operationID ?? (turn.isOwnTurn ? turn.operationID : nil)
+            return ConversationTranscriptRow(id: operation.map(ConversationTranscriptRow.operationID) ?? turn.id,
+                turn: turn, pending: nil, submittedAt: local?.submittedAt,
+                attachments: attachments(for: turn.files, operation: operation))
+        }
+        let committedIDs = Set(candidates.map(\.id))
+        candidates += pending.compactMap { message in
+            let id = ConversationTranscriptRow.operationID(message.id)
+            guard !committedIDs.contains(id) else { return nil }
+            let turn = ConversationTurn(id: id,
+                binding: ConversationBinding(request: thread.request, revision: message.revision),
+                author: .person, sessionHandle: thread.sessionHandle, text: message.text,
+                operationID: message.id, files: message.files, kind: .discussion)
+            return ConversationTranscriptRow(id: id, turn: turn, pending: message, submittedAt: message.submittedAt,
+                attachments: attachments(for: message.files, operation: message.id))
+        }
+        let byID = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0) })
+        var order = cached.map(\.id).filter { byID[$0] != nil }
+        var known = Set(order)
+        var next: ExactText?
+        for row in candidates.reversed() {
+            if known.insert(row.id).inserted {
+                if let next, let index = order.firstIndex(of: next) { order.insert(row.id, at: index) }
+                else { order.append(row.id) }
+            }
+            next = row.id
+        }
+        cached = order.compactMap { byID[$0] }
+        presentationByEntry = Dictionary(uniqueKeysWithValues: cached.filter { $0.pending == nil }.map { ($0.turn.id, $0.id) })
+        entryByPresentation = Dictionary(uniqueKeysWithValues: cached.filter { $0.pending == nil }.map { ($0.id, $0.turn.id) })
+        let visibleOperations = Set(cached.compactMap { row in
+            row.pending?.id ?? submissions?[row.turn.id]?.operationID ?? row.turn.operationID
+        })
+        originalFiles = originalFiles.filter { visibleOperations.contains($0.key) }
+        return cached
+    }
+
+    private func attachments(for files: [ConversationFile], operation: UUID?) -> [ConversationTranscriptAttachment] {
+        // Only an exact operation match reaches this pairing. A reply keeps
+        // its frozen attachment order; no file property identifies a message.
+        if let operation, let original = originalFiles[operation], original.count == files.count,
+           zip(original, files).allSatisfy({ $0.name == $1.name && $0.byteCount == $1.byteCount && $0.sha256 == $1.sha256 }) {
+            return zip(original, files).map {
+                ConversationTranscriptAttachment(id: $0.id, file: $1, preview: $0)
+            }
+        }
+        return files.map { ConversationTranscriptAttachment(id: $0.id, file: $0, preview: $0) }
+    }
+}
+
 /// Local accepted work is visible in the transcript without pretending it is
 /// a Server turn. Its operation identity joins it to exactly one replayed turn.
 struct ConversationPendingSubmission: Identifiable, Equatable {
@@ -918,9 +1048,11 @@ struct ConversationPendingSubmission: Identifiable, Equatable {
     /// A client API v2 chat message: Retry and Edit act on it by its id.
     var isQueued = false
     var submittedAt: Date?
+    var fileUploadStates: [ExactText: ConversationFileUploadState]?
+    var isSending = false
 
     static func rows(in thread: ConversationThread) -> [Self] {
-        let replayedOperations = Set(thread.turns.compactMap(\.operationID))
+        let replayedOperations = Set(thread.turns.filter(\.isOwnTurn).compactMap(\.operationID))
         let replayedTurns = Set(thread.turns.map(\.id))
         let queuedOperations = Set((thread.queuedMessages ?? []).compactMap(\.operationID))
         let queued = thread.queuedMessages ?? []
@@ -941,74 +1073,108 @@ struct ConversationPendingSubmission: Identifiable, Equatable {
             return Self(id: operation, revision: draft.binding.revision, text: draft.text,
                         files: draft.files, disposition: draft.disposition,
                         isQueued: queuedOperations.contains(operation) && draft.operationID == operation,
-                        submittedAt: draft.submittedAt)
+                        submittedAt: draft.submittedAt, fileUploadStates: draft.fileUploadStates, isSending: draft.isSending)
         }
     }
 }
 
-private struct ConversationPendingSubmissionView: View {
-    let submission: ConversationPendingSubmission
-    let timestamps: InboxFriendlyDate.DetailFormatter
+private struct ConversationPendingActions {
     let isClosed: Bool
+    let waitingForConnection: Bool
     let retryEnabled: Bool
     let editEnabled: Bool
     let retry: () -> Void
     let edit: () -> Void
     let cancelUpload: () async -> Void
     let checkAgain: () async -> Void
-    let inspect: (ConversationFile) -> Void
+}
+
+private struct ConversationPendingSubmissionView: View {
+    let submission: ConversationPendingSubmission
+    let actions: ConversationPendingActions
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ConversationMessageHeading(
-                sender: String(localized: "You", locale: timestamps.locale),
-                time: submission.submittedAt.map(timestamps.label(for:)),
-                revision: nil)
-            if !submission.text.rawValue.isEmpty {
-                Text(submission.text.rawValue)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-            }
-            ForEach(submission.files) { file in
-                Button { inspect(file) } label: {
-                    Label(file.name.rawValue, systemImage: "paperclip")
-                }
-                .buttonStyle(.plain)
-            }
             if submission.isQueued, case .acceptedPendingReplay = submission.disposition {
-                Text("Confirming delivery").font(.caption).foregroundStyle(.hkSecondary)
-                Button("Check again") { Task { await checkAgain() } }
+                Text("Saved on Harklight · Syncing chat").font(.caption).foregroundStyle(.hkSecondary)
+                Button { Task { await actions.checkAgain() } } label: {
+                    Label("Check again", systemImage: "arrow.clockwise").frame(minHeight: 50)
+                }.buttonStyle(.bordered)
                     .accessibilityIdentifier("conversation-pending-check-again")
             } else {
-                ConversationDraftStatus(disposition: submission.disposition)
+                if submission.fileUploadStates?.values.contains(.failed) == true {
+                    Label("Upload failed. Message not sent.", systemImage: "xmark.octagon")
+                        .font(.caption).foregroundStyle(.hkCoral)
+                } else if actions.waitingForConnection, case .submitting = submission.disposition {
+                    Label("Waiting for connection", systemImage: "hourglass")
+                        .font(.caption).foregroundStyle(.hkAmber)
+                } else if case .submitting = submission.disposition, !submission.isSending {
+                    Label("Waiting to send", systemImage: "hourglass")
+                        .font(.caption).foregroundStyle(.hkAmber)
+                } else {
+                    ConversationDraftStatus(disposition: submission.disposition)
+                }
             }
-            if submission.isQueued, !submission.files.isEmpty, !isClosed, editEnabled,
+            if submission.isQueued, !submission.files.isEmpty, !actions.isClosed, actions.editEnabled,
                case .submitting = submission.disposition {
-                Button("Cancel upload") { Task { await cancelUpload() } }
-                    .accessibilityIdentifier("conversation-pending-cancel-upload")
+                if submission.fileUploadStates?.values.contains(.failed) == true {
+                    Button(action: actions.retry) {
+                        Label("Retry upload", systemImage: "arrow.clockwise").frame(minHeight: 50)
+                    }
+                        .disabled(!actions.retryEnabled)
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("conversation-pending-retry")
+                }
+                Button { Task { await actions.cancelUpload() } } label: {
+                    Label(submission.fileUploadStates?.values.contains(.failed) == true ? "Edit" : "Cancel upload",
+                          systemImage: submission.fileUploadStates?.values.contains(.failed) == true ? "pencil" : "xmark")
+                        .frame(minHeight: 50)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("conversation-pending-cancel-upload")
             }
             if submission.isQueued, case .outcomeUnknown = submission.disposition {
                 ErrorLogContextBanner(surface: .item(clientOperationID: submission.id))
-                Button("Retry", action: retry)
-                    .disabled(!retryEnabled || isClosed)
+                Button(action: actions.retry) {
+                    Label("Check again", systemImage: "arrow.clockwise").frame(minHeight: 50)
+                }.buttonStyle(.bordered)
+                    .disabled(!actions.retryEnabled || actions.isClosed)
                     .accessibilityIdentifier("conversation-pending-retry")
             }
-            if case let .rejected(reason) = submission.disposition, !isClosed {
-                HStack {
-                    Button("Retry", action: retry)
-                        .disabled(!retryEnabled || ["closed", "already_closed", "not_found", "unknown_message"].contains(reason.rawValue))
-                        .accessibilityIdentifier("conversation-pending-retry")
-                    Button("Edit", action: edit)
-                        .disabled(!editEnabled)
-                        .accessibilityIdentifier("conversation-pending-edit")
-                }
+            if case let .rejected(reason) = submission.disposition, !actions.isClosed {
+                ConversationRejectedActions(
+                    retryLabel: submission.fileUploadStates?.values.contains(.failed) == true ? "Retry upload" : "Retry",
+                    retryEnabled: actions.retryEnabled && !["closed", "already_closed", "not_found", "unknown_message"].contains(reason.rawValue),
+                    editEnabled: actions.editEnabled, retry: actions.retry, edit: actions.edit)
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("conversation-pending-" + submission.id.uuidString.lowercased())
+    }
+}
+
+private struct ConversationRejectedActions: View {
+    let retryLabel: String
+    let retryEnabled: Bool
+    let editEnabled: Bool
+    let retry: () -> Void
+    let edit: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicType
+
+    var body: some View {
+        let layout = dynamicType.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        layout {
+            Button(action: retry) {
+                Label(retryLabel, systemImage: "arrow.clockwise").frame(minHeight: 50)
+            }
+            .buttonStyle(.borderedProminent).disabled(!retryEnabled)
+            .accessibilityIdentifier("conversation-pending-retry")
+            Button(action: edit) {
+                Label("Edit", systemImage: "pencil").frame(minHeight: 50)
+            }
+            .buttonStyle(.bordered).disabled(!editEnabled)
+            .accessibilityIdentifier("conversation-pending-edit")
+        }
     }
 }
 
@@ -1141,8 +1307,7 @@ private struct ConversationComposerTextInput: View {
 }
 
 @MainActor
-/// Connection state shown on the send button itself, so Chat needs no
-/// separate status line.
+/// Availability governs Send and the single composer status line.
 enum ConversationSendButtonState: Equatable {
     case ready
     /// The app is reconnecting; messages still queue and send when it's back.
@@ -1182,6 +1347,50 @@ private extension ButtonBorderShape {
     }
 }
 
+private struct ConversationAvailabilityLine: View {
+    let agentName: String
+    let availability: ConversationAvailabilityObservation?
+    let connectionWarning: String?
+    let closesAt: Date?
+    let checking: Bool
+    let checkAndSend: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if connectionWarning != nil {
+                Label("Reconnecting to Harklight.", systemImage: "hourglass")
+                    .foregroundStyle(.hkAmber)
+            } else if checking {
+                HStack(spacing: 6) {
+                    ConversationActivitySymbol()
+                    Text("Checking chat availability…")
+                }
+            } else {
+                switch availability?.state {
+                case .notListening:
+                    Label("\(agentName) isn’t listening. Harklight can hold your message.", systemImage: "hourglass")
+                        .foregroundStyle(.hkAmber)
+                case .unsupported, .gone:
+                    Label(availability?.state == .gone ? "This chat has ended" : "\(agentName) can’t receive chat here", systemImage: "xmark.octagon")
+                        .foregroundStyle(.hkCoral)
+                    Button(action: checkAndSend) {
+                        Label("Check and send", systemImage: "arrow.clockwise").frame(minHeight: 50)
+                    }.buttonStyle(.bordered)
+                        .accessibilityIdentifier("conversation-check-and-send")
+                default:
+                    if let closesAt {
+                        Text("Chat closes at \(closesAt, style: .time)")
+                            .foregroundStyle(.hkSecondary)
+                    }
+                }
+            }
+        }
+        .font(.caption)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier("conversation-availability")
+    }
+}
+
 private struct ConversationComposerSendButton: View {
     let session: ConversationComposerTextSession
     let isLocalExample: Bool
@@ -1190,16 +1399,11 @@ private struct ConversationComposerSendButton: View {
     let allowsDiscussion: Bool
     let hasFiles: Bool
     var state: ConversationSendButtonState = .ready
-    var unavailableReason: String = ConversationSendButtonState.unavailableReason(for: nil)
-    var retry: () -> Void = {}
     let borderShape: ButtonBorderShape
     let action: () -> Void
-    @State private var explainingUnavailable = false
 
     var body: some View {
-        Button {
-            if state == .unavailable { explainingUnavailable = true } else { action() }
-        } label: {
+        Button(action: action) {
             ZStack {
                 Image(systemName: symbol)
                     .font(.headline)
@@ -1219,14 +1423,8 @@ private struct ConversationComposerSendButton: View {
         .accessibilityLabel(accessibilityLabel)
         .accessibilityIdentifier("sample-chat-send")
         .accessibilityValue(Text(verbatim: accessibilityState))
-        .disabled(state != .unavailable && (isSendingDiscussion || !allowsDiscussion ||
-                  (!frozen && session.stagedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasFiles)))
-        .alert("Nobody can receive this chat", isPresented: $explainingUnavailable) {
-            Button("Retry") { retry() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(unavailableReason)
-        }
+        .disabled(state == .unavailable || isSendingDiscussion || !allowsDiscussion ||
+                  (!frozen && session.stagedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasFiles))
     }
 
     private var symbol: String {
@@ -1243,7 +1441,7 @@ private struct ConversationComposerSendButton: View {
     private var accessibilityState: String {
         switch state {
         case .ready: return ""
-        case .connecting: return "Reconnecting. Your message will send when the connection is back."
+        case .connecting: return "Reconnecting. Your draft is kept."
         case .waitingForListener: return "Nothing is listening right now. Your message will wait."
         case .unavailable: return "Nobody can receive this chat."
         }
@@ -1255,6 +1453,7 @@ private struct ConversationComposer: View {
     let store: LivePresentationStore
     let key: RequestKey
     let revision: UInt64
+    let agentName: String
     let inspect: (ConversationFile, UInt64) -> Void
     let onContentTouch: () -> Void
     @State private var pickingFiles = false
@@ -1264,6 +1463,7 @@ private struct ConversationComposer: View {
     @State private var photoSelection: [PhotosPickerItem] = []
     @State private var textSession = ConversationComposerTextSession()
     @State private var retryTask: Task<Void, Never>?
+    @State private var retryID: UUID?
     @State private var unsentPrompts: [UnsentConversationPrompt] = []
     @State private var showsUnsentPrompts = false
     @State private var presentationCorners: RectangleCornerRadii?
@@ -1283,13 +1483,33 @@ private struct ConversationComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+        ConversationAvailabilityLine(
+            agentName: agentName,
+            availability: store.isLocalExample ? nil : store.discussionAvailability(for: key),
+            connectionWarning: store.isLocalExample ? nil : store.connectionWarning,
+            closesAt: thread?.chatClosesAt,
+            checking: retryTask != nil,
+            checkAndSend: retryUnavailableSend)
+        ConversationPreparingImages(store: store, key: key, revision: revision)
+        if store.hasFailedImageImport(for: key, revision: revision) {
+            Button {
+                guard persistStagedText() else { return }
+                pickerImportGeneration = store.conversationImportGeneration(for: key, revision: revision)
+                pickingPhotos = true
+            } label: {
+                Label("Choose again", systemImage: "photo.on.rectangle").frame(minHeight: 50)
+            }
+            .buttonStyle(.bordered)
+            .disabled(frozen || !allowsDraftEditing)
+            .accessibilityIdentifier("conversation-image-choose-again")
+        }
         if !frozen && !draft.files.isEmpty {
             ScrollView(.horizontal) {
                 HStack(spacing: 10) {
                     ForEach(draft.files) { file in
                         VStack(alignment: .leading, spacing: 4) {
                             Button { inspect(file, revision) } label: {
-                                ConversationAttachmentThumbnail(file: file, local: store.isLocalExample)
+                                ConversationAttachmentThumbnail(file: file, local: store.isLocalExample, storage: store.conversationThumbnailStorage)
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(file.name.rawValue)
@@ -1324,6 +1544,21 @@ private struct ConversationComposer: View {
                     }
                     .accessibilityIdentifier("chat-unsent-prompts")
                 }
+#if DEBUG
+                if ChatUploadTestFault.shared.enabled {
+                    Button("Add test images") {
+                        guard persistStagedText() else { return }
+                        let images = [UIColor.systemRed, UIColor.systemBlue].compactMap { color in
+                            UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+                                color.setFill()
+                                context.fill(CGRect(x: 0, y: 0, width: 24, height: 24))
+                            }.pngData()
+                        }
+                        importImages(images)
+                    }.accessibilityIdentifier("chat-test-add-images")
+                        .disabled(frozen || !allowsDraftEditing)
+                }
+#endif
                 Button("Photos", systemImage: "photo.on.rectangle") {
                     guard persistStagedText() else { return }
                     if store.isLocalExample { addExample("Photo") } else {
@@ -1391,9 +1626,6 @@ private struct ConversationComposer: View {
                 state: store.isLocalExample ? .ready : .state(
                     connectionWarning: store.connectionWarning,
                     availability: store.discussionAvailability(for: key)),
-                unavailableReason: ConversationSendButtonState.unavailableReason(
-                    for: store.discussionAvailability(for: key)),
-                retry: retryUnavailableSend,
                 borderShape: composerButtonShape(radius: presentationCorners?.bottomTrailing),
                 action: sendStagedText)
         }
@@ -1560,7 +1792,10 @@ private struct ConversationComposer: View {
         let binding = textSession.stagedBinding
         let edit = textSession.textEditRevision
         let files = draft.files
+        let attempt = UUID()
+        retryID = attempt
         retryTask = Task { @MainActor in
+            defer { if retryID == attempt { retryTask = nil; retryID = nil } }
             await store.refreshDiscussionHistory()
             guard !Task.isCancelled,
                   textSession.stagedBinding == binding,
@@ -1641,22 +1876,64 @@ private struct ConversationComposer: View {
     }
 }
 
+private struct ConversationPreparingImages: View {
+    let store: LivePresentationStore
+    let key: RequestKey
+    let revision: UInt64
+
+    var body: some View {
+        ForEach(store.preparingImages(for: key, revision: revision)) { image in
+            HStack(spacing: 6) {
+                ConversationActivitySymbol()
+                Text("\(image.name) · Preparing image…")
+            }
+            .font(.caption).foregroundStyle(.hkSecondary)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("conversation-preparing-image-" + image.id.uuidString)
+        }
+    }
+}
+
 private struct ConversationDraftStatus: View {
     let disposition: ConversationDraft.Disposition
     @ViewBuilder var body: some View {
         if let status = ConversationDraftPresentationText.status(for: disposition) {
             switch status {
             case .submitting:
-                Text("Sending").font(.caption).foregroundStyle(.hkSecondary)
+                HStack(spacing: 6) {
+                    ConversationActivitySymbol()
+                    Text("Sending to Harklight…")
+                }
+                .font(.caption).foregroundStyle(HarklightColor(token: .sky))
+                .accessibilityElement(children: .combine)
             case .outcomeUnknown:
-                Text("Pending · your message is saved").font(.caption).foregroundStyle(.hkSecondary)
+                Label("Send unconfirmed", systemImage: "hourglass").font(.caption).foregroundStyle(.hkAmber)
             case .acceptedPendingReplay:
-                Text("Delivered").font(.caption).foregroundStyle(.hkSecondary)
+                Text("Saved on Harklight · Syncing chat").font(.caption).foregroundStyle(.hkSecondary)
             case let .rejected(reason):
-                Text("Not sent").font(.caption).foregroundStyle(.hkSecondary)
+                Label("Not sent", systemImage: "xmark.octagon").font(.caption).foregroundStyle(.hkCoral)
                 Text(ConversationDraftPresentationText.rejectionMessage(reason)).font(.caption).foregroundStyle(.hkSecondary)
             }
         }
+    }
+}
+
+/// Activity belongs to an actual operation. Removing this leaf stops it;
+/// Reduce Motion keeps the same ring and caption without rotation.
+private struct ConversationActivitySymbol: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .caption) private var size: CGFloat = 14
+    @State private var spinning = false
+
+    var body: some View {
+        Circle().trim(from: 0.08, to: 0.84)
+            .stroke(HarklightColor(token: .sky), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            .frame(width: size, height: size)
+            .rotationEffect(.degrees(spinning ? 360 : 0))
+            .animation(reduceMotion ? nil : .linear(duration: 1).repeatForever(autoreverses: false), value: spinning)
+            .onAppear { spinning = !reduceMotion }
+            .onChange(of: reduceMotion) { _, reduced in spinning = !reduced }
+            .accessibilityHidden(true)
     }
 }
 
@@ -1673,6 +1950,14 @@ enum ConversationSentChatStatusPresentation {
         case notDelivered(String)
         case deliveredAck
         case deliveredTo(String)
+        case saved
+        case awaitingPickup
+        case receivedBy(String?)
+        case pickedUpBy(String?)
+        case seenBy(String?)
+        case actedBy(String?)
+        case repliedBy(String?)
+        case handoffFailed(String?)
     }
 
     static func delivery(for facts: ConversationTurnFacts,
@@ -1695,85 +1980,50 @@ enum ConversationSentChatStatusPresentation {
                          availability: ConversationAvailabilityObservation? = nil, hasReply: Bool,
                          conversationAgentName: String, nowMilliseconds: UInt64,
                          personFeed: Bool = false, handoffCaptions: Bool = false) -> Delivery {
-        // Server delivery and agent handoff are separate facts in the person feed.
-        if personFeed, turn.author == .person, turn.kind == .discussion {
-            let receiptEvidence = facts.personDelivery
-            let receiptNotExpected = receiptEvidence?.receiptExpected == false
-            if !receiptNotExpected && (!handoffCaptions || facts.handoffCaptionRefreshPending == true) {
-                return delivery(for: facts, availability: availability, hasReply: hasReply,
-                                nowMilliseconds: nowMilliseconds)
-            }
-            if hasReply || receiptEvidence?.agentSeen == true || receiptEvidence?.agentActed == true {
-                return .deliveredAck
-            }
-            if case let .handed(_, rerouted, _, agent)? = facts.deliveryAck2 {
-                return rerouted ? (agent.flatMap { $0.rawValue.isEmpty ? nil : .deliveredTo($0.rawValue) } ?? .deliveredAck) : .deliveredAck
-            }
-            if case let .notHanded(_, reason, _, _)? = facts.deliveryAck2 {
-                if let availability {
-                    switch availability.state {
-                    case .unsupported, .gone: return .noOneWillGetThis
-                    default: break
-                    }
-                }
-                return .notDelivered(reason.rawValue)
-            }
-            if receiptEvidence?.ack2Expected == false && receiptEvidence?.listenerReceived == true {
-                return .deliveredAck
-            }
-            if !receiptNotExpected && receiptEvidence?.legacyCaption == true && facts.delivered { return .delivered }
-            if let availability {
-                switch availability.state {
-                case .gone, .unsupported: return .noOneWillGetThis
-                default: break
-                }
-            }
-            if receiptNotExpected { return .noCaption }
-            if facts.delivered { return .sending }
-            var legacyFacts = facts
-            legacyFacts.actedBy = nil
-            return delivery(for: legacyFacts, availability: availability, hasReply: hasReply,
-                            nowMilliseconds: nowMilliseconds)
-        }
-        guard usesDeliveryAckPresentation(turn: turn, facts: facts) else {
+        guard turn.kind == nil || turn.kind == .discussion || turn.kind == .reply else {
             return delivery(for: facts, availability: availability, hasReply: hasReply,
                             nowMilliseconds: nowMilliseconds)
         }
-
-        // Existing Seen, acted and reply facts outrank every delivery-ack state.
-        if facts.delivered || facts.actedBy != nil || hasReply { return .deliveredAck }
-
-        if case let .handed(_, rerouted, _, agent)? = facts.deliveryAck2 {
-            return rerouted ? (agent.map { .deliveredTo($0.rawValue) } ?? .deliveredAck) : .deliveredAck
+        let evidence = facts.personDelivery
+        func name(_ value: ExactText?) -> String? {
+            value.flatMap { $0.rawValue.isEmpty ? nil : $0.rawValue }
         }
-        if case .listenerReceived(_, false, _, _)? = facts.deliveryAck1 { return .deliveredAck }
-
-        if let availability {
-            switch availability.state {
-            case .unsupported, .gone:
-                return .noOneWillGetThis
-            case .listening, .notListening:
-                break
-            }
+        // Presence and generic feed delivery never establish receipt or action.
+        // A later availability change cannot erase a proven handoff or reply.
+        if hasReply { return .repliedBy(nil) }
+        if evidence?.agentActed == true { return .actedBy(name(evidence?.agent)) }
+        if evidence?.agentSeen == true { return .seenBy(name(evidence?.agent)) }
+        if !personFeed, let actor = facts.actedBy { return .actedBy(name(actor)) }
+        // Legacy delivered events are explicit device receipts. V2's similarly
+        // named feed-served flag is deliberately not used for this claim.
+        if case let .handed(_, _, _, agent)? = facts.deliveryAck2 {
+            return .pickedUpBy(name(agent) ?? name(evidence?.agent))
         }
-
-        if case let .notHanded(_, reason, _, _)? = facts.deliveryAck2 {
-            return .notDelivered(reason.rawValue)
+        if case let .notHanded(_, _, _, agent)? = facts.deliveryAck2 {
+            return .handoffFailed(name(agent) ?? name(evidence?.agent))
         }
-        if case .listenerReceived(_, true, _, _)? = facts.deliveryAck1 { return .sending }
-        if case .notListening? = availability?.state { return .noListenerPickedThisUp }
-        return .sending
+        if case let .listenerReceived(_, _, _, agent)? = facts.deliveryAck1 {
+            return .receivedBy(name(agent))
+        }
+        if evidence?.listenerReceived == true { return .receivedBy(name(evidence?.agent)) }
+        if !personFeed, facts.delivered { return .receivedBy(nil) }
+        // Old Servers can save Chat without supporting pickup receipts.
+        if evidence?.receiptExpected == false { return .saved }
+        if case .notListening? = availability?.state {
+            return .waitingFor(conversationAgentName)
+        }
+        if case .gone? = availability?.state { return .saved }
+        if case .unsupported? = availability?.state { return .saved }
+        if facts.delivered { return .awaitingPickup }
+        return .saved
     }
 
     static func replyTargets(in thread: ConversationThread) -> Set<ExactText> {
         Set(thread.turns.compactMap { turn -> ExactText? in
-            guard turn.author != .person, turn.kind == nil || turn.kind == .reply,
+            guard turn.author == .origin || turn.author == .agent,
+                  turn.kind == nil || turn.kind == .reply,
+                  turn.contentRedacted != true,
                   let target = turn.inReplyTo else { return nil }
-            if thread.chatNeverCloses == true &&
-                (thread.handoffCaptions == true || thread.facts[target]?.personDelivery?.receiptExpected == false) {
-                guard turn.author == .origin || turn.author == .agent,
-                      turn.contentRedacted != true else { return nil }
-            }
             return target
         })
     }
@@ -1808,6 +2058,10 @@ private struct ConversationSentChatStatus: View {
                     .foregroundStyle(.hkSecondary)
             }
             deliveryStatus
+            if !hasReply, facts.personDelivery?.agentActed != true, facts.personDelivery?.agentSeen != true,
+               case let .notHanded(_, reason, _, _)? = facts.deliveryAck2, !reason.rawValue.isEmpty {
+                Text(verbatim: reason.rawValue).foregroundStyle(.hkCoral)
+            }
         }
         .harklightType(.delivered)
         .fixedSize(horizontal: false, vertical: true)
@@ -1826,6 +2080,25 @@ private struct ConversationSentChatStatus: View {
         switch delivery {
         case .noCaption:
             EmptyView()
+        case .saved:
+            Text("Saved on Harklight").foregroundStyle(.hkSecondary)
+        case .awaitingPickup:
+            Label("Saved on Harklight · Awaiting pickup", systemImage: "hourglass")
+                .foregroundStyle(.hkAmber)
+        case let .receivedBy(agent):
+            deliveredLabel(Text(agent.map { "Received on \($0)’s device" } ?? "Received on agent device"))
+        case let .pickedUpBy(agent):
+            deliveredLabel(Text(agent.map { "Picked up by \($0)" } ?? "Picked up by agent"))
+        case let .seenBy(agent):
+            deliveredLabel(Text(agent.map { "Seen by \($0)" } ?? "Seen by agent"))
+        case let .actedBy(agent):
+            deliveredLabel(Text(agent.map { "\($0) acted on this" } ?? "Agent acted on this"))
+        case let .repliedBy(agent):
+            deliveredLabel(Text(agent.map { "\($0) replied" } ?? "Agent replied"))
+        case let .handoffFailed(agent):
+            Label(agent.map { "Saved on Harklight. \($0) couldn’t receive it." }
+                  ?? "Saved on Harklight. The agent couldn’t receive it.", systemImage: "xmark.octagon")
+                .foregroundStyle(.hkCoral)
         case .sent:
             Text("Sent")
                 .foregroundStyle(.hkLabel)
@@ -1847,8 +2120,8 @@ private struct ConversationSentChatStatus: View {
                 .fontWeight(.semibold)
                 .foregroundStyle(.hkAmber)
         case let .waitingFor(agent):
-            Text("Waiting for \(agent)")
-                .foregroundStyle(.hkSecondary)
+            Label("Saved on Harklight · Waiting for \(agent)", systemImage: "hourglass")
+                .foregroundStyle(.hkAmber)
         case let .notDelivered(reason):
             Text(verbatim: ConversationSentChatStatusPresentation.failureCaption(reason))
                 .accessibilityLabel(Text(verbatim: ConversationSentChatStatusPresentation.failureCaption(reason)))
@@ -1863,12 +2136,15 @@ private struct ConversationSentChatStatus: View {
 
     private func deliveredLabel(_ text: Text) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: "checkmark")
-                .harklightScaledSystemFont(size: 10, weight: .semibold, relativeTo: .caption)
-                .accessibilityHidden(true)
+            ZStack {
+                Image(systemName: "checkmark").offset(x: -3)
+                Image(systemName: "checkmark").offset(x: 3)
+            }
+            .harklightScaledSystemFont(size: 10, weight: .semibold, relativeTo: .caption)
+            .frame(width: 20).accessibilityHidden(true)
             text
         }
-        .foregroundStyle(.hkLabel)
+        .foregroundStyle(.hkTeal)
         .accessibilityElement(children: .combine)
     }
 
@@ -1891,9 +2167,47 @@ private struct ConversationTurnView: View {
     let replyContext: String?
     let retracted: Bool
     let inspect: (ConversationFile, UInt64) -> Void
+    var submittedAt: Date? = nil
+    var pending: ConversationPendingSubmission? = nil
+    var attachments: [ConversationTranscriptAttachment] = []
+    var thumbnailStorage: ConversationFileStorage? = nil
+    var isUnread = false
+    var pendingActions: ConversationPendingActions? = nil
     @Environment(\.chatUsesPresentationCorners) private var usesPresentationCorners
     private var isOwnTurn: Bool { turn.isOwnTurn }
+    private var receiptAnnouncement: String? {
+        guard isOwnTurn, !local else { return nil }
+        if let pending {
+            if pending.fileUploadStates?.values.contains(.failed) == true { return "Upload failed. Message not sent." }
+            switch pending.disposition {
+            case .saved: return nil
+            case .submitting:
+                if pendingActions?.waitingForConnection == true { return "Waiting for connection" }
+                return pending.isSending ? "Sending to Harklight" : "Waiting to send"
+            case .outcomeUnknown: return "Send not confirmed. Check again."
+            case .acceptedPendingReplay: return "Saved on Harklight"
+            case let .rejected(reason): return ConversationDraftPresentationText.rejectionMessage(reason)
+            }
+        }
+        let delivery = ConversationSentChatStatusPresentation.delivery(for: turn, facts: facts,
+            availability: availability, hasReply: hasReply, conversationAgentName: sender,
+            nowMilliseconds: 0, personFeed: personFeed, handoffCaptions: handoffCaptions)
+        switch delivery {
+        case .saved: return "Saved on Harklight"
+        case .awaitingPickup: return "Saved on Harklight. Awaiting pickup."
+        case let .receivedBy(agent): return agent.map { "Received on \($0)’s device" } ?? "Received on agent device"
+        case let .pickedUpBy(agent): return agent.map { "Picked up by \($0)" } ?? "Picked up by agent"
+        case let .seenBy(agent): return agent.map { "Seen by \($0)" } ?? "Seen by agent"
+        case let .actedBy(agent): return agent.map { "\($0) acted on this" } ?? "Agent acted on this"
+        case let .repliedBy(agent): return agent.map { "\($0) replied" } ?? "Agent replied"
+        case let .handoffFailed(agent): return agent.map { "Saved on Harklight. \($0) couldn’t receive it." }
+            ?? "Saved on Harklight. The agent couldn’t receive it."
+        case let .waitingFor(agent): return "Saved on Harklight. Waiting for \(agent)."
+        default: return nil
+        }
+    }
     private var timestamp: Date? {
+        if let submittedAt { return submittedAt }
         if let milliseconds = turn.createdAtMilliseconds {
             return Date(timeIntervalSince1970: Double(milliseconds) / 1_000)
         }
@@ -1908,6 +2222,15 @@ private struct ConversationTurnView: View {
                 sender: authorLabel,
                 time: timestamp.map(timestamps.label(for:)),
                 revision: turn.binding.revision != 1 ? turn.binding.revision : nil)
+            if isUnread {
+                HStack(spacing: 6) {
+                    Circle().fill(.hkLink).frame(width: 7, height: 7).accessibilityHidden(true)
+                    Text("New")
+                }
+                .font(.caption).foregroundStyle(.hkSecondary)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("conversation-new-reply")
+            }
             if let replyContext {
                 Text(MessageMarkdown.attributed(replyContext, prefixedBy: "Replying to: "))
                     .harklightMessageFont(.caption2, relativeTo: .caption2, weight: .regular)
@@ -1930,19 +2253,51 @@ private struct ConversationTurnView: View {
                         .textSelection(.enabled)
                 }
             }
-            ForEach(turn.kind == .unrecognized ? [] : turn.files) { file in
-                Button { inspect(file, turn.binding.revision) } label: { Label(file.name.rawValue, systemImage: "doc") }.font(.caption)
-                if isOwnTurn, let status = facts.fileStatusLine(file.id) {
-                    Text((local ? "Example · " : "") + status).font(.caption2).foregroundStyle(.hkSecondary)
+            ForEach(turn.kind == .unrecognized ? [] : attachments) { attachment in
+                let file = attachment.file
+                Button { inspect(file, turn.binding.revision) } label: {
+                    HStack(spacing: 10) {
+                        ConversationAttachmentThumbnail(file: attachment.preview, local: local, storage: thumbnailStorage)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(file.name.rawValue)
+                            Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: file.byteCount), countStyle: .file))
+                                .foregroundStyle(.hkSecondary)
+                        }
+                    }
+                }
+                .font(.caption).buttonStyle(.plain)
+                if let pending {
+                    ConversationFileUploadCaption(file: file, state: pending.fileUploadStates?[file.id] ?? .waiting,
+                        completed: pending.fileUploadStates?.values.filter { $0 == .uploaded }.count ?? 0,
+                        total: pending.files.count)
+                }
+                if isOwnTurn, pending == nil {
+                    ConversationFileReceipt(file: file, facts: facts, local: local)
                 }
             }
             if isOwnTurn {
-                ConversationSentChatStatus(turn: turn, facts: facts, availability: availability,
-                    hasReply: hasReply, conversationAgentName: sender, local: local, personFeed: personFeed, handoffCaptions: handoffCaptions)
+                ZStack(alignment: .topLeading) {
+                    if submittedAt != nil, !local {
+                        ConversationReceiptFootprint(agent: sender)
+                    }
+                    if let pending, let pendingActions {
+                        ConversationPendingSubmissionView(submission: pending, actions: pendingActions)
+                    } else {
+                        ConversationSentChatStatus(turn: turn, facts: facts, availability: availability,
+                            hasReply: hasReply, conversationAgentName: sender, local: local, personFeed: personFeed, handoffCaptions: handoffCaptions)
+                    }
+                }
             }
         }
         .accessibilityIdentifier("conversation-turn-" + turn.id.rawValue)
-        .padding(.horizontal, isOwnTurn ? 12 : 12)
+        .onChange(of: receiptAnnouncement) { _, announcement in
+            guard UIAccessibility.isVoiceOverRunning, let announcement else { return }
+            // Queue the changed receipt without moving focus or interrupting
+            // the person's current speech. Unchanged failures are not repeated.
+            UIAccessibility.post(notification: .announcement, argument: NSAttributedString(
+                string: announcement, attributes: [.accessibilitySpeechQueueAnnouncement: true]))
+        }
+        .padding(.horizontal, 12)
         .padding(.vertical, isOwnTurn ? 12 : 0)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
@@ -1987,6 +2342,98 @@ private struct ConversationTurnView: View {
         case .origin: return sender
         case .agent: return String(localized: "Agent", locale: timestamps.locale)
         case .server: return String(localized: "Harklight", locale: timestamps.locale)
+        }
+    }
+}
+
+/// Measure the normal receipt alternatives from the first local presentation.
+/// Their captions may wrap, but replacing Sending with a named receipt must
+/// not resize the card and pull its text upward in a bottom-anchored history.
+/// Errors and recovery controls remain free to grow; no text is clipped.
+private struct ConversationReceiptFootprint: View {
+    let agent: String
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Label("Saved on Harklight · Waiting for \(agent)", systemImage: "hourglass")
+            Label("Saved on Harklight. \(agent) couldn’t receive it.", systemImage: "xmark.octagon")
+            Label("Received on \(agent)’s device", systemImage: "checkmark")
+            Label("Picked up by \(agent)", systemImage: "checkmark")
+            Label("\(agent) acted on this", systemImage: "checkmark")
+            Label("Saved on Harklight · Awaiting pickup", systemImage: "hourglass")
+            Label("Waiting for connection", systemImage: "hourglass")
+        }
+        .harklightType(.delivered)
+        .fixedSize(horizontal: false, vertical: true)
+        .hidden()
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+}
+
+private struct ConversationFileReceipt: View {
+    let file: ConversationFile
+    let facts: ConversationTurnFacts
+    let local: Bool
+
+    var body: some View {
+        if let caption {
+            Text((local ? "Example · " : "") + caption)
+                .font(.caption).foregroundStyle(.hkSecondary)
+        }
+    }
+
+    private var noun: String {
+        UTType(filenameExtension: (file.name.rawValue as NSString).pathExtension)?.conforms(to: .image) == true ? "image" : "file"
+    }
+
+    private var caption: String? {
+        switch facts.fileUses[file.id] {
+        case .used: return "Agent opened this \(noun)"
+        case let .unusable(reason):
+            return "Agent couldn’t open this \(noun)" + (reason.map { ": " + $0.rawValue } ?? "")
+        default: break
+        }
+        switch facts.fileTransfers[file.id] {
+        case .transferred: return "Reached agent device"
+        case let .notTransferred(reason):
+            return "\(noun.capitalized) didn’t reach agent" + (reason.rawValue.isEmpty ? "" : ": " + reason.rawValue)
+        default: return "Uploaded"
+        }
+    }
+}
+
+private struct ConversationFileUploadCaption: View {
+    let file: ConversationFile
+    let state: ConversationFileUploadState
+    let completed: Int
+    let total: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if state == .preparing || state == .uploading {
+                ConversationActivitySymbol()
+            }
+            Text(caption)
+        }
+        .font(.caption)
+        .foregroundStyle(state == .failed ? HarklightColor(token: .coral) : HarklightColor(token: .secondary))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("conversation-file-upload-status")
+    }
+
+    private var noun: String {
+        let ext = (file.name.rawValue as NSString).pathExtension
+        return UTType(filenameExtension: ext)?.conforms(to: .image) == true ? "image" : "file"
+    }
+
+    private var caption: String {
+        switch state {
+        case .preparing: "Preparing \(noun)…"
+        case .uploading: "Uploading \(noun) \(completed + 1) of \(total)"
+        case .uploaded: "Uploaded"
+        case .failed: "Upload failed"
+        case .waiting: "Waiting to upload"
         }
     }
 }
@@ -2045,9 +2492,10 @@ private actor ConversationThumbnailCache {
 private struct ConversationAttachmentThumbnail: View {
     let file: ConversationFile
     let local: Bool
+    var storage: ConversationFileStorage? = nil
 
     @State private var thumbnail: UIImage?
-    @State private var loadedBytes: Data?
+    @State private var loadedFile: ConversationFile?
 
     private var inlineBytes: Data? {
         if case let .inline(bytes) = file.content { return bytes }
@@ -2062,7 +2510,7 @@ private struct ConversationAttachmentThumbnail: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.small))
         Group {
-            if loadedBytes == inlineBytes, let image = thumbnail {
+            if loadedFile == file, let image = thumbnail {
                 Image(uiImage: image).resizable().scaledToFill()
             } else if local && (file.name.rawValue.hasPrefix("Photo") || file.name.rawValue.hasPrefix("Camera")) {
                 SamplePicture(name: "harbor")
@@ -2072,12 +2520,18 @@ private struct ConversationAttachmentThumbnail: View {
                     .foregroundStyle(.hkSecondary)
             }
         }
-        .task(id: inlineBytes) {
-            let bytes = inlineBytes
+        .task(id: file) {
+            let source = file
+            let storage = storage
+            let bytes = await Task.detached(priority: .utility) { () -> Data? in
+                if case let .inline(bytes) = source.content { return bytes }
+                guard let url = try? storage?.cachedPreview(for: source) else { return nil as Data? }
+                return try? Data(contentsOf: url)
+            }.value
             let image = if let bytes { await ConversationThumbnailCache.shared.image(for: bytes) } else { nil as UIImage? }
             guard !Task.isCancelled else { return }
             thumbnail = image
-            loadedBytes = bytes
+            loadedFile = source
         }
         .frame(width: 72, height: 48)
         .background(.hkField, in: shape)

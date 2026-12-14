@@ -122,6 +122,7 @@ public actor ActionOutbox {
     private let waitBeforeRetry: @Sendable (_ attempt: Int, _ retryAfter: TimeInterval?) async throws -> Void
     private let isCurrent: @Sendable (OutboxEntry) -> Bool
     private let canSend: @Sendable (OutboxEntry) -> Bool
+    private let onSendActivity: @Sendable (OutboxEntry, Bool) -> Void
     private let onEntriesChanged: @Sendable ([OutboxEntry], [OutboxEntry]) -> Void
     private var entries: [OutboxEntry] {
         didSet { onEntriesChanged(oldValue, entries) }
@@ -144,6 +145,7 @@ public actor ActionOutbox {
                 legacyReceiptCutoff: Date? = nil,
                 onReconcile: @escaping @Sendable (OutboxEntry) async -> Bool = { _ in false },
                 onEntriesChanged: @escaping @Sendable ([OutboxEntry], [OutboxEntry]) -> Void = { _, _ in },
+                onSendActivity: @escaping @Sendable (OutboxEntry, Bool) -> Void = { _, _ in },
                 waitBeforeRetry: @escaping @Sendable (_ attempt: Int, _ retryAfter: TimeInterval?) async throws -> Void
                     = ActionOutbox.backoff) throws {
         self.persistence = persistence
@@ -155,6 +157,7 @@ public actor ActionOutbox {
         self.canSend = canSend
         self.isCurrent = isCurrent
         self.onEntriesChanged = onEntriesChanged
+        self.onSendActivity = onSendActivity
         sendingPaused = startsPaused
         let saved = try persistence.load()
         var admitted = saved.filter { entry in
@@ -404,6 +407,8 @@ public actor ActionOutbox {
     private func sendOne(_ entry: OutboxEntry) async
         -> (continueDraining: Bool, result: Result<APIResponse, any Error>) {
         noteAttempt(entry.idempotencyKey)
+        onSendActivity(entry, true)
+        defer { onSendActivity(entry, false) }
         do {
             let generation = outcomes.modelGeneration
             let response = try await transport.send(entry.request)

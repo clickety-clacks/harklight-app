@@ -173,6 +173,15 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                     onPriorityLevelsChanged()
                 }
             },
+            onSendActivity: { entry, sending in
+                guard entry.operation == "reply" else { return }
+                do {
+                    try repository.recordQueuedChatSending(entry.id, sending: sending, context: context)
+                    onPublished()
+                } catch {
+                    // Late activity cannot write into a retired profile.
+                }
+            },
             waitBeforeRetry: outboxWaitBeforeRetry)
         self.sync = ChangeFeedSync(transport: transport, model: writer, errors: errors,
                                    waitBeforeRetry: waitBeforeRetry, onLiveState: { state in
@@ -689,6 +698,11 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     /// A saved intent is enough to wake delivery. A deliberate Retry may
     /// also re-arm an already frozen, refused outbox write.
     public func queuedReplyWasSaved(_ message: ConversationDraft) async throws {
+        // A deliberate retry re-arms this message's staging only. Confirmed
+        // upload handles stay in the journal and are reused by prepare().
+        if let operation = message.operationID {
+            lock.withLock { _ = pausedReplyUploads.remove(operation) }
+        }
         if case let .outcomeUnknown(operation) = message.disposition {
             await outbox.resumeSending()
             await outbox.retryInternalErrors(operation: "reply", id: operation)
@@ -888,6 +902,16 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 return
             }
         }
+        let progress: @Sendable (ExactText, ConversationFileUploadState) -> Void = { [repository, context, onPublished] file, state in
+            do {
+                try repository.recordQueuedFileUpload(operation, in: message.binding.request,
+                    file: file, state: state, context: context)
+                onPublished()
+            } catch {
+                // A retired profile or locally cancelled message cannot receive
+                // this operation's late upload activity.
+            }
+        }
         let handles: [UploadHandle]
         if message.files.isEmpty {
             handles = []
@@ -904,7 +928,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                     }
                     try await replyUploads.replaceRejectedHandles(operation, handles: frozen.files)
                     let refreshed = try await replyUploads.prepare(message, operation: operation,
-                        cap: presentation.uploadCap, stillQueued: stillQueued)
+                        cap: presentation.uploadCap, stillQueued: stillQueued, progress: progress)
                     guard try await replyUploads.handOff(operation, stillQueued: stillQueued) else { return }
                     let replacement = ClientAPIWrites.reply(itemID: message.binding.request.messageID,
                                                           text: ExactText(frozen.text), fileIDs: refreshed)
@@ -922,7 +946,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 }
             }
             handles = try await replyUploads.prepare(message, operation: operation, cap: presentation.uploadCap,
-                                                      stillQueued: stillQueued)
+                                                      stillQueued: stillQueued, progress: progress)
             try Task.checkCancellation()
             guard try await replyUploads.handOff(operation, stillQueued: stillQueued) else { return }
         }

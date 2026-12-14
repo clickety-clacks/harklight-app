@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "chat-stable-cards-and-receipts",
+          "symbol": "checkmark.bubble",
+          "title": "Follow your Chat message",
+          "detail": "Your message stays in the same card as it sends and is confirmed. Clear receipts distinguish saving, agent pickup and replies, while attachment progress and recovery stay with the affected message."
+        },
+        {
           "id": "chat-popup-corner-spacing",
           "symbol": "bubble.left",
           "title": "Even spacing around Chat messages",
