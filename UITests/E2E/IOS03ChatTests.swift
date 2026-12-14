@@ -62,6 +62,68 @@ final class IOS03ChatTests: XCTestCase {
         phone.attachScreen("chat-picture")
     }
 
+    func testUnsentPromptSurvivesMessageRevision() throws {
+        let driver = try E2EDriver.connect()
+        let agent = try driver.enrollAgent("chat-draft")
+        let request = try agent.send("request", title: "Chat draft", extra: ["--reply"])
+        let device = E2EApp()
+        device.launch()
+        defer { device.app.terminate() }
+        try device.join(driver: driver, invitation: try driver.invitation(), deviceName: "Chat draft \(driver.run)")
+        try device.open(titled: request.title)
+        let app = device.app
+        device.tapScrolling(app.buttons["Chat"].firstMatch)
+        let composer = app.textViews["sample-chat-composer"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 15), app.debugDescription)
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        let send = app.buttons["sample-chat-send"].firstMatch
+
+        func revise(from revision: Int, body: String) throws {
+            try agent.run(["revise", "--item-id", request.itemID, "--base-revision", String(revision),
+                           "--title", request.title, "--body", body, "--reply"])
+            let updated = history.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS %@", body)).firstMatch
+            XCTAssertTrue(updated.waitForExistence(timeout: E2EApp.timeout),
+                          "The updated message must arrive in the open chat.\n\(app.debugDescription)")
+        }
+
+        func entries(with text: String) throws -> [[String: Any]] {
+            let response = try agent.run(["message-entries", "--item-id", request.itemID])
+            let entries = try XCTUnwrap(response.json?["entries"] as? [[String: Any]])
+            return entries.filter { $0["text"] as? String == text }
+        }
+
+        let prompt = "Keep this exact prompt, please."
+        composer.tap()
+        composer.typeText(prompt)
+        XCTAssertEqual(composer.value as? String, prompt)
+        try revise(from: 1, body: "Updated body while the prompt is unsent")
+        XCTAssertEqual(composer.value as? String, prompt,
+                       "The same message's revision must preserve the exact unsent prompt.")
+        XCTAssertTrue(try entries(with: prompt).isEmpty, "The update must not send the draft.")
+
+        device.tapScrolling(send)
+        try eventually("the agent receives the exact prompt once") { try entries(with: prompt).count == 1 }
+        let sent = try XCTUnwrap(entries(with: prompt).first?["entry_id"] as? String)
+        try agent.run(["receipt", "--item-id", request.itemID, "--entry-id", sent])
+        let delivered = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Delivered")).firstMatch
+        XCTAssertTrue(delivered.waitForExistence(timeout: E2EApp.timeout), app.debugDescription)
+        XCTAssertEqual(try entries(with: prompt).count, 1)
+        XCTAssertEqual(composer.value as? String, "")
+
+        let discarded = "Clear these unsent words"
+        composer.tap()
+        composer.typeText(discarded)
+        XCTAssertEqual(composer.value as? String, discarded)
+        composer.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: discarded.count))
+        XCTAssertEqual(composer.value as? String, "")
+        try revise(from: 2, body: "Updated body after clearing the next prompt")
+        XCTAssertEqual(composer.value as? String, "", "A cleared prompt must stay cleared.")
+        XCTAssertTrue(try entries(with: discarded).isEmpty)
+        XCTAssertEqual(try entries(with: prompt).count, 1)
+    }
+
     /// The entry id of the person's chat with this text, from `message-entries`.
     private static func entryID(in stdout: String, text: String) -> String? {
         for line in stdout.split(separator: "\n").reversed() {
