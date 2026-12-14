@@ -249,6 +249,7 @@ private struct DetailChatPresentedPanel<Panel: View>: View {
     var body: some View {
         let keepsSheetControls = requestsSheet || hasAdaptedToSheet
         panel
+            .environment(\.chatUsesPresentationCorners, true)
             .presentationBackground(.hkChatBackground)
             .frame(idealWidth: 420, idealHeight: 640)
             .modifier(WorkspaceViewportChatPresentation(fillsScreen: keepsSheetControls))

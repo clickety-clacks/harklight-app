@@ -98,6 +98,7 @@ private struct FocusVisibleGeometryKey: PreferenceKey {
 
 extension EnvironmentValues {
     @Entry var isFYIDetail = false
+    @Entry var chatUsesPresentationCorners = false
 }
 
 @MainActor
@@ -125,6 +126,7 @@ struct ConversationPanel: View {
     @State private var visibleContentTop: CGFloat = 0
     @State private var loadedHistoryKey: RequestKey?
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.chatUsesPresentationCorners) private var usesPresentationCorners
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.messageTextSize) private var messageTextSize
     @Environment(\.dismiss) private var dismiss
@@ -136,6 +138,11 @@ struct ConversationPanel: View {
 
     private var thread: ConversationThread? { store.conversation(for: key) }
     private var revision: UInt64 { thread?.currentRevision ?? 1 }
+    private var composerEdgeInset: CGFloat {
+        if verticalSizeClass == .compact { return 4 }
+        return usesPresentationCorners ? 16 : 12
+    }
+
     private func dismissChat() {
         guard !showsSavedHistoryOnly else { return }
         if let onDismissChat {
@@ -245,7 +252,8 @@ struct ConversationPanel: View {
                                 inspectedFile = file
                                 inspectedFileRevision = fileRevision
                             }, onContentTouch: { activatePassivePushContent() })
-                            .padding(verticalSizeClass == .compact ? 4 : 12)
+                            .padding(.top, verticalSizeClass == .compact ? 4 : 12)
+                            .padding([.horizontal, .bottom], composerEdgeInset)
                             .simultaneousGesture(TapGesture().onEnded { activatePassivePushContent() })
                     }
                 }
@@ -521,6 +529,7 @@ struct ConversationViewingPosition {
 private struct ConversationHistoryContent: View, Equatable {
     let store: LivePresentationStore
     let key: RequestKey
+    @Environment(\.chatUsesPresentationCorners) private var usesPresentationCorners
     let revision: UInt64
     let thread: ConversationThread
     let pendingSubmissions: [ConversationPendingSubmission]
@@ -736,9 +745,9 @@ private struct ConversationHistoryContent: View, Equatable {
                 .scrollTargetLayout()
             }
             .padding(.horizontal, 16)
-            // Room under the sheet's grabber, inside the history so a drag from
-            // its top still reaches the chat's dismissal gesture.
-            .contentMargins(.top, 20, for: .scrollContent)
+            // Keep the top and side gaps equal inside presented Chat, and
+            // leave the gap inside the scroll content for the dismissal drag.
+            .contentMargins(.top, usesPresentationCorners ? 16 : 20, for: .scrollContent)
             // Regular glass adds 14 points around the label. Reserve room
             // inside the scroll content for the arrow and its bottom padding.
             .contentMargins(.bottom, showsScrollToBottom ? 36 + max(30, jumpLabelSize) : 16,
@@ -1165,6 +1174,14 @@ enum ConversationSendButtonState: Equatable {
     }
 }
 
+private extension ButtonBorderShape {
+    var chatComposerLabelWidth: CGFloat {
+        // Regular glass adds 12 points on each side of a rounded rectangle
+        // label and 7 on each side of a circle. Both controls stay 44 points wide.
+        self == .circle ? 30 : 20
+    }
+}
+
 private struct ConversationComposerSendButton: View {
     let session: ConversationComposerTextSession
     let isLocalExample: Bool
@@ -1175,6 +1192,7 @@ private struct ConversationComposerSendButton: View {
     var state: ConversationSendButtonState = .ready
     var unavailableReason: String = ConversationSendButtonState.unavailableReason(for: nil)
     var retry: () -> Void = {}
+    let borderShape: ButtonBorderShape
     let action: () -> Void
     @State private var explainingUnavailable = false
 
@@ -1193,10 +1211,10 @@ private struct ConversationComposerSendButton: View {
                         .tint(HarklightColor(token: .onAccent))
                 }
             }
-            .frame(width: 30, height: 30)
+            .frame(width: borderShape.chatComposerLabelWidth, height: 30)
             .contentShape(Circle())
         }
-        .buttonStyle(.glassProminent).buttonBorderShape(.circle).controlSize(.regular)
+        .buttonStyle(.glassProminent).buttonBorderShape(borderShape).controlSize(.regular)
         .tint(state == .unavailable ? HarklightColor(token: .coral) : HarklightColor(token: .accentFill))
         .accessibilityLabel(accessibilityLabel)
         .accessibilityIdentifier("sample-chat-send")
@@ -1248,6 +1266,8 @@ private struct ConversationComposer: View {
     @State private var retryTask: Task<Void, Never>?
     @State private var unsentPrompts: [UnsentConversationPrompt] = []
     @State private var showsUnsentPrompts = false
+    @State private var presentationCorners: RectangleCornerRadii?
+    @Environment(\.chatUsesPresentationCorners) private var usesPresentationCorners
     @Environment(\.scenePhase) private var scenePhase
     private var thread: ConversationThread? { store.conversation(for: key) }
     private var draft: ConversationDraft { store.conversationDraft(for: key, revision: revision) }
@@ -1294,7 +1314,7 @@ private struct ConversationComposer: View {
             .scrollIndicators(.hidden)
             .accessibilityIdentifier("sample-chat-attachments")
         }
-        // Each regular glass button adds 7 points around its label, for a 44-point target.
+        let addBorderShape = composerButtonShape(radius: presentationCorners?.bottomLeading)
         HStack(alignment: .bottom, spacing: 10) {
             Menu {
                 if canRecoverPrompts && !unsentPrompts.isEmpty {
@@ -1336,11 +1356,13 @@ private struct ConversationComposer: View {
             } label: {
                 Image(systemName: "plus")
                     .foregroundStyle(.hkText)
-                    .frame(width: 30, height: 30)
+                    .frame(width: addBorderShape.chatComposerLabelWidth, height: 30)
                     .contentShape(Circle())
             }
                 .menuIndicator(.hidden)
-                .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.regular)
+                .buttonStyle(.glass)
+                .buttonBorderShape(addBorderShape)
+                .controlSize(.regular)
                 .accessibilityLabel(store.isLocalExample ? "Add sample attachment" : "Add attachment")
                 .accessibilityIdentifier("sample-chat-add-attachment")
                 .disabled(frozen || !allowsDraftEditing)
@@ -1372,8 +1394,12 @@ private struct ConversationComposer: View {
                 unavailableReason: ConversationSendButtonState.unavailableReason(
                     for: store.discussionAvailability(for: key)),
                 retry: retryUnavailableSend,
+                borderShape: composerButtonShape(radius: presentationCorners?.bottomTrailing),
                 action: sendStagedText)
         }
+        .onGeometryChange(for: RectangleCornerRadii?.self) { geometry in
+            geometry.concentricCornerRadii
+        } action: { presentationCorners = $0 }
         }
         .sheet(isPresented: $showsUnsentPrompts) {
             ConversationUnsentPromptsView(prompts: unsentPrompts,
@@ -1473,6 +1499,12 @@ private struct ConversationComposer: View {
                 store.reportConversationImportError(error, for: key, revision: revision, generation: generation)
             }
         }
+    }
+
+    private func composerButtonShape(radius: CGFloat?) -> ButtonBorderShape {
+        // Keep the circular controls when the composer is away from the panel corners.
+        guard usesPresentationCorners, let radius, radius > 0 else { return .circle }
+        return .roundedRectangle(radius: radius)
     }
 
     private func scheduleTextSave() {
@@ -1859,6 +1891,7 @@ private struct ConversationTurnView: View {
     let replyContext: String?
     let retracted: Bool
     let inspect: (ConversationFile, UInt64) -> Void
+    @Environment(\.chatUsesPresentationCorners) private var usesPresentationCorners
     private var isOwnTurn: Bool { turn.isOwnTurn }
     private var timestamp: Date? {
         if let milliseconds = turn.createdAtMilliseconds {
@@ -1870,7 +1903,6 @@ private struct ConversationTurnView: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.card))
         VStack(alignment: .leading, spacing: 6) {
             ConversationMessageHeading(
                 sender: authorLabel,
@@ -1915,10 +1947,31 @@ private struct ConversationTurnView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             if isOwnTurn {
-                shape.fill(.hkRaised)
-                shape.strokeBorder(.hkLine, lineWidth: HarklightDesignSystem.shape(.lineWidth))
+                if usesPresentationCorners {
+                    GeometryReader { geometry in
+                        ownBubbleSurface(UnevenRoundedRectangle(cornerRadii: bubbleCorners(in: geometry)))
+                    }
+                } else {
+                    ownBubbleSurface(RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.card)))
+                }
             }
         }
+    }
+
+    private func ownBubbleSurface(_ shape: some InsettableShape) -> some View {
+        shape.fill(.hkRaised)
+            .overlay(shape.strokeBorder(.hkLine, lineWidth: HarklightDesignSystem.shape(.lineWidth)))
+    }
+
+    private func bubbleCorners(in geometry: GeometryProxy) -> RectangleCornerRadii {
+        let card = HarklightDesignSystem.shape(.card)
+        var corners = geometry.concentricCornerRadii ?? RectangleCornerRadii()
+        // Away from a presentation corner, keep the ordinary card radius.
+        if corners.topLeading == 0 { corners.topLeading = card }
+        if corners.topTrailing == 0 { corners.topTrailing = card }
+        if corners.bottomLeading == 0 { corners.bottomLeading = card }
+        if corners.bottomTrailing == 0 { corners.bottomTrailing = card }
+        return corners
     }
 
     /// Non-person entries show the connection they came through (`entry.via`).
