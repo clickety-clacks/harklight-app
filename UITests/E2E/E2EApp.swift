@@ -106,11 +106,36 @@ struct E2EApp {
     /// replaces it, and saves it.
     @discardableResult
     func nameAccount(expecting expected: String? = nil, renameTo name: String? = nil,
-                     screenshot: String? = nil) -> String {
+                     screenshot: String? = nil, hostedEmail: String? = nil) -> String {
         let field = accountNameField
-        XCTAssertTrue(field.waitForExistence(timeout: Self.timeout), "an added account offers a name")
+        let appeared = field.waitForExistence(timeout: Self.timeout)
+        if !appeared, hostedEmail != nil {
+            print("Hosted auth diagnostic: account_name_field missing")
+        }
+        XCTAssertTrue(appeared, "an added account offers a name")
         XCTAssertTrue(app.staticTexts["Name this account"].exists, "the name sheet says what it is for")
-        if let expected {
+        if let expected, let hostedEmail {
+            func category(_ value: String?) -> String {
+                if value == expected { return "exact" }
+                guard let value, !value.isEmpty else { return "empty" }
+                if value == field.placeholderValue { return "placeholder" }
+                if value == hostedEmail { return "full_email" }
+                if value == app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"].flatMap({ URL(string: $0)?.host }) {
+                    return "host_fallback"
+                }
+                return "other"
+            }
+            let initial = category(appeared ? field.value as? String : nil)
+            if appeared, initial != "exact" {
+                let exactName = XCTNSPredicateExpectation(
+                    predicate: NSPredicate { _, _ in field.value as? String == expected }, object: field)
+                _ = XCTWaiter.wait(for: [exactName], timeout: 5)
+            }
+            let observed = appeared ? field.value as? String : nil
+            let expectedCategory = expected == Self.defaultAccountName(email: hostedEmail) ? "email_default" : "explicit"
+            print("Hosted auth diagnostic: account_name expected=\(expectedCategory) initial=\(initial) final=\(category(observed))")
+            XCTAssertTrue(observed == expected, "the default name follows the account's email")
+        } else if let expected {
             XCTAssertEqual(field.value as? String, expected, "the default name follows the account's email or server")
         }
         if let screenshot { attachScreen(screenshot) }
@@ -210,7 +235,8 @@ struct E2EApp {
             picker.tap()
         }
         try waitForInbox(within: 180, keepsAccountNameOpen: true)
-        nameAccount(expecting: Self.defaultAccountName(email: address), screenshot: "Hosted account name default")
+        nameAccount(expecting: Self.defaultAccountName(email: address), screenshot: "Hosted account name default",
+                    hostedEmail: address)
         try waitForInbox()
     }
 

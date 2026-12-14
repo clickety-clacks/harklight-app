@@ -1005,23 +1005,29 @@ final class IOS07SignOutRevokeTests: XCTestCase {
     /// An account signed in with a one-time code signs out: the app returns to
     /// sign-in and stays signed out after a relaunch.
     func testSignOutOfACodeSignedInAccount() async throws {
+        print("Hosted auth diagnostic: ios07 fixture")
         let driver = try E2EDriver.connect(enrollPerson: false)
         let agent = try driver.hostedAgent("ios07-signout-bot")
         let message = try agent.send("request", title: "IOS-07 before sign out", extra: ["--choice", "Proceed"])
 
         let phone = E2EApp()
+        print("Hosted auth diagnostic: ios07 sign_in")
         try await phone.signInWithHostedEmail()
         let app = phone.app
+        print("Hosted auth diagnostic: ios07 message")
         XCTAssertNotNil(phone.row(titled: message.title), "the message arrives")
 
+        print("Hosted auth diagnostic: ios07 settings")
         openSettings(phone)
         let signOut = app.buttons["Sign out…"]
         if !phone.reveal(signOut) { phone.attachScreen("settings") }
         XCTAssertTrue(signOut.exists, "Settings offers Sign out")
         signOut.tap()
+        print("Hosted auth diagnostic: ios07 confirmation")
         let confirm = app.buttons["Sign out"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), "signing out asks to confirm")
         confirm.tap()
+        print("Hosted auth diagnostic: ios07 welcome")
         let signedOut = phone.welcome.waitForExistence(timeout: E2EApp.timeout)
         if !signedOut { phone.attachScreen("sign-out-did-not-return-to-welcome") }
         XCTAssertTrue(signedOut, "signing out returns to sign-in")
@@ -1030,6 +1036,7 @@ final class IOS07SignOutRevokeTests: XCTestCase {
 
         app.terminate()
         phone.launch()
+        print("Hosted auth diagnostic: ios07 relaunch")
         XCTAssertTrue(phone.welcome.waitForExistence(timeout: E2EApp.timeout), "a cold relaunch stays signed out")
         XCTAssertFalse(phone.inboxReady.exists, "no Inbox after relaunch")
     }

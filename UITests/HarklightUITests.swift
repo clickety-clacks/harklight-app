@@ -526,18 +526,26 @@ final class HarklightUITests: XCTestCase {
             XCTAssertTrue(web.staticTexts[offer].waitForExistence(timeout: 20))
             let terms = web.switches.matching(
                 NSPredicate(format: "label BEGINSWITH %@", "I accept the Personal Terms")).firstMatch
-            XCTAssertTrue(terms.waitForExistence(timeout: 10))
+            let termsAppeared = terms.waitForExistence(timeout: 10)
+            if !termsAppeared { print("Hosted auth diagnostic: terms missing") }
+            XCTAssertTrue(termsAppeared)
             attachScreenshot("Hosted release Terms before visible tap", from: app)
             terms.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             attachScreenshot("Hosted release Terms after visible tap", from: app)
-            XCTAssertEqual(terms.value as? String, "1")
+            let termsChecked = terms.value as? String == "1"
+            if !termsChecked { print("Hosted auth diagnostic: terms unchecked") }
+            XCTAssertTrue(termsChecked)
             attachScreenshot("Hosted release offer", from: app)
             XCTAssertTrue(web.buttons["Email me a code"].exists)
             try submitSignupField(web.textFields["Email address"], text: emailAddress, stage: "email", in: app)
             codeField = web.textFields["Sign-in code"]
-            XCTAssertTrue(codeField.waitForExistence(timeout: 20), "Hosted must show the signup code field.")
+            let codeReady = codeField.waitForExistence(timeout: 20)
+            if !codeReady { print("Hosted auth diagnostic: code_screen field_missing") }
+            XCTAssertTrue(codeReady, "Hosted must show the signup code field.")
             submit = web.buttons["Sign in"]
-            XCTAssertTrue(submit.waitForExistence(timeout: 15))
+            let submitReady = submit.waitForExistence(timeout: 15)
+            if !submitReady { print("Hosted auth diagnostic: code_screen submit_missing") }
+            XCTAssertTrue(submitReady)
         } else {
             let email = app.textFields["sign-in-email"]
             XCTAssertTrue(email.waitForExistence(timeout: 10), app.debugDescription)
@@ -596,7 +604,9 @@ final class HarklightUITests: XCTestCase {
     private func submitSignupField(_ field: XCUIElement, text: String, stage: String, in app: XCUIApplication,
                                    file: StaticString = #filePath, line: UInt = #line) throws {
         try XCTContext.runActivity(named: "Hosted signup: \(stage) entry") { _ in
-            _ = try XCTUnwrap(field.waitForExistence(timeout: 10) ? field : nil,
+            let fieldAppeared = field.waitForExistence(timeout: 10)
+            if !fieldAppeared { print("Hosted auth diagnostic: signup_\(stage) missing") }
+            _ = try XCTUnwrap(fieldAppeared ? field : nil,
                               "Hosted signup \(stage) field did not appear.", file: file, line: line)
             let visibleField = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             func enter() -> XCTWaiter.Result {
@@ -612,6 +622,18 @@ final class HarklightUITests: XCTestCase {
                observed.isEmpty || observed == field.placeholderValue {
                 // WebKit can expose its placeholder as the value of an empty field.
                 entry = enter()
+            }
+            if entry != .completed {
+                let value = field.value as? String
+                let mismatch: String
+                if value == nil || value == "" || value == field.placeholderValue {
+                    mismatch = "empty"
+                } else if let value, value != text, text.hasPrefix(value) {
+                    mismatch = "prefix"
+                } else {
+                    mismatch = "other"
+                }
+                print("Hosted auth diagnostic: signup_\(stage) value=\(mismatch)")
             }
             _ = try XCTUnwrap(entry == .completed ? field : nil,
                               "Hosted signup \(stage) field did not reflect the exact input (wait: \(entry.rawValue)).",
