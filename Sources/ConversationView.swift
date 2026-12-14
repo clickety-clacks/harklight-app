@@ -98,6 +98,7 @@ private struct FocusVisibleGeometryKey: PreferenceKey {
 
 extension EnvironmentValues {
     @Entry var isFYIDetail = false
+    @Entry var chatUsesPresentationCorners = false
 }
 
 @MainActor
@@ -521,6 +522,7 @@ struct ConversationViewingPosition {
 private struct ConversationHistoryContent: View, Equatable {
     let store: LivePresentationStore
     let key: RequestKey
+    @Environment(\.chatUsesPresentationCorners) private var usesPresentationCorners
     let revision: UInt64
     let thread: ConversationThread
     let pendingSubmissions: [ConversationPendingSubmission]
@@ -736,9 +738,9 @@ private struct ConversationHistoryContent: View, Equatable {
                 .scrollTargetLayout()
             }
             .padding(.horizontal, 16)
-            // Room under the sheet's grabber, inside the history so a drag from
-            // its top still reaches the chat's dismissal gesture.
-            .contentMargins(.top, 20, for: .scrollContent)
+            // Keep the top and side gaps equal inside presented Chat, and
+            // leave the gap inside the scroll content for the dismissal drag.
+            .contentMargins(.top, usesPresentationCorners ? 16 : 20, for: .scrollContent)
             // Regular glass adds 14 points around the label. Reserve room
             // inside the scroll content for the arrow and its bottom padding.
             .contentMargins(.bottom, showsScrollToBottom ? 36 + max(30, jumpLabelSize) : 16,
@@ -1859,6 +1861,7 @@ private struct ConversationTurnView: View {
     let replyContext: String?
     let retracted: Bool
     let inspect: (ConversationFile, UInt64) -> Void
+    @Environment(\.chatUsesPresentationCorners) private var usesPresentationCorners
     private var isOwnTurn: Bool { turn.isOwnTurn }
     private var timestamp: Date? {
         if let milliseconds = turn.createdAtMilliseconds {
@@ -1870,7 +1873,6 @@ private struct ConversationTurnView: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.card))
         VStack(alignment: .leading, spacing: 6) {
             ConversationMessageHeading(
                 sender: authorLabel,
@@ -1915,10 +1917,31 @@ private struct ConversationTurnView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             if isOwnTurn {
-                shape.fill(.hkRaised)
-                shape.strokeBorder(.hkLine, lineWidth: HarklightDesignSystem.shape(.lineWidth))
+                if usesPresentationCorners {
+                    GeometryReader { geometry in
+                        ownBubbleSurface(UnevenRoundedRectangle(cornerRadii: bubbleCorners(in: geometry)))
+                    }
+                } else {
+                    ownBubbleSurface(RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.card)))
+                }
             }
         }
+    }
+
+    private func ownBubbleSurface(_ shape: some InsettableShape) -> some View {
+        shape.fill(.hkRaised)
+            .overlay(shape.strokeBorder(.hkLine, lineWidth: HarklightDesignSystem.shape(.lineWidth)))
+    }
+
+    private func bubbleCorners(in geometry: GeometryProxy) -> RectangleCornerRadii {
+        let card = HarklightDesignSystem.shape(.card)
+        var corners = geometry.concentricCornerRadii ?? RectangleCornerRadii()
+        // Away from a presentation corner, keep the ordinary card radius.
+        if corners.topLeading == 0 { corners.topLeading = card }
+        if corners.topTrailing == 0 { corners.topTrailing = card }
+        if corners.bottomLeading == 0 { corners.bottomLeading = card }
+        if corners.bottomTrailing == 0 { corners.bottomTrailing = card }
+        return corners
     }
 
     /// Non-person entries show the connection they came through (`entry.via`).
