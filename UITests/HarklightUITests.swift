@@ -327,11 +327,71 @@ final class HarklightUITests: XCTestCase {
     }
 
     private func openAccountActions(_ host: SignInLoopbackHost, asHosted: Bool) async throws -> XCUIApplication {
+        let (app, accountName) = try await openSignedInSettings(host, asHosted: asHosted)
+        let actions = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Actions for \(accountName)")).firstMatch
+        XCTAssertTrue(actions.waitForExistence(timeout: 10))
+        for _ in 0..<4 where !actions.isHittable { app.swipeUp() }
+        actions.tap()
+        return app
+    }
+
+    func testHostedSettingsConnectAnAgentOpensWebSetup() async throws {
+        let host = try SignInLoopbackHost(personID: UUID().uuidString)
+        defer { host.close() }
+        let (app, _) = try await openSignedInSettings(host, asHosted: true)
+        defer { app.terminate() }
+
+        let setup = app.descendants(matching: .any)["settings-connect-agent"].firstMatch
+        XCTAssertTrue(setup.waitForExistence(timeout: 10))
+        for _ in 0..<4 where !setup.isHittable { app.swipeUp() }
+        setup.tap()
+
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 15))
+        let requested = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            !host.agentSetupTargets.isEmpty
+        }, object: nil)
+        let result = await XCTWaiter.fulfillment(of: [requested], timeout: 15)
+        XCTAssertEqual(result, .completed)
+        XCTAssertTrue(host.agentSetupTargets.allSatisfy { $0 == "/account/agents" },
+                      "Safari opens the setup page on the selected origin without account data in the URL.")
+
+        app.activate()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+    }
+
+    func testStandaloneSettingsConnectAnAgentKeepsNativeInstructions() async throws {
+        let host = try SignInLoopbackHost(personID: UUID().uuidString)
+        defer { host.close() }
+        let (app, _) = try await openSignedInSettings(host, asHosted: false)
+        defer { app.terminate() }
+
+        let setup = app.buttons["settings-connect-agent"]
+        XCTAssertTrue(setup.waitForExistence(timeout: 10))
+        for _ in 0..<4 where !setup.isHittable { app.swipeUp() }
+        setup.tap()
+
+        let codex = app.buttons["Codex"]
+        XCTAssertTrue(codex.waitForExistence(timeout: 10))
+        codex.tap()
+        XCTAssertTrue(app.staticTexts["Paste this into your agent."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(
+            format: "label CONTAINS %@", "https://localhost:\(host.portForCapture)/agent-skills/SKILL.md"
+        )).firstMatch.exists)
+
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(codex.waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+    }
+
+    private func openSignedInSettings(_ host: SignInLoopbackHost, asHosted: Bool) async throws
+        -> (XCUIApplication, String) {
         let port = try await host.start()
         let origin = "https://localhost:\(port)"
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-real-sign-in", "--harklight-test-no-apns"]
-        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = "Harklight.delete-hosted-ui." + UUID().uuidString
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = "Harklight.signed-in-settings-ui." + UUID().uuidString
         app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = origin
         if asHosted { app.launchEnvironment["HARKLIGHT_FIRST_AGENT_FIXTURE_ORIGIN"] = origin }
         app.launch()
@@ -357,11 +417,7 @@ final class HarklightUITests: XCTestCase {
         }
         XCTAssertTrue(settings.waitForExistence(timeout: 10), app.debugDescription)
         settings.tap()
-        let actions = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Actions for \(accountName)")).firstMatch
-        XCTAssertTrue(actions.waitForExistence(timeout: 10))
-        for _ in 0..<4 where !actions.isHittable { app.swipeUp() }
-        actions.tap()
-        return app
+        return (app, accountName)
     }
 
     func testNewEmailDoesNotResumeInterruptedSignIn() async throws {
@@ -2187,6 +2243,7 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     private var redeemed = false
     private var emailRequests: [String] = []
     private var deletionRequests: [String] = []
+    private var agentSetupRequests: [String] = []
     private var redemptionPublicKeys: [String] = []
     private var feeds = 0
     private var appBuild: Int?
@@ -2209,6 +2266,7 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     var completedSignIn: Bool { lock.withLock { verifiedCode && redeemed } }
     var requestedEmails: [String] { lock.withLock { emailRequests } }
     var deletionTargets: [String] { lock.withLock { deletionRequests } }
+    var agentSetupTargets: [String] { lock.withLock { agentSetupRequests } }
     var redemptionKeys: [String] { lock.withLock { redemptionPublicKeys } }
     /// How many times a signed-in app has opened its live change feed.
     var openedFeeds: Int { lock.withLock { feeds } }
@@ -2316,6 +2374,10 @@ private final class SignInLoopbackHost: @unchecked Sendable {
         let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
         var response: [String: Any]
         switch path {
+        case "/account/agents":
+            lock.withLock { agentSetupRequests.append(target) }
+            replyJSON(connection, status: "200 OK", response: ["page": "Hosted agent setup fixture"])
+            return
         case "/account/delete":
             lock.withLock { deletionRequests.append(target) }
             replyJSON(connection, status: "200 OK", response: ["page": "Hosted account deletion fixture"])
