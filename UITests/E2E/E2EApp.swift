@@ -331,6 +331,23 @@ struct E2EApp {
                 .press(forDuration: 0.2, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
         } else if outside.exists {
             outside.tap()
+        } else if app.popovers.firstMatch.exists {
+            // The history is inset inside the popover; tapping just left of
+            // history can still hit Chat. Use the largest exposed backdrop.
+            let window = app.frame
+            let panel = app.popovers.firstMatch.frame.intersection(window)
+            let regions = [
+                CGRect(x: window.minX, y: window.minY, width: window.width, height: panel.minY - window.minY),
+                CGRect(x: window.minX, y: panel.maxY, width: window.width, height: window.maxY - panel.maxY),
+                CGRect(x: window.minX, y: panel.minY, width: panel.minX - window.minX, height: panel.height),
+                CGRect(x: panel.maxX, y: panel.minY, width: window.maxX - panel.maxX, height: panel.height)
+            ]
+            if let backdrop = regions.filter({ !$0.isEmpty }).max(by: { $0.width * $0.height < $1.width * $1.height }) {
+                app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: backdrop.midX - window.minX, dy: backdrop.midY - window.minY)).tap()
+            } else {
+                XCTFail("the Chat popover has no exposed dismissal backdrop")
+            }
         } else {
             // No dismiss region exposed: tap just left of the popover, over the message list.
             let frame = history.frame
