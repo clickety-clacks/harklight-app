@@ -269,6 +269,7 @@ final class IOS03ChatTests: XCTestCase {
         let request = try agent.send("request", title: "Chat image retry", extra: ["--reply"])
         let device = E2EApp()
         device.app.launchEnvironment["HARKLIGHT_TEST_FAIL_SECOND_UPLOAD"] = "1"
+        device.app.launchEnvironment["HARKLIGHT_TEST_HOLD_REPLY_BEFORE_SEND"] = "1"
         var allowed = CharacterSet.urlPathAllowed
         allowed.remove(charactersIn: "/")
         let itemPath = try XCTUnwrap(request.itemID.addingPercentEncoding(withAllowedCharacters: allowed))
@@ -329,17 +330,21 @@ final class IOS03ChatTests: XCTestCase {
         device.tapScrolling(retry)
         let release = app.buttons["chat-test-release-response"]
         XCTAssertTrue(release.waitForExistence(timeout: E2EApp.timeout))
-        XCTAssertFalse(app.buttons["conversation-pending-cancel-upload"].exists,
-                       "an uploaded reply cannot be cancelled after its POST handoff")
         let held = try XCTUnwrap(release.value as? String).split(separator: "|", maxSplits: 1).map(String.init)
         XCTAssertEqual(held.count, 2)
-        XCTAssertEqual(cardID, "conversation-card-local-operation-" + (held.first ?? "").lowercased())
-        let entry = try XCTUnwrap(held.last)
-        try eventually("the image reply is confirmed by feed while its POST response is held") {
-            card.descendants(matching: .any)["conversation-turn-" + entry].exists
-        }
+        XCTAssertEqual(held.last, "before-send")
+        let operation = try XCTUnwrap(held.first).lowercased()
+        XCTAssertEqual(cardID, "conversation-card-local-operation-" + operation)
+        XCTAssertTrue(card.descendants(matching: .any)["conversation-pending-" + operation].exists,
+                      "absence must be checked on the still-pending card, not a feed replacement")
+        XCTAssertFalse(card.buttons["conversation-pending-cancel-upload"].exists,
+                       "an uploaded reply cannot be cancelled after its POST handoff")
+        let heldRead = try agent.run(["message-entries", "--item-id", request.itemID])
+        XCTAssertFalse((heldRead.json?["entries"] as? [[String: Any]] ?? []).contains {
+            $0["text"] as? String == "Keep both pictures and these words"
+        }, "the pending-row check precedes actual Server commit")
         try assertImages()
-        device.attachScreen("chat-images-feed-before-post")
+        device.attachScreen("chat-images-post-handoff-still-pending")
         release.tap()
         try eventually("the image POST response is released") { !release.exists }
         var committed: [[String: Any]] = []
@@ -373,6 +378,76 @@ final class IOS03ChatTests: XCTestCase {
         try assertImages()
         XCTAssertTrue(card.staticTexts["Keep both pictures and these words"].exists)
         device.attachScreen("chat-images-cold-relaunch")
+    }
+
+    func testQueuedImageCanBeCancelledWhileEarlierReplyIsHeld() throws {
+        let driver = try E2EDriver.connect()
+        let agent = try driver.enrollAgent("chat-cancel")
+        let request = try agent.send("request", title: "Cancel queued images", extra: ["--reply"])
+        let device = E2EApp()
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/")
+        let path = try XCTUnwrap(request.itemID.addingPercentEncoding(withAllowedCharacters: allowed))
+        device.app.launchEnvironment["HARKLIGHT_TEST_HELD_REPLY_PATH"] = "/v2/items/\(path)/replies"
+        device.app.launchEnvironment["HARKLIGHT_TEST_HOLD_REPLY_BEFORE_SEND"] = "1"
+        device.launch()
+        defer { device.app.terminate() }
+        try device.join(driver: driver, invitation: try driver.invitation(), deviceName: "Chat cancel \(driver.run)")
+        try device.open(titled: request.title)
+        let app = device.app
+        device.tapScrolling(app.buttons["Chat"].firstMatch)
+        let composer = app.textViews["sample-chat-composer"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 15))
+        let first = "First explicit send"
+        composer.tap()
+        composer.typeText(first)
+        device.tapScrolling(app.buttons["sample-chat-send"])
+        let release = app.buttons["chat-test-release-response"]
+        XCTAssertTrue(release.waitForExistence(timeout: E2EApp.timeout))
+        XCTAssertTrue((release.value as? String ?? "").hasSuffix("|before-send"))
+
+        let cancelled = "Keep these pictures as my unsent draft"
+        composer.tap()
+        composer.typeText(cancelled)
+        device.tapScrolling(app.buttons["sample-chat-add-attachment"])
+        device.tapScrolling(app.buttons["chat-test-add-images"])
+        let photos = app.scrollViews["sample-chat-attachments"].buttons
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Photo"))
+        try eventually("two imported images are ready before the second send") { photos.count == 2 }
+        let names = photos.allElementsBoundByIndex.map(\.label)
+        device.tapScrolling(app.buttons["sample-chat-send"])
+        let card = app.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH %@", "conversation-card-local-operation-"))
+            .containing(.staticText, identifier: cancelled).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 15))
+        let cardID = card.identifier
+        let cancel = card.buttons["conversation-pending-cancel-upload"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 15), "the second image send can cancel without reaching the serialized sender")
+        XCTAssertEqual(cancel.label, "Cancel upload")
+        XCTAssertTrue(release.exists, "the first POST remains held while the second is cancelled")
+        device.tapScrolling(cancel)
+        try eventually("cancelling returns the exact original text and files") {
+            composer.value as? String == cancelled && photos.allElementsBoundByIndex.map(\.label) == names
+        }
+        XCTAssertFalse(app.otherElements[cardID].exists, "the cancelled operation leaves the queue")
+        device.attachScreen("chat-images-cancelled-back-to-draft")
+        release.tap()
+        try eventually("only the first explicit send commits") {
+            let result = try agent.run(["message-entries", "--item-id", request.itemID])
+            let entries = result.json?["entries"] as? [[String: Any]] ?? []
+            XCTAssertFalse(entries.contains { $0["text"] as? String == cancelled })
+            return entries.filter { $0["text"] as? String == first }.count == 1
+        }
+        app.terminate()
+        device.launch()
+        try device.open(titled: request.title)
+        device.tapScrolling(app.buttons["Chat"].firstMatch)
+        XCTAssertTrue(composer.waitForExistence(timeout: 15))
+        XCTAssertEqual(composer.value as? String, cancelled)
+        XCTAssertEqual(photos.allElementsBoundByIndex.map(\.label), names)
+        let result = try agent.run(["message-entries", "--item-id", request.itemID])
+        let entries = try XCTUnwrap(result.json?["entries"] as? [[String: Any]])
+        XCTAssertEqual(entries.filter { $0["text"] as? String == first }.count, 1)
+        XCTAssertFalse(entries.contains { $0["text"] as? String == cancelled }, "cancel and restart must never send the restored draft")
     }
 
     /// The entry id of the person's chat with this text, from `message-entries`.

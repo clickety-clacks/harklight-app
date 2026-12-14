@@ -459,6 +459,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     public func runForeground() async {
         guard access.state != .revoked else { return }
         publishModel()
+        await publishQueuedUploadCancellation()
         lock.withLock { negotiatingForegroundScope = true }
         let discovered = await readMeUntilRead(userInitiated: true)
         lock.withLock { negotiatingForegroundScope = false }
@@ -698,6 +699,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     /// A saved intent is enough to wake delivery. A deliberate Retry may
     /// also re-arm an already frozen, refused outbox write.
     public func queuedReplyWasSaved(_ message: ConversationDraft) async throws {
+        await publishQueuedUploadCancellation()
         // A deliberate retry re-arms this message's staging only. Confirmed
         // upload handles stay in the journal and are reused by prepare().
         if let operation = message.operationID {
@@ -729,6 +731,26 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         signalQueuedReplies()
     }
 
+    /// Read every queued image operation independently of the per-item send
+    /// worker, which may be waiting for rules or an earlier POST response.
+    private func publishQueuedUploadCancellation() async {
+        guard let replyUploads else { return }
+        do {
+            for message in try repository.queuedChatMessages(context: context) where !message.files.isEmpty {
+                guard let operation = message.operationID else { continue }
+                await replyUploads.publishCancellation(operation) { [repository, context, onPublished] allowed in
+                    do {
+                        try repository.recordQueuedUploadCancellation(operation, in: message.binding.request,
+                            allowed: allowed, context: context)
+                        onPublished()
+                    } catch {
+                        // The account or saved intent may have departed.
+                    }
+                }
+            }
+        } catch { reportReplyRecovery(error) }
+    }
+
     private func sendQueuedRepliesWhileForeground(_ signals: AsyncStream<Void>) async {
         let (cleanup, cleanupSignal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         await withTaskGroup(of: Void.self) { group in
@@ -737,6 +759,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 await self.retryOnReplySignals(cleanup) { await self.discardAbandonedReplyUploads() }
             }
             for await _ in signals {
+                await self.publishQueuedUploadCancellation()
                 await self.recoverSavedItemActions()
                 do {
                     let queued = try repository.queuedChatMessages(context: context)
@@ -892,7 +915,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             }
         }
         if !message.files.isEmpty, let replyUploads {
-            cancellation(await replyUploads.cancellationAllowed(operation))
+            await replyUploads.publishCancellation(operation, report: cancellation)
         }
         let itemID = message.binding.request.messageID
         // Work that has never been sent confirms, from a fresh read of the
@@ -942,8 +965,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                     try await replyUploads.replaceRejectedHandles(operation, handles: frozen.files)
                     let refreshed = try await replyUploads.prepare(message, operation: operation,
                         cap: presentation.uploadCap, stillQueued: stillQueued, progress: progress, cancellation: cancellation)
-                    guard try await replyUploads.handOff(operation, stillQueued: stillQueued) else { return }
-                    cancellation(false)
+                    guard try await replyUploads.handOff(operation, stillQueued: stillQueued, cancellation: cancellation) else { return }
                     let replacement = ClientAPIWrites.reply(itemID: message.binding.request.messageID,
                                                           text: ExactText(frozen.text), fileIDs: refreshed)
                     try await outbox.replaceRejectedReplyFiles(operation, with: replacement.write)
@@ -962,8 +984,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             handles = try await replyUploads.prepare(message, operation: operation, cap: presentation.uploadCap,
                                                       stillQueued: stillQueued, progress: progress, cancellation: cancellation)
             try Task.checkCancellation()
-            guard try await replyUploads.handOff(operation, stillQueued: stillQueued) else { return }
-            cancellation(false)
+            guard try await replyUploads.handOff(operation, stillQueued: stillQueued, cancellation: cancellation) else { return }
         }
         let reply = ClientAPIWrites.reply(itemID: message.binding.request.messageID, text: message.text, fileIDs: handles)
         try await outbox.submit(target: reply.target, operation: reply.operation, write: reply.write,

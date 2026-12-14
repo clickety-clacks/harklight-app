@@ -116,7 +116,8 @@ final class ChatReplyResponseTestControl {
                 ProcessInfo.processInfo.environment["HARKLIGHT_TEST_FAIL_SECOND_UPLOAD"] == "1" else { return upstream }
         let path = ProcessInfo.processInfo.environment["HARKLIGHT_TEST_HELD_REPLY_PATH"] ?? ""
         observation?.cancel()
-        let gate = ReplyResponseGate(upstream: upstream, replyPath: path)
+        let gate = ReplyResponseGate(upstream: upstream, replyPath: path,
+            beforeSend: ProcessInfo.processInfo.environment["HARKLIGHT_TEST_HOLD_REPLY_BEFORE_SEND"] == "1")
         self.gate = gate
         heldOperation = ""
         heldEntry = ""
@@ -198,13 +199,15 @@ final class ReplyResponseGate: ClientAPITransport {
     let held: AsyncStream<Held>
     private let upstream: any ClientAPITransport
     private let replyPath: String
+    private let beforeSend: Bool
     private let gate: Gate
 
-    init(upstream: any ClientAPITransport, replyPath: String) {
+    init(upstream: any ClientAPITransport, replyPath: String, beforeSend: Bool = false) {
         let signal = AsyncStream<Held>.makeStream(bufferingPolicy: .bufferingNewest(1))
         self.held = signal.stream
         self.upstream = upstream
         self.replyPath = replyPath
+        self.beforeSend = beforeSend
         self.gate = Gate(signal: signal.continuation)
     }
 
@@ -212,9 +215,15 @@ final class ReplyResponseGate: ClientAPITransport {
         if await ChatUploadTestFault.shared.rejects(request) {
             throw APIError(status: 500, token: .internalError, retryable: false, requestID: nil)
         }
+        if beforeSend, request.method == .post, request.path == replyPath, let key = request.idempotencyKey {
+            // The real outbox already handed off; no Server entry or feed can
+            // replace the pending card before this assertion boundary.
+            await gate.parkFirst(Held(operationID: key, entryID: "before-send"))
+            try Task.checkCancellation()
+        }
         let response = try await upstream.send(request)
         await ChatUploadTestFault.shared.confirmed(request, response)
-        if request.method == .post,
+        if !beforeSend, request.method == .post,
            request.path == replyPath,
            let key = request.idempotencyKey,
            response.status == 200,

@@ -169,6 +169,14 @@
         "test": "HarklightE2EUITests/IOS03ChatTests/testTwoImagesSurviveOneUploadFailureAndRetry"
       },
       {
+        "name": "IOS-03 cancelling queued images restores the draft behind a held earlier send",
+        "areas": [
+          "chat",
+          "files"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testQueuedImageCanBeCancelledWhileEarlierReplyIsHeld"
+      },
+      {
         "name": "IOS-03 an unsent Chat prompt survives a message revision",
         "areas": [
           "chat"
@@ -320,6 +328,14 @@
           "files"
         ],
         "test": "HarklightE2EUITests/IOS03ChatTests/testTwoImagesSurviveOneUploadFailureAndRetry"
+      },
+      {
+        "name": "IOS-03 cancelling queued images restores the draft behind a held earlier send",
+        "areas": [
+          "chat",
+          "files"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testQueuedImageCanBeCancelledWhileEarlierReplyIsHeld"
       },
       {
         "name": "IOS-03 an unsent Chat prompt survives a message revision",

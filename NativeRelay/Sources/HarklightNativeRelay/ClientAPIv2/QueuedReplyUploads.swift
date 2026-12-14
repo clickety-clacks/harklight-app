@@ -45,7 +45,9 @@ actor QueuedReplyUploads {
         }
     }
 
-    func cancellationAllowed(_ operation: UUID) -> Bool { groups[operation]?.handedOff != true }
+    func publishCancellation(_ operation: UUID, report: @Sendable (Bool) -> Void) {
+        report(groups[operation]?.handedOff != true)
+    }
 
     func prepare(_ message: ConversationDraft, operation: UUID, cap: APIUploadCap?,
                  stillQueued: @Sendable () throws -> Bool = { true },
@@ -131,10 +133,12 @@ actor QueuedReplyUploads {
 
     /// Blocks cancellation of the local intent once the write can enter the
     /// outbox. Retry still uses the same handles if hand-off was interrupted.
-    func handOff(_ operation: UUID, stillQueued: @Sendable () throws -> Bool) throws -> Bool {
+    func handOff(_ operation: UUID, stillQueued: @Sendable () throws -> Bool,
+                 cancellation: @Sendable (Bool) -> Void = { _ in }) throws -> Bool {
         guard var group = groups[operation], try stillQueued() else { return false }
         group.handedOff = true
         try save(group, for: operation)
+        cancellation(false)
         return true
     }
 
