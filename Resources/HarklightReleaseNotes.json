@@ -839,7 +839,7 @@
           "id": "chat-popup-corner-spacing",
           "symbol": "bubble.left",
           "title": "Even spacing around Chat messages",
-          "detail": "Your message borders follow the corners of the Chat sheet on iPhone and the Chat popover on iPad."
+          "detail": "Your message borders and composer controls follow the corners of the Chat sheet on iPhone and the Chat popover on iPad."
         },
         {
           "id": "keep-chat-draft-on-message-update",
