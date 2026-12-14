@@ -82,7 +82,13 @@ def run_device(family, mode, hosted, output):
                 if not date_readback:
                     raise RuntimeError(f"{family} did not produce a safe Checkout date readback.")
                 date, timezone = date_readback.groups()
-                record = {"device": family, "local_date": date, "time_zone": timezone, "submitted": False}
+                record = {
+                    "device": family,
+                    "local_date": date,
+                    "time_zone": timezone,
+                    "expected_cutoff_epoch": int(fixture["EXPECTED_TRIAL_CUTOFF"]),
+                    "submitted": False,
+                }
                 (output / f"{family}-checkout-date.json").write_text(json.dumps(record) + "\n")
                 print(f"PASS {family} {mode} {test}", flush=True)
             else:

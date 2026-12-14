@@ -191,6 +191,8 @@ HARKLIGHT_STRIPE_TEST_CHECKOUT=1 e2e/hosted-signup "$STACK" card_date "$OUT/card
 
 This mode checks the revised trial disclosure and the Stripe-native date in
 the iPhone and iPad simulators' time zones. It stops before entering payment
-details and writes one sanitized date-result JSON file per device. It does
-not replace the card signup and returning sign-in phase. Keep raw test logs
-private.
+details and writes one sanitized date-result JSON file per device. The
+fixture must match each result's expected epoch against the epoch actually
+sent for that device's Checkout session before counting the result as
+qualification. The card signup and returning sign-in phase runs separately.
+Keep raw test logs private.
