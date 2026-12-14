@@ -436,11 +436,19 @@ final class HarklightUITests: XCTestCase {
         let origin = try XCTUnwrap(environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"])
         let email = try XCTUnwrap(environment["HARKLIGHT_HOSTED_FIXTURE_EMAIL"])
         let mail = try XCTUnwrap(environment["HARKLIGHT_HOSTED_FIXTURE_MAIL"].flatMap(URL.init(string:)))
-        try await hostedJourney(origin: origin, emailAddress: email, mailURL: mail, signup: mode)
+        if mode == "card_date" {
+            let cutoff = try XCTUnwrap(environment["HARKLIGHT_HOSTED_FIXTURE_EXPECTED_TRIAL_CUTOFF"]
+                .flatMap(Int64.init), "The isolated Sandbox fixture must supply the expected trial cutoff.")
+            try await hostedJourney(origin: origin, emailAddress: email, mailURL: mail, signup: "card",
+                                    checkoutDateOnly: Date(timeIntervalSince1970: TimeInterval(cutoff)))
+        } else {
+            try await hostedJourney(origin: origin, emailAddress: email, mailURL: mail, signup: mode)
+        }
     }
 
     private func hostedJourney(origin: String, emailAddress: String, mailURL: URL,
-                               signup: String? = nil, question: String? = nil) async throws {
+                               signup: String? = nil, question: String? = nil,
+                               checkoutDateOnly: Date? = nil) async throws {
         struct Mail: Decodable {
             let id: String
             let to: [String]
@@ -512,6 +520,10 @@ final class HarklightUITests: XCTestCase {
             app.typeText(deliveredCode)
             submit.tap()
         }
+        if let checkoutDateOnly {
+            try verifyCheckoutDateBeforeSubmission(in: app, cutoff: checkoutDateOnly)
+            return
+        }
         if signup == "card" {
             try completeTestCheckout(in: app, email: emailAddress)
         }
@@ -565,10 +577,16 @@ final class HarklightUITests: XCTestCase {
         }
     }
 
-    private func completeTestCheckout(in app: XCUIApplication, email: String) throws {
+    private func openTestCheckout(in app: XCUIApplication, checkCandidateDisclosure: Bool = false) throws -> XCUIElementQuery {
         let web = app.webViews
         let payment = web.buttons["Continue to payment"]
         XCTAssertTrue(payment.waitForExistence(timeout: 30))
+        if checkCandidateDisclosure {
+            let disclosure = web.staticTexts.matching(NSPredicate(
+                format: "label CONTAINS %@ AND label CONTAINS %@ AND label CONTAINS %@",
+                "USD 7", "at each renewal until you cancel", "Cancel plan")).firstMatch
+            XCTAssertTrue(disclosure.waitForExistence(timeout: 15))
+        }
         let consent = web.switches.matching(NSPredicate(
             format: "label CONTAINS %@", "I agree to the recurring charges")).firstMatch
         XCTAssertTrue(consent.waitForExistence(timeout: 10))
@@ -588,11 +606,36 @@ final class HarklightUITests: XCTestCase {
             .withOffset(CGVector(dx: bounds.midX, dy: bounds.midY)).tap()
         attachScreenshot("Hosted release consent", from: app)
         XCTAssertEqual(consent.value as? String, "1")
-        guard ProcessInfo.processInfo.environment["HARKLIGHT_HOSTED_FIXTURE_TEST_CHECKOUT"] == "1" else {
-            return XCTFail("Stripe test Checkout is required for the card journey.")
-        }
+        _ = try XCTUnwrap(ProcessInfo.processInfo.environment["HARKLIGHT_HOSTED_FIXTURE_TEST_CHECKOUT"] == "1"
+            ? true : nil, "Stripe test Checkout is required for the card journey.")
         payment.tap()
+        return web
+    }
 
+    private func verifyCheckoutDateBeforeSubmission(in app: XCUIApplication, cutoff: Date) throws {
+        let web = try openTestCheckout(in: app, checkCandidateDisclosure: true)
+        let note = web.staticTexts.matching(NSPredicate(
+            format: "label CONTAINS %@ AND label CONTAINS %@ AND label CONTAINS %@",
+            "$7/month", "when your free trial ends", "unless you cancel")).firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 45), "Checkout must show the candidate price and cancellation note.")
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = .current
+        formatter.dateFormat = "MMMM d, yyyy"
+        let expected = "Then $7.00 per month starting " + formatter.string(from: cutoff)
+        let nativeDate = web.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", expected)).firstMatch
+        _ = try XCTUnwrap(nativeDate.waitForExistence(timeout: 20) ? nativeDate : nil,
+                          "Stripe must show the expected local trial cutoff date before submission.")
+        XCTAssertTrue(web.firstMatch.frame.intersection(app.windows.firstMatch.frame).contains(nativeDate.frame),
+                      "Stripe's local trial date must be visible in Checkout.")
+        formatter.dateFormat = "yyyy-MM-dd"
+        XCTContext.runActivity(named: "Hosted Checkout date verified: \(formatter.string(from: cutoff)) timezone=\(formatter.timeZone.identifier)") { _ in }
+    }
+
+    private func completeTestCheckout(in app: XCUIApplication, email: String) throws {
+        let web = try openTestCheckout(in: app)
         // These are Stripe's hosted Checkout controls inside the sign-in sheet.
         let disclosure = web.staticTexts.matching(NSPredicate(
             format: "label CONTAINS %@ AND label CONTAINS %@", "$7/month on", "unless you cancel")).firstMatch

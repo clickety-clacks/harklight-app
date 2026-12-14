@@ -52,7 +52,11 @@ def run_device(family, mode, hosted, output):
             fixture["QUESTION"] = os.environ["HARKLIGHT_HOSTED_FIXTURE_QUESTION"]
         tests = ["testHostedEmailCodeAndColdRelaunchAgainstIsolatedStack"]
         if mode != "invite":
-            tests.insert(0, "testPublicSignupAgainstIsolatedStack")
+            if mode == "card_date":
+                tests = ["testPublicSignupAgainstIsolatedStack"]
+                fixture["EXPECTED_TRIAL_CUTOFF"] = os.environ["HARKLIGHT_HOSTED_FIXTURE_EXPECTED_TRIAL_CUTOFF"]
+            else:
+                tests.insert(0, "testPublicSignupAgainstIsolatedStack")
             fixture["MODE"] = mode
             fixture["TEST_CHECKOUT"] = os.getenv("HARKLIGHT_STRIPE_TEST_CHECKOUT", "")
         for index, test in enumerate(tests):
@@ -67,11 +71,23 @@ def run_device(family, mode, hosted, output):
                 result = subprocess.run(["Scripts/verify.sh", "test"], cwd=REPO, env=env,
                                         stdout=stream, stderr=subprocess.STDOUT)
             text = log.read_text()
-            export_screenshots(text, output / family / test)
+            if mode != "card_date":
+                export_screenshots(text, output / family / test)
             if result.returncode or not re.search(r"Test [Cc]ase .*" + test + r".* passed", text):
                 raise RuntimeError(f"{family} {test} did not pass. See {log}")
-            (output / f"{family}-{test}.passed").write_text(email)
-            print(f"PASS {family} {mode} {test} {email}", flush=True)
+            if mode == "card_date":
+                date_readback = re.search(
+                    r"Hosted Checkout date verified: (\d{4}-\d{2}-\d{2}) timezone=([A-Za-z0-9/_+\-]+)", text
+                )
+                if not date_readback:
+                    raise RuntimeError(f"{family} did not produce a safe Checkout date readback.")
+                date, timezone = date_readback.groups()
+                record = {"device": family, "local_date": date, "time_zone": timezone, "submitted": False}
+                (output / f"{family}-checkout-date.json").write_text(json.dumps(record) + "\n")
+                print(f"PASS {family} {mode} {test}", flush=True)
+            else:
+                (output / f"{family}-{test}.passed").write_text(email)
+                print(f"PASS {family} {mode} {test} {email}", flush=True)
     finally:
         subprocess.run(["xcrun", "simctl", "shutdown", device], capture_output=True)
         subprocess.run(["xcrun", "simctl", "delete", device], check=True)
@@ -80,7 +96,7 @@ def run_device(family, mode, hosted, output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stack", type=Path)
-    parser.add_argument("mode", choices=["no_card", "card", "invite"])
+    parser.add_argument("mode", choices=["no_card", "card", "card_date", "invite"])
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     hosted = json.loads(args.stack.read_text())["hosted"]
@@ -91,6 +107,11 @@ if __name__ == "__main__":
     if args.mode == "invite" and not all(os.getenv("HARKLIGHT_HOSTED_FIXTURE_" + name)
                                          for name in ("EMAIL", "QUESTION")):
         parser.error("Invite requires HARKLIGHT_HOSTED_FIXTURE_EMAIL and HARKLIGHT_HOSTED_FIXTURE_QUESTION.")
+    if args.mode == "card_date" and (
+        os.getenv("HARKLIGHT_STRIPE_TEST_CHECKOUT") != "1"
+        or not re.fullmatch(r"[1-9][0-9]*", os.getenv("HARKLIGHT_HOSTED_FIXTURE_EXPECTED_TRIAL_CUTOFF", ""))
+    ):
+        parser.error("Card date readback requires Sandbox Checkout and an isolated fixture cutoff (Unix seconds).")
     args.output.mkdir(parents=True, exist_ok=True)
     failed = False
     for family in (["iPhone"] if args.mode == "invite" else ["iPhone", "iPad"]):

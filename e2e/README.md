@@ -177,3 +177,20 @@ account with a fresh email code. The invite phase requires the approved
 account's iPhone Inbox to show the matching request. Every selected test
 must pass. A skip or a stop on the payment page fails the run. Use the
 printed addresses for Hosted trial and Server session readbacks.
+
+### Sandbox Checkout date readback
+
+When separately authorized, use the isolated card-trial fixture for the
+Checkout date-only test. Export
+`HARKLIGHT_HOSTED_FIXTURE_EXPECTED_TRIAL_CUTOFF` as the cutoff in Unix seconds
+reported independently by Hosted for the fixture's Checkout sessions.
+
+```sh
+HARKLIGHT_STRIPE_TEST_CHECKOUT=1 e2e/hosted-signup "$STACK" card_date "$OUT/card-date"
+```
+
+This mode checks the revised trial disclosure and the Stripe-native date in
+the iPhone and iPad simulators' time zones. It stops before entering payment
+details and writes one sanitized date-result JSON file per device. It does
+not replace the card signup and returning sign-in phase. Keep raw test logs
+private.
