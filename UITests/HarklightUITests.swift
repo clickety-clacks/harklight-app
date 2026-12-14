@@ -288,6 +288,81 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
     }
 
+    func testHostedAccountSettingsOpensHostedDeletionInSafari() async throws {
+        let host = try SignInLoopbackHost(personID: UUID().uuidString)
+        defer { host.close() }
+        let app = try await openAccountActions(host, asHosted: true)
+        defer { app.terminate() }
+
+        XCTAssertTrue(app.buttons["Delete"].firstMatch.exists, "Device-local deletion is a separate action.")
+        let deleteHosted = app.descendants(matching: .any)["Delete Hosted Account"].firstMatch
+        XCTAssertTrue(deleteHosted.waitForExistence(timeout: 5))
+        attachScreenshot("Hosted account deletion action", from: app)
+        deleteHosted.tap()
+
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 15))
+        let requested = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            !host.deletionTargets.isEmpty
+        }, object: nil)
+        let result = await XCTWaiter.fulfillment(of: [requested], timeout: 15)
+        XCTAssertEqual(result, .completed)
+        XCTAssertTrue(host.deletionTargets.allSatisfy { $0 == "/account/delete" },
+                      "Safari must open the direct deletion page without account data in the URL.")
+        app.activate()
+        XCTAssertFalse(app.staticTexts["Delete account from this iPhone?"].exists)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Actions for ")).firstMatch.exists,
+                      "Opening the Hosted page must keep the local account.")
+    }
+
+    func testStandaloneAccountSettingsKeepsOnlyDeviceLocalDeletion() async throws {
+        let host = try SignInLoopbackHost(personID: UUID().uuidString)
+        defer { host.close() }
+        let app = try await openAccountActions(host, asHosted: false)
+        defer { app.terminate() }
+
+        XCTAssertTrue(app.buttons["Delete"].firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["Delete Hosted Account"].exists)
+    }
+
+    private func openAccountActions(_ host: SignInLoopbackHost, asHosted: Bool) async throws -> XCUIApplication {
+        let port = try await host.start()
+        let origin = "https://localhost:\(port)"
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-real-sign-in", "--harklight-test-no-apns"]
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = "Harklight.delete-hosted-ui." + UUID().uuidString
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = origin
+        if asHosted { app.launchEnvironment["HARKLIGHT_FIRST_AGENT_FIXTURE_ORIGIN"] = origin }
+        app.launch()
+
+        enterSignInCode(in: app)
+        let accountName = saveAccountName(in: app)
+        let settings = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label == %@", "inbox-settings", "Settings")).firstMatch
+        if !settings.waitForExistence(timeout: 4), UIDevice.current.userInterfaceIdiom == .pad {
+            let sidebar = app.buttons["Show Sidebar"].firstMatch
+            if sidebar.exists && sidebar.isHittable { sidebar.tap() }
+            if !settings.waitForExistence(timeout: 5) {
+                let more = app.descendants(matching: .any).matching(NSPredicate(
+                    format: "identifier CONTAINS[c] %@ OR label IN %@",
+                    "Overflow", ["More", "More Options"])).firstMatch
+                if more.exists && more.isHittable {
+                    more.tap()
+                } else {
+                    // The portrait iPad sidebar can render More without an accessibility identifier.
+                    app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.213, dy: 0.046)).tap()
+                }
+            }
+        }
+        XCTAssertTrue(settings.waitForExistence(timeout: 10), app.debugDescription)
+        settings.tap()
+        let actions = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Actions for \(accountName)")).firstMatch
+        XCTAssertTrue(actions.waitForExistence(timeout: 10))
+        for _ in 0..<4 where !actions.isHittable { app.swipeUp() }
+        actions.tap()
+        return app
+    }
+
     func testNewEmailDoesNotResumeInterruptedSignIn() async throws {
         let host = try SignInLoopbackHost(personID: UUID().uuidString, interruptFirstRedemption: true)
         defer { host.close() }
@@ -2030,6 +2105,7 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     private var verifiedCode = false
     private var redeemed = false
     private var emailRequests: [String] = []
+    private var deletionRequests: [String] = []
     private var redemptionPublicKeys: [String] = []
     private var feeds = 0
     private var appBuild: Int?
@@ -2051,6 +2127,7 @@ private final class SignInLoopbackHost: @unchecked Sendable {
 
     var completedSignIn: Bool { lock.withLock { verifiedCode && redeemed } }
     var requestedEmails: [String] { lock.withLock { emailRequests } }
+    var deletionTargets: [String] { lock.withLock { deletionRequests } }
     var redemptionKeys: [String] { lock.withLock { redemptionPublicKeys } }
     /// How many times a signed-in app has opened its live change feed.
     var openedFeeds: Int { lock.withLock { feeds } }
@@ -2158,6 +2235,10 @@ private final class SignInLoopbackHost: @unchecked Sendable {
         let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
         var response: [String: Any]
         switch path {
+        case "/account/delete":
+            lock.withLock { deletionRequests.append(target) }
+            replyJSON(connection, status: "200 OK", response: ["page": "Hosted account deletion fixture"])
+            return
         case "/v2/auth/methods" where captureMethods:
             response = ["methods": ["email_code", "owner_code", "passkey"]]
         case "/v2/auth/transactions":
