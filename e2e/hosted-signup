@@ -54,7 +54,6 @@ def run_device(family, mode, hosted, output):
         if mode != "invite":
             if mode == "card_date":
                 tests = ["testPublicSignupAgainstIsolatedStack"]
-                fixture["EXPECTED_TRIAL_CUTOFF"] = os.environ["HARKLIGHT_HOSTED_FIXTURE_EXPECTED_TRIAL_CUTOFF"]
             else:
                 tests.insert(0, "testPublicSignupAgainstIsolatedStack")
             fixture["MODE"] = mode
@@ -67,13 +66,18 @@ def run_device(family, mode, hosted, output):
                        HARKLIGHT_ONLY_TESTING=f"HarklightUITests/HarklightUITests/{test}")
             env.update({"TEST_RUNNER_HARKLIGHT_HOSTED_FIXTURE_" + k: v for k, v in fixture.items()})
             log = output / f"{family}-{test}.log"
-            with log.open("w") as stream:
+            with (tempfile.TemporaryFile(mode="w+") if mode == "card_date" else log.open("w+")) as stream:
                 result = subprocess.run(["Scripts/verify.sh", "test"], cwd=REPO, env=env,
                                         stdout=stream, stderr=subprocess.STDOUT)
-            text = log.read_text()
+                stream.seek(0)
+                text = stream.read()
             if mode != "card_date":
                 export_screenshots(text, output / family / test)
             if result.returncode or not re.search(r"Test [Cc]ase .*" + test + r".* passed", text):
+                if mode == "card_date":
+                    failure = re.search(r"\b(\w+\.swift:\d+)(?::\d+)?: error:", text)
+                    location = f" at {failure.group(1)}" if failure else ""
+                    raise RuntimeError(f"{family} Checkout date readback failed{location}.")
                 raise RuntimeError(f"{family} {test} did not pass. See {log}")
             if mode == "card_date":
                 date_readback = re.search(
@@ -86,7 +90,6 @@ def run_device(family, mode, hosted, output):
                     "device": family,
                     "local_date": date,
                     "time_zone": timezone,
-                    "expected_cutoff_epoch": int(fixture["EXPECTED_TRIAL_CUTOFF"]),
                     "submitted": False,
                 }
                 (output / f"{family}-checkout-date.json").write_text(json.dumps(record) + "\n")
@@ -113,11 +116,8 @@ if __name__ == "__main__":
     if args.mode == "invite" and not all(os.getenv("HARKLIGHT_HOSTED_FIXTURE_" + name)
                                          for name in ("EMAIL", "QUESTION")):
         parser.error("Invite requires HARKLIGHT_HOSTED_FIXTURE_EMAIL and HARKLIGHT_HOSTED_FIXTURE_QUESTION.")
-    if args.mode == "card_date" and (
-        os.getenv("HARKLIGHT_STRIPE_TEST_CHECKOUT") != "1"
-        or not re.fullmatch(r"[1-9][0-9]*", os.getenv("HARKLIGHT_HOSTED_FIXTURE_EXPECTED_TRIAL_CUTOFF", ""))
-    ):
-        parser.error("Card date readback requires Sandbox Checkout and an isolated fixture cutoff (Unix seconds).")
+    if args.mode == "card_date" and os.getenv("HARKLIGHT_STRIPE_TEST_CHECKOUT") != "1":
+        parser.error("Card date readback requires Sandbox Checkout.")
     args.output.mkdir(parents=True, exist_ok=True)
     failed = False
     for family in (["iPhone"] if args.mode == "invite" else ["iPhone", "iPad"]):

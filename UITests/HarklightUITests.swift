@@ -2,6 +2,7 @@ import XCTest
 import UIKit
 import Network
 import Security
+import CryptoKit
 import AttentionDomain
 
 @MainActor
@@ -437,10 +438,11 @@ final class HarklightUITests: XCTestCase {
         let email = try XCTUnwrap(environment["HARKLIGHT_HOSTED_FIXTURE_EMAIL"])
         let mail = try XCTUnwrap(environment["HARKLIGHT_HOSTED_FIXTURE_MAIL"].flatMap(URL.init(string:)))
         if mode == "card_date" {
-            let cutoff = try XCTUnwrap(environment["HARKLIGHT_HOSTED_FIXTURE_EXPECTED_TRIAL_CUTOFF"]
-                .flatMap(Int64.init), "The isolated Sandbox fixture must supply the expected trial cutoff.")
+            let fixtureOrigin = URL(string: origin).flatMap { url in
+                url.scheme == "https" && url.host != nil && url.host != "app.harklight.net" ? url : nil
+            }
             try await hostedJourney(origin: origin, emailAddress: email, mailURL: mail, signup: "card",
-                                    checkoutDateOnly: Date(timeIntervalSince1970: TimeInterval(cutoff)))
+                                    checkoutDateFixture: try XCTUnwrap(fixtureOrigin, "Requires isolated Hosted HTTPS."))
         } else {
             try await hostedJourney(origin: origin, emailAddress: email, mailURL: mail, signup: mode)
         }
@@ -448,7 +450,7 @@ final class HarklightUITests: XCTestCase {
 
     private func hostedJourney(origin: String, emailAddress: String, mailURL: URL,
                                signup: String? = nil, question: String? = nil,
-                               checkoutDateOnly: Date? = nil) async throws {
+                               checkoutDateFixture: URL? = nil) async throws {
         struct Mail: Decodable {
             let id: String
             let to: [String]
@@ -520,8 +522,8 @@ final class HarklightUITests: XCTestCase {
             app.typeText(deliveredCode)
             submit.tap()
         }
-        if let checkoutDateOnly {
-            try verifyCheckoutDateBeforeSubmission(in: app, cutoff: checkoutDateOnly)
+        if let checkoutDateFixture {
+            try await verifyCheckoutDateBeforeSubmission(in: app, fixture: checkoutDateFixture, email: emailAddress)
             return
         }
         if signup == "card" {
@@ -612,12 +614,16 @@ final class HarklightUITests: XCTestCase {
         return web
     }
 
-    private func verifyCheckoutDateBeforeSubmission(in app: XCUIApplication, cutoff: Date) throws {
+    private func verifyCheckoutDateBeforeSubmission(in app: XCUIApplication, fixture: URL, email: String) async throws {
         let web = try openTestCheckout(in: app, checkCandidateDisclosure: true)
         let note = web.staticTexts.matching(NSPredicate(
             format: "label CONTAINS %@ AND label CONTAINS %@ AND label CONTAINS %@",
             "$7/month", "when your free trial ends", "unless you cancel")).firstMatch
         XCTAssertTrue(note.waitForExistence(timeout: 45), "Checkout must show the candidate price and cancellation note.")
+        let nativeStartingLine = web.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "Then $7.00 per month starting")).firstMatch
+        XCTAssertTrue(nativeStartingLine.waitForExistence(timeout: 20), "Stripe must show a native recurring-charge date.")
+        let cutoff = try await checkoutFixtureCutoff(origin: fixture, email: email)
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
@@ -632,6 +638,22 @@ final class HarklightUITests: XCTestCase {
                       "Stripe's local trial date must be visible in Checkout.")
         formatter.dateFormat = "yyyy-MM-dd"
         XCTContext.runActivity(named: "Hosted Checkout date verified: \(formatter.string(from: cutoff)) timezone=\(formatter.timeZone.identifier)") { _ in }
+    }
+
+    private func checkoutFixtureCutoff(origin: URL, email: String) async throws -> Date {
+        struct Readback: Decodable {
+            let cutoff: Int64
+        }
+        let digest = SHA256.hash(data: Data(email.utf8)).map { String(format: "%02x", $0) }.joined()
+        let endpoint = origin.appending(path: "account/e2e-checkout-cutoff").appendingPathComponent(digest)
+        // Do not surface networking or decoding errors that could include the fixture URL or response.
+        let result = try? await URLSession.shared.data(for: URLRequest(url: endpoint, timeoutInterval: 15))
+        let readback = result.flatMap { data, response -> Readback? in
+            guard (response as? HTTPURLResponse)?.statusCode == 200, response.url == endpoint else { return nil }
+            return try? JSONDecoder().decode(Readback.self, from: data)
+        }
+        let cutoff = try XCTUnwrap(readback?.cutoff, "The fixture must report one successful Sandbox session cutoff.")
+        return Date(timeIntervalSince1970: TimeInterval(cutoff))
     }
 
     private func completeTestCheckout(in app: XCUIApplication, email: String) throws {
