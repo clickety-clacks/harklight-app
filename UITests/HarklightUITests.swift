@@ -623,7 +623,8 @@ final class HarklightUITests: XCTestCase {
         let nativeStartingLine = web.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@", "Then $7.00 per month starting")).firstMatch
         XCTAssertTrue(nativeStartingLine.waitForExistence(timeout: 20), "Stripe must show a native recurring-charge date.")
-        let cutoff = try await checkoutFixtureCutoff(origin: fixture, email: email)
+        let cutoffEpoch = try await checkoutFixtureCutoff(origin: fixture, email: email)
+        let cutoff = Date(timeIntervalSince1970: TimeInterval(cutoffEpoch))
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
@@ -637,14 +638,16 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(web.firstMatch.frame.intersection(app.windows.firstMatch.frame).contains(nativeDate.frame),
                       "Stripe's local trial date must be visible in Checkout.")
         formatter.dateFormat = "yyyy-MM-dd"
-        XCTContext.runActivity(named: "Hosted Checkout date verified: \(formatter.string(from: cutoff)) timezone=\(formatter.timeZone.identifier)") { _ in }
+        let readback = "Hosted Checkout date verified: \(formatter.string(from: cutoff))"
+            + " timezone=\(formatter.timeZone.identifier) cutoff=\(cutoffEpoch)"
+        XCTContext.runActivity(named: readback) { _ in }
     }
 
-    private func checkoutFixtureCutoff(origin: URL, email: String) async throws -> Date {
+    private func checkoutFixtureCutoff(origin: URL, email: String) async throws -> Int64 {
         struct Readback: Decodable {
             let cutoff: Int64
         }
-        let digest = SHA256.hash(data: Data(email.utf8)).map { String(format: "%02x", $0) }.joined()
+        let digest = SHA256.hash(data: Data(email.lowercased().utf8)).map { String(format: "%02x", $0) }.joined()
         let endpoint = origin.appending(path: "account/e2e-checkout-cutoff").appendingPathComponent(digest)
         // Do not surface networking or decoding errors that could include the fixture URL or response.
         let result = try? await URLSession.shared.data(for: URLRequest(url: endpoint, timeoutInterval: 15))
@@ -652,8 +655,8 @@ final class HarklightUITests: XCTestCase {
             guard (response as? HTTPURLResponse)?.statusCode == 200, response.url == endpoint else { return nil }
             return try? JSONDecoder().decode(Readback.self, from: data)
         }
-        let cutoff = try XCTUnwrap(readback?.cutoff, "The fixture must report one successful Sandbox session cutoff.")
-        return Date(timeIntervalSince1970: TimeInterval(cutoff))
+        let cutoff = readback.map(\.cutoff).flatMap { $0 > 0 ? $0 : nil }
+        return try XCTUnwrap(cutoff, "The fixture must report one successful Sandbox session cutoff.")
     }
 
     private func completeTestCheckout(in app: XCUIApplication, email: String) throws {

@@ -182,7 +182,7 @@ printed addresses for Hosted trial and Server session readbacks.
 
 When separately authorized, use the isolated card-trial fixture for the
 Checkout date-only test. Its test-only HTTPS endpoint at
-`/account/e2e-checkout-cutoff/<sha256-of-fixture-email>` must return the UTC
+`/account/e2e-checkout-cutoff/<sha256-of-lowercase-fixture-email>` must return the UTC
 cutoff in Unix seconds from one successful Sandbox Checkout creation for
 that fixture signup.
 
@@ -192,6 +192,7 @@ HARKLIGHT_STRIPE_TEST_CHECKOUT=1 e2e/hosted-signup "$STACK" card_date "$OUT/card
 
 This mode checks the revised trial disclosure and the Stripe-native date in
 the iPhone and iPad simulators' time zones. It stops before entering payment
-details and writes one sanitized date-result JSON file per device. The
-card signup and returning sign-in phase runs separately. Keep raw XCTest
-bundles in private run scratch and remove them during fixture cleanup.
+details and writes one sanitized date-result JSON file per device. Its
+`expected_cutoff_epoch` comes from that device's fixture response. The card
+signup and returning sign-in phase runs separately. Keep raw XCTest bundles
+in private run scratch and remove them during fixture cleanup.

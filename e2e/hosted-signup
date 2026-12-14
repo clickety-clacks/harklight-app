@@ -81,15 +81,17 @@ def run_device(family, mode, hosted, output):
                 raise RuntimeError(f"{family} {test} did not pass. See {log}")
             if mode == "card_date":
                 date_readback = re.search(
-                    r"Hosted Checkout date verified: (\d{4}-\d{2}-\d{2}) timezone=([A-Za-z0-9/_+\-]+)", text
+                    r"Hosted Checkout date verified: (\d{4}-\d{2}-\d{2}) timezone=([A-Za-z0-9/_+\-]+) cutoff=([1-9][0-9]*)\b",
+                    text,
                 )
                 if not date_readback:
                     raise RuntimeError(f"{family} did not produce a safe Checkout date readback.")
-                date, timezone = date_readback.groups()
+                date, timezone, cutoff_epoch = date_readback.groups()
                 record = {
                     "device": family,
                     "local_date": date,
                     "time_zone": timezone,
+                    "expected_cutoff_epoch": int(cutoff_epoch),
                     "submitted": False,
                 }
                 (output / f"{family}-checkout-date.json").write_text(json.dumps(record) + "\n")
