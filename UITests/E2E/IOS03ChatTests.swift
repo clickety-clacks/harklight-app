@@ -439,10 +439,16 @@ final class IOS03ChatTests: XCTestCase {
             return entries.filter { $0["text"] as? String == first }.count == 1
         }
         app.terminate()
+        app.launchEnvironment.removeValue(forKey: "HARKLIGHT_TEST_HELD_REPLY_PATH")
+        app.launchEnvironment.removeValue(forKey: "HARKLIGHT_TEST_HOLD_REPLY_BEFORE_SEND")
         device.launch()
         try device.open(titled: request.title)
         device.tapScrolling(app.buttons["Chat"].firstMatch)
         XCTAssertTrue(composer.waitForExistence(timeout: 15))
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertTrue(history.staticTexts[first].firstMatch.waitForExistence(timeout: E2EApp.timeout),
+                      "the committed first reply hydrates after cold launch")
+        XCTAssertFalse(app.otherElements[cardID].exists, "the exact cancelled operation stays absent after hydration")
         XCTAssertEqual(composer.value as? String, cancelled)
         XCTAssertEqual(photos.allElementsBoundByIndex.map(\.label), names)
         let result = try agent.run(["message-entries", "--item-id", request.itemID])
