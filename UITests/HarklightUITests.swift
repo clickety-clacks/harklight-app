@@ -513,7 +513,7 @@ final class HarklightUITests: XCTestCase {
             submit.tap()
         }
         if signup == "card" {
-            completeTestCheckout(in: app, email: emailAddress)
+            try completeTestCheckout(in: app, email: emailAddress)
         }
         if let account = ProcessInfo.processInfo.environment["HARKLIGHT_HOSTED_FIXTURE_ACCOUNT"] {
             let picker = app.buttons[account]
@@ -535,10 +535,13 @@ final class HarklightUITests: XCTestCase {
         XCTAssertFalse(app.textFields["sign-in-email"].exists)
     }
 
-    private func submitSignupField(_ field: XCUIElement, text: String, stage: String, in app: XCUIApplication) throws {
+    // The Hosted report keeps only the failing source location. Attribute
+    // shared helper failures to the individual field at the call site.
+    private func submitSignupField(_ field: XCUIElement, text: String, stage: String, in app: XCUIApplication,
+                                   file: StaticString = #filePath, line: UInt = #line) throws {
         try XCTContext.runActivity(named: "Hosted signup: \(stage) entry") { _ in
             _ = try XCTUnwrap(field.waitForExistence(timeout: 10) ? field : nil,
-                              "Hosted signup \(stage) field did not appear.")
+                              "Hosted signup \(stage) field did not appear.", file: file, line: line)
             let visibleField = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             func enter() -> XCTWaiter.Result {
                 visibleField.tap()
@@ -555,13 +558,14 @@ final class HarklightUITests: XCTestCase {
                 entry = enter()
             }
             _ = try XCTUnwrap(entry == .completed ? field : nil,
-                              "Hosted signup \(stage) field did not reflect the exact input (wait: \(entry.rawValue)).")
+                              "Hosted signup \(stage) field did not reflect the exact input (wait: \(entry.rawValue)).",
+                              file: file, line: line)
             // A button tap during the keyboard transition can just dismiss the keyboard.
             app.typeText("\n")
         }
     }
 
-    private func completeTestCheckout(in app: XCUIApplication, email: String) {
+    private func completeTestCheckout(in app: XCUIApplication, email: String) throws {
         let web = app.webViews
         let payment = web.buttons["Continue to payment"]
         XCTAssertTrue(payment.waitForExistence(timeout: 30))
@@ -594,26 +598,27 @@ final class HarklightUITests: XCTestCase {
             format: "label CONTAINS %@ AND label CONTAINS %@", "$7/month on", "unless you cancel")).firstMatch
         XCTAssertTrue(disclosure.waitForExistence(timeout: 45))
         attachScreenshot("Hosted release Checkout", from: app)
-        func fill(_ label: String, _ value: String) {
+        func fill(_ label: String, _ value: String, file: StaticString = #filePath, line: UInt = #line) throws {
             let input = web.descendants(matching: .any).matching(NSPredicate(
                 format: "label BEGINSWITH[c] %@ AND elementType IN %@", label,
                 [XCUIElement.ElementType.textField.rawValue, XCUIElement.ElementType.secureTextField.rawValue]
             )).firstMatch
-            XCTAssertTrue(input.waitForExistence(timeout: 15), "Missing Checkout field: \(label)")
+            _ = try XCTUnwrap(input.waitForExistence(timeout: 15) ? input : nil,
+                              "Missing Checkout field: \(label)", file: file, line: line)
             input.tap()
             app.typeText(value)
         }
-        fill("Email", email)
-        fill("Business name", "Harklight Trial Test")
-        fill("Card number", "4242424242424242")
-        fill("Expiration", "1234")
-        fill("Security code", "123")
-        fill("Full name", "Harklight Trial Test")
-        fill("Address", "354 Oyster Point Blvd")
-        fill("City", "South San Francisco")
+        try fill("Email", email)
+        try fill("Business name", "Harklight Trial Test")
+        try fill("Card number", "4242424242424242")
+        try fill("Expiration", "1234")
+        try fill("Security code", "123")
+        try fill("Full name", "Harklight Trial Test")
+        try fill("Address", "354 Oyster Point Blvd")
+        try fill("City", "South San Francisco")
         web.buttons["State"].tap()
         app.descendants(matching: .any)["California"].firstMatch.tap()
-        fill("ZIP code", "94080")
+        try fill("ZIP code", "94080")
         web.buttons.matching(NSPredicate(format: "label MATCHES[c] %@",
                                          "Start trial.*|Subscribe.*")).firstMatch.tap()
         XCTAssertTrue(app.textFields["account-name"].waitForExistence(timeout: 60),
