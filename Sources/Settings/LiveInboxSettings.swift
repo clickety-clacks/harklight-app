@@ -346,7 +346,7 @@ struct LiveInboxSettings: View {
                     HStack {
                         savedAccountButton(archive, launch: launch, title: title, linked: false)
                         Spacer(minLength: 8)
-                        accountMenu(target)
+                        accountMenu(target, account: archive.record)
                     }
                 }
                 .swipeActions(allowsFullSwipe: false) { accountDeleteButton(target) }
@@ -401,7 +401,7 @@ struct LiveInboxSettings: View {
                 .accessibilityAddTraits(isCurrent ? .isSelected : [])
                 .disabled(switchingAccount || isDeletingAccount || isCurrent)
                 Spacer(minLength: 8)
-                accountMenu(target)
+                accountMenu(target, account: account)
             }
 
             ForEach(saved, id: \.archiveID) { archive in
@@ -411,15 +411,20 @@ struct LiveInboxSettings: View {
         .swipeActions(allowsFullSwipe: false) { accountDeleteButton(target) }
     }
 
-    private func accountMenu(_ target: AccountDeletion) -> some View {
+    private func accountMenu(_ target: AccountDeletion, account: NativeEnrollmentRecord) -> some View {
         Menu {
-            if let account = target.connected {
+            if let connected = target.connected {
                 Button {
-                    renamingAccount = account
+                    renamingAccount = connected
                 } label: {
                     Label("Rename", systemImage: "pencil")
                 }
                 .disabled(isDeletingAccount || switchingAccount)
+            }
+            if let url = hostedAccountDeletionURL(for: account) {
+                Link(destination: url) {
+                    Label("Delete Hosted Account", systemImage: "arrow.up.right.square")
+                }
             }
             accountDeleteButton(target)
         } label: {
@@ -428,6 +433,16 @@ struct LiveInboxSettings: View {
         .buttonStyle(.borderless)
         .accessibilityLabel("Actions for \(target.name)")
         .disabled(isDeletingAccount || switchingAccount)
+    }
+
+    private func hostedAccountDeletionURL(for account: NativeEnrollmentRecord) -> URL? {
+        if let origin = account.signedInOrigin, NativeHostedOrigin.matches(origin) {
+            return origin.appending(path: "account/delete")
+        }
+        if account.matchesRecoveryOrigin(NativeHostedOrigin.production) {
+            return NativeHostedOrigin.production.appending(path: "account/delete")
+        }
+        return nil
     }
 
     private func accountDeleteButton(_ target: AccountDeletion) -> some View {

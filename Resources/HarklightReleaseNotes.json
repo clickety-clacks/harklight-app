@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "delete-hosted-account",
+          "symbol": "arrow.up.right.square",
+          "title": "Request deletion of your Hosted account",
+          "detail": "In Settings, open the actions for your Hosted account and choose Delete Hosted Account. Sign in on the website, then confirm which account you want to delete."
+        },
+        {
           "id": "open-message-stays-open",
           "symbol": "envelope.open",
           "title": "Return to the message you were reading",
