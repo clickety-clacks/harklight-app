@@ -396,7 +396,9 @@ final class HarklightUITests: XCTestCase {
             let terms = web.switches.matching(
                 NSPredicate(format: "label BEGINSWITH %@", "I accept the Personal Terms")).firstMatch
             XCTAssertTrue(terms.waitForExistence(timeout: 10))
-            terms.tap()
+            attachScreenshot("Hosted release Terms before visible tap", from: app)
+            terms.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            attachScreenshot("Hosted release Terms after visible tap", from: app)
             XCTAssertEqual(terms.value as? String, "1")
             attachScreenshot("Hosted release offer", from: app)
             XCTAssertTrue(web.buttons["Email me a code"].exists)
