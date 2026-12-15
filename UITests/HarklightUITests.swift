@@ -635,6 +635,13 @@ final class HarklightUITests: XCTestCase {
         func require(_ condition: Bool, _ category: String) throws {
             try requireHostedField(condition, stage: stage, category: category, file: file, line: line)
         }
+        func requireKeyboard(_ available: Bool, duringEntry: Bool) throws {
+            guard !available else { return }
+            // Record UI focus as evidence without using it as a typing prerequisite.
+            let phase = duringEntry ? "mid-entry" : "initial"
+            let focus = field.exists && field.hasFocus ? "reported" : "not-reported"
+            try require(false, "keyboard-missing-\(phase)-focus-\(focus)")
+        }
         func observedText() -> String? {
             guard field.exists, let value = field.value as? String else { return nil }
             return value == field.placeholderValue ? "" : value
@@ -652,7 +659,7 @@ final class HarklightUITests: XCTestCase {
         try require(field.isHittable, "not-hittable")
         let center = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         center.tap()
-        try require(app.keyboards.firstMatch.waitForExistence(timeout: 5), "keyboard-missing")
+        try requireKeyboard(app.keyboards.firstMatch.waitForExistence(timeout: 5), duringEntry: false)
         let readable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in observedText() != nil },
                                                  object: nil)
         _ = XCTWaiter.wait(for: [readable], timeout: 5)
@@ -674,7 +681,7 @@ final class HarklightUITests: XCTestCase {
                 let observed = try readText(observedText())
                 if observed == target { break }
                 try require(target.hasPrefix(observed), "other-mismatch")
-                try require(app.keyboards.firstMatch.exists, "keyboard-missing")
+                try requireKeyboard(app.keyboards.firstMatch.exists, duringEntry: true)
                 app.typeText(String(target.dropFirst(observed.count)))
                 let updated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                     observedText() == target

@@ -38,7 +38,8 @@ def export_field_failure(log, destination):
     # Retain only the fixed stage and category, never XCTest text or field values.
     failure = re.search(
         r": error: .*?Hosted field \[(email|code|checkout-country|checkout-address|checkout-city)\] "
-        r"\[(missing|not-hittable|keyboard-missing|unreadable|empty|prefix|other-mismatch)\]", log)
+        r"\[(missing|not-hittable|keyboard-missing(?:-(?:initial|mid-entry)-focus-(?:reported|not-reported))?"
+        r"|unreadable|empty|prefix|other-mismatch)\]", log)
     if failure:
         destination.mkdir(parents=True, exist_ok=True)
         (destination / "field-entry-failure.txt").write_text(f"{failure[1]}: {failure[2]}\n")
