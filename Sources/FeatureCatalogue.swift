@@ -142,7 +142,7 @@ struct FeatureCatalogueAvailability: Equatable {
     static func evaluate(_ feature: AppFeature, setting: FeatureFlagEvaluation,
                          access: FeatureCatalogueAccess) -> Self {
         guard access.hasCurrentAccount else {
-            return Self(explanation: "Join through the normal invitation and approval flow to check this feature for an account.", route: nil)
+            return Self(explanation: "Connect an account to check whether this feature is available.", route: nil)
         }
         guard setting.isEnabled else {
             if setting.freshness == .appDefaultsOnly {

@@ -57,7 +57,7 @@ struct InboxSubmissionProgress: Equatable, Sendable {
                     handoffCaptions: thread.handoffCaptions == true)
                 let state: State
                 switch delivery {
-                case .noOneWillGetThis, .notDelivered: state = .notSent
+                case .noOneWillGetThis, .notDelivered, .handoffFailed: state = .notSent
                 default: state = .awaiting
                 }
                 include(key, state: state, date: facts.submittedAt ?? facts.acceptedAtMilliseconds.map {
