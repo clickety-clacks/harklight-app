@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "account-connection-wording",
+          "symbol": "person.crop.circle",
+          "title": "Clearer account connection instructions",
+          "detail": "You can check feature availability after connecting an account. Saved messages tell you to reconnect to the account they belong to."
+        },
+        {
           "id": "hosted-agent-setup-link",
           "symbol": "arrow.up.right.square",
           "title": "Open Hosted agent setup from Settings",
