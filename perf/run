@@ -97,9 +97,10 @@ def result_data(bundle, kind):
 
 def display_windows(out, journey):
     path = out / f"{journey}-display-link.json"
-    if not path.exists():
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
         return []
-    return json.loads(path.read_text())
 
 
 def callback_observations(window, bounds=None):
@@ -157,11 +158,18 @@ def calibration_gap(windows):
 
 def measured_bounds(out, journey):
     path = out / f"{journey}-display-bounds.jsonl"
-    if path.exists():
-        for line in path.read_text().splitlines():
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        try:
             window = json.loads(line)
-            if window["iteration"] == 1:
+            start, end = window["started"], window["ended"]
+            if window["iteration"] == 1 and math.isfinite(start) and math.isfinite(end) and start < end:
                 return window
+        except (ValueError, TypeError, KeyError):
+            continue
     return None
 
 
@@ -181,11 +189,15 @@ def summarize(out, writer):
                 results[journey] = {"status": "failed", "samples": 0}
                 continue
             rows = list(sample_rows(journey, data))
+            writer.writerows(rows)
             windows = display_windows(out, journey)
             bounds = measured_bounds(out, journey)
-            if calibration_ok and bounds:
-                rows.extend(display_rows(journey, windows, bounds))
-            writer.writerows(rows)
+            try:
+                display = list(display_rows(journey, windows, bounds)) if calibration_ok and bounds else []
+            except (ValueError, TypeError, KeyError):
+                display = []
+            writer.writerows(display)
+            rows.extend(display)
             names = sorted({row[1] for row in rows})
             unavailable = {
                 name: "No finite observation for this metric in the XCTest result."
