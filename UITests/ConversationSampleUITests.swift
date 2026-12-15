@@ -960,9 +960,11 @@ final class ConversationSampleUITests: XCTestCase {
             }
 
             for _ in 0..<5 where !button.exists {
-                // Scroll inside the history without dragging into the keyboard.
-                let start = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: widePhone ? 0.6 : 0.2))
-                let end = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: widePhone ? 0.95 : 0.85))
+                // The inline panel reserves its top edge for dismissal. Start
+                // lower in the history, including when the keyboard shrinks it.
+                let lowerHistoryDrag = isPad || widePhone
+                let start = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: lowerHistoryDrag ? 0.6 : 0.2))
+                let end = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: lowerHistoryDrag ? 0.95 : 0.85))
                 start.press(forDuration: 0.05, thenDragTo: end,
                             withVelocity: .default, thenHoldForDuration: 0.1)
             }
