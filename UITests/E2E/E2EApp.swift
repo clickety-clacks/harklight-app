@@ -236,6 +236,13 @@ struct E2EApp {
                 // Finish the approved join before considering notification controls.
                 // The approval may arrive while this screen is being queried.
                 tapFirstShown(["Check again"])
+            } else if app.navigationBars["Notifications"].exists {
+                // Resolve the page control at tap time: an earlier snapshot's
+                // coordinate can move while XCTest waits for this page to idle.
+                // The navigation bar's identically named button goes back.
+                let label = allowNotifications ? "Turn on notifications" : "Not now"
+                let action = app.scrollViews.buttons[label].firstMatch
+                if action.exists { action.tap() }
             } else {
                 tapFirstShown(labels)
             }
