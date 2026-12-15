@@ -877,7 +877,9 @@ final class ConversationSampleUITests: XCTestCase {
 
         let history = app.scrollViews["conversation-history-scroll"].firstMatch
         XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
-        let status = history.descendants(matching: .any)["conversation-terminal-status"].firstMatch
+        let status = history.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ AND label == %@", "conversation-terminal-status", "Request answered"
+        )).firstMatch
         XCTAssertFalse(status.isHittable, "Status should scroll away with the transcript.")
         let button = app.buttons["Scroll to bottom"].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 5), app.debugDescription)
@@ -915,20 +917,14 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(replyRow.isHittable, app.debugDescription)
         replyRow.tap()
 
-        let inlineHistory = app.scrollViews["conversation-history-scroll"].firstMatch
-        guard inlineHistory.waitForExistence(timeout: 10) else { return XCTFail(app.debugDescription) }
-        let popover = app.popovers.firstMatch
-        if isPad, !popover.exists {
-            let toolbarChat = app.toolbars.buttons["Chat"].firstMatch
-            let chat = toolbarChat.exists ? toolbarChat : app.navigationBars.buttons["Chat"].firstMatch
-            guard chat.waitForExistence(timeout: 5) else { return XCTFail(app.debugDescription) }
-            chat.tap()
-        }
+        // The native landscape iPad workspace keeps Chat inline. The reply
+        // row has already opened that history; tapping Chat does not present it.
         if isPad {
-            guard popover.waitForExistence(timeout: 5) else { return XCTFail(app.debugDescription) }
+            XCTAssertFalse(app.popovers.firstMatch.exists, "Landscape iPad Chat stays inline.")
         }
-        let surface: XCUIElement = isPad ? popover : app
+        let surface = app
         let history = surface.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
         let composer = surface.textViews["sample-chat-composer"].firstMatch
         let keyboard = app.keyboards.firstMatch
         let button = surface.buttons["Scroll to bottom"].firstMatch
@@ -944,7 +940,7 @@ final class ConversationSampleUITests: XCTestCase {
 
         let draft = "Keep this draft while I read."
         for keyboardUp in [false, true] {
-            let layout = isPad ? "ipad-popover" : (widePhone ? "wide-phone" : "compact-phone")
+            let layout = isPad ? "ipad-inline" : (widePhone ? "wide-phone" : "compact-phone")
             let state = "\(layout)-\(appearance.lowercased())-keyboard-\(keyboardUp ? "up" : "down")"
             if keyboardUp {
                 composer.tap()
