@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 import QuartzCore
 
@@ -52,7 +51,7 @@ final class MainThreadDisplayProbe: NSObject {
                 if let self { receive(self) }
             }
         }
-        if result == NOTIFY_STATUS_OK { tokens.append(token) }
+        if result == UInt32(NOTIFY_STATUS_OK) { tokens.append(token) }
     }
 
     private func begin() {

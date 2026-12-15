@@ -1,4 +1,3 @@
-import Darwin
 import XCTest
 
 /// Opt-in performance journeys against a disposable Server and Agent.
@@ -201,7 +200,7 @@ final class AppPerformanceTests: XCTestCase {
 
     private func receive(_ event: String, trigger: () -> Void) throws {
         var token: Int32 = 0
-        guard notify_register_check(displayChannel + "." + event, &token) == NOTIFY_STATUS_OK else {
+        guard notify_register_check(displayChannel + "." + event, &token) == UInt32(NOTIFY_STATUS_OK) else {
             throw E2EUIError("Could not register the performance probe acknowledgement.")
         }
         defer { notify_cancel(token) }
@@ -210,7 +209,7 @@ final class AppPerformanceTests: XCTestCase {
         trigger()
         let deadline = ContinuousClock.now + .seconds(10)
         repeat {
-            if notify_check(token, &changed) == NOTIFY_STATUS_OK, changed != 0 { return }
+            if notify_check(token, &changed) == UInt32(NOTIFY_STATUS_OK), changed != 0 { return }
             Thread.sleep(forTimeInterval: 0.01)
         } while ContinuousClock.now < deadline
         throw E2EUIError("The performance probe did not acknowledge \(event).")
