@@ -344,8 +344,9 @@ struct E2EApp {
             let panel = popover.intersection(window)
             let geometry = "window=\(window), popover=\(popover), intersection=\(panel)"
             func usable(_ frame: CGRect) -> Bool {
-                frame.width > 0 && frame.height > 0
-                    && [frame.minX, frame.minY, frame.maxX, frame.maxY, frame.width, frame.height].allSatisfy(\.isFinite)
+                frame.size.width.isFinite && frame.size.height.isFinite
+                    && frame.size.width > 0 && frame.size.height > 0
+                    && [frame.minX, frame.minY, frame.maxX, frame.maxY].allSatisfy(\.isFinite)
             }
             guard usable(window), usable(popover), usable(panel) else {
                 XCTFail("invalid Chat dismissal geometry: \(geometry)")
