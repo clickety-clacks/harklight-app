@@ -301,7 +301,9 @@ struct ConversationPanel: View {
         // the popover closes by Close or a tap outside, never by a drag inside.
         .simultaneousGesture(chatDismissGesture, isEnabled: onDismissChat != nil)
         .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.frame(in: .global).minY + proxy.safeAreaInsets.top
+            // The global frame starts below the navigation bar already.
+            // The drag's global start location uses that same origin.
+            proxy.frame(in: .global).minY
         } action: { visibleContentTop = $0 }
         .modifier(V2DiscussionOnOpen(store: store, key: key, loadedHistoryKey: $loadedHistoryKey))
         .onAppear {

@@ -1057,6 +1057,100 @@ final class ConversationSampleUITests: XCTestCase {
         }
     }
 
+    func testInlineChatHistoryDragWithKeyboardKeepsChatOpen() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("This regression requires the landscape iPad inline Chat.")
+        }
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-samples", "--harklight-test-reply-item-area",
+                               "--harklight-ui-diagnostics"]
+        app.launch()
+        defer {
+            app.terminate()
+            XCUIDevice.shared.orientation = .portrait
+        }
+
+        let inbox = app.collectionViews.firstMatch
+        XCTAssertTrue(inbox.waitForExistence(timeout: 5), app.debugDescription)
+        let replyRow = app.descendants(matching: .any)["normal-reply-item-sample-information-0"]
+        for _ in 0..<8 where !replyRow.isHittable { inbox.swipeUp() }
+        XCTAssertTrue(replyRow.isHittable, app.debugDescription)
+        replyRow.tap()
+
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        let close = app.buttons["conversation-close"].firstMatch
+        let composer = app.textViews["sample-chat-composer"].firstMatch
+        let keyboard = app.keyboards.firstMatch
+        let jumpToBottom = app.buttons["Scroll to bottom"].firstMatch
+        let heading = app.buttons["request-heading"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(close.isHittable)
+        XCTAssertFalse(app.popovers.firstMatch.exists)
+        XCTAssertTrue(heading.exists)
+        let selectedRequest = heading.label
+
+        let draft = "Keep this draft while I scroll the history."
+        composer.tap()
+        composer.typeText(draft)
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), app.debugDescription)
+        if jumpToBottom.exists {
+            XCTAssertTrue(jumpToBottom.isHittable, app.debugDescription)
+            jumpToBottom.tap()
+        }
+        XCTAssertTrue(jumpToBottom.waitForNonExistence(timeout: 5), app.debugDescription)
+        let newest = history.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Newest unseen chat reply:")
+        ).firstMatch
+        XCTAssertTrue(newest.isHittable, app.debugDescription)
+
+        // Match the measured failing drag relative to the keyboard-shortened
+        // history, so this also exercises other landscape iPad window sizes.
+        let viewport = history.frame
+        let newestY = newest.frame.minY
+        let historyStart = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        let historyEnd = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+        let measured = XCTAttachment(string: "window=\(app.windows.firstMatch.frame) history=\(viewport) " +
+            "close=\(close.frame) keyboard=\(keyboard.frame) " +
+            "start=(\(viewport.midX), \(viewport.minY + viewport.height * 0.2)) " +
+            "end=(\(viewport.midX), \(viewport.minY + viewport.height * 0.85))")
+        measured.name = "inline-chat-history-drag-geometry"
+        measured.lifetime = .keepAlways
+        add(measured)
+        capture("inline-chat-keyboard-before-history-drag", app)
+        historyStart.press(forDuration: 0.05, thenDragTo: historyEnd,
+                           withVelocity: .default, thenHoldForDuration: 0.1)
+        XCTAssertFalse(history.waitForNonExistence(timeout: 1),
+                       "A downward drag inside history must keep inline Chat open. \(app.debugDescription)")
+        let scrolled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            !newest.isHittable || newest.frame.minY > newestY
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [scrolled], timeout: 5), .completed,
+                       "The history drag must actually scroll toward older messages. \(app.debugDescription)")
+        XCTAssertTrue(keyboard.exists)
+        XCTAssertEqual(composer.value as? String, draft)
+        capture("inline-chat-keyboard-after-history-drag", app)
+
+        // Start in the Close button's header row, horizontally clear of the
+        // button itself. This remains an intentional top-edge dismissal.
+        let top = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: close.frame.midY - history.frame.minY))
+        let topEnd = top.withOffset(CGVector(dx: 0, dy: viewport.height * (0.85 - 0.2)))
+        top.press(forDuration: 0.05, thenDragTo: topEnd,
+                  withVelocity: .default, thenHoldForDuration: 0.1)
+        XCTAssertTrue(history.waitForNonExistence(timeout: 5),
+                      "A deliberate downward drag from the inline header closes Chat. \(app.debugDescription)")
+        XCTAssertTrue(heading.isHittable)
+        XCTAssertEqual(heading.label, selectedRequest)
+
+        let chat = app.buttons["Chat"].firstMatch
+        XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
+        chat.tap()
+        XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(composer.value as? String, draft)
+    }
+
     func testChatGesturesAndDismissalPreserveRequestAndDraft() {
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
