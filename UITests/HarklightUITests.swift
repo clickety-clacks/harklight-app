@@ -187,6 +187,8 @@ final class HarklightUITests: XCTestCase {
         XCTAssertEqual(firstFeedResult, .completed, "The first feed opens at the saved baseline.")
         XCTAssertEqual(host.inboxReads, 1)
 
+        app.navigationBars["FYIs"].buttons["BackButton"].tap()
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 10))
         app.terminate()
         let firstFeedCount = host.feedCursors.count
         app.launch()
