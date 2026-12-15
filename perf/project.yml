@@ -3,6 +3,9 @@ include:
     relativePaths: false
 name: HarklightPerformance
 targets:
+  HarklightUITests:
+    # This target is not in HarklightPerf and its generated TLS fixture is unnecessary.
+    "sources:REPLACE": []
   HarklightPerfUITests:
     type: bundle.ui-testing
     platform: iOS

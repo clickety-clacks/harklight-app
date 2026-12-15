@@ -179,7 +179,6 @@ def run_fixture(out, server, agent, device_family, scratch):
         checked(["xcrun", "simctl", "bootstatus", simulator, "-b"])
         ca = json.loads(stack_file.read_text())["servers"]["main"]["ca_file"]
         checked(["xcrun", "simctl", "keychain", simulator, "add-root-cert", ca])
-        checked([ROOT / "Scripts/prepare-test-tls.sh"], log=scratch / "tls.log")
         checked(["xcodegen", "generate", "--spec", ROOT / "perf/project.yml",
                  "--project-root", ROOT, "--project", ROOT], log=scratch / "xcodegen.log")
 
@@ -192,6 +191,7 @@ def run_fixture(out, server, agent, device_family, scratch):
         ready = scratch / "driver.url"
         driver = subprocess.Popen([sys.executable, ROOT / "perf/driver.py", stack_file,
                                    tool, agent, scratch / "driver.log", ready, simulator],
+                                  env=dict(os.environ, TMPDIR=str(scratch)),
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL)
         until = time.monotonic() + 30

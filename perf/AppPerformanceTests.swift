@@ -112,11 +112,11 @@ final class AppPerformanceTests: XCTestCase {
         measureJourney(on: phone.app) {
             startMeasuring()
             for _ in 0..<scrollCount { history.swipeDown() }
-            XCTAssertFalse(isVisible(newest, in: history), "Scrolling toward older messages leaves the newest row.")
-            XCTAssertTrue(history.staticTexts.allElementsBoundByIndex.contains {
-                $0.label.hasPrefix("Synthetic chat entry ") && isVisible($0, in: history)
-            }, "An older message must be visible after scrolling.")
         } cleanup: {
+            XCTAssertFalse(self.isVisible(newest, in: history), "Scrolling toward older messages leaves the newest row.")
+            XCTAssertTrue(history.staticTexts.allElementsBoundByIndex.contains {
+                $0.label.hasPrefix("Synthetic chat entry ") && self.isVisible($0, in: history)
+            }, "An older message must be visible after scrolling.")
             for _ in 0..<scrollCount where !self.isVisible(newest, in: history) { history.swipeUp() }
             XCTAssertTrue(self.isVisible(newest, in: history), "The next iteration starts with the newest message visible.")
         }
