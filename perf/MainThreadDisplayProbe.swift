@@ -14,6 +14,7 @@ final class MainThreadDisplayProbe: NSObject {
         let started: Double
         let ended: Double
         let calibrationDelay: Double?
+        let calibrationStarted: Double?
         let samples: [Sample]
     }
 
@@ -23,6 +24,7 @@ final class MainThreadDisplayProbe: NSObject {
     private var link: CADisplayLink?
     private var tokens: [Int32] = []
     private var started: Double?
+    private var calibrationStarted: Double?
     private var samples: [Sample] = []
 
     static func install() {
@@ -67,6 +69,7 @@ final class MainThreadDisplayProbe: NSObject {
                               deadline: displayLink.targetTimestamp))
         if calibration, samples.count == 3 {
             // A known delay in the disposable calibration app, never in journeys.
+            calibrationStarted = CACurrentMediaTime()
             Thread.sleep(forTimeInterval: 0.12)
         }
         if calibration, samples.count == 8 {
@@ -80,10 +83,12 @@ final class MainThreadDisplayProbe: NSObject {
         link = nil
         self.started = nil
         let window = Window(started: started, ended: CACurrentMediaTime(),
-                            calibrationDelay: calibration ? 0.12 : nil, samples: samples)
+                            calibrationDelay: calibration ? 0.12 : nil,
+                            calibrationStarted: calibrationStarted, samples: samples)
         samples = []
         let done = channel + ".ended"
         Task.detached {
+            defer { notify_post(done) }
             do {
                 let caches = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
                                                          appropriateFor: nil, create: true)
@@ -91,9 +96,8 @@ final class MainThreadDisplayProbe: NSObject {
                 try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
                 let path = output.appendingPathComponent(UUID().uuidString + ".json")
                 try JSONEncoder().encode(window).write(to: path, options: .atomic)
-                notify_post(done)
             } catch {
-                notify_post(done + ".failed")
+                // The host treats missing raw display evidence as unavailable.
             }
         }
     }

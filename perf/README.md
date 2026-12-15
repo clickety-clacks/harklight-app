@@ -40,10 +40,11 @@ common modes. Each callback records its arrival, frame timestamp, and target
 timestamp in memory. Cold open samples from the first callback after launch.
 The other journeys arm the link immediately before starting the XCTest
 measurement. The test ends the window after stopping measurement, then the
-App writes the buffer. Only the second window belongs to the measured
+App writes the buffer. The exporter uses only adjacent callbacks that both
+arrived within the recorded XCTest measurement bounds of the second
 iteration. The separate calibration test blocks the App main thread for
-120 ms and must record a gap at least that long spanning two or more
-expected refresh intervals.
+120 ms. The pair spanning the injection must have a gap at least that
+long and span at least two expected refresh intervals.
 
 | TSV metric | Observation |
 | --- | --- |
@@ -61,7 +62,8 @@ window produces no rows and has a reason in `measurements.json`.
 
 The output contains tab-separated observations in `samples.tsv`, fixture and
 simulator metadata in `fixture.json` and `measurements.json`, and available
-raw `.xcresult` bundles, per-journey XCTest metrics and display-link JSON.
+raw `.xcresult` bundles, per-journey XCTest metrics, display-link JSON and
+recorded measurement boundaries.
 The adapter exits nonzero if a journey, build, calibration or elapsed-time
 export fails. Available results remain available on failure. Setup errors
 include the failed phase, exit status and Swift source locations when found.

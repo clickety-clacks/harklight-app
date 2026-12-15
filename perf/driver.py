@@ -1,5 +1,6 @@
-"""Use the App E2E driver, adding one read-only check for the cold Inbox fixture."""
+"""Use the App E2E driver, with the cold Inbox check and display timing metadata."""
 import json
+import math
 from pathlib import Path
 import signal
 import subprocess
@@ -12,6 +13,14 @@ from lib.driver import Driver, serve
 
 class PerformanceDriver(Driver):
     def verb(self, args):
+        if len(args) == 4 and args[0] == "perf-display-bounds":
+            iteration, started, ended = args[1:]
+            start, end = float(started), float(ended)
+            if not (iteration in {"0", "1"} and math.isfinite(start) and math.isfinite(end) and start < end):
+                return {"status": 1, "stdout": "", "stderr": "Invalid display measurement bounds."}
+            with Path(self.log).with_name("display-bounds.jsonl").open("a") as bounds:
+                bounds.write(json.dumps({"iteration": int(iteration), "started": start, "ended": end}) + "\n")
+            return {"status": 0, "stdout": "", "stderr": ""}
         if args != ["perf-cached-items"]:
             return super().verb(args)
         try:

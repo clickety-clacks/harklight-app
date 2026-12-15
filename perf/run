@@ -102,9 +102,11 @@ def display_windows(out, journey):
     return json.loads(path.read_text())
 
 
-def callback_observations(window):
+def callback_observations(window, bounds=None):
     samples = window["samples"]
     for previous, current in zip(samples, samples[1:]):
+        if bounds and not bounds["started"] <= previous["callback"] < current["callback"] <= bounds["ended"]:
+            continue
         interval = previous["deadline"] - previous["frame"]
         gap = current["callback"] - previous["callback"]
         lateness = current["callback"] - current["deadline"]
@@ -112,8 +114,8 @@ def callback_observations(window):
             yield interval, gap, lateness
 
 
-def display_rows(journey, window):
-    pairs = list(callback_observations(window))
+def display_rows(journey, windows, bounds):
+    pairs = [pair for window in windows for pair in callback_observations(window, bounds)]
     for interval, gap, lateness in pairs:
         yield journey, "main-thread.expected-refresh-interval", "ms", interval * 1000
         yield journey, "main-thread.callback-gap", "ms", gap * 1000
@@ -136,11 +138,36 @@ def save_display_windows(out, simulator, journey):
         return
 
 
+def calibration_gap(windows):
+    if len(windows) != 1:
+        return None
+    (window,) = windows
+    injected = window.get("calibrationStarted")
+    if injected is None:
+        return None
+    samples = window["samples"]
+    for previous, current in zip(samples, samples[1:]):
+        if previous["callback"] <= injected < current["callback"]:
+            interval = previous["deadline"] - previous["frame"]
+            gap = current["callback"] - previous["callback"]
+            if interval > 0 and math.isfinite(gap) and gap >= max(window["calibrationDelay"], 2 * interval):
+                return gap
+    return None
+
+
+def measured_bounds(out, journey):
+    path = out / f"{journey}-display-bounds.jsonl"
+    if path.exists():
+        for line in path.read_text().splitlines():
+            window = json.loads(line)
+            if window["iteration"] == 1:
+                return window
+    return None
+
+
 def summarize(out, writer):
-    calibration = display_windows(out, "display-link-calibration")
-    calibration_ok = len(calibration) == 1 and any(
-        gap >= calibration[0]["calibrationDelay"] and gap >= 2 * interval
-        for interval, gap, _ in callback_observations(calibration[0]))
+    gap = calibration_gap(display_windows(out, "display-link-calibration"))
+    calibration_ok = gap is not None
     results = {}
     for journey in JOURNEYS:
         bundle = out / f"{journey}.xcresult"
@@ -155,9 +182,9 @@ def summarize(out, writer):
                 continue
             rows = list(sample_rows(journey, data))
             windows = display_windows(out, journey)
-            # Match XCTest's measured iteration. The first window is its discarded warm-up.
-            if calibration_ok and len(windows) == 2:
-                rows.extend(display_rows(journey, windows[1]))
+            bounds = measured_bounds(out, journey)
+            if calibration_ok and bounds:
+                rows.extend(display_rows(journey, windows, bounds))
             writer.writerows(rows)
             names = sorted({row[1] for row in rows})
             unavailable = {
@@ -166,9 +193,14 @@ def summarize(out, writer):
                 if not any(identity.lower() in label.lower() for label in names)
             }
             if "main_thread_callback_gap" in unavailable:
-                unavailable["main_thread_callback_gap"] = (
-                    "The known-delay calibration was unavailable or failed." if not calibration_ok
-                    else "The measured App window did not contain usable consecutive callbacks.")
+                reason = "The measured App window did not contain usable consecutive callbacks."
+                if not calibration_ok:
+                    reason = "The known-delay calibration was unavailable or failed."
+                elif not windows:
+                    reason = "No raw App callback window was exported."
+                elif bounds is None:
+                    reason = "The XCTest measurement boundaries were unavailable."
+                unavailable["main_thread_callback_gap"] = reason
             devices = []
             for configuration in summary.get("devicesAndConfigurations", []):
                 device = configuration.get("device", {})
@@ -186,6 +218,7 @@ def summarize(out, writer):
     (out / "measurements.json").write_text(json.dumps({
         "journeys": results,
         "main_thread_display_probe_calibrated": calibration_ok,
+        "calibration_gap_ms": gap * 1000 if calibration_ok else None,
         "note": "Only finite XCTest and App display-link observations are emitted. Missing metrics "
                 "are unavailable. Peak memory comes from XCTest.",
     }, indent=2) + "\n")
@@ -268,7 +301,9 @@ def run_fixture(out, server, agent, device_family, scratch):
 
         failed = []
         tests = {"display-link-calibration": "testCalibrateDisplayProbe", **JOURNEYS}
+        bounds_path = scratch / "display-bounds.jsonl"
         for journey, test in tests.items():
+            bounds_path.unlink(missing_ok=True)
             subprocess.run(["xcrun", "simctl", "uninstall", simulator, APP_BUNDLE],
                            capture_output=True)
             env = dict(os.environ, TEST_RUNNER_HARKLIGHT_E2E_DRIVER=url,
@@ -280,6 +315,8 @@ def run_fixture(out, server, agent, device_family, scratch):
                     "-resultBundlePath", out / f"{journey}.xcresult", "test-without-building",
                 ], env=env, stdout=log, stderr=subprocess.STDOUT)
             save_display_windows(out, simulator, journey)
+            if bounds_path.exists():
+                shutil.copyfile(bounds_path, out / f"{journey}-display-bounds.jsonl")
             if result.returncode:
                 failed.append(journey)
         if failed:

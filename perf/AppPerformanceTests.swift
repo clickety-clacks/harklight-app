@@ -1,3 +1,4 @@
+import QuartzCore
 import XCTest
 
 /// Opt-in performance journeys against a disposable Server and Agent.
@@ -7,6 +8,7 @@ final class AppPerformanceTests: XCTestCase {
     private let burstCount = 20
     private let chatCount = 240
     private let scrollCount = 6
+    private var measurementStarted: Double?
     private let displayChannel = "co.clicketyclacks.Harklight.perf." + UUID().uuidString
 
     override func setUp() {
@@ -38,9 +40,9 @@ final class AppPerformanceTests: XCTestCase {
         defer { _ = try? driver.startServer() }
         phone.app.launchEnvironment["HARKLIGHT_PERF_DISPLAY_MODE"] = "launch"
 
-        measureJourney(on: phone.app) {
+        measureJourney(on: phone.app, driver: driver) {
             phone.app.terminate()
-            startMeasuring()
+            startJourneyMeasurement()
             phone.launch()
             assertInboxRow(newest, on: phone)
         }
@@ -53,7 +55,7 @@ final class AppPerformanceTests: XCTestCase {
         defer { phone.app.terminate() }
         var expectedCount = 0
 
-        measureJourney(on: phone.app) {
+        measureJourney(on: phone.app, driver: driver) {
             let batch = UUID().uuidString
             let driver = agent.driver
             let identity = agent.identity
@@ -61,7 +63,7 @@ final class AppPerformanceTests: XCTestCase {
             let failures = BurstFailures()
             let count = burstCount
             expectedCount += count
-            try startDisplayWindow()
+            startDisplayWindow()
             DispatchQueue.concurrentPerform(iterations: count) { index in
                 do {
                     try driver.agent(identity, ["send", "--session", "new", "--sender-id", sender,
@@ -92,7 +94,7 @@ final class AppPerformanceTests: XCTestCase {
         defer { phone.app.terminate() }
         var iteration = 0
 
-        measureJourney(on: phone.app) {
+        measureJourney(on: phone.app, driver: driver) {
             let chat = try XCTUnwrap(chats.indices.contains(iteration) ? chats[iteration] : nil)
             if iteration > 0 {
                 phone.launch()
@@ -102,7 +104,7 @@ final class AppPerformanceTests: XCTestCase {
             try phone.open(titled: chat.title)
             let button = phone.app.buttons["Chat"].firstMatch
             XCTAssertTrue(button.waitForExistence(timeout: 15))
-            try startDisplayWindow()
+            startDisplayWindow()
             phone.tapScrolling(button)
             assertNewestChatEntry(on: phone.app)
         } cleanup: {
@@ -125,8 +127,8 @@ final class AppPerformanceTests: XCTestCase {
         let newest = history.staticTexts["Synthetic chat entry \(chatCount)"].firstMatch
         XCTAssertTrue(isVisible(newest, in: history))
 
-        measureJourney(on: phone.app) {
-            try startDisplayWindow()
+        measureJourney(on: phone.app, driver: driver) {
+            startDisplayWindow()
             for _ in 0..<scrollCount { history.swipeDown() }
         } cleanup: {
             XCTAssertFalse(self.isVisible(newest, in: history), "Scrolling toward older messages leaves the newest row.")
@@ -174,18 +176,27 @@ final class AppPerformanceTests: XCTestCase {
         XCTAssertTrue(newest.waitForExistence(timeout: E2EApp.timeout))
     }
 
-    private func measureJourney(on app: XCUIApplication, _ body: () throws -> Void,
+    private func measureJourney(on app: XCUIApplication, driver: E2EDriver,
+                                _ body: () throws -> Void,
                                 cleanup: () -> Void = {}) {
         let options = XCTMeasureOptions()
         options.iterationCount = 1
         options.invocationOptions = [.manuallyStart, .manuallyStop]
+        var iteration = 0
         measure(metrics: [XCTClockMetric(), XCTHitchMetric(application: app),
                           XCTStorageMetric(application: app), XCTMemoryMetric(application: app)],
                 options: options) {
             do {
                 try body()
+                let ended = CACurrentMediaTime()
                 stopMeasuring()
-                try receive("ended") { notify_post(displayChannel + ".end") }
+                // Display evidence is independent of XCTest metrics.
+                try? receive("ended") { notify_post(displayChannel + ".end") }
+                if let started = measurementStarted {
+                    _ = try? driver.verb(["perf-display-bounds", String(iteration),
+                                          String(started), String(ended)])
+                }
+                iteration += 1
                 cleanup()
             } catch {
                 XCTFail("The isolated performance journey failed: \(error)")
@@ -193,9 +204,14 @@ final class AppPerformanceTests: XCTestCase {
         }
     }
 
-    private func startDisplayWindow() throws {
-        try receive("began") { notify_post(displayChannel + ".begin") }
+    private func startDisplayWindow() {
+        try? receive("began") { notify_post(displayChannel + ".begin") }
+        startJourneyMeasurement()
+    }
+
+    private func startJourneyMeasurement() {
         startMeasuring()
+        measurementStarted = CACurrentMediaTime()
     }
 
     private func receive(_ event: String, trigger: () -> Void) throws {
