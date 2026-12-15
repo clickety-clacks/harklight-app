@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "live-inbox-burst-sync",
+          "symbol": "arrow.trianglehead.clockwise",
+          "title": "Smoother Inbox updates",
+          "detail": "Harklight saves groups of incoming updates together when messages arrive in a burst."
+        },
+        {
           "id": "account-connection-wording",
           "symbol": "person.crop.circle",
           "title": "Clearer account connection instructions",

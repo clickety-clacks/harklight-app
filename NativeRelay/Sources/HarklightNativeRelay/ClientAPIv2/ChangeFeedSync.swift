@@ -225,6 +225,40 @@ public actor ChangeFeedSync {
         case cancelled
     }
 
+    // Both tasks use the sync actor. The signal only says work is available;
+    // the buffer retains every event in arrival order.
+    private final class LiveFeedBuffer {
+        var events: [FeedEvent] = []
+        var failure: (any Error)?
+
+        func takeEvents() -> ArraySlice<FeedEvent> {
+            let available = events[...]
+            events = []
+            return available
+        }
+    }
+
+    private func receiveLiveFeed(_ feed: AsyncThrowingStream<FeedEvent, any Error>,
+                                 into buffer: LiveFeedBuffer, signal: AsyncStream<Void>.Continuation) async {
+        defer { signal.finish() }
+        func enqueue(_ event: FeedEvent) {
+            buffer.events.append(event)
+            signal.yield(())
+        }
+        do {
+            if #available(iOS 18, macOS 15, *) {
+                // Keep buffered reads on this actor. An empty stream suspends
+                // here so the consumer can apply even a lone arrival.
+                var iterator = feed.makeAsyncIterator()
+                while let event = try await iterator.next(isolation: self) { enqueue(event) }
+            } else {
+                for try await event in feed { enqueue(event) }
+            }
+        } catch {
+            buffer.failure = error
+        }
+    }
+
     private func followFeedOnce() async -> FeedEnd {
         feedRequestID = nil
         defer { feedStatusLock.withLock { $0.isOpen = false } }
@@ -247,7 +281,20 @@ public actor ChangeFeedSync {
             var last = caughtUp.revision
             try checkGeneration(generation)
             followingFeed = true
-            for try await event in transport.changeFeed(after: last) {
+            let feed = transport.changeFeed(after: last)
+            let buffer = LiveFeedBuffer()
+            let (signals, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let receive = Task { await receiveLiveFeed(feed, into: buffer, signal: signal) }
+            defer { receive.cancel() }
+
+            var ready = ArraySlice<FeedEvent>()
+            var signalsIterator = signals.makeAsyncIterator()
+            while true {
+                guard let event = ready.popFirst() else {
+                    guard await signalsIterator.next() != nil else { break }
+                    ready = buffer.takeEvents()
+                    continue
+                }
                 try checkGeneration(generation)
                 switch event {
                 case let .opened(requestID):
@@ -266,9 +313,27 @@ public actor ChangeFeedSync {
                     // Memory-only and outside the log: handed to focus.
                     await onShow(data)
                 case let .change(change):
-                    guard change.rev > last else { continue }
-                    try await apply([change], cursor: change.rev, generation: generation)
-                    last = change.rev
+                    // Take only consecutive changes already waiting. A show,
+                    // heartbeat or closing event still follows a durable write.
+                    var fresh: [FeedChange] = []
+                    var through = last
+                    func append(_ change: FeedChange) {
+                        guard change.rev > through else { return }
+                        fresh.append(change)
+                        through = change.rev
+                    }
+                    append(change)
+                    while true {
+                        // The pump may have received more while a previous
+                        // save or show callback was suspended.
+                        if ready.isEmpty { ready = buffer.takeEvents() }
+                        guard case let .change(next)? = ready.first else { break }
+                        ready = ready.dropFirst()
+                        append(next)
+                    }
+                    guard !fresh.isEmpty else { continue }
+                    try await apply(fresh, cursor: through, generation: generation)
+                    last = through
                 case let .closing(reason):
                     let initiator = Self.initiator(forClosingReason: reason)
                     errors.report(ErrorLogReport(concern: .sync, connectionRole: .stream,
@@ -302,6 +367,7 @@ public actor ChangeFeedSync {
                 }
             }
             if Task.isCancelled { return .cancelled }
+            if let failure = buffer.failure { throw failure }
             // The server ended the stream without a closing event.
             report(Self.feedOperation, phase: "stream", reason: .app("ended_without_closing"),
                    initiator: .unknown, retryable: true)
