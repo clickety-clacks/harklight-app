@@ -135,8 +135,12 @@ final class AppPerformanceTests: XCTestCase {
             XCTAssertTrue(history.staticTexts.allElementsBoundByIndex.contains {
                 $0.label.hasPrefix("Synthetic chat entry ") && self.isVisible($0, in: history)
             }, "An older message must be visible after scrolling.")
-            for _ in 0..<scrollCount where !self.isVisible(newest, in: history) { history.swipeUp() }
-            XCTAssertTrue(self.isVisible(newest, in: history), "The next iteration starts with the newest message visible.")
+            let bottom = phone.app.buttons["Scroll to bottom"].firstMatch
+            XCTAssertTrue(bottom.waitForExistence(timeout: E2EApp.timeout))
+            bottom.tap()
+            try phone.eventually("the newest message is visible before the next iteration") {
+                self.isVisible(newest, in: history)
+            }
         }
     }
 
@@ -178,7 +182,7 @@ final class AppPerformanceTests: XCTestCase {
 
     private func measureJourney(on app: XCUIApplication, driver: E2EDriver,
                                 _ body: () throws -> Void,
-                                cleanup: () -> Void = {}) {
+                                cleanup: () throws -> Void = {}) {
         let options = XCTMeasureOptions()
         options.iterationCount = 1
         options.invocationOptions = [.manuallyStart, .manuallyStop]
@@ -197,7 +201,7 @@ final class AppPerformanceTests: XCTestCase {
                                           String(started), String(ended)])
                 }
                 iteration += 1
-                cleanup()
+                try cleanup()
             } catch {
                 XCTFail("The isolated performance journey failed: \(error)")
             }
