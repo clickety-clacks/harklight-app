@@ -508,7 +508,10 @@ struct ConversationOpeningPosition {
         }
         let permitsArrival = permitsArrivalScroll(afterLoadedHistory: previous.loaded)
         if let move = resolve(in: current, fallback: fallback) { return move }
-        guard permitsArrival, previous.turns.count != current.turns.count, let newest = current.turns.last else {
+        guard permitsArrival, previous.turns.count != current.turns.count, let newest = current.turns.last,
+              newest.id != previous.turns.last?.id else {
+            // Prepending older pages is history hydration, not a new arrival.
+            // Keep the current edge or saved/manual position unchanged.
             return nil
         }
         return .newest(newest.id)
