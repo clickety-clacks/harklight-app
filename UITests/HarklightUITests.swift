@@ -526,18 +526,26 @@ final class HarklightUITests: XCTestCase {
             XCTAssertTrue(web.staticTexts[offer].waitForExistence(timeout: 20))
             let terms = web.switches.matching(
                 NSPredicate(format: "label BEGINSWITH %@", "I accept the Personal Terms")).firstMatch
-            XCTAssertTrue(terms.waitForExistence(timeout: 10))
+            let termsAppeared = terms.waitForExistence(timeout: 10)
+            if !termsAppeared { print("Hosted auth diagnostic: terms missing") }
+            XCTAssertTrue(termsAppeared)
             attachScreenshot("Hosted release Terms before visible tap", from: app)
             terms.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             attachScreenshot("Hosted release Terms after visible tap", from: app)
-            XCTAssertEqual(terms.value as? String, "1")
+            let termsChecked = terms.value as? String == "1"
+            if !termsChecked { print("Hosted auth diagnostic: terms unchecked") }
+            XCTAssertTrue(termsChecked)
             attachScreenshot("Hosted release offer", from: app)
             XCTAssertTrue(web.buttons["Email me a code"].exists)
             try submitSignupField(web.textFields["Email address"], text: emailAddress, stage: "email", in: app)
             codeField = web.textFields["Sign-in code"]
-            XCTAssertTrue(codeField.waitForExistence(timeout: 20), "Hosted must show the signup code field.")
+            let codeReady = codeField.waitForExistence(timeout: 20)
+            if !codeReady { print("Hosted auth diagnostic: code_screen field_missing") }
+            XCTAssertTrue(codeReady, "Hosted must show the signup code field.")
             submit = web.buttons["Sign in"]
-            XCTAssertTrue(submit.waitForExistence(timeout: 15))
+            let submitReady = submit.waitForExistence(timeout: 15)
+            if !submitReady { print("Hosted auth diagnostic: code_screen submit_missing") }
+            XCTAssertTrue(submitReady)
         } else {
             let email = app.textFields["sign-in-email"]
             XCTAssertTrue(email.waitForExistence(timeout: 10), app.debugDescription)
@@ -591,34 +599,80 @@ final class HarklightUITests: XCTestCase {
         XCTAssertFalse(app.textFields["sign-in-email"].exists)
     }
 
-    // The Hosted report keeps only the failing source location. Attribute
-    // shared helper failures to the individual field at the call site.
     private func submitSignupField(_ field: XCUIElement, text: String, stage: String, in app: XCUIApplication,
                                    file: StaticString = #filePath, line: UInt = #line) throws {
-        try XCTContext.runActivity(named: "Hosted signup: \(stage) entry") { _ in
-            _ = try XCTUnwrap(field.waitForExistence(timeout: 10) ? field : nil,
-                              "Hosted signup \(stage) field did not appear.", file: file, line: line)
-            let visibleField = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            func enter() -> XCTWaiter.Result {
-                visibleField.tap()
-                app.typeText(text)
-                let entered = XCTNSPredicateExpectation(
-                    predicate: NSPredicate(format: "value == %@", text), object: field)
-                return XCTWaiter.wait(for: [entered], timeout: 10)
-            }
-
-            var entry = enter()
-            if entry == .timedOut, let observed = field.value as? String,
-               observed.isEmpty || observed == field.placeholderValue {
-                // WebKit can expose its placeholder as the value of an empty field.
-                entry = enter()
-            }
-            _ = try XCTUnwrap(entry == .completed ? field : nil,
-                              "Hosted signup \(stage) field did not reflect the exact input (wait: \(entry.rawValue)).",
-                              file: file, line: line)
-            // A button tap during the keyboard transition can just dismiss the keyboard.
-            app.typeText("\n")
+        func require(_ condition: Bool, _ category: String) throws {
+            if !condition { print("Hosted auth diagnostic: signup_\(stage) \(category)") }
+            _ = try XCTUnwrap(condition ? true : nil, "Hosted signup \(stage): \(category)", file: file, line: line)
         }
+        func requireKeyboard(_ available: Bool, duringEntry: Bool) throws {
+            guard !available else { return }
+            let phase = duringEntry ? "mid_entry" : "initial"
+            // XCTest UI focus is diagnostic evidence, not a prerequisite.
+            let focus = field.exists && field.hasFocus ? "reported" : "not_reported"
+            try require(false, "keyboard_missing_\(phase)_focus_\(focus)")
+        }
+        func markObservation(_ operation: String) {
+            // Record the operation before XCTest queries the element. The
+            // query itself can fail before the unreadable marker is emitted.
+            print("Hosted auth diagnostic: signup_\(stage) observation=\(operation)")
+        }
+        func observedText() -> String? {
+            guard field.exists, let value = field.value as? String else { return nil }
+            return value == field.placeholderValue ? "" : value
+        }
+        func readText() throws -> String {
+            let observed = observedText()
+            if observed == nil { print("Hosted auth diagnostic: signup_\(stage) unreadable") }
+            return try XCTUnwrap(observed, "Hosted signup \(stage): unreadable", file: file, line: line)
+        }
+        func mismatch(_ observed: String, expected: String) -> String {
+            if observed.isEmpty { return "value=empty" }
+            return expected.hasPrefix(observed) ? "value=prefix" : "value=other"
+        }
+
+        try require(field.waitForExistence(timeout: 15), "missing")
+        // Use the visible center because WebKit's activation point can be offscreen.
+        try require(field.isHittable, "not_hittable")
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        try requireKeyboard(app.keyboards.firstMatch.waitForExistence(timeout: 5), duringEntry: false)
+        markObservation("initial_wait")
+        let readable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in observedText() != nil },
+                                                 object: nil)
+        _ = XCTWaiter.wait(for: [readable], timeout: 5)
+        markObservation("initial_read")
+        let initial = try readText()
+        if initial != text {
+            try require(initial.isEmpty, mismatch(initial, expected: text))
+            var expected = ""
+            var remaining = text[...]
+            while !remaining.isEmpty {
+                let part = remaining.prefix(8)
+                expected += part
+                remaining = remaining.dropFirst(part.count)
+                let target = expected
+                // An exact prefix permits one retry in the same editing session.
+                // Another tap could move the insertion point.
+                for _ in 0..<2 {
+                    markObservation("progressive_read")
+                    let observed = try readText()
+                    if observed == target { break }
+                    try require(target.hasPrefix(observed), "value=other")
+                    try requireKeyboard(app.keyboards.firstMatch.exists, duringEntry: true)
+                    app.typeText(String(target.dropFirst(observed.count)))
+                    markObservation("progressive_wait")
+                    let updated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                        observedText() == target
+                    }, object: nil)
+                    if XCTWaiter.wait(for: [updated], timeout: 2) == .completed { break }
+                }
+                markObservation("progressive_verify")
+                let observed = try readText()
+                try require(observed == target, mismatch(observed, expected: target))
+            }
+        }
+        // Return acts on the field we just verified, even during the keyboard transition.
+        app.typeText("\n")
     }
 
     private func completeTestCheckout(in app: XCUIApplication, email: String) throws {
