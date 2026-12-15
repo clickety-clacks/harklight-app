@@ -605,6 +605,18 @@ final class HarklightUITests: XCTestCase {
             if !condition { print("Hosted auth diagnostic: signup_\(stage) \(category)") }
             _ = try XCTUnwrap(condition ? true : nil, "Hosted signup \(stage): \(category)", file: file, line: line)
         }
+        func requireKeyboard(_ available: Bool, duringEntry: Bool) throws {
+            guard !available else { return }
+            let phase = duringEntry ? "mid_entry" : "initial"
+            // XCTest UI focus is diagnostic evidence, not a prerequisite.
+            let focus = field.exists && field.hasFocus ? "reported" : "not_reported"
+            try require(false, "keyboard_missing_\(phase)_focus_\(focus)")
+        }
+        func markObservation(_ operation: String) {
+            // Record the operation before XCTest queries the element. The
+            // query itself can fail before the unreadable marker is emitted.
+            print("Hosted auth diagnostic: signup_\(stage) observation=\(operation)")
+        }
         func observedText() -> String? {
             guard field.exists, let value = field.value as? String else { return nil }
             return value == field.placeholderValue ? "" : value
@@ -623,10 +635,12 @@ final class HarklightUITests: XCTestCase {
         // Use the visible center because WebKit's activation point can be offscreen.
         try require(field.isHittable, "not_hittable")
         field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        try require(app.keyboards.firstMatch.waitForExistence(timeout: 5), "keyboard_missing")
+        try requireKeyboard(app.keyboards.firstMatch.waitForExistence(timeout: 5), duringEntry: false)
+        markObservation("initial_wait")
         let readable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in observedText() != nil },
                                                  object: nil)
         _ = XCTWaiter.wait(for: [readable], timeout: 5)
+        markObservation("initial_read")
         let initial = try readText()
         if initial != text {
             try require(initial.isEmpty, mismatch(initial, expected: text))
@@ -640,16 +654,19 @@ final class HarklightUITests: XCTestCase {
                 // An exact prefix permits one retry in the same editing session.
                 // Another tap could move the insertion point.
                 for _ in 0..<2 {
+                    markObservation("progressive_read")
                     let observed = try readText()
                     if observed == target { break }
                     try require(target.hasPrefix(observed), "value=other")
-                    try require(app.keyboards.firstMatch.exists, "keyboard_missing")
+                    try requireKeyboard(app.keyboards.firstMatch.exists, duringEntry: true)
                     app.typeText(String(target.dropFirst(observed.count)))
+                    markObservation("progressive_wait")
                     let updated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                         observedText() == target
                     }, object: nil)
                     if XCTWaiter.wait(for: [updated], timeout: 2) == .completed { break }
                 }
+                markObservation("progressive_verify")
                 let observed = try readText()
                 try require(observed == target, mismatch(observed, expected: target))
             }
