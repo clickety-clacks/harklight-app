@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 
 /// Opt-in performance journeys against a disposable Server and Agent.
@@ -7,9 +8,18 @@ final class AppPerformanceTests: XCTestCase {
     private let burstCount = 20
     private let chatCount = 240
     private let scrollCount = 6
+    private let displayChannel = "co.clicketyclacks.Harklight.perf." + UUID().uuidString
 
     override func setUp() {
         continueAfterFailure = false
+    }
+
+    func testCalibrateDisplayProbe() throws {
+        let phone = E2EApp()
+        phone.app.launchEnvironment["HARKLIGHT_PERF_DISPLAY_CHANNEL"] = displayChannel
+        phone.app.launchEnvironment["HARKLIGHT_PERF_DISPLAY_MODE"] = "calibration"
+        defer { phone.app.terminate() }
+        try receive("ended") { phone.launch() }
     }
 
     func testColdOpen() throws {
@@ -27,6 +37,7 @@ final class AppPerformanceTests: XCTestCase {
         }
         try driver.stopServer()
         defer { _ = try? driver.startServer() }
+        phone.app.launchEnvironment["HARKLIGHT_PERF_DISPLAY_MODE"] = "launch"
 
         measureJourney(on: phone.app) {
             phone.app.terminate()
@@ -51,7 +62,7 @@ final class AppPerformanceTests: XCTestCase {
             let failures = BurstFailures()
             let count = burstCount
             expectedCount += count
-            startMeasuring()
+            try startDisplayWindow()
             DispatchQueue.concurrentPerform(iterations: count) { index in
                 do {
                     try driver.agent(identity, ["send", "--session", "new", "--sender-id", sender,
@@ -92,7 +103,7 @@ final class AppPerformanceTests: XCTestCase {
             try phone.open(titled: chat.title)
             let button = phone.app.buttons["Chat"].firstMatch
             XCTAssertTrue(button.waitForExistence(timeout: 15))
-            startMeasuring()
+            try startDisplayWindow()
             phone.tapScrolling(button)
             assertNewestChatEntry(on: phone.app)
         } cleanup: {
@@ -116,7 +127,7 @@ final class AppPerformanceTests: XCTestCase {
         XCTAssertTrue(isVisible(newest, in: history))
 
         measureJourney(on: phone.app) {
-            startMeasuring()
+            try startDisplayWindow()
             for _ in 0..<scrollCount { history.swipeDown() }
         } cleanup: {
             XCTAssertFalse(self.isVisible(newest, in: history), "Scrolling toward older messages leaves the newest row.")
@@ -130,6 +141,7 @@ final class AppPerformanceTests: XCTestCase {
 
     private func join(_ driver: E2EDriver) throws -> E2EApp {
         let phone = E2EApp()
+        phone.app.launchEnvironment["HARKLIGHT_PERF_DISPLAY_CHANNEL"] = displayChannel
         phone.launch()
         try phone.join(driver: driver, invitation: driver.invitation(), deviceName: "Performance simulator")
         return phone
@@ -174,11 +186,34 @@ final class AppPerformanceTests: XCTestCase {
             do {
                 try body()
                 stopMeasuring()
+                try receive("ended") { notify_post(displayChannel + ".end") }
                 cleanup()
             } catch {
                 XCTFail("The isolated performance journey failed: \(error)")
             }
         }
+    }
+
+    private func startDisplayWindow() throws {
+        try receive("began") { notify_post(displayChannel + ".begin") }
+        startMeasuring()
+    }
+
+    private func receive(_ event: String, trigger: () -> Void) throws {
+        var token: Int32 = 0
+        guard notify_register_check(displayChannel + "." + event, &token) == NOTIFY_STATUS_OK else {
+            throw E2EUIError("Could not register the performance probe acknowledgement.")
+        }
+        defer { notify_cancel(token) }
+        var changed: Int32 = 0
+        notify_check(token, &changed)
+        trigger()
+        let deadline = ContinuousClock.now + .seconds(10)
+        repeat {
+            if notify_check(token, &changed) == NOTIFY_STATUS_OK, changed != 0 { return }
+            Thread.sleep(forTimeInterval: 0.01)
+        } while ContinuousClock.now < deadline
+        throw E2EUIError("The performance probe did not acknowledge \(event).")
     }
 }
 

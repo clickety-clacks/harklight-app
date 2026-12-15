@@ -3,6 +3,18 @@ include:
     relativePaths: false
 name: HarklightPerformance
 targets:
+  Harklight:
+    "sources:REPLACE":
+      - path: Sources
+        excludes:
+          - HarklightApp.swift
+      - path: ${PERF_APP_ENTRY_POINT}
+      - path: perf/AppMain.swift
+      - path: perf/MainThreadDisplayProbe.swift
+      - path: Resources
+        buildPhase: resources
+      - path: Design/tokens.json
+        buildPhase: resources
   HarklightUITests:
     # This target is not in HarklightPerf and its generated TLS fixture is unnecessary.
     "sources:REPLACE": []

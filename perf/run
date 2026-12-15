@@ -31,6 +31,7 @@ EXPECTED_METRICS = {
     "app_hitches": "hitch",
     "disk_logical_writes": ".logical_writes",
     "physical_memory_peak": ".physical_peak",
+    "main_thread_callback_gap": "main-thread.callback-gap",
 }
 
 
@@ -94,7 +95,52 @@ def result_data(bundle, kind):
                                "--path", bundle]))
 
 
+def display_windows(out, journey):
+    path = out / f"{journey}-display-link.json"
+    if not path.exists():
+        return []
+    return json.loads(path.read_text())
+
+
+def callback_observations(window):
+    samples = window["samples"]
+    for previous, current in zip(samples, samples[1:]):
+        interval = previous["deadline"] - previous["frame"]
+        gap = current["callback"] - previous["callback"]
+        lateness = current["callback"] - current["deadline"]
+        if all(map(math.isfinite, (interval, gap, lateness))) and interval > 0 and gap > 0:
+            yield interval, gap, lateness
+
+
+def display_rows(journey, window):
+    pairs = list(callback_observations(window))
+    for interval, gap, lateness in pairs:
+        yield journey, "main-thread.expected-refresh-interval", "ms", interval * 1000
+        yield journey, "main-thread.callback-gap", "ms", gap * 1000
+        yield journey, "main-thread.callback-gap-excess", "ms", max(0, gap - interval) * 1000
+        yield journey, "main-thread.callback-deadline-lateness", "ms", max(0, lateness) * 1000
+    if pairs:
+        yield journey, "main-thread.long-callback-gaps", "count", sum(
+            gap >= 2 * interval for interval, gap, _ in pairs)
+
+
+def save_display_windows(out, simulator, journey):
+    try:
+        container = Path(checked(["xcrun", "simctl", "get_app_container", simulator, APP_BUNDLE, "data"]).strip())
+        paths = container.joinpath("Library", "Caches", "HarklightPerformance").glob("*.json")
+        windows = sorted((json.loads(path.read_text()) for path in paths), key=lambda window: window["started"])
+        if windows:
+            (out / f"{journey}-display-link.json").write_text(json.dumps(windows, indent=2) + "\n")
+    except (RuntimeError, OSError, KeyError, ValueError):
+        # The report records an unavailable App window instead of inventing a zero.
+        return
+
+
 def summarize(out, writer):
+    calibration = display_windows(out, "display-link-calibration")
+    calibration_ok = len(calibration) == 1 and any(
+        gap >= calibration[0]["calibrationDelay"] and gap >= 2 * interval
+        for interval, gap, _ in callback_observations(calibration[0]))
     results = {}
     for journey in JOURNEYS:
         bundle = out / f"{journey}.xcresult"
@@ -108,6 +154,10 @@ def summarize(out, writer):
                 results[journey] = {"status": "failed", "samples": 0}
                 continue
             rows = list(sample_rows(journey, data))
+            windows = display_windows(out, journey)
+            # Match XCTest's measured iteration. The first window is its discarded warm-up.
+            if calibration_ok and len(windows) == 2:
+                rows.extend(display_rows(journey, windows[1]))
             writer.writerows(rows)
             names = sorted({row[1] for row in rows})
             unavailable = {
@@ -115,6 +165,10 @@ def summarize(out, writer):
                 for name, identity in EXPECTED_METRICS.items()
                 if not any(identity.lower() in label.lower() for label in names)
             }
+            if "main_thread_callback_gap" in unavailable:
+                unavailable["main_thread_callback_gap"] = (
+                    "The known-delay calibration was unavailable or failed." if not calibration_ok
+                    else "The measured App window did not contain usable consecutive callbacks.")
             devices = []
             for configuration in summary.get("devicesAndConfigurations", []):
                 device = configuration.get("device", {})
@@ -131,10 +185,12 @@ def summarize(out, writer):
             results[journey] = {"status": "metrics-export-failed", "reason": type(error).__name__}
     (out / "measurements.json").write_text(json.dumps({
         "journeys": results,
-        "note": "Only finite XCTest observations are emitted. Metrics absent from the raw XCTest "
-                "result are unavailable; no synthetic zero or derived peak is substituted.",
+        "main_thread_display_probe_calibrated": calibration_ok,
+        "note": "Only finite XCTest and App display-link observations are emitted. Missing metrics "
+                "are unavailable. Peak memory comes from XCTest.",
     }, indent=2) + "\n")
-    return len(results) == len(JOURNEYS) and all(row["status"] == "passed" for row in results.values())
+    return (calibration_ok and len(results) == len(JOURNEYS)
+            and all(row["status"] == "passed" for row in results.values()))
 
 
 def run_fixture(out, server, agent, device_family, scratch):
@@ -179,8 +235,17 @@ def run_fixture(out, server, agent, device_family, scratch):
         checked(["xcrun", "simctl", "bootstatus", simulator, "-b"])
         ca = json.loads(stack_file.read_text())["servers"]["main"]["ca_file"]
         checked(["xcrun", "simctl", "keychain", simulator, "add-root-cert", ca])
+        # The perf entry point starts the probe. Reuse the exact ordinary App
+        # implementation, removing only its entry-point annotation in scratch.
+        source = (ROOT / "Sources/HarklightApp.swift").read_text()
+        source, count = re.subn(r"(?m)^@main\n", "", source)
+        if count != 1:
+            raise RuntimeError("Could not identify the App entry point for the performance build.")
+        entry_point = scratch / "HarklightApp.swift"
+        entry_point.write_text(source)
         checked(["xcodegen", "generate", "--spec", ROOT / "perf/project.yml",
-                 "--project-root", ROOT, "--project", ROOT], log=scratch / "xcodegen.log")
+                 "--project-root", ROOT, "--project", ROOT], log=scratch / "xcodegen.log",
+                env=dict(os.environ, PERF_APP_ENTRY_POINT=str(entry_point)))
 
         common = ["xcodebuild", "-project", project, "-scheme", SCHEME,
                   "-destination", f"id={simulator}", "-derivedDataPath", scratch / "DerivedData",
@@ -202,7 +267,8 @@ def run_fixture(out, server, agent, device_family, scratch):
         url = ready.read_text().strip()
 
         failed = []
-        for journey, test in JOURNEYS.items():
+        tests = {"display-link-calibration": "testCalibrateDisplayProbe", **JOURNEYS}
+        for journey, test in tests.items():
             subprocess.run(["xcrun", "simctl", "uninstall", simulator, APP_BUNDLE],
                            capture_output=True)
             env = dict(os.environ, TEST_RUNNER_HARKLIGHT_E2E_DRIVER=url,
@@ -213,6 +279,7 @@ def run_fixture(out, server, agent, device_family, scratch):
                     "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never",
                     "-resultBundlePath", out / f"{journey}.xcresult", "test-without-building",
                 ], env=env, stdout=log, stderr=subprocess.STDOUT)
+            save_display_windows(out, simulator, journey)
             if result.returncode:
                 failed.append(journey)
         if failed:
