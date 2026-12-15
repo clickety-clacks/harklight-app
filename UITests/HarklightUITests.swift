@@ -172,7 +172,7 @@ final class HarklightUITests: XCTestCase {
         let app = signInWithCode(namespace: namespace, port: port)
         defer { app.terminate() }
         let row = app.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "request-row-", title)).firstMatch
+            format: "identifier == %@ AND label CONTAINS %@", "inbox-fyi", title)).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 20), "The synthetic Inbox baseline is visible.")
         XCTAssertTrue(host.completedSignIn, "The form must verify a code and redeem a real sign-in transaction.")
         let firstFeed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
