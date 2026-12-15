@@ -113,11 +113,13 @@ final class ChatReplyResponseTestControl {
     func wrap(_ upstream: any ClientAPITransport) -> any ClientAPITransport {
         guard ProcessInfo.processInfo.arguments.contains("--harklight-test-real-sign-in") else { return upstream }
         guard ProcessInfo.processInfo.environment["HARKLIGHT_TEST_HELD_REPLY_PATH"] != nil ||
-                ProcessInfo.processInfo.environment["HARKLIGHT_TEST_FAIL_SECOND_UPLOAD"] == "1" else { return upstream }
+                ProcessInfo.processInfo.environment["HARKLIGHT_TEST_FAIL_SECOND_UPLOAD"] == "1" ||
+                ProcessInfo.processInfo.environment["HARKLIGHT_TEST_HOLD_OLDER_ENTRIES_PATH"] != nil else { return upstream }
         let path = ProcessInfo.processInfo.environment["HARKLIGHT_TEST_HELD_REPLY_PATH"] ?? ""
         observation?.cancel()
         let gate = ReplyResponseGate(upstream: upstream, replyPath: path,
-            beforeSend: ProcessInfo.processInfo.environment["HARKLIGHT_TEST_HOLD_REPLY_BEFORE_SEND"] == "1")
+            beforeSend: ProcessInfo.processInfo.environment["HARKLIGHT_TEST_HOLD_REPLY_BEFORE_SEND"] == "1",
+            olderEntriesPath: ProcessInfo.processInfo.environment["HARKLIGHT_TEST_HOLD_OLDER_ENTRIES_PATH"])
         self.gate = gate
         heldOperation = ""
         heldEntry = ""
@@ -250,14 +252,17 @@ final class ReplyResponseGate: ClientAPITransport {
     private let upstream: any ClientAPITransport
     private let replyPath: String
     private let beforeSend: Bool
+    private let olderEntriesPath: String?
     private let gate: Gate
 
-    init(upstream: any ClientAPITransport, replyPath: String, beforeSend: Bool = false) {
+    init(upstream: any ClientAPITransport, replyPath: String, beforeSend: Bool = false,
+         olderEntriesPath: String? = nil) {
         let signal = AsyncStream<Held>.makeStream(bufferingPolicy: .bufferingNewest(1))
         self.held = signal.stream
         self.upstream = upstream
         self.replyPath = replyPath
         self.beforeSend = beforeSend
+        self.olderEntriesPath = olderEntriesPath
         self.gate = Gate(signal: signal.continuation)
     }
 
@@ -274,6 +279,16 @@ final class ReplyResponseGate: ClientAPITransport {
             try Task.checkCancellation()
         }
         let response = try await upstream.send(request)
+        if request.method == .get, request.path == olderEntriesPath,
+           request.query["before"] != nil, response.status == 200 {
+            let readID = UUID()
+            await withTaskCancellationHandler {
+                await gate.parkOlderRead(readID)
+            } onCancel: {
+                Task { await self.gate.cancelOlderRead(readID) }
+            }
+            try Task.checkCancellation()
+        }
         await ChatUploadTestFault.shared.confirmed(request, response)
         if !beforeSend, request.method == .post,
            request.path == replyPath,
@@ -336,6 +351,9 @@ final class ReplyResponseGate: ClientAPITransport {
         let signal: AsyncStream<Held>.Continuation
         var consumed = false
         var releaseResponse: CheckedContinuation<Void, Never>?
+        var olderReadsReleased = false
+        var olderReads: [UUID: CheckedContinuation<Void, Never>] = [:]
+        var canceledOlderReads: Set<UUID> = []
 
         init(signal: AsyncStream<Held>.Continuation) { self.signal = signal }
 
@@ -349,7 +367,27 @@ final class ReplyResponseGate: ClientAPITransport {
             }
         }
 
+        // Every overlapping history read stays behind the same explicit
+        // fixture boundary. Canceling one view task cannot release another.
+        func parkOlderRead(_ id: UUID) async {
+            guard !olderReadsReleased, !Task.isCancelled,
+                  !canceledOlderReads.contains(id) else { return }
+            await withCheckedContinuation { waiter in
+                olderReads[id] = waiter
+                signal.yield(Held(operationID: id, entryID: "older-page"))
+            }
+        }
+
+        func cancelOlderRead(_ id: UUID) {
+            canceledOlderReads.insert(id)
+            olderReads.removeValue(forKey: id)?.resume()
+        }
+
         func release() {
+            olderReadsReleased = true
+            let waiters = olderReads.values
+            olderReads.removeAll()
+            for waiter in waiters { waiter.resume() }
             consumed = true
             signal.finish()
             releaseResponse?.resume()
@@ -362,11 +400,20 @@ final class ReplyResponseGate: ClientAPITransport {
 
 extension View {
     @ViewBuilder
-    func chatReplyResponseTestControls() -> some View {
+    func chatReplyResponseTestControls(historyLoaded: Bool = false, turnCount: Int = 0) -> some View {
 #if DEBUG
         // Keep fixture controls away from the native sheet grabber/cutout.
         // Overlaying the center changes no production layout or card frame.
-        overlay(alignment: .center) { ChatReplyResponseTestControls() }
+        overlay(alignment: .center) {
+            VStack {
+                ChatReplyResponseTestControls()
+                if ProcessInfo.processInfo.arguments.contains("--harklight-test-real-sign-in"),
+                   ProcessInfo.processInfo.environment["HARKLIGHT_TEST_HOLD_OLDER_ENTRIES_PATH"] != nil {
+                    UIDiagnosticsProbe(identifier: "chat-test-history-state",
+                        summary: "loaded=\(historyLoaded);turns=\(turnCount)")
+                }
+            }
+        }
 #else
         self
 #endif

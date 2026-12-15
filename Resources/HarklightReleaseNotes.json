@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "chat-newest-page-first",
+          "symbol": "bubble.left.and.bubble.right",
+          "title": "Open long chats sooner",
+          "detail": "The newest page of messages appears while older Chat history continues loading. Your place stays steady as earlier messages arrive, and links to earlier replies take you to the right message."
+        },
+        {
           "id": "load-saved-inbox-off-main",
           "symbol": "tray",
           "title": "Keep Harklight responsive while opening your Inbox",

@@ -144,6 +144,36 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(latest.isHittable, "Cached Chat should open at its latest message.\n\(app.debugDescription)")
     }
 
+    func testEarlierTargetInOpenChatRestoresJumpToBottomControl() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-chat-scroll", "--harklight-test-open-chat-target"]
+        app.launch()
+        defer { app.terminate() }
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
+        let latest = history.staticTexts["Cached history row 40. A message to read before the next reply arrives."]
+        let earlier = history.staticTexts["Cached history row 10. A message to read before the next reply arrives."]
+        let arrow = app.buttons["Scroll to bottom"]
+        let atBottom = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in latest.isHittable && !arrow.exists }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [atBottom], timeout: 5), .completed, app.debugDescription)
+        // Change the same input that a notification/reply route supplies, while
+        // retaining the open panel and its initial bottom-edge scroll position.
+        app.buttons["open-earlier-chat-reply"].tap()
+        let atTarget = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in earlier.isHittable && !latest.isHittable }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [atTarget], timeout: 5), .completed, app.debugDescription)
+        capture("chat-open-earlier-target", app)
+        XCTAssertTrue(arrow.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(arrow.isHittable, app.debugDescription)
+        arrow.tap()
+        let returned = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in latest.isHittable && !arrow.exists }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 5), .completed, app.debugDescription)
+        capture("chat-open-target-returned-to-bottom", app)
+    }
+
     func testInlineChatUsesTheSameSenderNameAsThePopover() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else {
             throw XCTSkip("Inline Chat needs an iPad landscape workspace.")
@@ -847,7 +877,9 @@ final class ConversationSampleUITests: XCTestCase {
 
         let history = app.scrollViews["conversation-history-scroll"].firstMatch
         XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
-        let status = history.descendants(matching: .any)["conversation-terminal-status"].firstMatch
+        let status = history.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ AND label == %@", "conversation-terminal-status", "Request answered"
+        )).firstMatch
         XCTAssertFalse(status.isHittable, "Status should scroll away with the transcript.")
         let button = app.buttons["Scroll to bottom"].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 5), app.debugDescription)
@@ -885,20 +917,14 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(replyRow.isHittable, app.debugDescription)
         replyRow.tap()
 
-        let inlineHistory = app.scrollViews["conversation-history-scroll"].firstMatch
-        guard inlineHistory.waitForExistence(timeout: 10) else { return XCTFail(app.debugDescription) }
-        let popover = app.popovers.firstMatch
-        if isPad, !popover.exists {
-            let toolbarChat = app.toolbars.buttons["Chat"].firstMatch
-            let chat = toolbarChat.exists ? toolbarChat : app.navigationBars.buttons["Chat"].firstMatch
-            guard chat.waitForExistence(timeout: 5) else { return XCTFail(app.debugDescription) }
-            chat.tap()
-        }
+        // The native landscape iPad workspace keeps Chat inline. The reply
+        // row has already opened that history; tapping Chat does not present it.
         if isPad {
-            guard popover.waitForExistence(timeout: 5) else { return XCTFail(app.debugDescription) }
+            XCTAssertFalse(app.popovers.firstMatch.exists, "Landscape iPad Chat stays inline.")
         }
-        let surface: XCUIElement = isPad ? popover : app
+        let surface = app
         let history = surface.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
         let composer = surface.textViews["sample-chat-composer"].firstMatch
         let keyboard = app.keyboards.firstMatch
         let button = surface.buttons["Scroll to bottom"].firstMatch
@@ -914,12 +940,14 @@ final class ConversationSampleUITests: XCTestCase {
 
         let draft = "Keep this draft while I read."
         for keyboardUp in [false, true] {
-            let layout = isPad ? "ipad-popover" : (widePhone ? "wide-phone" : "compact-phone")
+            let layout = isPad ? "ipad-inline" : (widePhone ? "wide-phone" : "compact-phone")
             let state = "\(layout)-\(appearance.lowercased())-keyboard-\(keyboardUp ? "up" : "down")"
             if keyboardUp {
                 composer.tap()
                 composer.typeText(draft)
                 XCTAssertTrue(keyboard.waitForExistence(timeout: 5), app.debugDescription)
+                XCTAssertTrue(newestReply.isHittable || button.exists,
+                              "Opening the keyboard must keep the newest reply reachable.\n\(app.debugDescription)")
                 if button.exists {
                     capture("scroll-to-bottom-\(state)-keyboard-ready", app)
                     let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: button)
@@ -932,9 +960,11 @@ final class ConversationSampleUITests: XCTestCase {
             }
 
             for _ in 0..<5 where !button.exists {
-                // Scroll inside the history without dragging into the keyboard.
-                let start = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: widePhone ? 0.6 : 0.2))
-                let end = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: widePhone ? 0.95 : 0.85))
+                // The inline panel reserves its top edge for dismissal. Start
+                // lower in the history, including when the keyboard shrinks it.
+                let lowerHistoryDrag = isPad || widePhone
+                let start = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: lowerHistoryDrag ? 0.6 : 0.2))
+                let end = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: lowerHistoryDrag ? 0.95 : 0.85))
                 start.press(forDuration: 0.05, thenDragTo: end,
                             withVelocity: .default, thenHoldForDuration: 0.1)
             }
