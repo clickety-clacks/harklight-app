@@ -80,6 +80,21 @@ private final class EnteringFocusTransport: ClientAPITransport, @unchecked Senda
     func changeBatch(after: Rev) async throws -> FeedBatch { try await https.changeBatch(after: after) }
 }
 
+/// Hands decoded HTTPS events to Sync with the burst already queued.
+private struct QueuedHTTPSFeedFixture: ClientAPITransport {
+    let https: HTTPSClientAPITransport
+    let events: [FeedEvent]
+
+    func send(_ request: APIRequest) async throws -> APIResponse { try await https.send(request) }
+    func changeBatch(after: Rev) async throws -> FeedBatch { try await https.changeBatch(after: after) }
+    func changeFeed(after: Rev) -> AsyncThrowingStream<FeedEvent, any Error> {
+        AsyncThrowingStream { continuation in
+            for event in events { continuation.yield(event) }
+            continuation.finish()
+        }
+    }
+}
+
 private actor SignInFixture: ClientAPITransport {
     private(set) var requests: [APIRequest] = []
 
@@ -749,6 +764,50 @@ final class HTTPSClientAPITransportTests: XCTestCase {
         XCTAssertEqual(sent?.url?.query, "after=4")
         XCTAssertEqual(sent?.value(forHTTPHeaderField: "Accept"), "text/event-stream")
         XCTAssertEqual(sent?.value(forHTTPHeaderField: "Last-Event-ID"), "4", "The feed resumes by the standard header.")
+    }
+
+    func testQueuedHTTPSLiveBurstSavesAcrossShowBoundaryAndReopensFromDisk() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("model.json")
+        let store = ServerModelV2Store(fileURL: file)
+        try store.rebaseline(items: [], counts: APICounts(unresolved: 0), position: 1)
+        let seedSaves = store.saveCount
+        func item(_ revision: Int) -> String {
+            let data = V2Fixture.item("arrival-\(revision)", rev: revision, rankKey: "a")
+            return "id: \(revision)\nevent: item\ndata: \(data)\n\n"
+        }
+        let frames = item(2) + "event: heartbeat\ndata: {}\n\n"
+            + (3...22).map(item).joined()
+            + "event: show\ndata: {}\n\n" + item(23)
+            + "event: closing\ndata: {\"reason\":\"revoked\"}\n\n"
+        let https = transport { request in
+            if request.value(forHTTPHeaderField: "Accept") == "text/event-stream" {
+                return .init(status: 200, headers: ["Content-Type": "text/event-stream"], chunks: [Data(frames.utf8)])
+            }
+            return .init(status: 200, chunks: [Data(#"{"rev":1,"changes":[],"more":false}"#.utf8)])
+        }
+        defer { https.close() }
+        var events: [FeedEvent] = []
+        for try await event in https.changeFeed(after: 1) { events.append(event) }
+        let transport = QueuedHTTPSFeedFixture(https: https, events: events)
+        let errors = RecordingErrorLogV2()
+        let show = expectation(description: "Show observes the persisted prefix")
+        let sync = ChangeFeedSync(transport: transport,
+            model: ServerModelSyncWriter(store: store, transport: transport, errors: errors), errors: errors,
+            waitBeforeRetry: { _ in throw CancellationError() },
+            onShow: { _ in
+                let reopened = ServerModelV2Store(fileURL: file)
+                XCTAssertEqual(reopened.heldCursor, 22)
+                XCTAssertEqual(reopened.snapshot.items.count, 21)
+                show.fulfill()
+            })
+        await sync.runForeground()
+        await fulfillment(of: [show], timeout: 2)
+        let reopened = ServerModelV2Store(fileURL: file)
+        XCTAssertEqual(reopened.heldCursor, 23)
+        XCTAssertEqual(Set(reopened.snapshot.items.keys), Set((2...23).map { ExactText("arrival-\($0)") }))
+        XCTAssertEqual(store.saveCount - seedSaves, 3, "The twenty consecutive arrivals share one durable save.")
     }
 
     func testAGenuinelyIdleFeedEndsWithTheClientDeadlineError() async throws {
