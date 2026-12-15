@@ -599,48 +599,63 @@ final class HarklightUITests: XCTestCase {
         XCTAssertFalse(app.textFields["sign-in-email"].exists)
     }
 
-    // The Hosted report keeps only the failing source location. Attribute
-    // shared helper failures to the individual field at the call site.
     private func submitSignupField(_ field: XCUIElement, text: String, stage: String, in app: XCUIApplication,
                                    file: StaticString = #filePath, line: UInt = #line) throws {
-        try XCTContext.runActivity(named: "Hosted signup: \(stage) entry") { _ in
-            let fieldAppeared = field.waitForExistence(timeout: 10)
-            if !fieldAppeared { print("Hosted auth diagnostic: signup_\(stage) missing") }
-            _ = try XCTUnwrap(fieldAppeared ? field : nil,
-                              "Hosted signup \(stage) field did not appear.", file: file, line: line)
-            let visibleField = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            func enter() -> XCTWaiter.Result {
-                visibleField.tap()
-                app.typeText(text)
-                let entered = XCTNSPredicateExpectation(
-                    predicate: NSPredicate(format: "value == %@", text), object: field)
-                return XCTWaiter.wait(for: [entered], timeout: 10)
-            }
-
-            var entry = enter()
-            if entry == .timedOut, let observed = field.value as? String,
-               observed.isEmpty || observed == field.placeholderValue {
-                // WebKit can expose its placeholder as the value of an empty field.
-                entry = enter()
-            }
-            if entry != .completed {
-                let value = field.value as? String
-                let mismatch: String
-                if value == nil || value == "" || value == field.placeholderValue {
-                    mismatch = "empty"
-                } else if let value, value != text, text.hasPrefix(value) {
-                    mismatch = "prefix"
-                } else {
-                    mismatch = "other"
-                }
-                print("Hosted auth diagnostic: signup_\(stage) value=\(mismatch)")
-            }
-            _ = try XCTUnwrap(entry == .completed ? field : nil,
-                              "Hosted signup \(stage) field did not reflect the exact input (wait: \(entry.rawValue)).",
-                              file: file, line: line)
-            // A button tap during the keyboard transition can just dismiss the keyboard.
-            app.typeText("\n")
+        func require(_ condition: Bool, _ category: String) throws {
+            if !condition { print("Hosted auth diagnostic: signup_\(stage) \(category)") }
+            _ = try XCTUnwrap(condition ? true : nil, "Hosted signup \(stage): \(category)", file: file, line: line)
         }
+        func observedText() -> String? {
+            guard field.exists, let value = field.value as? String else { return nil }
+            return value == field.placeholderValue ? "" : value
+        }
+        func readText() throws -> String {
+            let observed = observedText()
+            if observed == nil { print("Hosted auth diagnostic: signup_\(stage) unreadable") }
+            return try XCTUnwrap(observed, "Hosted signup \(stage): unreadable", file: file, line: line)
+        }
+        func mismatch(_ observed: String, expected: String) -> String {
+            if observed.isEmpty { return "value=empty" }
+            return expected.hasPrefix(observed) ? "value=prefix" : "value=other"
+        }
+
+        try require(field.waitForExistence(timeout: 15), "missing")
+        // Use the visible center because WebKit's activation point can be offscreen.
+        try require(field.isHittable, "not_hittable")
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        try require(app.keyboards.firstMatch.waitForExistence(timeout: 5), "keyboard_missing")
+        let readable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in observedText() != nil },
+                                                 object: nil)
+        _ = XCTWaiter.wait(for: [readable], timeout: 5)
+        let initial = try readText()
+        if initial != text {
+            try require(initial.isEmpty, mismatch(initial, expected: text))
+            var expected = ""
+            var remaining = text[...]
+            while !remaining.isEmpty {
+                let part = remaining.prefix(8)
+                expected += part
+                remaining = remaining.dropFirst(part.count)
+                let target = expected
+                // An exact prefix permits one retry in the same editing session.
+                // Another tap could move the insertion point.
+                for _ in 0..<2 {
+                    let observed = try readText()
+                    if observed == target { break }
+                    try require(target.hasPrefix(observed), "value=other")
+                    try require(app.keyboards.firstMatch.exists, "keyboard_missing")
+                    app.typeText(String(target.dropFirst(observed.count)))
+                    let updated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                        observedText() == target
+                    }, object: nil)
+                    if XCTWaiter.wait(for: [updated], timeout: 2) == .completed { break }
+                }
+                let observed = try readText()
+                try require(observed == target, mismatch(observed, expected: target))
+            }
+        }
+        // Return acts on the field we just verified, even during the keyboard transition.
+        app.typeText("\n")
     }
 
     private func completeTestCheckout(in app: XCUIApplication, email: String) throws {
