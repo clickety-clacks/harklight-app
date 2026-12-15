@@ -848,6 +848,12 @@
           "detail": "Connect an agent opens the Hosted setup page directly from Settings."
         },
         {
+          "id": "chat-stable-cards-and-receipts",
+          "symbol": "checkmark.bubble",
+          "title": "Follow your Chat message",
+          "detail": "Your message and image previews stay in the same card through confirmation and reopening Chat. Clear receipts distinguish saving, agent pickup and replies, while attachment progress and available recovery stay with the affected message. Cancel upload keeps your text and pictures in your draft. Message text and individual images stay accessible while sending and recovering. A failed agent handoff also appears as not sent in Inbox."
+        },
+        {
           "id": "chat-popup-corner-spacing",
           "symbol": "bubble.left",
           "title": "Even spacing around Chat messages",

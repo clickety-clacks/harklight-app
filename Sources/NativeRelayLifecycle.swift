@@ -831,7 +831,12 @@ final class NativeRelayLifecycle {
                   legacyReceiptCutoff: Date? = nil, diagnostics: NativeClientDiagnosticJournal? = nil) throws {
         let retainedFiles = try ConversationFileStorage(identity: context.identity)
         let attempt = UUID()
-        let access = ClientAPIAccess(transport: transport, onAppUpdateChanged: { [weak self] in
+#if DEBUG
+        let requestTransport = ChatReplyResponseTestControl.shared.wrap(transport)
+#else
+        let requestTransport = transport
+#endif
+        let access = ClientAPIAccess(transport: requestTransport, onAppUpdateChanged: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.activeTransportAttemptID == attempt,
                       let connection = self.v2Connection else { return }

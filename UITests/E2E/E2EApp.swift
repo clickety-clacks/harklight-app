@@ -236,6 +236,13 @@ struct E2EApp {
                 // Finish the approved join before considering notification controls.
                 // The approval may arrive while this screen is being queried.
                 tapFirstShown(["Check again"])
+            } else if app.navigationBars["Notifications"].exists {
+                // Resolve the page control at tap time: an earlier snapshot's
+                // coordinate can move while XCTest waits for this page to idle.
+                // The navigation bar's identically named button goes back.
+                let label = allowNotifications ? "Turn on notifications" : "Not now"
+                let action = app.scrollViews.buttons[label].firstMatch
+                if action.exists { action.tap() }
             } else {
                 tapFirstShown(labels)
             }
@@ -331,6 +338,61 @@ struct E2EApp {
                 .press(forDuration: 0.2, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
         } else if outside.exists {
             outside.tap()
+        } else if app.popovers.firstMatch.exists {
+            // The history is inset inside the popover; tapping just left of
+            // history can still hit Chat. Use the largest exposed backdrop.
+            let host = app.windows.containing(.scrollView, identifier: history.identifier).firstMatch
+            guard host.exists else {
+                XCTFail("no app window contains Chat; popover=\(app.popovers.firstMatch.frame)")
+                return
+            }
+            let window = host.frame
+            let popover = host.popovers.firstMatch.frame
+            let panel = popover.intersection(window)
+            let geometry = "window=\(window), popover=\(popover), intersection=\(panel)"
+            func usable(_ frame: CGRect) -> Bool {
+                frame.size.width.isFinite && frame.size.height.isFinite
+                    && frame.size.width > 0 && frame.size.height > 0
+                    && [frame.minX, frame.minY, frame.maxX, frame.maxY].allSatisfy(\.isFinite)
+            }
+            guard usable(window), usable(popover), usable(panel) else {
+                XCTFail("invalid Chat dismissal geometry: \(geometry)")
+                return
+            }
+            let regions = [
+                CGRect(x: window.minX, y: window.minY, width: window.width, height: panel.minY - window.minY),
+                CGRect(x: window.minX, y: panel.maxY, width: window.width, height: window.maxY - panel.maxY),
+                CGRect(x: window.minX, y: panel.minY, width: panel.minX - window.minX, height: panel.height),
+                CGRect(x: panel.maxX, y: panel.minY, width: window.maxX - panel.maxX, height: panel.height)
+            ]
+            // With the keyboard open, the large bottom band is keyboard,
+            // not dismissal backdrop; the top band may be the status bar.
+            // Use a measured side band at the panel's height in that case.
+            let hasKeyboard = app.keyboards.firstMatch.exists
+            let keyboards = app.keyboards.allElementsBoundByIndex.map(\.frame)
+            guard (!hasKeyboard || !keyboards.isEmpty), keyboards.allSatisfy(usable) else {
+                XCTFail("invalid keyboard dismissal geometry: \(geometry), keyboards=\(keyboards)")
+                return
+            }
+            var candidates = (hasKeyboard ? Array(regions.suffix(2)) : regions).filter(usable)
+            for keyboard in keyboards {
+                candidates = candidates.flatMap { region -> [CGRect] in
+                    let covered = region.intersection(keyboard)
+                    guard usable(covered) else { return [region] }
+                    return [
+                        CGRect(x: region.minX, y: region.minY, width: region.width, height: covered.minY - region.minY),
+                        CGRect(x: region.minX, y: covered.maxY, width: region.width, height: region.maxY - covered.maxY),
+                        CGRect(x: region.minX, y: covered.minY, width: covered.minX - region.minX, height: covered.height),
+                        CGRect(x: covered.maxX, y: covered.minY, width: region.maxX - covered.maxX, height: covered.height)
+                    ].filter(usable)
+                }
+            }
+            if let backdrop = candidates.max(by: { $0.width * $0.height < $1.width * $1.height }) {
+                host.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: backdrop.midX - window.minX, dy: backdrop.midY - window.minY)).tap()
+            } else {
+                XCTFail("the Chat popover has no exposed dismissal backdrop: \(geometry), keyboards=\(keyboards)")
+            }
         } else {
             // No dismiss region exposed: tap just left of the popover, over the message list.
             let frame = history.frame

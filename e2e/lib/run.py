@@ -242,16 +242,17 @@ def pick_simulator(family):
     runtimes = json.loads(subprocess.run(["xcrun", "simctl", "list", "runtimes", "-j"],
                                          capture_output=True, text=True, check=True).stdout)["runtimes"]
     choices = []
+    requested_type = os.environ.get("HARKLIGHT_E2E_SIMULATOR_TYPE")
     for runtime in runtimes:
         identifier = runtime["identifier"]
         version = re.search(r"iOS-(\d+)-(\d+)", identifier)
         if not runtime.get("isAvailable") or not version or int(version.group(1)) < 27:
             continue
         for device in runtime.get("supportedDeviceTypes", []):
-            if device.get("productFamily") == family:
+            if device.get("productFamily") == family and (not requested_type or device["identifier"] == requested_type):
                 choices.append(((int(version.group(1)), int(version.group(2))), identifier, device["identifier"]))
     if not choices:
-        raise RuntimeError(f"no available iOS 27 or newer {family} simulator")
+        raise RuntimeError(f"no available iOS 27 or newer {family} simulator matching the requested type" if requested_type else f"no available iOS 27 or newer {family} simulator")
     choices.sort()
     _, runtime, kind = choices[-1]
     return runtime, kind

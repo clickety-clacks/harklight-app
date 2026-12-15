@@ -421,9 +421,11 @@ public final class ClientRepository: @unchecked Sendable {
         next.server.conversation = conversation
         // A queued chat message whose entry the restored state now holds is done.
         for (key, thread) in conversation.threads {
-            guard var pending = next.pendingConversations[key], pending.queuedMessages != nil else { continue }
+            guard var pending = next.pendingConversations[key] else { continue }
             var held = thread
+            held.drafts = pending.drafts
             held.queuedMessages = pending.queuedMessages
+            pending.localSubmissions = ClientSessionState.localSubmissions(in: held, retaining: pending.localSubmissions)
             pending.queuedMessages = ClientSessionState.unreplayedQueuedMessages(in: held)
             next.pendingConversations[key] = pending
         }
@@ -3125,9 +3127,87 @@ public final class ClientRepository: @unchecked Sendable {
         try validate(request, in: context.identity)
         guard var queue = next.pendingConversations[request]?.queuedMessages,
               let index = queue.firstIndex(where: { $0.operationID == operation }) else {
+            // An exact client-operation echo can settle the local queue before
+            // this POST response. Its retained identity already owns the card.
+            if next.pendingConversations[request]?.localSubmissions?.values.contains(where: {
+                $0.operationID == operation
+            }) == true { return }
             throw ConversationError.missingRequest
         }
         queue[index].disposition = disposition
+        next.pendingConversations[request]?.queuedMessages = queue
+        if case let .acceptedPendingReplay(acceptedOperation, entryID) = disposition,
+           acceptedOperation == operation {
+            var submissions = next.pendingConversations[request]?.localSubmissions ?? [:]
+            submissions[entryID] = ConversationLocalSubmission(
+                operationID: operation, submittedAt: queue[index].submittedAt,
+                originalFiles: queue[index].files.isEmpty ? nil : queue[index].files)
+            next.pendingConversations[request]?.localSubmissions = submissions
+        }
+        try commit(next)
+    }
+
+    /// Transient activity comes from the actual outbox request, never from
+    /// the durable submitting disposition or from elapsed time.
+    public func recordQueuedChatSending(_ operation: UUID, sending: Bool,
+                                         context suppliedContext: ProfileContext) throws {
+        writerLock.lock()
+        defer { writerLock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
+        try validate(suppliedContext)
+        var next = state
+        for request in next.pendingConversations.keys {
+            guard var queue = next.pendingConversations[request]?.queuedMessages,
+                  let index = queue.firstIndex(where: { $0.operationID == operation }) else { continue }
+            guard queue[index].isSending != sending else { return }
+            queue[index].isSending = sending
+            next.pendingConversations[request]?.queuedMessages = queue
+            try commit(next)
+            return
+        }
+    }
+
+    /// Cancellation is offered only while the durable uploader still owns the
+    /// operation, before it hands the reply to the transport outbox.
+    public func recordQueuedUploadCancellation(_ operation: UUID, in request: RequestKey,
+                                               allowed: Bool, context suppliedContext: ProfileContext) throws {
+        writerLock.lock()
+        defer { writerLock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
+        try validate(suppliedContext)
+        try validate(request, in: context.identity)
+        var next = state
+        guard var queue = next.pendingConversations[request]?.queuedMessages,
+              let index = queue.firstIndex(where: { $0.operationID == operation }),
+              queue[index].canCancelUpload != allowed else { return }
+        queue[index].canCancelUpload = allowed
+        next.pendingConversations[request]?.queuedMessages = queue
+        // This flag is deliberately excluded from Codable. Publish it in
+        // memory so a failed disk write cannot leave a stale Cancel action
+        // after the uploader has durably handed off the operation.
+        next.revision = state.revision &+ 1
+        state = next
+        for observer in Array(changeObservers.values) { observer.yield(state.revision) }
+    }
+
+    public func recordQueuedFileUpload(_ operation: UUID, in request: RequestKey,
+                                       file: ExactText, state uploadState: ConversationFileUploadState,
+                                       context suppliedContext: ProfileContext) throws {
+        writerLock.lock()
+        defer { writerLock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
+        try validate(suppliedContext)
+        try validate(request, in: context.identity)
+        var next = state
+        guard var queue = next.pendingConversations[request]?.queuedMessages,
+              let index = queue.firstIndex(where: { $0.operationID == operation }),
+              queue[index].files.contains(where: { $0.id == file }) else { return }
+        var progress = queue[index].fileUploadStates ?? [:]
+        progress[file] = uploadState
+        queue[index].fileUploadStates = progress
         next.pendingConversations[request]?.queuedMessages = queue
         try commit(next)
     }
@@ -3152,7 +3232,7 @@ public final class ClientRepository: @unchecked Sendable {
         }
         guard case .rejected = queue[index].disposition else { return queue[index] }
         queue[index].disposition = .submitting(operation)
-        queue[index].submittedAt = Date()
+        // Retrying the same operation keeps the card's original timestamp.
         let message = queue[index]
         thread.queuedMessages = queue
         conversation.threads[request] = thread
@@ -4257,6 +4337,7 @@ private struct ClientSessionState {
                 value.threads[key]?.uploadGroups = queued.uploadGroups
                 value.threads[key]?.uploadCleanups = queued.uploadCleanups
                 value.threads[key]?.queuedMessages = queued.queuedMessages
+                value.threads[key]?.localSubmissions = queued.localSubmissions
             }
             return value
         }
@@ -4301,6 +4382,15 @@ private struct ClientSessionState {
                         }
                     }
                 }
+                // Keep local presentation identity across projection replacement.
+                // Only an explicit operation or accepted entry ID can join a card.
+                var identitySource = thread
+                for (revision, draft) in pendingConversations[key]?.drafts ?? [:]
+                where identitySource.drafts[revision] == nil {
+                    identitySource.drafts[revision] = draft
+                }
+                thread.localSubmissions = Self.localSubmissions(in: identitySource,
+                    retaining: pendingConversations[key]?.localSubmissions)
                 thread.queuedMessages = Self.unreplayedQueuedMessages(in: thread)
                 let retainedText = pendingConversations[key]?.retainedUnsentText
                 pendingConversations[key] = PendingConversationActions(thread: thread)
@@ -4311,6 +4401,7 @@ private struct ClientSessionState {
                 thread.uploadCleanups = nil
                 // Queued chat text lives only with the person's pending work.
                 thread.queuedMessages = nil
+                thread.localSubmissions = nil
                 value.threads[key] = thread
             }
             server.conversation = value
@@ -4318,12 +4409,34 @@ private struct ClientSessionState {
     }
     init(profileIdentity: ProfileIdentity) { self.profileIdentity = profileIdentity }
 
+    static func localSubmissions(in thread: ConversationThread,
+                                 retaining previous: [ExactText: ConversationLocalSubmission]?)
+        -> [ExactText: ConversationLocalSubmission]? {
+        var submissions = previous ?? [:]
+        for message in Array(thread.drafts.values) + (thread.queuedMessages ?? []) {
+            guard let operation = message.operationID else { continue }
+            let entryID: ExactText?
+            if case let .acceptedPendingReplay(acceptedOperation, acceptedEntry) = message.disposition,
+               acceptedOperation == operation {
+                entryID = acceptedEntry
+            } else {
+                entryID = thread.turns.first { $0.isOwnTurn && $0.operationID == operation }?.id
+            }
+            if let entryID {
+                submissions[entryID] = ConversationLocalSubmission(
+                    operationID: operation, submittedAt: message.submittedAt,
+                    originalFiles: message.files.isEmpty ? nil : message.files)
+            }
+        }
+        return submissions.isEmpty ? nil : submissions
+    }
+
     /// A queued message leaves the queue once its entry is held: by the turn
     /// it was accepted as, or by its operation id.
     static func unreplayedQueuedMessages(in thread: ConversationThread) -> [ConversationDraft]? {
         guard let queue = thread.queuedMessages else { return nil }
         let turns = Set(thread.turns.map(\.id))
-        let operations = Set(thread.turns.compactMap(\.operationID))
+        let operations = Set(thread.turns.filter(\.isOwnTurn).compactMap(\.operationID))
         let kept = queue.filter { message in
             if case let .acceptedPendingReplay(_, turn) = message.disposition, turns.contains(turn) { return false }
             if let operation = message.operationID, operations.contains(operation) { return false }
@@ -4631,8 +4744,8 @@ private struct PersistedPendingActions: Codable {
     }
 }
 
-/// User-authored work awaiting transport. No request content, server revisions,
-/// accepted turns, terminal state or read cursor is stored with this queue.
+/// User-authored work awaiting transport and local operation presentation IDs.
+/// No request content, accepted turns, terminal state or read cursor is stored here.
 private struct PendingConversationActions: Codable {
     var retainedUnsentText: [UInt64: ExactText]?
     var drafts: [UInt64: ConversationDraft]
@@ -4642,6 +4755,7 @@ private struct PendingConversationActions: Codable {
     /// Client API v2 chat messages (APP-07), each with its own operation id,
     /// kept here so they survive a projection restore and a relaunch.
     var queuedMessages: [ConversationDraft]?
+    var localSubmissions: [ExactText: ConversationLocalSubmission]?
 
     func unsentPrompts(for request: RequestKey) -> [UnsentConversationPrompt] {
         let drafts = (Array(drafts.values) + (queuedMessages ?? [])).compactMap { draft -> UnsentConversationPrompt? in
@@ -4674,6 +4788,7 @@ private struct PendingConversationActions: Codable {
         uploadGroups = thread.uploadGroups
         uploadCleanups = thread.uploadCleanups
         queuedMessages = thread.queuedMessages
+        localSubmissions = thread.localSubmissions
     }
 
     init(drafts: [UInt64: ConversationDraft], answerDrafts: [UInt64: RequestDraft]?,

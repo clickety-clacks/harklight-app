@@ -238,6 +238,20 @@ final class LivePresentationStore {
     private var pendingConversationTextByBinding: [ConversationBinding: String] = [:]
     @ObservationIgnored private var conversationImportGenerations: [ConversationBinding: UInt64] = [:]
     private var conversationImportNotices: [ConversationBinding: String] = [:]
+    private var failedConversationImageImports: Set<ConversationBinding> = []
+
+    func hasFailedImageImport(for key: RequestKey, revision: UInt64) -> Bool {
+        failedConversationImageImports.contains(ConversationBinding(request: key, revision: revision))
+    }
+    struct PreparingConversationImage: Identifiable {
+        let id = UUID()
+        let name: String
+    }
+    private var preparingConversationImages: [ConversationBinding: [PreparingConversationImage]] = [:]
+
+    func preparingImages(for key: RequestKey, revision: UInt64) -> [PreparingConversationImage] {
+        preparingConversationImages[ConversationBinding(request: key, revision: revision)] ?? []
+    }
     private struct ConversationLocalError {
         let text: String
         let editBinding: ConversationBinding?
@@ -1055,6 +1069,9 @@ final class LivePresentationStore {
         }
     }
 
+    /// A value for leaf thumbnail tasks; cache reads happen off the main actor.
+    var conversationThumbnailStorage: ConversationFileStorage? { conversationFiles }
+
     func prepareConversationPreview(_ file: ConversationFile,
                                     for request: RequestKey? = nil,
                                     revision: UInt64? = nil) async throws -> URL {
@@ -1433,6 +1450,7 @@ final class LivePresentationStore {
               let message = thread.queuedMessages?.first(where: { $0.operationID == operation }) else { return false }
         switch message.disposition {
         case .rejected, .outcomeUnknown: return true
+        case .submitting: return message.fileUploadStates?.values.contains(.failed) == true
         default: return false
         }
     }
@@ -1544,6 +1562,8 @@ final class LivePresentationStore {
         let binding = ConversationBinding(request: key, revision: revision)
         conversationImportGenerations[binding, default: 0] += 1
         conversationImportNotices.removeValue(forKey: binding)
+        failedConversationImageImports.remove(binding)
+        preparingConversationImages.removeValue(forKey: binding)
     }
 
     private func conversationImportIsCurrent(for key: RequestKey, revision: UInt64, generation: UInt64) -> Bool {
@@ -1621,6 +1641,19 @@ final class LivePresentationStore {
     func importConversationImages(_ images: [ConversationImageInput], for key: RequestKey,
                                   revision: UInt64, unreadableCount: Int = 0, generation: UInt64? = nil) async {
         let generation = generation ?? conversationImportGeneration(for: key, revision: revision)
+        guard conversationImportIsCurrent(for: key, revision: revision, generation: generation) else { return }
+        let binding = ConversationBinding(request: key, revision: revision)
+        failedConversationImageImports.remove(binding)
+        conversationImportNotices.removeValue(forKey: binding)
+        let preparing = images.map { PreparingConversationImage(name: $0.baseName) }
+        let preparingIDs = Set(preparing.map(\.id))
+        preparingConversationImages[binding, default: []].append(contentsOf: preparing)
+        defer {
+            preparingConversationImages[binding]?.removeAll { preparingIDs.contains($0.id) }
+            if preparingConversationImages[binding]?.isEmpty == true {
+                preparingConversationImages.removeValue(forKey: binding)
+            }
+        }
         var failures: [String] = []
         if unreadableCount > 0 {
             failures.append(unreadableCount == 1
@@ -1629,7 +1662,8 @@ final class LivePresentationStore {
         }
         defer {
             if !failures.isEmpty, conversationImportIsCurrent(for: key, revision: revision, generation: generation) {
-                conversationImportNotices[ConversationBinding(request: key, revision: revision)] = failures.joined(separator: "\n")
+                failedConversationImageImports.insert(binding)
+                conversationImportNotices[binding] = failures.joined(separator: "\n")
             }
         }
         if !permitsDelivery {
@@ -1645,8 +1679,9 @@ final class LivePresentationStore {
         let scratch = FileManager.default.temporaryDirectory
             .appendingPathComponent("chat-images-" + UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
-        for image in images {
+        for (index, image) in images.enumerated() {
             guard conversationImportIsCurrent(for: key, revision: revision, generation: generation) else { break }
+            defer { preparingConversationImages[binding]?.removeAll { $0.id == preparing[index].id } }
             do {
                 let prepared = try await Task.detached {
                     try ConversationImageImport.prepare(image.data, baseName: image.baseName, cap: uploadLimit)

@@ -96,3 +96,279 @@ extension LivePresentationStore {
         ].joined(separator: " | ")
     }
 }
+
+#if DEBUG
+import HarklightNativeRelay
+
+/// Only the isolated real-sign-in journey can hold its seeded reply response.
+/// Authentication, the POST, and every feed/readback still use the real transport.
+@MainActor @Observable
+final class ChatReplyResponseTestControl {
+    static let shared = ChatReplyResponseTestControl()
+    private(set) var heldOperation = ""
+    private(set) var heldEntry = ""
+    @ObservationIgnored private var gate: ReplyResponseGate?
+    @ObservationIgnored private var observation: Task<Void, Never>?
+
+    func wrap(_ upstream: any ClientAPITransport) -> any ClientAPITransport {
+        guard ProcessInfo.processInfo.arguments.contains("--harklight-test-real-sign-in") else { return upstream }
+        guard ProcessInfo.processInfo.environment["HARKLIGHT_TEST_HELD_REPLY_PATH"] != nil ||
+                ProcessInfo.processInfo.environment["HARKLIGHT_TEST_FAIL_SECOND_UPLOAD"] == "1" else { return upstream }
+        let path = ProcessInfo.processInfo.environment["HARKLIGHT_TEST_HELD_REPLY_PATH"] ?? ""
+        observation?.cancel()
+        let gate = ReplyResponseGate(upstream: upstream, replyPath: path,
+            beforeSend: ProcessInfo.processInfo.environment["HARKLIGHT_TEST_HOLD_REPLY_BEFORE_SEND"] == "1")
+        self.gate = gate
+        heldOperation = ""
+        heldEntry = ""
+        observation = Task { [weak self] in
+            for await held in gate.held {
+                guard !Task.isCancelled else { return }
+                self?.heldOperation = held.operationID.uuidString
+                self?.heldEntry = held.entryID
+            }
+        }
+        return gate
+    }
+
+    func release() {
+        let gate = gate
+        Task {
+            await gate?.release()
+            heldOperation = ""
+            heldEntry = ""
+        }
+    }
+}
+
+/// A transport outage on just the second synthetic image. The first upload
+/// and all allowed retries still go to the isolated Server unchanged.
+@MainActor @Observable
+final class ChatUploadTestFault {
+    static let shared = ChatUploadTestFault()
+    private(set) var firstConfirmed = false
+    private(set) var secondBlocked = false
+    private(set) var firstAttempts = 0
+    var allowsSecond = false
+    private(set) var uploadHeld = false
+    var completedReplyAttempts: Set<String> = []
+    @ObservationIgnored private var heldUpload: CheckedContinuation<Void, Never>?
+    @ObservationIgnored private var didHoldUpload = false
+    @ObservationIgnored private var keys: [UUID] = []
+    @ObservationIgnored let seedsImages = ProcessInfo.processInfo.arguments.contains("--harklight-test-real-sign-in") &&
+        (ProcessInfo.processInfo.environment["HARKLIGHT_TEST_SEED_IMAGES"] == "1" ||
+         ProcessInfo.processInfo.environment["HARKLIGHT_TEST_FAIL_SECOND_UPLOAD"] == "1")
+    @ObservationIgnored let enabled = ProcessInfo.processInfo.arguments.contains("--harklight-test-real-sign-in") &&
+        ProcessInfo.processInfo.environment["HARKLIGHT_TEST_FAIL_SECOND_UPLOAD"] == "1"
+    @ObservationIgnored fileprivate let holdsFirstUpload = ProcessInfo.processInfo.arguments.contains("--harklight-test-real-sign-in") &&
+        ProcessInfo.processInfo.environment["HARKLIGHT_TEST_HOLD_FIRST_UPLOAD"] == "1"
+
+    /// A delay, not a failed upload: after cancellation the test releases this
+    /// request and checks that no reply can be committed from the retired intent.
+    func holdUploadIfNeeded(_ request: APIRequest) async {
+        guard holdsFirstUpload, !didHoldUpload, request.method == .post, request.path == "/v2/files" else { return }
+        didHoldUpload = true
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                heldUpload = continuation
+                uploadHeld = true
+            }
+        } onCancel: {
+            Task { @MainActor in self.releaseUpload() }
+        }
+    }
+
+    func releaseUpload() {
+        let pending = heldUpload
+        heldUpload = nil
+        uploadHeld = false
+        pending?.resume()
+    }
+
+    func rejects(_ request: APIRequest) -> Bool {
+        guard enabled, request.method == .post, request.path == "/v2/files",
+              let key = request.idempotencyKey else { return false }
+        if !keys.contains(key) { keys.append(key) }
+        if keys.first == key { firstAttempts += 1 }
+        if keys.count > 1, keys[1] == key, !allowsSecond { secondBlocked = true; return true }
+        return false
+    }
+
+    func confirmed(_ request: APIRequest, _ response: APIResponse) {
+        guard enabled, request.method == .post, request.path == "/v2/files",
+              request.idempotencyKey == keys.first, (200..<300).contains(response.status) else { return }
+        firstConfirmed = true
+    }
+}
+
+private struct ChatReplyResponseTestControls: View {
+    private let control = ChatReplyResponseTestControl.shared
+    private let upload = ChatUploadTestFault.shared
+    var body: some View {
+        VStack(spacing: 8) {
+        if upload.holdsFirstUpload {
+            ForEach(upload.completedReplyAttempts.sorted(), id: \.self) { attempt in
+                UIDiagnosticsProbe(identifier: "chat-test-completed-reply-attempt-" + attempt,
+                                   summary: attempt)
+            }
+            .onReceive(NotificationCenter.default.publisher(
+                for: Notification.Name("HarklightTestQueuedReplyAttemptCompleted")).receive(on: DispatchQueue.main)) { notification in
+                if let result = notification.object as? String {
+                    upload.completedReplyAttempts.insert(result)
+                }
+            }
+        }
+        if upload.uploadHeld {
+            Button("Release test upload") { upload.releaseUpload() }
+                .accessibilityIdentifier("chat-test-release-upload")
+                .buttonStyle(.bordered).frame(minHeight: 44)
+        }
+        if upload.enabled, upload.secondBlocked {
+            Button("Allow test upload") { upload.allowsSecond = true }
+                .accessibilityIdentifier("chat-test-allow-upload")
+                .accessibilityValue("firstConfirmed=\(upload.firstConfirmed);firstAttempts=\(upload.firstAttempts);allowed=\(upload.allowsSecond)")
+                .buttonStyle(.bordered).frame(minHeight: 44)
+        }
+        if !control.heldEntry.isEmpty {
+            Button("Release test response") { control.release() }
+                .accessibilityIdentifier("chat-test-release-response")
+                .accessibilityValue(control.heldOperation + "|" + control.heldEntry)
+                .buttonStyle(.bordered).frame(minHeight: 44)
+        }
+        }
+    }
+}
+
+/// Fixture-only. Wrap an already authenticated transport in the iOS test runner.
+final class ReplyResponseGate: ClientAPITransport {
+    struct Held: Sendable {
+        let operationID: UUID
+        let entryID: String
+    }
+
+    let held: AsyncStream<Held>
+    private let upstream: any ClientAPITransport
+    private let replyPath: String
+    private let beforeSend: Bool
+    private let gate: Gate
+
+    init(upstream: any ClientAPITransport, replyPath: String, beforeSend: Bool = false) {
+        let signal = AsyncStream<Held>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        self.held = signal.stream
+        self.upstream = upstream
+        self.replyPath = replyPath
+        self.beforeSend = beforeSend
+        self.gate = Gate(signal: signal.continuation)
+    }
+
+    func send(_ request: APIRequest) async throws -> APIResponse {
+        await ChatUploadTestFault.shared.holdUploadIfNeeded(request)
+        try Task.checkCancellation()
+        if await ChatUploadTestFault.shared.rejects(request) {
+            throw APIError(status: 500, token: .internalError, retryable: false, requestID: nil)
+        }
+        if beforeSend, request.method == .post, request.path == replyPath, let key = request.idempotencyKey {
+            // The real outbox already handed off; no Server entry or feed can
+            // replace the pending card before this assertion boundary.
+            await gate.parkFirst(Held(operationID: key, entryID: "before-send"))
+            try Task.checkCancellation()
+        }
+        let response = try await upstream.send(request)
+        await ChatUploadTestFault.shared.confirmed(request, response)
+        if !beforeSend, request.method == .post,
+           request.path == replyPath,
+           let key = request.idempotencyKey,
+           response.status == 200,
+           !response.replayed,
+           let body = try? JSONDecoder().decode(CommittedReply.self, from: response.body),
+           UUID(uuidString: body.entry.client_operation_id) == key {
+            await gate.parkFirst(Held(operationID: key, entryID: body.entry.entry_id))
+        }
+        return response
+    }
+
+    func release() async { await gate.release() }
+
+    func close() {
+        upstream.close()
+        Task { await gate.release() }
+        Task { @MainActor in ChatUploadTestFault.shared.releaseUpload() }
+    }
+
+    func download(_ request: APIRequest, to destination: URL) async throws -> APIResponse {
+        try await upstream.download(request, to: destination)
+    }
+
+    func changeFeed(after: Rev) -> AsyncThrowingStream<FeedEvent, any Error> {
+        upstream.changeFeed(after: after)
+    }
+
+    func changeBatch(after: Rev) async throws -> FeedBatch {
+        try await upstream.changeBatch(after: after)
+    }
+
+    func changeFeed(after: Rev, continuation: String) -> AsyncThrowingStream<FeedEvent, any Error> {
+        upstream.changeFeed(after: after, continuation: continuation)
+    }
+
+    func changeBatch(after: Rev, continuation: String) async throws -> FeedBatch {
+        try await upstream.changeBatch(after: after, continuation: continuation)
+    }
+
+    func changeFeed(after: Rev, continuation: String?, progressKind: Bool)
+        -> AsyncThrowingStream<FeedEvent, any Error> {
+        upstream.changeFeed(after: after, continuation: continuation, progressKind: progressKind)
+    }
+
+    func changeBatch(after: Rev, continuation: String?, progressKind: Bool) async throws -> FeedBatch {
+        try await upstream.changeBatch(after: after, continuation: continuation, progressKind: progressKind)
+    }
+
+    private struct CommittedReply: Decodable {
+        struct Entry: Decodable {
+            let entry_id: String
+            let client_operation_id: String
+        }
+        let entry: Entry
+    }
+
+    private actor Gate {
+        let signal: AsyncStream<Held>.Continuation
+        var consumed = false
+        var releaseResponse: CheckedContinuation<Void, Never>?
+
+        init(signal: AsyncStream<Held>.Continuation) { self.signal = signal }
+
+        func parkFirst(_ held: Held) async {
+            guard !consumed else { return }
+            consumed = true
+            await withCheckedContinuation { waiter in
+                releaseResponse = waiter
+                signal.yield(held)
+                signal.finish()
+            }
+        }
+
+        func release() {
+            consumed = true
+            signal.finish()
+            releaseResponse?.resume()
+            releaseResponse = nil
+        }
+    }
+}
+
+#endif
+
+extension View {
+    @ViewBuilder
+    func chatReplyResponseTestControls() -> some View {
+#if DEBUG
+        // Keep fixture controls away from the native sheet grabber/cutout.
+        // Overlaying the center changes no production layout or card frame.
+        overlay(alignment: .center) { ChatReplyResponseTestControls() }
+#else
+        self
+#endif
+    }
+}

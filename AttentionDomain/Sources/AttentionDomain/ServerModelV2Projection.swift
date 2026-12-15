@@ -109,7 +109,11 @@ public enum ServerModelV2Projection {
                 id: entry.entryID,
                 binding: ConversationBinding(request: key, revision: entry.requestRevision),
                 author: author, sessionHandle: item.itemID, text: entry.text ?? ExactText(""),
-                inReplyTo: entry.inReplyTo, files: entry.files.map(file),
+                inReplyTo: entry.inReplyTo,
+                operationID: author == .person && entry.kind == "reply" &&
+                    (entry.speaker.map { $0.id == key.accountScope } ?? true)
+                    ? entry.clientOperationID.flatMap { UUID(uuidString: $0.rawValue) } : nil,
+                files: entry.files.map(file),
                 contentRedacted: entry.state == "retracted" || entry.state == "withdrawn" ? true : nil,
                 kind: kind, resultStatus: entry.result?.status, conversationSequence: entry.position,
                 speaker: entry.speaker, createdAtMilliseconds: entry.atMs)

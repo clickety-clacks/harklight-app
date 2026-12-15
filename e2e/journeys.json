@@ -140,6 +140,43 @@
         "test": "HarklightE2EUITests/IOS03ChatTests/testChatWithAPictureAndDeliveryStatus"
       },
       {
+        "name": "IOS-03 identical pending messages retain their cards through real confirmation",
+        "areas": [
+          "chat"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testIdenticalPendingMessagesKeepTheirCardsThroughConfirmation"
+      },
+      {
+        "name": "IOS-03 short-name receipt layout stays proportionate",
+        "areas": [
+          "chat"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testShortAgentNameKeepsNormalReceiptSpaceProportionate"
+      },
+      {
+        "name": "IOS-03 long-name receipt layout stays stable at larger text size",
+        "areas": [
+          "chat"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testLongAgentNameKeepsCardsStableAtLargerTextSize"
+      },
+      {
+        "name": "IOS-03 two images survive partial upload failure and explicit retry",
+        "areas": [
+          "chat",
+          "files"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testTwoImagesSurviveOneUploadFailureAndRetry"
+      },
+      {
+        "name": "IOS-03 cancelling queued images restores the draft behind a held earlier send",
+        "areas": [
+          "chat",
+          "files"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testQueuedImageCanBeCancelledWhileEarlierReplyIsHeld"
+      },
+      {
         "name": "IOS-03 an unsent Chat prompt survives a message revision",
         "areas": [
           "chat"
@@ -177,7 +214,8 @@
       {
         "name": "IOS-06 a replacement keeps the earlier chat read-only; chat survives relaunch",
         "areas": [
-          "feed"
+          "feed",
+          "chat"
         ],
         "test": "HarklightE2EUITests/IOS06SecondDeviceTests/testReplacementKeepsTheEarlierChatReadOnlyAndChatSurvivesRelaunch"
       },
@@ -263,6 +301,43 @@
         "test": "HarklightE2EUITests/IOS03ChatTests/testChatWithAPictureAndDeliveryStatus"
       },
       {
+        "name": "IOS-03 identical pending messages retain their cards through real confirmation",
+        "areas": [
+          "chat"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testIdenticalPendingMessagesKeepTheirCardsThroughConfirmation"
+      },
+      {
+        "name": "IOS-03 short-name receipt layout stays proportionate",
+        "areas": [
+          "chat"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testShortAgentNameKeepsNormalReceiptSpaceProportionate"
+      },
+      {
+        "name": "IOS-03 long-name receipt layout stays stable at larger text size",
+        "areas": [
+          "chat"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testLongAgentNameKeepsCardsStableAtLargerTextSize"
+      },
+      {
+        "name": "IOS-03 two images survive partial upload failure and explicit retry",
+        "areas": [
+          "chat",
+          "files"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testTwoImagesSurviveOneUploadFailureAndRetry"
+      },
+      {
+        "name": "IOS-03 cancelling queued images restores the draft behind a held earlier send",
+        "areas": [
+          "chat",
+          "files"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testQueuedImageCanBeCancelledWhileEarlierReplyIsHeld"
+      },
+      {
         "name": "IOS-03 an unsent Chat prompt survives a message revision",
         "areas": [
           "chat"
@@ -300,7 +375,8 @@
       {
         "name": "IOS-06 a replacement keeps the earlier chat read-only; chat survives relaunch",
         "areas": [
-          "feed"
+          "feed",
+          "chat"
         ],
         "test": "HarklightE2EUITests/IOS06SecondDeviceTests/testReplacementKeepsTheEarlierChatReadOnlyAndChatSurvivesRelaunch"
       },
