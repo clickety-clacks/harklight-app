@@ -1,0 +1,172 @@
+import XCTest
+
+/// Opt-in performance journeys against a disposable Server and Agent.
+@MainActor
+final class AppPerformanceTests: XCTestCase {
+    private let inboxCount = 500
+    private let burstCount = 20
+    private let chatCount = 240
+    private let scrollCount = 6
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    func testColdOpen() throws {
+        let driver = try E2EDriver.connect()
+        let agent = try driver.enrollAgent("perf-cold")
+        var newest = ""
+        for index in 1...inboxCount {
+            newest = try agent.send("request", title: "Cached message \(index)", extra: ["--reply"]).title
+        }
+        let phone = try join(driver)
+        defer { phone.app.terminate() }
+        try assertInboxRow(newest, on: phone)
+
+        measureJourney(on: phone.app) {
+            phone.app.terminate()
+            startMeasuring()
+            phone.launch()
+            try assertInboxRow(newest, on: phone)
+        }
+    }
+
+    func testLiveBurst() throws {
+        let driver = try E2EDriver.connect()
+        let agent = try driver.enrollAgent("perf-burst")
+        let phone = try join(driver)
+        defer { phone.app.terminate() }
+        var expectedCount = 0
+
+        measureJourney(on: phone.app) {
+            let batch = UUID().uuidString
+            let driver = agent.driver
+            let identity = agent.identity
+            let sender = agent.senderID
+            let failures = BurstFailures()
+            let count = burstCount
+            expectedCount += count
+            startMeasuring()
+            DispatchQueue.concurrentPerform(iterations: count) { index in
+                do {
+                    try driver.agent(identity, ["send", "--session", "new", "--sender-id", sender,
+                                                "--type", "fyi", "--title", "Live \(batch) \(index)"])
+                } catch {
+                    failures.record()
+                }
+            }
+            XCTAssertEqual(failures.count, 0, "The isolated Agent must accept the live burst")
+            // Each measured batch adds to the original empty account's unseen digest.
+            let expected = "\(expectedCount) unseen"
+            let batchDigest = NSPredicate { _, _ in
+                let digest = phone.app.buttons["inbox-fyi"]
+                return digest.exists && (digest.staticTexts[expected].exists ||
+                    digest.label.range(of: "(?<![0-9])" + expected, options: .regularExpression) != nil)
+            }
+            let received = XCTNSPredicateExpectation(predicate: batchDigest, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [received], timeout: E2EApp.timeout), .completed)
+        }
+    }
+
+    func testUncachedChatOpen() throws {
+        let driver = try E2EDriver.connect()
+        let agent = try driver.enrollAgent("perf-chat")
+        // XCTest discards its first measurement; each iteration opens a different uncached chat.
+        let chats = try (0..<2).map { try seedChat(agent, number: $0) }
+        let phone = try join(driver)
+        defer { phone.app.terminate() }
+        var iteration = 0
+
+        measureJourney(on: phone.app) {
+            let chat = chats[iteration]
+            iteration += 1
+            try phone.open(titled: chat.title)
+            let button = phone.app.buttons["Chat"].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 15))
+            startMeasuring()
+            phone.tapScrolling(button)
+            assertNewestChatEntry(on: phone.app)
+        } cleanup: {
+            phone.closeChat()
+        }
+    }
+
+    func testChatScroll() throws {
+        let driver = try E2EDriver.connect()
+        let agent = try driver.enrollAgent("perf-scroll")
+        let chat = try seedChat(agent, number: 0)
+        let phone = try join(driver)
+        defer { phone.app.terminate() }
+        try phone.open(titled: chat.title)
+        phone.tapScrolling(phone.app.buttons["Chat"].firstMatch)
+        assertNewestChatEntry(on: phone.app)
+        let history = phone.app.scrollViews["conversation-history-scroll"].firstMatch
+
+        measureJourney(on: phone.app) {
+            startMeasuring()
+            for _ in 0..<scrollCount { history.swipeDown() }
+            XCTAssertTrue(history.exists)
+        } cleanup: {
+            for _ in 0..<scrollCount { history.swipeUp() }
+            self.assertNewestChatEntry(on: phone.app)
+        }
+    }
+
+    private func join(_ driver: E2EDriver) throws -> E2EApp {
+        let phone = E2EApp()
+        phone.launch()
+        try phone.join(driver: driver, invitation: driver.invitation(), deviceName: "Performance simulator")
+        return phone
+    }
+
+    private func seedChat(_ agent: E2EUIAgent, number: Int) throws -> E2EUIAgent.Sent {
+        let chat = try agent.send("request", title: "Long chat \(number)", extra: ["--reply"])
+        for index in 1...chatCount {
+            try agent.run(["reply", "--item-id", chat.itemID, "--body", "Synthetic chat entry \(index)"])
+        }
+        return chat
+    }
+
+    private func assertInboxRow(_ title: String, on phone: E2EApp) throws {
+        let query = phone.app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+                        "request-row-", title)).firstMatch
+        XCTAssertTrue(query.waitForExistence(timeout: E2EApp.timeout))
+    }
+
+    private func assertNewestChatEntry(on app: XCUIApplication) {
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: E2EApp.timeout))
+        let newest = history.staticTexts["Synthetic chat entry \(chatCount)"].firstMatch
+        XCTAssertTrue(newest.waitForExistence(timeout: E2EApp.timeout))
+    }
+
+    private func measureJourney(on app: XCUIApplication, _ body: () throws -> Void,
+                                cleanup: () -> Void = {}) {
+        let options = XCTMeasureOptions()
+        options.iterationCount = 1
+        options.invocationOptions = [.manuallyStart, .manuallyStop]
+        measure(metrics: [XCTClockMetric(), XCTHitchMetric(application: app),
+                          XCTStorageMetric(application: app), XCTMemoryMetric(application: app)],
+                options: options) {
+            do {
+                try body()
+                stopMeasuring()
+                cleanup()
+            } catch {
+                XCTFail("The isolated performance journey failed: \(error)")
+            }
+        }
+    }
+}
+
+private final class BurstFailures: @unchecked Sendable {
+    private let lock = NSLock()
+    private var failures = 0
+
+    var count: Int { lock.withLock { failures } }
+
+    func record() {
+        lock.withLock { failures += 1 }
+    }
+}

@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""Run opt-in Harklight iOS performance journeys and retain XCTest samples."""
+import argparse
+import csv
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "e2e"))
+from lib.run import APP_BUNDLE, pick_simulator, register_simulator
+
+JOURNEYS = {
+    "cold-open": "testColdOpen",
+    "live-sync-burst": "testLiveBurst",
+    "uncached-chat-open": "testUncachedChatOpen",
+    "chat-scroll": "testChatScroll",
+}
+SCHEME = "HarklightPerf"
+
+
+def checked(argv, *, log=None, env=None):
+    if log is None:
+        result = subprocess.run(argv, capture_output=True, text=True, env=env)
+    else:
+        with log.open("w") as stream:
+            result = subprocess.run(argv, stdout=stream, stderr=subprocess.STDOUT, env=env)
+    if result.returncode:
+        # Do not print environment, paths, fixture requests, or tool diagnostics.
+        raise RuntimeError(f"{Path(argv[0]).name} exited {result.returncode}")
+    return result.stdout or ""
+
+
+def revision(directory):
+    return checked(["git", "-C", directory, "rev-parse", "HEAD"]).strip()
+
+
+def test_runs(node):
+    if isinstance(node, dict):
+        if isinstance(node.get("testRuns"), list):
+            yield from node["testRuns"]
+        else:
+            for value in node.values():
+                yield from test_runs(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from test_runs(value)
+
+
+def sample_rows(journey, metrics):
+    for run in test_runs(metrics):
+        for metric in run["metrics"]:
+            name = metric.get("identifier") or metric["displayName"]
+            unit = metric["unitOfMeasurement"]
+            if not name or not unit or any(c in name + unit for c in "\t\r\n"):
+                continue
+            for value in metric["measurements"]:
+                if type(value) in (int, float) and math.isfinite(value):
+                    yield journey, name, unit, value
+
+
+def result_data(bundle, kind):
+    return json.loads(checked(["xcrun", "xcresulttool", "get", "test-results", kind,
+                               "--path", bundle]))
+
+
+def summarize(out, writer):
+    results = {}
+    for journey in JOURNEYS:
+        bundle = out / f"{journey}.xcresult"
+        if not bundle.exists():
+            continue
+        try:
+            summary = result_data(bundle, "summary")
+            data = result_data(bundle, "metrics")
+            (out / f"{journey}-metrics.json").write_text(json.dumps(data, indent=2) + "\n")
+            if summary.get("result") != "Passed" or summary.get("passedTests") != 1:
+                results[journey] = {"status": "failed", "samples": 0}
+                continue
+            rows = list(sample_rows(journey, data))
+            writer.writerows(rows)
+            devices = []
+            for configuration in summary.get("devicesAndConfigurations", []):
+                device = configuration.get("device", {})
+                devices.append({key: device[key] for key in ("modelName", "osVersion", "osBuildNumber")
+                                if key in device})
+            results[journey] = {
+                "status": "passed" if rows else "no-measurements",
+                "samples": len(rows),
+                "metrics": sorted({row[1] for row in rows}),
+                "devices": devices,
+            }
+        except (RuntimeError, ValueError, TypeError, KeyError) as error:
+            results[journey] = {"status": "metrics-export-failed", "reason": type(error).__name__}
+    (out / "measurements.json").write_text(json.dumps({
+        "journeys": results,
+        "note": "Only finite XCTest observations are emitted. Metrics absent from the raw XCTest "
+                "result are unavailable; no synthetic zero or derived peak is substituted.",
+    }, indent=2) + "\n")
+    return len(results) == len(JOURNEYS) and all(row["status"] == "passed" for row in results.values())
+
+
+def run_fixture(out, server, agent, device_family, scratch):
+    runtime, kind = pick_simulator(device_family)
+    commit = revision(server)
+    (out / "fixture.json").write_text(json.dumps({
+        "app_commit": revision(ROOT),
+        "server_commit": commit,
+        "agent_version": checked([agent, "--version"]).strip(),
+        "device_family": device_family,
+        "selected_device_type": kind,
+        "selected_runtime": runtime,
+        "xcode": checked(["xcodebuild", "-version"]).splitlines(),
+        "cached_inbox_items": 500,
+        "messages_per_live_burst": 20,
+        "entries_per_chat": 240,
+        "swipes_per_scroll": 6,
+        "recorded_iterations_per_journey": 1,
+        "warmup_iterations_per_journey": 1,
+    }, indent=2) + "\n")
+
+    tool = server / "scripts/e2e-stack/stack"
+    package = Path(os.environ["HARKLIGHT_E2E_SERVER_PACKAGE"]).resolve() if "HARKLIGHT_E2E_SERVER_PACKAGE" in os.environ else None
+    if package is None:
+        package = scratch / "package"
+        checked([ROOT / "e2e/lib/build-server.sh", server, package], log=scratch / "server-build.log")
+    else:
+        if f"source_commit={commit}" not in (package / "BUILD_INFO").read_text().splitlines():
+            raise RuntimeError("Prebuilt Server package source does not match PERF_SERVER_DIR.")
+    stack = scratch / "stack"
+    stack_file = stack / "stack.json"
+    project = ROOT / "HarklightPerformance.xcodeproj"
+    if project.exists():
+        raise RuntimeError("HarklightPerformance.xcodeproj already exists; use a fresh checkout.")
+    simulator = None
+    driver = None
+    try:
+        checked([tool, "up", "--root", stack, "--server-package", package], log=scratch / "stack.log")
+        simulator = checked(["xcrun", "simctl", "create", "Harklight performance", kind, runtime]).strip()
+        register_simulator(simulator)
+        checked(["xcrun", "simctl", "boot", simulator])
+        checked(["xcrun", "simctl", "bootstatus", simulator, "-b"])
+        ca = json.loads(stack_file.read_text())["servers"]["main"]["ca_file"]
+        checked(["xcrun", "simctl", "keychain", simulator, "add-root-cert", ca])
+        checked([ROOT / "Scripts/prepare-test-tls.sh"], log=scratch / "tls.log")
+        checked(["xcodegen", "generate", "--spec", ROOT / "perf/project.yml",
+                 "--project-root", ROOT, "--project", ROOT], log=scratch / "xcodegen.log")
+
+        common = ["xcodebuild", "-project", project, "-scheme", SCHEME,
+                  "-destination", f"id={simulator}", "-derivedDataPath", scratch / "DerivedData",
+                  "CODE_SIGNING_ALLOWED=YES", "CODE_SIGN_IDENTITY=-"]
+        checked(common + ["-resultBundlePath", out / "build.xcresult", "build-for-testing"],
+                log=scratch / "build.log")
+
+        ready = scratch / "driver.url"
+        driver = subprocess.Popen([sys.executable, ROOT / "e2e/lib/driver.py", stack_file,
+                                   tool, agent, scratch / "driver.log", ready, simulator],
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL)
+        until = time.monotonic() + 30
+        while not ready.exists() and driver.poll() is None and time.monotonic() < until:
+            time.sleep(0.2)
+        if not ready.exists():
+            raise RuntimeError("The isolated E2E driver did not start.")
+        url = ready.read_text().strip()
+
+        failed = []
+        for journey, test in JOURNEYS.items():
+            subprocess.run(["xcrun", "simctl", "uninstall", simulator, APP_BUNDLE],
+                           capture_output=True)
+            env = dict(os.environ, TEST_RUNNER_HARKLIGHT_E2E_DRIVER=url,
+                       TEST_RUNNER_HARKLIGHT_E2E_RUN=f"perf-{journey}")
+            with (scratch / f"{journey}.log").open("w") as log:
+                result = subprocess.run(common + [
+                    f"-only-testing:HarklightPerfUITests/AppPerformanceTests/{test}",
+                    "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never",
+                    "-resultBundlePath", out / f"{journey}.xcresult", "test-without-building",
+                ], env=env, stdout=log, stderr=subprocess.STDOUT)
+            if result.returncode:
+                failed.append(journey)
+        if failed:
+            raise RuntimeError("XCTest failed: " + ", ".join(failed))
+    finally:
+        if driver and driver.poll() is None:
+            driver.terminate()
+            driver.wait()
+        if simulator:
+            subprocess.run(["xcrun", "simctl", "shutdown", simulator], capture_output=True)
+            subprocess.run(["xcrun", "simctl", "delete", simulator], capture_output=True)
+        if stack_file.exists():
+            subprocess.run([tool, "down", "--root", stack], capture_output=True)
+        if project.is_dir():
+            shutil.rmtree(project)
+
+
+def interrupt(*_):
+    raise InterruptedError("Performance run terminated.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    if Path.cwd() != ROOT or not args.output.is_absolute():
+        parser.error("Run from the App source root with an absolute output directory.")
+    device = os.getenv("PERF_DEVICE")
+    if device not in {"iphone", "ipad"}:
+        parser.error("PERF_DEVICE must be iphone or ipad.")
+    server = os.getenv("PERF_SERVER_DIR")
+    agent = os.getenv("HARKLIGHT_E2E_AGENT")
+    if not server or not (Path(server) / "scripts/e2e-stack/stack").is_file():
+        parser.error("PERF_SERVER_DIR must contain the Server's e2e stack fixture.")
+    if not agent or not os.access(agent, os.X_OK):
+        parser.error("HARKLIGHT_E2E_AGENT must point to an executable Agent.")
+    resource_helper = Path("/Users/Shared/mac-test-resources/mac-test-resources.py")
+    if resource_helper.is_file() and not os.getenv("MAC_TEST_RUN_ID"):
+        os.execv(sys.executable, [sys.executable, str(resource_helper), "run", "--",
+                                  sys.executable, __file__, str(args.output)])
+
+    out = args.output
+    out.mkdir(parents=True, exist_ok=True)
+    if (out / "samples.tsv").exists() or any(out.glob("*.xcresult")):
+        parser.error("Use a new output directory for each run.")
+    signal.signal(signal.SIGTERM, interrupt)
+    failed = False
+    with (out / "samples.tsv").open("w", newline="") as stream, tempfile.TemporaryDirectory(prefix="harklight-perf-") as temp:
+        writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+        writer.writerow(("journey", "metric", "unit", "value"))
+        stream.flush()
+        try:
+            run_fixture(out, Path(server).resolve(), Path(agent).resolve(),
+                        {"iphone": "iPhone", "ipad": "iPad"}[device], Path(temp))
+        except (RuntimeError, OSError, ValueError, KeyError) as error:
+            failed = True
+            # Avoid copying unexpected OS errors that can include checkout paths.
+            detail = str(error) if type(error) is RuntimeError else type(error).__name__
+            (out / "failure.txt").write_text(detail + "\n")
+            print(detail, file=sys.stderr)
+        exported = summarize(out, writer)
+    if failed or not exported:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
