@@ -357,7 +357,14 @@ struct E2EApp {
                 CGRect(x: window.minX, y: panel.minY, width: panel.minX - window.minX, height: panel.height),
                 CGRect(x: panel.maxX, y: panel.minY, width: window.maxX - panel.maxX, height: panel.height)
             ]
-            if let backdrop = regions.filter({ !$0.isEmpty }).max(by: { $0.width * $0.height < $1.width * $1.height }) {
+            // With the keyboard open, the large bottom band is keyboard,
+            // not dismissal backdrop; the top band may be the status bar.
+            // Use a measured side band at the panel's height in that case.
+            let candidates = app.keyboards.firstMatch.exists ? Array(regions.suffix(2)) : regions
+            let keyboards = app.keyboards.allElementsBoundByIndex.map(\.frame)
+            if let backdrop = candidates.filter({ candidate in
+                usable(candidate) && !keyboards.contains { $0.intersects(candidate) }
+            }).max(by: { $0.width * $0.height < $1.width * $1.height }) {
                 host.coordinate(withNormalizedOffset: .zero)
                     .withOffset(CGVector(dx: backdrop.midX - window.minX, dy: backdrop.midY - window.minY)).tap()
             } else {

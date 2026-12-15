@@ -2230,6 +2230,8 @@ private struct ConversationTurnView: View {
                 sender: authorLabel,
                 time: timestamp.map(timestamps.label(for:)),
                 revision: turn.binding.revision != 1 ? turn.binding.revision : nil)
+                .accessibilityIdentifier(turn.text.rawValue.isEmpty || turn.kind == .unrecognized || turn.contentRedacted == true
+                    ? "conversation-turn-" + turn.id.rawValue : "conversation-message-heading")
             if isUnread {
                 HStack(spacing: 6) {
                     Circle().fill(.hkLink).frame(width: 7, height: 7).accessibilityHidden(true)
@@ -2259,6 +2261,7 @@ private struct ConversationTurnView: View {
                         .harklightType(.chatTurn, scalesWithMessageText: true)
                         .foregroundStyle(.hkText)
                         .textSelection(.enabled)
+                        .accessibilityIdentifier("conversation-turn-" + turn.id.rawValue)
                 }
             }
             ForEach(turn.kind == .unrecognized ? [] : attachments) { attachment in
@@ -2303,7 +2306,6 @@ private struct ConversationTurnView: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("conversation-turn-" + turn.id.rawValue)
         .onChange(of: receiptAnnouncement) { _, announcement in
             guard UIAccessibility.isVoiceOverRunning, let announcement else { return }
             // Queue the changed receipt without moving focus or interrupting
