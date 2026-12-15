@@ -15,6 +15,12 @@ public final class HTTPSClientAPITransport: ClientAPITransport, @unchecked Senda
 
     /// `baseURL` is the device listener, for example `https://host:port`.
     public convenience init(baseURL: URL, clientIdentity: TrustedKeychainIdentity, trustedRootDER: Data) throws {
+        try self.init(baseURL: baseURL, clientIdentity: clientIdentity, trustedRootDER: trustedRootDER,
+                      feedIdleInterval: .seconds(60))
+    }
+
+    convenience init(baseURL: URL, clientIdentity: TrustedKeychainIdentity, trustedRootDER: Data,
+                     feedIdleInterval: Duration) throws {
         guard baseURL.scheme == "https", let host = baseURL.host?.lowercased(), !host.isEmpty else {
             throw ClientConnectionError.invalidEndpoint
         }
@@ -22,7 +28,8 @@ public final class HTTPSClientAPITransport: ClientAPITransport, @unchecked Senda
             throw ClientConnectionError.invalidTrustAnchor
         }
         self.init(baseURL: baseURL, configuration: Self.deviceConfiguration(),
-                  delegate: DeviceCertificateDelegate(host: host, identity: clientIdentity.value, root: root))
+                  delegate: DeviceCertificateDelegate(host: host, identity: clientIdentity.value, root: root),
+                  feedIdleInterval: feedIdleInterval)
     }
 
     /// The web HTTPS origin uses system trust and no browser credentials.
