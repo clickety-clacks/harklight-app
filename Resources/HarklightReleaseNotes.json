@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "hosted-agent-setup-link",
+          "symbol": "arrow.up.right.square",
+          "title": "Open Hosted agent setup from Settings",
+          "detail": "Connect an agent opens the Hosted setup page directly from Settings."
+        },
+        {
           "id": "chat-stable-cards-and-receipts",
           "symbol": "checkmark.bubble",
           "title": "Follow your Chat message",
