@@ -126,7 +126,7 @@ public final class ServerModelSyncWriter: SyncModelWriting, @unchecked Sendable 
             let response = try await transport.send(.get(path, query: query))
             let page = try APIEntriesPage(json: JSONValue.parse(response.body))
             pages.append(page)
-            if pages.count == 1, page.older {
+            if pages.count == 1, page.older, !store.snapshot.loadedEntryItems.contains(itemID) {
                 try Task.checkCancellation()
                 try store.apply([page], of: itemID, complete: false, generation: generation)
                 onNewestPage()

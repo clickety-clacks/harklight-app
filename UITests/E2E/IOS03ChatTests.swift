@@ -63,6 +63,14 @@ final class IOS03ChatTests: XCTestCase {
     }
 
     func testNewestUncachedPageAppearsBeforeOlderHistory() throws {
+        try verifyProgressiveHistory(manuallyScrolled: false)
+    }
+
+    func testManuallyScrolledPageStaysPutWhenOlderHistoryArrives() throws {
+        try verifyProgressiveHistory(manuallyScrolled: true)
+    }
+
+    private func verifyProgressiveHistory(manuallyScrolled: Bool) throws {
         let driver = try E2EDriver.connect()
         let agent = try driver.enrollAgent("chat-pages")
         let request = try agent.send("request", title: "Paged Chat", extra: ["--reply"])
@@ -99,12 +107,30 @@ final class IOS03ChatTests: XCTestCase {
         device.attachScreen("chat-newest-page-older-held")
         XCTAssertTrue(heldState.contains("loaded=false"), heldState)
         XCTAssertTrue(heldState.contains("turns=200"), "The entire newest page must publish: \(heldState)")
-        let original = newest.frame
-        device.attachScreen("chat-newest-page-older-held")
+        var anchoredMessage = newest
+        if manuallyScrolled {
+            let openingFrame = newest.frame
+            history.swipeDown(velocity: .slow)
+            XCTAssertTrue(!newest.isHittable || abs(newest.frame.minY - openingFrame.minY) > 2,
+                          "The person must actually move away from the opening position")
+            let visibleEarlier = history.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "History "))
+                .allElementsBoundByIndex.filter {
+                    $0.label != newest.label && $0.isHittable &&
+                    $0.frame.minY >= history.frame.minY && $0.frame.maxY <= history.frame.maxY
+                }
+            let selectedText = try XCTUnwrap(visibleEarlier.first,
+                "An earlier message must be fully visible after scrolling").label
+            anchoredMessage = history.staticTexts.matching(NSPredicate(format: "label == %@", selectedText)).firstMatch
+            XCTAssertTrue(release.exists)
+            XCTAssertTrue(state.label.contains("loaded=false"))
+            device.attachScreen("chat-manual-position-older-held")
+        }
+        let original = anchoredMessage.frame
         release.tap()
         try eventually("all history completes") { state.label.contains("loaded=true") }
-        XCTAssertTrue(newest.isHittable)
-        XCTAssertEqual(newest.frame.minY, original.minY, accuracy: 2, "Older history must not move the opening position")
+        XCTAssertTrue(anchoredMessage.isHittable)
+        XCTAssertEqual(anchoredMessage.frame.minY, original.minY, accuracy: 2,
+                       "Older history must not move the selected message")
         device.attachScreen("chat-all-pages-position-retained")
         let oldest = history.staticTexts.matching(NSPredicate(format: "label == %@", "History 1 \(driver.run)")).firstMatch
         for _ in 0..<80 {
