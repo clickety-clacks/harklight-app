@@ -661,7 +661,9 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
               }) else { return }
         defer { lock.withLock { _ = checkingReplyItems.remove(itemID) } }
         do {
-            try await modelWriter.loadEntries(of: itemID)
+            try await modelWriter.loadEntries(of: itemID) { [weak self] in
+                self?.publishModel()
+            }
             lock.withLock { _ = pausedReplyChecks.remove(itemID) }
             publishModel()
         } catch where Task.isCancelled || error is CancellationError {

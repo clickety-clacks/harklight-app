@@ -275,6 +275,13 @@
           "fyi-progress"
         ],
         "test": "HarklightE2EUITests/PersonSeenSwipeTests/testRightSwipeChangesPersonSeenOnMessagesAndFYIs"
+      },
+      {
+        "name": "IOS-03 newest uncached Chat page before older history",
+        "areas": [
+          "chat"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testNewestUncachedPageAppearsBeforeOlderHistory"
       }
     ],
     "ios-ipad": [
@@ -436,6 +443,13 @@
           "fyi-progress"
         ],
         "test": "HarklightE2EUITests/PersonSeenSwipeTests/testRightSwipeChangesPersonSeenOnMessagesAndFYIs"
+      },
+      {
+        "name": "IOS-03 newest uncached Chat page before older history",
+        "areas": [
+          "chat"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testNewestUncachedPageAppearsBeforeOlderHistory"
       }
     ],
     "hosted-ios-iphone": [

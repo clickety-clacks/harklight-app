@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "chat-newest-page-first",
+          "symbol": "bubble.left.and.bubble.right",
+          "title": "Open long chats sooner",
+          "detail": "The newest messages appear while older Chat history continues loading. Your place stays steady as the rest arrives."
+        },
+        {
           "id": "account-connection-wording",
           "symbol": "person.crop.circle",
           "title": "Clearer account connection instructions",

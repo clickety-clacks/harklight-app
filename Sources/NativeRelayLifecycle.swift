@@ -1098,7 +1098,7 @@ final class NativeRelayLifecycle {
               key.accountScope == expected.identity.personID else { return true }
         do {
             try await connection.loadEntriesIfNeeded(itemID: key.messageID)
-            return true
+            return !Task.isCancelled && v2Connection === connection && context == expected
         } catch is CancellationError {
             return false
         } catch {

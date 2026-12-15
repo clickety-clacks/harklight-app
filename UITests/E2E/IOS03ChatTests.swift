@@ -62,6 +62,56 @@ final class IOS03ChatTests: XCTestCase {
         phone.attachScreen("chat-picture")
     }
 
+    func testNewestUncachedPageAppearsBeforeOlderHistory() throws {
+        let driver = try E2EDriver.connect()
+        let agent = try driver.enrollAgent("chat-pages")
+        let request = try agent.send("request", title: "Paged Chat", extra: ["--reply"])
+        // Real entries precede this device's enrollment, so no live-feed copy
+        // or previously opened Chat can satisfy the newest-page assertion.
+        for index in 1...205 {
+            _ = try agent.run(["reply", "--item-id", request.itemID,
+                               "--body", "History \(index) \(driver.run)"])
+        }
+        let device = E2EApp()
+        let app = device.app
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/")
+        let path = try XCTUnwrap(request.itemID.addingPercentEncoding(withAllowedCharacters: allowed))
+        app.launchEnvironment["HARKLIGHT_TEST_HOLD_OLDER_ENTRIES_PATH"] = "/v2/items/\(path)/entries"
+        device.launch()
+        defer { app.terminate() }
+        try device.join(driver: driver, invitation: try driver.invitation(), deviceName: "Chat pages \(driver.run)")
+        try device.open(titled: request.title)
+        device.tapScrolling(app.buttons["Chat"].firstMatch)
+        let release = app.buttons["chat-test-release-response"]
+        XCTAssertTrue(release.waitForExistence(timeout: E2EApp.timeout), app.debugDescription)
+        XCTAssertTrue((release.value as? String)?.hasSuffix("|older-page") == true)
+        let state = app.descendants(matching: .any)["chat-test-history-state"].firstMatch
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        let newest = history.staticTexts.matching(NSPredicate(format: "label == %@", "History 205 \(driver.run)")).firstMatch
+        try eventually("newest page visible while older response remains held") { newest.exists && newest.isHittable }
+        XCTAssertTrue(release.exists, "Newest content must appear before releasing older history")
+        XCTAssertTrue(state.label.contains("loaded=false"))
+        let original = newest.frame
+        device.attachScreen("chat-newest-page-older-held")
+        release.tap()
+        try eventually("all history completes") { state.label.contains("loaded=true") }
+        XCTAssertTrue(newest.isHittable)
+        XCTAssertEqual(newest.frame.minY, original.minY, accuracy: 2, "Older history must not move the opening position")
+        device.attachScreen("chat-all-pages-position-retained")
+        let oldest = history.staticTexts.matching(NSPredicate(format: "label == %@", "History 1 \(driver.run)")).firstMatch
+        for _ in 0..<80 {
+            if oldest.exists && oldest.isHittable { break }
+            history.swipeDown(velocity: .fast)
+        }
+        XCTAssertTrue(oldest.exists && oldest.isHittable, "Oldest real entry is available after releasing history")
+        device.attachScreen("chat-oldest-page-loaded")
+        device.closeChat()
+        device.tapScrolling(app.buttons["Chat"].firstMatch)
+        try eventually("saved read position survives cached reopen") { oldest.exists && oldest.isHittable }
+        XCTAssertFalse(release.exists, "Cached completed history needs no held older request")
+    }
+
     func testUnsentPromptSurvivesMessageRevision() throws {
         let driver = try E2EDriver.connect()
         let agent = try driver.enrollAgent("chat-draft")

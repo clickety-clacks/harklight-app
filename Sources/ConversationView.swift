@@ -322,7 +322,7 @@ struct ConversationPanel: View {
         .accessibilityAction(.escape) { dismissChat() }
         .accessibilityAction(named: "Dismiss chat") { dismissChat() }
         .uiDiagnostics("conversation-ui-diagnostics", store.uiDiagnosticSummary(for: key, revision: revision))
-        .chatReplyResponseTestControls()
+        .chatReplyResponseTestControls(historyLoaded: loadedHistoryKey == key, turnCount: thread?.turns.count ?? 0)
         .sheet(item: $inspectedFile) { file in
             NavigationStack {
                 Form {

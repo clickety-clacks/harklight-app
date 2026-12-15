@@ -103,11 +103,13 @@ public final class ServerModelSyncWriter: SyncModelWriting, @unchecked Sendable 
     }
 
     /// Reads an opened item's entries, newest page first and then each older
-    /// page, and saves them together. An entry that cannot be read is
+    /// page. Publishes the first page as incomplete while older pages load,
+    /// then saves the full history together. An entry that cannot be read is
     /// reported with its id and the page's position and skipped; the item
     /// then stays not loaded, so its entries are read again when it is next
     /// opened (review L-16).
-    public func loadEntries(of itemID: ExactText) async throws {
+    public func loadEntries(of itemID: ExactText,
+                            onNewestPage: @Sendable () -> Void = {}) async throws {
         let generation = store.syncPosition.generation
         var pages: [APIEntriesPage] = []
         var before: ExactText?
@@ -124,6 +126,11 @@ public final class ServerModelSyncWriter: SyncModelWriting, @unchecked Sendable 
             let response = try await transport.send(.get(path, query: query))
             let page = try APIEntriesPage(json: JSONValue.parse(response.body))
             pages.append(page)
+            if pages.count == 1, page.older {
+                try Task.checkCancellation()
+                try store.apply([page], of: itemID, complete: false, generation: generation)
+                onNewestPage()
+            }
             for resource in page.unreadable {
                 errors.report(ErrorLogReport(concern: .sync, connectionRole: .request, operation: "load_entries",
                     phase: "entry", reason: .app("decode_failed"), initiator: .unknown, retryable: false,
@@ -136,6 +143,7 @@ public final class ServerModelSyncWriter: SyncModelWriting, @unchecked Sendable 
             guard let oldest = page.entries.min(by: { $0.position < $1.position }) else { break }
             before = oldest.entryID
         }
+        try Task.checkCancellation()
         try store.apply(pages, of: itemID, complete: complete, generation: generation)
     }
 
