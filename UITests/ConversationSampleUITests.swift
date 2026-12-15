@@ -950,6 +950,8 @@ final class ConversationSampleUITests: XCTestCase {
                 composer.tap()
                 composer.typeText(draft)
                 XCTAssertTrue(keyboard.waitForExistence(timeout: 5), app.debugDescription)
+                XCTAssertTrue(newestReply.isHittable || button.exists,
+                              "Opening the keyboard must keep the newest reply reachable.\n\(app.debugDescription)")
                 if button.exists {
                     capture("scroll-to-bottom-\(state)-keyboard-ready", app)
                     let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: button)
