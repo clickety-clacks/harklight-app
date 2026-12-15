@@ -138,7 +138,7 @@ final class AppPerformanceTests: XCTestCase {
             let bottom = phone.app.buttons["Scroll to bottom"].firstMatch
             XCTAssertTrue(bottom.waitForExistence(timeout: E2EApp.timeout))
             bottom.tap()
-            try phone.eventually("the newest message is visible before the next iteration") {
+            try self.eventually("the newest message is visible before the next iteration") {
                 self.isVisible(newest, in: history)
             }
         }
