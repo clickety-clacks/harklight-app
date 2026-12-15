@@ -845,6 +845,21 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                             return true
                         }
                     }
+                    #if DEBUG
+                    if ProcessInfo.processInfo.arguments.contains("--harklight-test-real-sign-in"),
+                       ProcessInfo.processInfo.environment["HARKLIGHT_TEST_HOLD_FIRST_UPLOAD"] == "1" {
+                        // Observe this exact worker only after preparation/handoff
+                        // returned. A retired operation must own neither durable
+                        // queued intent nor pending/failed outbox work.
+                        let queued = try repository.queuedChatMessages(context: context)
+                        let writes = await (outbox.pending + outbox.failedWrites)
+                        let retired = !queued.contains { $0.operationID == operation } &&
+                            !writes.contains { $0.id == operation }
+                        NotificationCenter.default.post(
+                            name: Notification.Name("HarklightTestQueuedReplyAttemptCompleted"),
+                            object: operation.uuidString.lowercased() + (retired ? "|retired" : "|retained"))
+                    }
+                    #endif
                 case .saved, .acceptedPendingReplay, .rejected:
                     continue
                 }

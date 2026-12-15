@@ -438,6 +438,10 @@ final class IOS03ChatTests: XCTestCase {
         releaseUpload.tap()
         try eventually("the image transport delay is removed before checking for unwanted sends") { !releaseUpload.exists }
         release.tap()
+        let cancelledOperation = String(cardID.dropFirst("conversation-card-local-operation-".count))
+        let completedAttempt = app.staticTexts["chat-test-completed-reply-attempt-" + cancelledOperation + "|retired"]
+        XCTAssertTrue(completedAttempt.waitForExistence(timeout: E2EApp.timeout),
+                      "the exact cancelled worker finishes with no queued or outbox work")
         try eventually("only the first explicit send commits") {
             let result = try agent.run(["message-entries", "--item-id", request.itemID])
             let entries = result.json?["entries"] as? [[String: Any]] ?? []

@@ -151,6 +151,7 @@ final class ChatUploadTestFault {
     private(set) var firstAttempts = 0
     var allowsSecond = false
     private(set) var uploadHeld = false
+    var completedReplyAttempts: Set<String> = []
     @ObservationIgnored private var heldUpload: CheckedContinuation<Void, Never>?
     @ObservationIgnored private var didHoldUpload = false
     @ObservationIgnored private var keys: [UUID] = []
@@ -205,6 +206,10 @@ private struct ChatReplyResponseTestControls: View {
     private let upload = ChatUploadTestFault.shared
     var body: some View {
         VStack(spacing: 8) {
+        ForEach(upload.completedReplyAttempts.sorted(), id: \.self) { attempt in
+            UIDiagnosticsProbe(identifier: "chat-test-completed-reply-attempt-" + attempt,
+                               summary: attempt)
+        }
         if upload.uploadHeld {
             Button("Release test upload") { upload.releaseUpload() }
                 .accessibilityIdentifier("chat-test-release-upload")
@@ -222,6 +227,12 @@ private struct ChatReplyResponseTestControls: View {
                 .accessibilityValue(control.heldOperation + "|" + control.heldEntry)
                 .buttonStyle(.bordered).frame(minHeight: 44)
         }
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: Notification.Name("HarklightTestQueuedReplyAttemptCompleted")).receive(on: DispatchQueue.main)) { notification in
+            if let result = notification.object as? String {
+                upload.completedReplyAttempts.insert(result)
+            }
         }
     }
 }
