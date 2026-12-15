@@ -148,7 +148,26 @@ final class AppPerformanceTests: XCTestCase {
         let phone = E2EApp()
         phone.app.launchEnvironment["HARKLIGHT_PERF_DISPLAY_CHANNEL"] = displayChannel
         phone.launch()
-        try phone.join(driver: driver, invitation: driver.invitation(), deviceName: "Performance simulator")
+        phone.submitInvitation(try driver.invitation())
+        let code = phone.submitJoin(deviceName: "Performance simulator")
+        _ = try driver.approve(code: code)
+        let notificationChoice = phone.app.buttons["Turn on notifications"]
+        try eventually("the performance fixture reaches the Inbox", timeout: 180) {
+            if phone.inboxReady.exists || phone.accountNameField.exists { return true }
+            if notificationChoice.exists {
+                // Use the body action below the notification opt-in button.
+                // The identical top-bar action would leave this page.
+                let bodyDecline = phone.app.buttons.matching(identifier: "Not now").allElementsBoundByIndex
+                    .first { $0.isHittable && $0.frame.minY > notificationChoice.frame.maxY }
+                bodyDecline?.tap()
+            } else if phone.app.staticTexts["Waiting for approval"].exists {
+                phone.tapFirstShown(["Check again"])
+            } else {
+                phone.tapFirstShown(["Continue"])
+            }
+            return false
+        }
+        try phone.waitForInbox()
         return phone
     }
 
