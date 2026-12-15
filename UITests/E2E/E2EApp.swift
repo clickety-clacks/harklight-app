@@ -360,15 +360,30 @@ struct E2EApp {
             // With the keyboard open, the large bottom band is keyboard,
             // not dismissal backdrop; the top band may be the status bar.
             // Use a measured side band at the panel's height in that case.
-            let candidates = app.keyboards.firstMatch.exists ? Array(regions.suffix(2)) : regions
+            let hasKeyboard = app.keyboards.firstMatch.exists
             let keyboards = app.keyboards.allElementsBoundByIndex.map(\.frame)
-            if let backdrop = candidates.filter({ candidate in
-                usable(candidate) && !keyboards.contains { $0.intersects(candidate) }
-            }).max(by: { $0.width * $0.height < $1.width * $1.height }) {
+            guard (!hasKeyboard || !keyboards.isEmpty), keyboards.allSatisfy(usable) else {
+                XCTFail("invalid keyboard dismissal geometry: \(geometry), keyboards=\(keyboards)")
+                return
+            }
+            var candidates = (hasKeyboard ? Array(regions.suffix(2)) : regions).filter(usable)
+            for keyboard in keyboards {
+                candidates = candidates.flatMap { region -> [CGRect] in
+                    let covered = region.intersection(keyboard)
+                    guard usable(covered) else { return [region] }
+                    return [
+                        CGRect(x: region.minX, y: region.minY, width: region.width, height: covered.minY - region.minY),
+                        CGRect(x: region.minX, y: covered.maxY, width: region.width, height: region.maxY - covered.maxY),
+                        CGRect(x: region.minX, y: covered.minY, width: covered.minX - region.minX, height: covered.height),
+                        CGRect(x: covered.maxX, y: covered.minY, width: region.maxX - covered.maxX, height: covered.height)
+                    ].filter(usable)
+                }
+            }
+            if let backdrop = candidates.max(by: { $0.width * $0.height < $1.width * $1.height }) {
                 host.coordinate(withNormalizedOffset: .zero)
                     .withOffset(CGVector(dx: backdrop.midX - window.minX, dy: backdrop.midY - window.minY)).tap()
             } else {
-                XCTFail("the Chat popover has no exposed dismissal backdrop: \(geometry)")
+                XCTFail("the Chat popover has no exposed dismissal backdrop: \(geometry), keyboards=\(keyboards)")
             }
         } else {
             // No dismiss region exposed: tap just left of the popover, over the message list.
