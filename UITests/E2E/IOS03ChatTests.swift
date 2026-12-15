@@ -91,7 +91,14 @@ final class IOS03ChatTests: XCTestCase {
         let newest = history.staticTexts.matching(NSPredicate(format: "label == %@", "History 205 \(driver.run)")).firstMatch
         try eventually("newest page visible while older response remains held") { newest.exists && newest.isHittable }
         XCTAssertTrue(release.exists, "Newest content must appear before releasing older history")
-        XCTAssertTrue(state.label.contains("loaded=false"))
+        let heldState = state.label
+        let heldTree = XCTAttachment(string: app.debugDescription)
+        heldTree.name = "chat-older-page-held-hierarchy"
+        heldTree.lifetime = .keepAlways
+        add(heldTree)
+        device.attachScreen("chat-newest-page-older-held")
+        XCTAssertTrue(heldState.contains("loaded=false"), heldState)
+        XCTAssertTrue(heldState.contains("turns=200"), "The entire newest page must publish: \(heldState)")
         let original = newest.frame
         device.attachScreen("chat-newest-page-older-held")
         release.tap()

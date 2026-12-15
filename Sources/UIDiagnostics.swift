@@ -281,10 +281,11 @@ final class ReplyResponseGate: ClientAPITransport {
         let response = try await upstream.send(request)
         if request.method == .get, request.path == olderEntriesPath,
            request.query["before"] != nil, response.status == 200 {
+            let readID = UUID()
             await withTaskCancellationHandler {
-                await gate.parkFirst(Held(operationID: UUID(), entryID: "older-page"))
+                await gate.parkOlderRead(readID)
             } onCancel: {
-                Task { await self.gate.release() }
+                Task { await self.gate.cancelOlderRead(readID) }
             }
             try Task.checkCancellation()
         }
@@ -350,6 +351,9 @@ final class ReplyResponseGate: ClientAPITransport {
         let signal: AsyncStream<Held>.Continuation
         var consumed = false
         var releaseResponse: CheckedContinuation<Void, Never>?
+        var olderReadsReleased = false
+        var olderReads: [UUID: CheckedContinuation<Void, Never>] = [:]
+        var canceledOlderReads: Set<UUID> = []
 
         init(signal: AsyncStream<Held>.Continuation) { self.signal = signal }
 
@@ -363,7 +367,27 @@ final class ReplyResponseGate: ClientAPITransport {
             }
         }
 
+        // Every overlapping history read stays behind the same explicit
+        // fixture boundary. Canceling one view task cannot release another.
+        func parkOlderRead(_ id: UUID) async {
+            guard !olderReadsReleased, !Task.isCancelled,
+                  !canceledOlderReads.contains(id) else { return }
+            await withCheckedContinuation { waiter in
+                olderReads[id] = waiter
+                signal.yield(Held(operationID: id, entryID: "older-page"))
+            }
+        }
+
+        func cancelOlderRead(_ id: UUID) {
+            canceledOlderReads.insert(id)
+            olderReads.removeValue(forKey: id)?.resume()
+        }
+
         func release() {
+            olderReadsReleased = true
+            let waiters = olderReads.values
+            olderReads.removeAll()
+            for waiter in waiters { waiter.resume() }
             consumed = true
             signal.finish()
             releaseResponse?.resume()

@@ -661,9 +661,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
               }) else { return }
         defer { lock.withLock { _ = checkingReplyItems.remove(itemID) } }
         do {
-            try await modelWriter.loadEntries(of: itemID) { [weak self] in
-                self?.publishModel()
-            }
+            try await modelWriter.loadEntries(of: itemID)
             lock.withLock { _ = pausedReplyChecks.remove(itemID) }
             publishModel()
         } catch where Task.isCancelled || error is CancellationError {
@@ -1384,7 +1382,9 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         if item.chat.available == nil { _ = try? await fetchCurrentItem(itemID) }
         guard !model.snapshot.loadedEntryItems.contains(itemID) else { return }
         do {
-            try await modelWriter.loadEntries(of: itemID)
+            try await modelWriter.loadEntries(of: itemID) { [weak self] in
+                self?.publishModel()
+            }
             errors.resolve(concern: .snapshot, operation: "load_entries")
             publishModel()
         } catch is CancellationError {
