@@ -602,12 +602,6 @@ private struct ConversationHistoryContent: View, Equatable {
         }
     }
 
-    // A requested bottom edge remains authoritative while the lazy stack refines
-    // its height. User scrolling clears that edge and resumes proximity-based UI.
-    private var showsScrollToBottom: Bool {
-        isAwayFromBottom && scrollPosition.edge != .bottom
-    }
-
     private var canReportItemFocus: Bool {
         !store.isReadOnly && (!isFYIDetail || NativeFocusSelection.canReportFYIItem(in: store))
     }
@@ -643,27 +637,7 @@ private struct ConversationHistoryContent: View, Equatable {
     }
 
     var body: some View {
-        history.overlay(alignment: .bottomTrailing) {
-            if showsScrollToBottom {
-                Button {
-                    openingPosition.movedByUser()
-                    activatePassivePushContent()
-                    withAnimation(.easeInOut(duration: 0.35)) {
-                        scrollPosition.scrollTo(edge: .bottom)
-                    }
-                } label: {
-                    Image(systemName: "arrow.down")
-                        .font(.body.weight(.semibold))
-                        .frame(minWidth: max(30, jumpLabelSize), minHeight: max(30, jumpLabelSize))
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .controlSize(.regular)
-                .accessibilityLabel("Scroll to bottom")
-                .padding(.trailing, 16)
-                .padding(.bottom, 6)
-            }
-        }
+        history
         .onAppear(perform: refreshTimestampDay)
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             refreshTimestampDay()
@@ -786,10 +760,17 @@ private struct ConversationHistoryContent: View, Equatable {
             // Keep the top and side gaps equal inside presented Chat, and
             // leave the gap inside the scroll content for the dismissal drag.
             .contentMargins(.top, usesPresentationCorners ? 16 : 20, for: .scrollContent)
-            // Regular glass adds 14 points around the label. Reserve room
-            // inside the scroll content for the arrow and its bottom padding.
-            .contentMargins(.bottom, showsScrollToBottom ? 36 + max(30, jumpLabelSize) : 16,
-                            for: .scrollContent)
+            .modifier(ConversationBottomControls(
+                scrollPosition: $scrollPosition,
+                isAwayFromBottom: isAwayFromBottom,
+                jumpLabelSize: jumpLabelSize,
+                jumpToBottom: {
+                    openingPosition.movedByUser()
+                    activatePassivePushContent()
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        scrollPosition.scrollTo(edge: .bottom)
+                    }
+                }))
             .accessibilityIdentifier("conversation-history-scroll")
             .uiDiagnostics("conversation-history-diagnostics",
                 "renderedTurns=\(thread.turns.count) pending=\(pendingSubmissions.count) latestTurn=\(thread.turns.last?.id.rawValue ?? "nil")")
@@ -908,8 +889,13 @@ private struct ConversationHistoryContent: View, Equatable {
 
     private func applyPosition(_ move: ConversationOpeningPosition.Move?, proxy: ScrollViewProxy) {
         switch move {
-        case .target(let turn): proxy.scrollTo(transcript.presentationID(for: turn), anchor: .center)
-        case .restore(let turn): proxy.scrollTo(transcript.presentationID(for: turn), anchor: .top)
+        case .target(let turn):
+            // An explicit destination supersedes the retained opening edge.
+            scrollPosition = ScrollPosition(idType: ExactText.self)
+            proxy.scrollTo(transcript.presentationID(for: turn), anchor: .center)
+        case .restore(let turn):
+            scrollPosition = ScrollPosition(idType: ExactText.self)
+            proxy.scrollTo(transcript.presentationID(for: turn), anchor: .top)
         case .initialNewest, .ownSend:
             // A bound edge survives the lazy layout (including a rotation rebuild);
             // an immediate proxy jump can precede it.
@@ -948,6 +934,40 @@ private struct ConversationHistoryContent: View, Equatable {
 
     private func activatePassivePushContent() {
         NativePushedViewCoordinator.shared.contentWasTouched(key)
+    }
+}
+
+/// Observe scroll position only in the controls, not the history projection.
+private struct ConversationBottomControls: ViewModifier {
+    @Binding var scrollPosition: ScrollPosition
+    let isAwayFromBottom: Bool
+    let jumpLabelSize: CGFloat
+    let jumpToBottom: () -> Void
+
+    func body(content: Content) -> some View {
+        // A requested bottom edge remains authoritative while the lazy stack
+        // refines its height. User scrolling clears it and resumes proximity UI.
+        let showsArrow = isAwayFromBottom && scrollPosition.edge != .bottom
+        content
+            // Regular glass adds 14 points around the label. Reserve room
+            // inside the scroll content for the arrow and its bottom padding.
+            .contentMargins(.bottom, showsArrow ? 36 + max(30, jumpLabelSize) : 16,
+                            for: .scrollContent)
+            .overlay(alignment: .bottomTrailing) {
+                if showsArrow {
+                    Button(action: jumpToBottom) {
+                        Image(systemName: "arrow.down")
+                            .font(.body.weight(.semibold))
+                            .frame(minWidth: max(30, jumpLabelSize), minHeight: max(30, jumpLabelSize))
+                    }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.regular)
+                    .accessibilityLabel("Scroll to bottom")
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 6)
+                }
+            }
     }
 }
 

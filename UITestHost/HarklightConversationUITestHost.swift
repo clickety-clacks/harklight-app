@@ -234,6 +234,7 @@ private struct ConversationScrollTestHost: View {
     @State private var fixture: SampleFixtureDomain
     private let key: RequestKey
     @State private var arrivals = 0
+    @State private var target: ConversationScrollTarget?
 
     init() {
         do {
@@ -280,7 +281,15 @@ private struct ConversationScrollTestHost: View {
                 } catch { preconditionFailure("Cannot receive reply: \(error)") }
             }
             .accessibilityIdentifier("receive-scroll-reply")
-            ConversationPanel(store: fixture.viewModel, key: key, sender: "Example sender", title: "Scroll history")
+            if ProcessInfo.processInfo.arguments.contains("--harklight-test-open-chat-target") {
+                Button("Open earlier reply") {
+                    target = ConversationScrollTarget(serial: (target?.serial ?? 0) + 1,
+                        request: key, turnID: ExactText("scroll-history-10"), replySequence: nil)
+                }
+                .accessibilityIdentifier("open-earlier-chat-reply")
+            }
+            ConversationPanel(store: fixture.viewModel, key: key, sender: "Example sender", title: "Scroll history",
+                              initialScrollTarget: target)
         }
     }
 }

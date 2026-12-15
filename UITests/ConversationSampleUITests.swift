@@ -144,6 +144,36 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(latest.isHittable, "Cached Chat should open at its latest message.\n\(app.debugDescription)")
     }
 
+    func testEarlierTargetInOpenChatRestoresJumpToBottomControl() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-chat-scroll", "--harklight-test-open-chat-target"]
+        app.launch()
+        defer { app.terminate() }
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
+        let latest = history.staticTexts["Cached history row 40. A message to read before the next reply arrives."]
+        let earlier = history.staticTexts["Cached history row 10. A message to read before the next reply arrives."]
+        let arrow = app.buttons["Scroll to bottom"]
+        let atBottom = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in latest.isHittable && !arrow.exists }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [atBottom], timeout: 5), .completed, app.debugDescription)
+        // Change the same input that a notification/reply route supplies, while
+        // retaining the open panel and its initial bottom-edge scroll position.
+        app.buttons["open-earlier-chat-reply"].tap()
+        let atTarget = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in earlier.isHittable && !latest.isHittable }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [atTarget], timeout: 5), .completed, app.debugDescription)
+        capture("chat-open-earlier-target", app)
+        XCTAssertTrue(arrow.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(arrow.isHittable, app.debugDescription)
+        arrow.tap()
+        let returned = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in latest.isHittable && !arrow.exists }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 5), .completed, app.debugDescription)
+        capture("chat-open-target-returned-to-bottom", app)
+    }
+
     func testInlineChatUsesTheSameSenderNameAsThePopover() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else {
             throw XCTSkip("Inline Chat needs an iPad landscape workspace.")
