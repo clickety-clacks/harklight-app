@@ -660,9 +660,11 @@ final class HarklightUITests: XCTestCase {
         let center = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         center.tap()
         try requireKeyboard(app.keyboards.firstMatch.waitForExistence(timeout: 5), duringEntry: false)
+        markSignupObservation("initial_wait", stage: stage)
         let readable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in observedText() != nil },
                                                  object: nil)
         _ = XCTWaiter.wait(for: [readable], timeout: 5)
+        markSignupObservation("initial_read", stage: stage)
         let initial = try readText(observedText())
         if initial == text { return }
         try require(initial.isEmpty, mismatch(initial, expected: text))
@@ -678,19 +680,28 @@ final class HarklightUITests: XCTestCase {
             remaining = remaining.dropFirst(part.count)
             let target = expected
             for _ in 0..<2 {
+                markSignupObservation("progressive_read", stage: stage)
                 let observed = try readText(observedText())
                 if observed == target { break }
                 try require(target.hasPrefix(observed), "other-mismatch")
                 try requireKeyboard(app.keyboards.firstMatch.exists, duringEntry: true)
                 app.typeText(String(target.dropFirst(observed.count)))
+                markSignupObservation("progressive_wait", stage: stage)
                 let updated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                     observedText() == target
                 }, object: nil)
                 if XCTWaiter.wait(for: [updated], timeout: 2) == .completed { break }
             }
+            markSignupObservation("progressive_verify", stage: stage)
             let observed = try readText(observedText())
             try require(observed == target, mismatch(observed, expected: target))
         }
+    }
+
+    private func markSignupObservation(_ operation: String, stage: String) {
+        guard stage == "email" || stage == "code" else { return }
+        // XCTest can abort inside the query before reporting a field category.
+        print("Hosted auth diagnostic: signup_\(stage) observation=\(operation)")
     }
 
     private func completeTestCheckout(in app: XCUIApplication, email: String) throws {
