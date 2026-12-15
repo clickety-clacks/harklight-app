@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "load-saved-inbox-off-main",
+          "symbol": "tray",
+          "title": "Keep Harklight responsive while opening your Inbox",
+          "detail": "Harklight loads your saved Inbox in the background when opening an account."
+        },
+        {
           "id": "account-connection-wording",
           "symbol": "person.crop.circle",
           "title": "Clearer account connection instructions",

@@ -1175,13 +1175,16 @@ final class NativeAppLaunch {
             guard activationGeneration == generation else { return }
         }
         let makePersistence = accountPersistence
-        let (store, fileStorage) = try await Task.detached(priority: .userInitiated) {
+        let directory = try NativeRelayLifecycle.v2Directory(for: context.identity)
+        let (store, fileStorage, initialModel) = try await Task.detached(priority: .userInitiated) {
             let persistence = try makePersistence()
             let fileStorage = try ConversationFileStorage(identity: context.identity)
             let store = try ClientRepository(context: context, persistence: persistence,
                                                  conversationFileReferences: fileStorage)
             try store.migratePendingItemActionsToClientAPI(context: context)
-            return (store, fileStorage)
+            // Only read the model here. Connection setup still owns model writes and publication.
+            let model = ClientAPIv2Connection.loadModel(in: directory)
+            return (store, fileStorage, model)
         }.value
         guard activationGeneration == generation else { return }
         diagnostics.recordPendingActionsRecoveries(store.pendingActionsRecoveries)
@@ -1189,8 +1192,8 @@ final class NativeAppLaunch {
             store: store, context: context, diagnostics: diagnostics,
             replyItemAreaDefaults: .standard, conversationFiles: fileStorage)
         guard activationGeneration == generation else { return }
+        try Task.checkCancellation()
         let presentation = activation.presentation
-        let directory = try NativeRelayLifecycle.v2Directory(for: context.identity)
         let log = ErrorLogStore(fileURL: directory.appendingPathComponent("error-log-v2.json"),
                                 build: Self.errorLogBuild())
         let accountLabel = activeEnrollmentRecord?.errorLogAccountLabel(among: signedInAccounts)
@@ -1200,7 +1203,8 @@ final class NativeAppLaunch {
         observeV2Connection(lifecycle)
         do {
             try lifecycle.activate(store: store, context: context,
-                transport: makeTransport(), legacyReceiptCutoff: activeEnrollmentRecord?.receiptCutoffBeforeOpeningOutbox,
+                transport: makeTransport(), directory: directory, initialModel: initialModel,
+                legacyReceiptCutoff: activeEnrollmentRecord?.receiptCutoffBeforeOpeningOutbox,
                 diagnostics: diagnostics)
         } catch {
             if activationGeneration != generation { return }
@@ -1313,13 +1317,24 @@ final class NativeAppLaunch {
         guard activeEnrollmentRecord?.sameNotificationProfile(as: record) == true,
               lifecycle.isPreparingV2SignOut(for: context) else { return }
         let installation = try enrollment.material(from: record)
+        let generation = activationGeneration
         await lifecycle.deactivate()
-        guard activeEnrollmentRecord?.sameNotificationProfile(as: record) == true,
+        guard activationGeneration == generation,
+              activeEnrollmentRecord?.sameNotificationProfile(as: record) == true,
               case let .live(current) = state, current === presentation else { return }
+        let directory = try NativeRelayLifecycle.v2Directory(for: context.identity)
+        let initialModel = await Task.detached(priority: .userInitiated) {
+            ClientAPIv2Connection.loadModel(in: directory)
+        }.value
+        guard activationGeneration == generation,
+              activeEnrollmentRecord?.sameNotificationProfile(as: record) == true,
+              case let .live(latest) = state, latest === presentation else { return }
+        try Task.checkCancellation()
         observeV2Connection(lifecycle)
         try lifecycle.activate(store: presentation.attentionStore, context: context,
                                      deviceURL: installation.deviceURL, clientIdentity: installation.keychainIdentity,
-                                     trustedRootDER: installation.trustedRootDER,
+                                     trustedRootDER: installation.trustedRootDER, directory: directory,
+                                     initialModel: initialModel,
                                      legacyReceiptCutoff: record.receiptCutoffBeforeOpeningOutbox)
         if let access = lifecycle.v2AccountAccess {
             applyV2AccountAccess(access, for: context)

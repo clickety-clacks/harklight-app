@@ -819,16 +819,19 @@ final class NativeRelayLifecycle {
 
 
     func activate(store: ClientRepository, context: ProfileContext, deviceURL: URL,
-                  clientIdentity: SecIdentity, trustedRootDER: Data, legacyReceiptCutoff: Date?,
+                  clientIdentity: SecIdentity, trustedRootDER: Data, directory: URL,
+                  initialModel: ServerModelV2Store, legacyReceiptCutoff: Date?,
                   diagnostics: NativeClientDiagnosticJournal? = nil) throws {
         let transport = try HTTPSClientAPITransport(baseURL: deviceURL,
             clientIdentity: TrustedKeychainIdentity(clientIdentity), trustedRootDER: trustedRootDER)
         try activate(store: store, context: context, transport: transport,
+                     directory: directory, initialModel: initialModel,
                      legacyReceiptCutoff: legacyReceiptCutoff, diagnostics: diagnostics)
     }
 
     func activate(store: ClientRepository, context: ProfileContext, transport: HTTPSClientAPITransport,
-                  legacyReceiptCutoff: Date? = nil, diagnostics: NativeClientDiagnosticJournal? = nil) throws {
+                  directory: URL, initialModel: ServerModelV2Store, legacyReceiptCutoff: Date? = nil,
+                  diagnostics: NativeClientDiagnosticJournal? = nil) throws {
         let retainedFiles = try ConversationFileStorage(identity: context.identity)
         let attempt = UUID()
 #if DEBUG
@@ -865,7 +868,7 @@ final class NativeRelayLifecycle {
             await self?.receiveV2Show(show, receivedAt: receivedAt, attempt: attempt)
         }
         let connection = try ClientAPIv2Connection(transport: access, repository: store, context: context,
-            directory: Self.v2Directory(for: context.identity), errors: errorLog, foregroundOnlyWrites: true,
+            directory: directory, errors: errorLog, foregroundOnlyWrites: true,
             legacyReceiptCutoff: legacyReceiptCutoff, usesDeviceSessions: transport.usesDeviceSession,
             retainedUploadURL: { try retainedFiles.verifiedUploadURL(for: $0) },
             onLiveState: { [weak self] state in
@@ -896,7 +899,7 @@ final class NativeRelayLifecycle {
                     self.deliverV2ShowIfHydrated(attempt: attempt)
                     self.publishPriorityLevelsUpdate(for: context)
                 }
-            })
+            }, initialModel: initialModel)
         repository = store
         diagnosticJournal = diagnostics
         foregroundProgress.beginSession(transportAttemptID: attempt)
