@@ -234,6 +234,47 @@ final class NativeGuidedTLSTests: XCTestCase {
         XCTAssertEqual(server.requestLine, "GET /v2/me HTTP/1.1")
     }
 
+    func testHTTPSFeedSurvivesPartialLinesThenDisconnectsWhenIdle() async throws {
+        let keyStore = NativeInstallationIdentityStore(namespace: "Harklight.feed-idle." + UUID().uuidString)
+        let identity = try keyStore.loadOrCreate()
+        defer { try? keyStore.retire() }
+
+        // No line ending after "data:" until the last write. The earlier
+        // fragments span two seconds, longer than the 1.5-second idle interval.
+        let server = try LocalEnrollmentTLS(expectedDevice: identity.deviceID, feedChunks: [
+            "id: 5\r\nevent: item\r\ndata: {",
+            #""title":"#,
+            #""Par"#,
+            #"tial li"#,
+            #"ne""#,
+            "}\r",
+            "\n\r\n"
+        ])
+        defer { server.close() }
+        let port = try await server.start()
+        let url = try XCTUnwrap(URL(string: "https://localhost:\(port)"))
+        let transport = try HTTPSClientAPITransport(baseURL: url, clientIdentity: TrustedKeychainIdentity(identity.value),
+                                                    trustedRootDER: server.rootDER, feedIdleInterval: .milliseconds(1500))
+        defer { transport.close() }
+
+        var events = transport.changeFeed(after: 4).makeAsyncIterator()
+        let opened = try await events.next()
+        XCTAssertEqual(opened, .opened(requestID: "partial-feed"))
+        XCTAssertEqual(server.requestLine, "GET /v2/changes?after=4 HTTP/1.1")
+        let event = try await events.next()
+        XCTAssertEqual(event, .change(FeedChange(rev: 5, kind: .item, data: Data(#"{"title":"Partial line"}"#.utf8))))
+
+        do {
+            _ = try await events.next()
+            XCTFail("An open connection with no more bytes must reach the client idle deadline.")
+        } catch ChangeFeedIdleTimeout.expired {
+            let disconnected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in server.clientClosed },
+                                                         object: nil)
+            let result = await XCTWaiter.fulfillment(of: [disconnected], timeout: 5)
+            XCTAssertEqual(result, .completed, "The idle timeout closes the actual TLS connection.")
+        }
+    }
+
     func testJoinSecretIsNotSentToAServerWithDifferentPinnedTrust() async throws {
         let namespace = "Harklight.wrong-join-trust-test." + UUID().uuidString
         let other = try NativeInstallationIdentityStore(namespace: namespace).loadOrCreate()
@@ -846,6 +887,7 @@ private final class LocalEnrollmentTLS: @unchecked Sendable {
     private let replyBody: Data
     private let redirectTo: URL?
     private let stallRequest: Bool
+    private let feedChunks: [String]?
     private let responseFileHash: String?
     private let enrollmentReply: ((String, Data) -> (Int, Data))?
     private var recordedEnrollmentRequests: [(line: String, body: Data)] = []
@@ -862,11 +904,12 @@ private final class LocalEnrollmentTLS: @unchecked Sendable {
 
     init(expectedDevice: String?, replyBody: Data = Data("{\"state\":\"reachable\"}".utf8),
          redirectTo: URL? = nil, stallRequest: Bool = false,
-         responseFileHash: String? = nil,
+         responseFileHash: String? = nil, feedChunks: [String]? = nil,
          enrollmentReply: ((String, Data) -> (Int, Data))? = nil) throws {
         self.replyBody = replyBody
         self.redirectTo = redirectTo
         self.stallRequest = stallRequest
+        self.feedChunks = feedChunks
         self.responseFileHash = responseFileHash
         self.enrollmentReply = enrollmentReply
         let (tls, root) = try LocalEnrollmentTLS.fixtureTLS(expectedDevice: expectedDevice, queue: queue)
@@ -943,7 +986,7 @@ private final class LocalEnrollmentTLS: @unchecked Sendable {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 32 * 1024) { [weak self] data, _, done, error in
             guard let self else { connection.cancel(); return }
             guard error == nil, let data, !data.isEmpty else {
-                if stallRequest { connectionWasClosed = true }
+                if stallRequest || feedChunks != nil { connectionWasClosed = true }
                 connection.cancel()
                 return
             }
@@ -959,6 +1002,16 @@ private final class LocalEnrollmentTLS: @unchecked Sendable {
                     firstRequestLine = header.components(separatedBy: "\r\n").first
                     if stallRequest {
                         receive(connection, buffer: Data())
+                        return
+                    }
+                    if let feedChunks {
+                        let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n" +
+                            "Transfer-Encoding: chunked\r\nRequest-Id: partial-feed\r\n\r\n"
+                        connection.send(content: Data(headers.utf8), completion: .contentProcessed { [weak self] error in
+                            guard error == nil else { return }
+                            self?.sendFeedChunks(feedChunks[...], on: connection)
+                        })
+                        receive(connection, buffer: Data()) // Observe peer closure without ending the response.
                         return
                     }
                     let hashHeader = responseFileHash.map { "X-Harklight-Sha256: \($0)\r\n" } ?? ""
@@ -983,6 +1036,17 @@ private final class LocalEnrollmentTLS: @unchecked Sendable {
             }
             if done { connection.cancel() } else { receive(connection, buffer: next) }
         }
+    }
+
+    private func sendFeedChunks(_ remaining: ArraySlice<String>, on connection: NWConnection) {
+        guard let chunk = remaining.first else { return } // Leave the HTTP body open.
+        let frame = "\(String(chunk.utf8.count, radix: 16))\r\n\(chunk)\r\n"
+        connection.send(content: Data(frame.utf8), completion: .contentProcessed { [weak self] error in
+            guard let self, error == nil else { return }
+            queue.asyncAfter(deadline: .now() + .milliseconds(400)) { [weak self] in
+                self?.sendFeedChunks(remaining.dropFirst(), on: connection)
+            }
+        })
     }
 
     func close() {

@@ -839,7 +839,13 @@
           "id": "chat-newest-page-first",
           "symbol": "bubble.left.and.bubble.right",
           "title": "Open long chats sooner",
-          "detail": "The newest page of messages appears while older Chat history continues loading. Your place stays steady as earlier messages finish loading, and previously loaded chats remain available during refresh."
+          "detail": "The newest page of messages appears while older Chat history continues loading. Your place stays steady as earlier messages finish loading."
+        },
+        {
+          "id": "load-saved-inbox-off-main",
+          "symbol": "tray",
+          "title": "Keep Harklight responsive while opening your Inbox",
+          "detail": "Harklight loads your saved Inbox in the background when opening an account."
         },
         {
           "id": "account-connection-wording",

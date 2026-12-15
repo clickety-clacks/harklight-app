@@ -1,0 +1,52 @@
+include:
+  - path: project.yml
+    relativePaths: false
+name: HarklightPerformance
+targets:
+  Harklight:
+    settings:
+      base:
+        SWIFT_OBJC_BRIDGING_HEADER: perf/DisplayNotifications.h
+    "sources:REPLACE":
+      - path: Sources
+        excludes:
+          - HarklightApp.swift
+      - path: ${PERF_APP_ENTRY_POINT}
+      - path: perf/AppMain.swift
+      - path: perf/MainThreadDisplayProbe.swift
+      - path: Resources
+        buildPhase: resources
+      - path: Design/tokens.json
+        buildPhase: resources
+  HarklightUITests:
+    # This target is not in HarklightPerf and its generated TLS fixture is unnecessary.
+    "sources:REPLACE": []
+  HarklightPerfUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: perf/AppPerformanceTests.swift
+      - path: UITests/E2E/E2EApp.swift
+      - path: UITests/E2E/E2EDriver.swift
+      - path: UITests/WorkspaceTabQuery.swift
+    dependencies:
+      - target: Harklight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: co.clicketyclacks.Harklight.perf.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        IPHONEOS_DEPLOYMENT_TARGET: "27.0"
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGNING_ALLOWED: NO
+        TEST_TARGET_NAME: Harklight
+        SWIFT_OBJC_BRIDGING_HEADER: perf/DisplayNotifications.h
+schemes:
+  HarklightPerf:
+    build:
+      targets:
+        Harklight: all
+    test:
+      config: Debug
+      targets:
+        - HarklightPerfUITests
