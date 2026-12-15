@@ -160,7 +160,7 @@ final class ChatUploadTestFault {
          ProcessInfo.processInfo.environment["HARKLIGHT_TEST_FAIL_SECOND_UPLOAD"] == "1")
     @ObservationIgnored let enabled = ProcessInfo.processInfo.arguments.contains("--harklight-test-real-sign-in") &&
         ProcessInfo.processInfo.environment["HARKLIGHT_TEST_FAIL_SECOND_UPLOAD"] == "1"
-    @ObservationIgnored private let holdsFirstUpload = ProcessInfo.processInfo.arguments.contains("--harklight-test-real-sign-in") &&
+    @ObservationIgnored fileprivate let holdsFirstUpload = ProcessInfo.processInfo.arguments.contains("--harklight-test-real-sign-in") &&
         ProcessInfo.processInfo.environment["HARKLIGHT_TEST_HOLD_FIRST_UPLOAD"] == "1"
 
     /// A delay, not a failed upload: after cancellation the test releases this
@@ -206,9 +206,17 @@ private struct ChatReplyResponseTestControls: View {
     private let upload = ChatUploadTestFault.shared
     var body: some View {
         VStack(spacing: 8) {
-        ForEach(upload.completedReplyAttempts.sorted(), id: \.self) { attempt in
-            UIDiagnosticsProbe(identifier: "chat-test-completed-reply-attempt-" + attempt,
-                               summary: attempt)
+        if upload.holdsFirstUpload {
+            ForEach(upload.completedReplyAttempts.sorted(), id: \.self) { attempt in
+                UIDiagnosticsProbe(identifier: "chat-test-completed-reply-attempt-" + attempt,
+                                   summary: attempt)
+            }
+            .onReceive(NotificationCenter.default.publisher(
+                for: Notification.Name("HarklightTestQueuedReplyAttemptCompleted")).receive(on: DispatchQueue.main)) { notification in
+                if let result = notification.object as? String {
+                    upload.completedReplyAttempts.insert(result)
+                }
+            }
         }
         if upload.uploadHeld {
             Button("Release test upload") { upload.releaseUpload() }
@@ -227,12 +235,6 @@ private struct ChatReplyResponseTestControls: View {
                 .accessibilityValue(control.heldOperation + "|" + control.heldEntry)
                 .buttonStyle(.bordered).frame(minHeight: 44)
         }
-        }
-        .onReceive(NotificationCenter.default.publisher(
-            for: Notification.Name("HarklightTestQueuedReplyAttemptCompleted")).receive(on: DispatchQueue.main)) { notification in
-            if let result = notification.object as? String {
-                upload.completedReplyAttempts.insert(result)
-            }
         }
     }
 }
