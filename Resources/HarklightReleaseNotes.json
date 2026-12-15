@@ -839,7 +839,7 @@
           "id": "chat-newest-page-first",
           "symbol": "bubble.left.and.bubble.right",
           "title": "Open long chats sooner",
-          "detail": "The newest page of messages appears while older Chat history continues loading. Your place stays steady as earlier messages finish loading."
+          "detail": "The newest page of messages appears while older Chat history continues loading. Your place stays steady as earlier messages arrive, without a premature jump-to-bottom button."
         },
         {
           "id": "load-saved-inbox-off-main",

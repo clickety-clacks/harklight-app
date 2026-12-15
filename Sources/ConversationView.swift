@@ -563,7 +563,7 @@ private struct ConversationHistoryContent: View, Equatable {
     @State private var focusTurnTracker = NativeFocusVisibleTurnTracker()
     @State private var focusScrollSampling = NativeFocusScrollSampling()
     @State private var scrollPosition = ScrollPosition(idType: ExactText.self)
-    @State private var showsScrollToBottom = false
+    @State private var isAwayFromBottom = false
     @State private var timestampDay = Date.now
     @ScaledMetric(relativeTo: .body) private var jumpLabelSize: CGFloat = 30
     @State private var openingPosition = ConversationOpeningPosition()
@@ -600,6 +600,12 @@ private struct ConversationHistoryContent: View, Equatable {
                 self = .between
             }
         }
+    }
+
+    // A requested bottom edge remains authoritative while the lazy stack refines
+    // its height. User scrolling clears that edge and resumes proximity-based UI.
+    private var showsScrollToBottom: Bool {
+        isAwayFromBottom && scrollPosition.edge != .bottom
     }
 
     private var canReportItemFocus: Bool {
@@ -799,10 +805,10 @@ private struct ConversationHistoryContent: View, Equatable {
             .onScrollGeometryChange(for: BottomProximity.self) { geometry in
                 BottomProximity(geometry)
             } action: { _, proximity in
-                if proximity == .away && !showsScrollToBottom {
-                    showsScrollToBottom = true
-                } else if proximity == .near && showsScrollToBottom {
-                    showsScrollToBottom = false
+                if proximity == .away && !isAwayFromBottom {
+                    isAwayFromBottom = true
+                } else if proximity == .near && isAwayFromBottom {
+                    isAwayFromBottom = false
                 }
             }
             .simultaneousGesture(TapGesture().onEnded { activatePassivePushContent() })

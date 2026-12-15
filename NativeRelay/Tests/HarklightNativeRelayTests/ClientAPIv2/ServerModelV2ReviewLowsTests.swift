@@ -219,3 +219,64 @@ final class OutboxFailedWriteVisibilityTests: XCTestCase {
         XCTAssertEqual(errors.resolutions, ["actions.answer"])
     }
 }
+
+// Refresh must preserve a completed Chat even if an older page fails or a live entry arrives.
+private final class LoadedChatRefreshTransport: ClientAPITransport, @unchecked Sendable {
+    let newest: String
+    let older: String?
+    var beforeOlder: () throws -> Void = {}
+    init(newest: String, older: String?) { self.newest = newest; self.older = older }
+    func send(_ request: APIRequest) async throws -> APIResponse {
+        if request.query["before"] == nil {
+            return APIResponse(status: 200, requestID: "r", body: Data(newest.utf8))
+        }
+        try beforeOlder()
+        guard let older else { throw URLError(.networkConnectionLost) }
+        return APIResponse(status: 200, requestID: "r", body: Data(older.utf8))
+    }
+    func changeFeed(after: Rev) -> AsyncThrowingStream<FeedEvent, any Error> { AsyncThrowingStream { $0.finish() } }
+    func changeBatch(after: Rev) async throws -> FeedBatch { FeedBatch(changes: [], rev: after, more: false) }
+}
+
+final class ServerModelV2LoadedChatRefreshTests: XCTestCase {
+    private let a = ExactText("a")
+    private func entry(_ id: String, _ p: Int) -> String { V2Fixture.entry(id, item: "a", rev: p, position: p) }
+    private var newest: String { #"{"rev":10,"entries":[\#(entry("e3", 3)),\#(entry("e4", 4))],"older":true}"# }
+    private var older: String { #"{"rev":10,"entries":[\#(entry("e1", 1)),\#(entry("e2", 2))],"older":false}"# }
+
+    private func loadedStore(_ url: URL? = nil) async throws -> ServerModelV2Store {
+        let store = ServerModelV2Store(fileURL: url)
+        let item = try APIItem(json: V2Fixture.json(V2Fixture.item("a", rev: 1, rankKey: "a")))
+        try store.rebaseline(items: [item], counts: APICounts(unresolved: 1), position: 10)
+        try await ServerModelSyncWriter(store: store, transport: LoadedChatRefreshTransport(newest: newest, older: older),
+                                        errors: RecordingErrorLogV2()).loadEntries(of: a)
+        XCTAssertTrue(store.snapshot.loadedEntryItems.contains(a), "precondition: loaded")
+        XCTAssertEqual(store.snapshot.orderedEntries(of: a).count, 4)
+        return store
+    }
+
+    func testFailedRefreshLeavesALoadedChatLoadedAcrossRelaunch() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("model.json")
+        let store = try await loadedStore(file)
+        let writer = ServerModelSyncWriter(store: store, transport: LoadedChatRefreshTransport(newest: newest, older: nil),
+                                           errors: RecordingErrorLogV2())
+        do { try await writer.loadEntries(of: a); XCTFail("older page must fail") } catch is URLError {}
+        let saved = ServerModelV2Store(fileURL: file)
+        XCTAssertEqual(saved.snapshot.orderedEntries(of: a).count, 4, "all entries are still held")
+        XCTAssertTrue(saved.snapshot.loadedEntryItems.contains(a), "a complete saved Chat must stay loaded")
+    }
+
+    func testLiveEntryDuringRefreshOfALoadedChatIsKept() async throws {
+        let store = try await loadedStore()
+        let transport = LoadedChatRefreshTransport(newest: newest, older: older)
+        let live = entry("e11", 11)
+        transport.beforeOlder = { try store.apply(kind: "entry", rev: 11, data: V2Fixture.json(live)) }
+        try await ServerModelSyncWriter(store: store, transport: transport,
+                                        errors: RecordingErrorLogV2()).loadEntries(of: a)
+        XCTAssertTrue(store.snapshot.loadedEntryItems.contains(a))
+        XCTAssertEqual(store.snapshot.orderedEntries(of: a).map(\.entryID.rawValue), ["e1", "e2", "e3", "e4", "e11"])
+    }
+
+}

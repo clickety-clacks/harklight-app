@@ -107,6 +107,10 @@ final class IOS03ChatTests: XCTestCase {
         device.attachScreen("chat-newest-page-older-held")
         XCTAssertTrue(heldState.contains("loaded=false"), heldState)
         XCTAssertTrue(heldState.contains("turns=200"), "The entire newest page must publish: \(heldState)")
+        if !manuallyScrolled {
+            XCTAssertFalse(app.buttons["Scroll to bottom"].exists,
+                           "Opening at the newest message must not offer a jump to the bottom")
+        }
         var anchoredMessage = newest
         if manuallyScrolled {
             let openingFrame = newest.frame
@@ -123,11 +127,14 @@ final class IOS03ChatTests: XCTestCase {
             anchoredMessage = history.staticTexts.matching(NSPredicate(format: "label == %@", selectedText)).firstMatch
             XCTAssertTrue(release.exists)
             XCTAssertTrue(state.label.contains("loaded=false"))
+            XCTAssertTrue(app.buttons["Scroll to bottom"].waitForExistence(timeout: E2EApp.timeout),
+                          "Manual scrolling away from newest retains the jump control")
             device.attachScreen("chat-manual-position-older-held")
         }
         let original = anchoredMessage.frame
         release.tap()
         try eventually("all history completes") { state.label.contains("loaded=true") }
+        device.attachScreen("chat-completed-before-position-assertion")
         XCTAssertTrue(anchoredMessage.isHittable)
         XCTAssertEqual(anchoredMessage.frame.minY, original.minY, accuracy: 2,
                        "Older history must not move the selected message")
