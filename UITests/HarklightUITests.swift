@@ -165,15 +165,34 @@ final class HarklightUITests: XCTestCase {
 
     func testRealSessionSignInAndColdRelaunchOpenInbox() async throws {
         let namespace = "Harklight.sign-in-ui." + UUID().uuidString
-        let host = try SignInLoopbackHost(personID: namespace)
+        let title = "Saved before cold launch"
+        let host = try SignInLoopbackHost(personID: namespace, inboxTitle: title)
         defer { host.close() }
         let port = try await host.start()
         let app = signInWithCode(namespace: namespace, port: port)
-        XCTAssertFalse(app.staticTexts["Welcome to Harklight"].exists)
+        defer { app.terminate() }
+        let row = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "request-row-", title)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20), "The synthetic Inbox baseline is visible.")
         XCTAssertTrue(host.completedSignIn, "The form must verify a code and redeem a real sign-in transaction.")
+        let firstFeed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            host.feedCursors.contains("23")
+        }, object: nil)
+        let firstFeedResult = await XCTWaiter.fulfillment(of: [firstFeed], timeout: 15)
+        XCTAssertEqual(firstFeedResult, .completed, "The first feed opens at the saved baseline.")
+        XCTAssertEqual(host.inboxReads, 1)
+
         app.terminate()
+        let firstFeedCount = host.feedCursors.count
         app.launch()
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(row.waitForExistence(timeout: 20), "The saved message is still visible after a cold launch.")
+        let resumedFeed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            host.feedCursors.dropFirst(firstFeedCount).contains("23")
+        }, object: nil)
+        let resumedFeedResult = await XCTWaiter.fulfillment(of: [resumedFeed], timeout: 15)
+        XCTAssertEqual(resumedFeedResult, .completed, "The relaunched app resumes at the persisted cursor.")
+        XCTAssertEqual(host.inboxReads, 1, "A cold launch with a valid saved model needs no new baseline.")
         XCTAssertFalse(app.staticTexts["Sign in"].exists)
         XCTAssertFalse(app.staticTexts["Welcome to Harklight"].exists)
     }
@@ -2177,6 +2196,11 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     private var agentSetupRequests: [String] = []
     private var redemptionPublicKeys: [String] = []
     private var feeds = 0
+    private let inboxTitle: String?
+    private var baselineRequests = 0
+    private var recordedFeedCursors: [String] = []
+    var inboxReads: Int { lock.withLock { baselineRequests } }
+    var feedCursors: [String] { lock.withLock { recordedFeedCursors } }
     private var appBuild: Int?
     private var refusalCount = 0
     private var minimumBuild: Int?
@@ -2203,7 +2227,9 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     var openedFeeds: Int { lock.withLock { feeds } }
 
     init(personID: String, displayName: String? = nil, email: String? = nil, deviceID: String = "ui-device",
-         offersAccountChoice: Bool = false, interruptFirstRedemption: Bool = false, signupMode: Int? = nil, captureMethods: Bool = false) throws {
+         offersAccountChoice: Bool = false, interruptFirstRedemption: Bool = false, signupMode: Int? = nil, captureMethods: Bool = false,
+         inboxTitle: String? = nil) throws {
+        self.inboxTitle = inboxTitle
         self.captureMethods = captureMethods
         self.signupMode = signupMode
         self.personID = personID
@@ -2297,7 +2323,12 @@ private final class SignInLoopbackHost: @unchecked Sendable {
             return
         }
         if path == "/v2/changes", header.lowercased().contains("text/event-stream") {
-            lock.withLock { feeds += 1 }
+            lock.withLock {
+                feeds += 1
+                if let after = components?.queryItems?.first(where: { $0.name == "after" })?.value {
+                    recordedFeedCursors.append(after)
+                }
+            }
             connection.send(content: Data("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: keep-alive\r\n\r\n".utf8),
                             completion: .contentProcessed { _ in })
             return
@@ -2421,7 +2452,17 @@ private final class SignInLoopbackHost: @unchecked Sendable {
             response = ["rev": 1, "settings": ["rev": 1, "priority_levels": [],
                 "push": ["state": "ready", "revision": 1, "environment": "sandbox",
                          "binding_id": "00000000-0000-0000-0000-000000000001"]]]
-        case "/v2/changes": response = ["rev": 0, "changes": [], "more": false]
+        case "/v2/inbox" where inboxTitle != nil:
+            lock.withLock { baselineRequests += 1 }
+            let item: [String: Any] = [
+                "item_id": "saved-before-launch", "rev": 23, "sender": "Synthetic sender", "request_revision": 1,
+                "message": ["title": inboxTitle ?? "", "body": "A stored message.", "message_type": "fyi"],
+                "files": [], "seen": false, "chat": ["available": false, "started": false],
+                "rank": ["key": "a", "score": 1, "section": "current"]
+            ]
+            response = ["rev": 23, "items": [item], "counts": ["unresolved": 1]]
+        case "/v2/changes":
+            response = ["rev": inboxTitle == nil ? 0 : 23, "changes": [], "more": false]
         default: response = ["rev": 0, "items": [], "counts": ["unresolved": 0]]
         }
         replyJSON(connection, status: "200 OK", response: response)
