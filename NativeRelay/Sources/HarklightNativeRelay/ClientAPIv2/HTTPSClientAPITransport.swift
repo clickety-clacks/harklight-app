@@ -6,6 +6,7 @@ import Security
 public final class HTTPSClientAPITransport: ClientAPITransport, @unchecked Sendable {
     private let baseURL: URL
     private let session: URLSession
+    private let sessionDelegate: FeedSessionDelegate
     private let bearer: String?
     public var usesDeviceSession: Bool { bearer != nil }
     private let feedIdleInterval: Duration
@@ -63,7 +64,9 @@ public final class HTTPSClientAPITransport: ClientAPITransport, @unchecked Senda
         self.baseURL = baseURL
         self.bearer = bearer
         self.feedIdleInterval = feedIdleInterval
-        session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        let sessionDelegate = FeedSessionDelegate(authDelegate: delegate)
+        self.sessionDelegate = sessionDelegate
+        session = URLSession(configuration: configuration, delegate: sessionDelegate, delegateQueue: nil)
     }
 
     deinit { session.invalidateAndCancel() }
@@ -261,29 +264,51 @@ public final class HTTPSClientAPITransport: ClientAPITransport, @unchecked Senda
         do {
             try beginOperation()
             defer { endOperation() }
-            let (bytes, response) = try await session.bytes(for: request)
-            idle.receivedBytes()
-            guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-            guard http.statusCode == 200 else {
-                var body = Data()
-                for try await byte in bytes {
-                    idle.receivedBytes()
-                    body.append(byte)
-                    if body.count >= 4096 { break }
-                }
-                _ = try Self.response(response, body: body)
-                throw URLError(.badServerResponse)
+            let (parts, received) = AsyncThrowingStream<FeedResponsePart, any Error>.makeStream()
+            let task = session.dataTask(with: request)
+            defer { task.cancel() }
+            // Admit and start the task under the same lock as close(), so
+            // close can always see a task that has started receiving data.
+            try sessionLock.withLock {
+                guard !closed else { throw CancellationError() }
+                sessionDelegate.register(task, idle: idle, continuation: received)
+                task.resume()
             }
-            continuation.yield(.opened(requestID: http.value(forHTTPHeaderField: "Request-Id")))
+
+            var response: HTTPURLResponse?
+            var body = Data()
             var parser = ServerSentEventParser()
             var lines = SSELineSplitter()
-            for try await byte in bytes {
-                idle.receivedBytes()
-                guard let line = lines.append(byte) else { continue }
-                guard let event = parser.feed(line: line) else { continue }
-                let feedEvent = try FeedEvent(event)
-                continuation.yield(feedEvent)
-                if case .closing = feedEvent { break }
+            feed: for try await part in parts {
+                try Task.checkCancellation()
+                switch part {
+                case let .response(headers):
+                    response = headers
+                    if headers.statusCode == 200 {
+                        continuation.yield(.opened(requestID: headers.value(forHTTPHeaderField: "Request-Id")))
+                    }
+                case let .data(chunk):
+                    guard let response else { throw URLError(.badServerResponse) }
+                    if response.statusCode != 200 {
+                        // Keep the existing bounded error-body read.
+                        body.append(contentsOf: chunk.prefix(4096 - body.count))
+                        if body.count == 4096 { break feed }
+                        continue
+                    }
+                    for byte in chunk {
+                        guard let line = lines.append(byte),
+                              let event = parser.feed(line: line) else { continue }
+                        let feedEvent = try FeedEvent(event)
+                        continuation.yield(feedEvent)
+                        if case .closing = feedEvent { break feed }
+                    }
+                }
+            }
+            try Task.checkCancellation()
+            guard let response else { throw URLError(.badServerResponse) }
+            if response.statusCode != 200 {
+                _ = try Self.response(response, body: body)
+                throw URLError(.badServerResponse)
             }
             continuation.finish()
         } catch {
@@ -321,6 +346,87 @@ public final class HTTPSClientAPITransport: ClientAPITransport, @unchecked Senda
             throw FeedDecodingError.outOfOrder
         }
         return FeedBatch(changes: decoded, rev: rev, more: (object["more"] as? Bool) ?? false)
+    }
+}
+
+private enum FeedResponsePart: Sendable {
+    case response(HTTPURLResponse)
+    case data(Data)
+}
+
+/// Routes streamed data tasks on the same session as ordinary requests.
+/// Session and task authentication and redirect decisions stay with the
+/// original delegate.
+private final class FeedSessionDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private struct Reader {
+        let idle: FeedIdleDeadline
+        let continuation: AsyncThrowingStream<FeedResponsePart, any Error>.Continuation
+    }
+
+    private let authDelegate: (any URLSessionDelegate)?
+    private let lock = NSLock()
+    private var readers: [Int: Reader] = [:]
+
+    init(authDelegate: (any URLSessionDelegate)?) {
+        self.authDelegate = authDelegate
+    }
+
+    func register(_ task: URLSessionDataTask, idle: FeedIdleDeadline,
+                  continuation: AsyncThrowingStream<FeedResponsePart, any Error>.Continuation) {
+        lock.withLock { readers[task.taskIdentifier] = Reader(idle: idle, continuation: continuation) }
+    }
+
+    func urlSession(_ session: URLSession, dataTask task: URLSessionDataTask,
+                    didReceive response: URLResponse,
+                    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+        if let reader = lock.withLock({ readers[task.taskIdentifier] }) {
+            guard let http = response as? HTTPURLResponse else {
+                reader.continuation.finish(throwing: URLError(.badServerResponse))
+                completionHandler(.cancel)
+                return
+            }
+            reader.idle.receivedBytes()
+            reader.continuation.yield(.response(http))
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask task: URLSessionDataTask, didReceive data: Data) {
+        guard !data.isEmpty, let reader = lock.withLock({ readers[task.taskIdentifier] }) else { return }
+        // URLSession delivers these data chunks in order on its serial
+        // delegate queue, even when a chunk contains no complete SSE line.
+        reader.idle.receivedBytes()
+        reader.continuation.yield(.data(data))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        let reader = lock.withLock { readers.removeValue(forKey: task.taskIdentifier) }
+        reader?.continuation.finish(throwing: error)
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        if authDelegate?.urlSession?(session, didReceive: challenge, completionHandler: completionHandler) == nil {
+            completionHandler(.performDefaultHandling, nil)
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        if (authDelegate as? any URLSessionTaskDelegate)?.urlSession?(
+            session, task: task, didReceive: challenge, completionHandler: completionHandler) == nil {
+            completionHandler(.performDefaultHandling, nil)
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        if (authDelegate as? any URLSessionTaskDelegate)?.urlSession?(
+            session, task: task, willPerformHTTPRedirection: response, newRequest: request,
+            completionHandler: completionHandler) == nil {
+            completionHandler(request)
+        }
     }
 }
 
