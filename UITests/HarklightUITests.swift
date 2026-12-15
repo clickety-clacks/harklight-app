@@ -171,9 +171,14 @@ final class HarklightUITests: XCTestCase {
         let port = try await host.start()
         let app = signInWithCode(namespace: namespace, port: port)
         defer { app.terminate() }
-        let row = app.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier == %@ AND label CONTAINS %@", "inbox-fyi", title)).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 20), "The synthetic Inbox baseline is visible.")
+        func assertSavedFYI() {
+            let digest = app.buttons["inbox-fyi"]
+            XCTAssertTrue(digest.waitForExistence(timeout: 20), "The synthetic Inbox baseline is visible.")
+            digest.tap()
+            let row = app.descendants(matching: .any)["fyi-row-saved-before-launch"].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 15), "The digest contains the saved message.")
+        }
+        assertSavedFYI()
         XCTAssertTrue(host.completedSignIn, "The form must verify a code and redeem a real sign-in transaction.")
         let firstFeed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             host.feedCursors.contains("23")
@@ -186,7 +191,7 @@ final class HarklightUITests: XCTestCase {
         let firstFeedCount = host.feedCursors.count
         app.launch()
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertTrue(row.waitForExistence(timeout: 20), "The saved message is still visible after a cold launch.")
+        assertSavedFYI()
         let resumedFeed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             host.feedCursors.dropFirst(firstFeedCount).contains("23")
         }, object: nil)
