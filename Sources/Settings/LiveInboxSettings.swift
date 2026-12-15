@@ -138,7 +138,7 @@ struct LiveInboxSettings: View {
                             }
                         } else {
                             Label("Read-only saved messages", systemImage: "lock")
-                            Text("These messages remain associated with their original account. Connect only with an invitation for that account to resume them.")
+                            Text("These messages belong to their original account. To resume updates, connect to that same account.")
                                 .foregroundStyle(.hkSecondary)
                         }
                     }
