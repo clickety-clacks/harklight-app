@@ -83,7 +83,11 @@ final class AppPerformanceTests: XCTestCase {
         var iteration = 0
 
         measureJourney(on: phone.app) {
-            let chat = chats[iteration]
+            let chat = try XCTUnwrap(chats.indices.contains(iteration) ? chats[iteration] : nil)
+            if iteration > 0 {
+                phone.launch()
+                try phone.waitForInbox()
+            }
             iteration += 1
             try phone.open(titled: chat.title)
             let button = phone.app.buttons["Chat"].firstMatch
@@ -92,7 +96,9 @@ final class AppPerformanceTests: XCTestCase {
             phone.tapScrolling(button)
             assertNewestChatEntry(on: phone.app)
         } cleanup: {
-            phone.closeChat()
+            // Restore the Inbox between iterations without depending on whether
+            // this device presents Chat as a sheet or a popover.
+            phone.app.terminate()
         }
     }
 
