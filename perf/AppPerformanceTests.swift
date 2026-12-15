@@ -21,13 +21,18 @@ final class AppPerformanceTests: XCTestCase {
         }
         let phone = try join(driver)
         defer { phone.app.terminate() }
-        try assertInboxRow(newest, on: phone)
+        assertInboxRow(newest, on: phone)
+        try eventually("all synthetic items are in the durable Inbox cache") {
+            try driver.verb(["perf-cached-items"]).json?["cached_items"] as? Int == inboxCount
+        }
+        try driver.stopServer()
+        defer { _ = try? driver.startServer() }
 
         measureJourney(on: phone.app) {
             phone.app.terminate()
             startMeasuring()
             phone.launch()
-            try assertInboxRow(newest, on: phone)
+            assertInboxRow(newest, on: phone)
         }
     }
 
@@ -101,14 +106,19 @@ final class AppPerformanceTests: XCTestCase {
         phone.tapScrolling(phone.app.buttons["Chat"].firstMatch)
         assertNewestChatEntry(on: phone.app)
         let history = phone.app.scrollViews["conversation-history-scroll"].firstMatch
+        let newest = history.staticTexts["Synthetic chat entry \(chatCount)"].firstMatch
+        XCTAssertTrue(isVisible(newest, in: history))
 
         measureJourney(on: phone.app) {
             startMeasuring()
             for _ in 0..<scrollCount { history.swipeDown() }
-            XCTAssertTrue(history.exists)
+            XCTAssertFalse(isVisible(newest, in: history), "Scrolling toward older messages leaves the newest row.")
+            XCTAssertTrue(history.staticTexts.allElementsBoundByIndex.contains {
+                $0.label.hasPrefix("Synthetic chat entry ") && isVisible($0, in: history)
+            }, "An older message must be visible after scrolling.")
         } cleanup: {
-            for _ in 0..<scrollCount { history.swipeUp() }
-            self.assertNewestChatEntry(on: phone.app)
+            for _ in 0..<scrollCount where !self.isVisible(newest, in: history) { history.swipeUp() }
+            XCTAssertTrue(self.isVisible(newest, in: history), "The next iteration starts with the newest message visible.")
         }
     }
 
@@ -127,11 +137,17 @@ final class AppPerformanceTests: XCTestCase {
         return chat
     }
 
-    private func assertInboxRow(_ title: String, on phone: E2EApp) throws {
+    private func assertInboxRow(_ title: String, on phone: E2EApp) {
         let query = phone.app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
                         "request-row-", title)).firstMatch
         XCTAssertTrue(query.waitForExistence(timeout: E2EApp.timeout))
+    }
+
+    private func isVisible(_ element: XCUIElement, in scrollView: XCUIElement) -> Bool {
+        guard element.exists, element.isHittable else { return false }
+        let frame = element.frame
+        return scrollView.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
     }
 
     private func assertNewestChatEntry(on app: XCUIApplication) {

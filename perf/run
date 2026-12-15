@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -25,6 +26,16 @@ JOURNEYS = {
     "chat-scroll": "testChatScroll",
 }
 SCHEME = "HarklightPerf"
+EXPECTED_METRICS = {
+    "elapsed": "XCTMetric_Clock.time.monotonic",
+    "app_hitches": "hitch",
+    "disk_logical_writes": ".logical_writes",
+    "physical_memory_peak": ".physical_peak",
+}
+
+
+class CleanupError(RuntimeError):
+    pass
 
 
 def checked(argv, *, log=None, env=None):
@@ -35,7 +46,18 @@ def checked(argv, *, log=None, env=None):
             result = subprocess.run(argv, stdout=stream, stderr=subprocess.STDOUT, env=env)
     if result.returncode:
         # Do not print environment, paths, fixture requests, or tool diagnostics.
-        raise RuntimeError(f"{Path(argv[0]).name} exited {result.returncode}")
+        phase = log.stem if log else Path(argv[0]).name
+        locations = []
+        if log:
+            with log.open(errors="replace") as stream:
+                for line in stream:
+                    location = re.search(r"\b([A-Za-z0-9_+-]+\.swift:\d+:\d+): error:", line)
+                    if location and location[1] not in locations:
+                        locations.append(location[1])
+        detail = f"{phase} exited {result.returncode}"
+        if locations:
+            detail += " at " + ", ".join(locations)
+        raise RuntimeError(detail)
     return result.stdout or ""
 
 
@@ -87,15 +109,22 @@ def summarize(out, writer):
                 continue
             rows = list(sample_rows(journey, data))
             writer.writerows(rows)
+            names = sorted({row[1] for row in rows})
+            unavailable = {
+                name: "No finite observation for this metric in the XCTest result."
+                for name, identity in EXPECTED_METRICS.items()
+                if not any(identity.lower() in label.lower() for label in names)
+            }
             devices = []
             for configuration in summary.get("devicesAndConfigurations", []):
                 device = configuration.get("device", {})
                 devices.append({key: device[key] for key in ("modelName", "osVersion", "osBuildNumber")
                                 if key in device})
             results[journey] = {
-                "status": "passed" if rows else "no-measurements",
+                "status": "passed" if "elapsed" not in unavailable else "no-elapsed-measurement",
                 "samples": len(rows),
-                "metrics": sorted({row[1] for row in rows}),
+                "metrics": names,
+                "unavailable": unavailable,
                 "devices": devices,
             }
         except (RuntimeError, ValueError, TypeError, KeyError) as error:
@@ -161,7 +190,7 @@ def run_fixture(out, server, agent, device_family, scratch):
                 log=scratch / "build.log")
 
         ready = scratch / "driver.url"
-        driver = subprocess.Popen([sys.executable, ROOT / "e2e/lib/driver.py", stack_file,
+        driver = subprocess.Popen([sys.executable, ROOT / "perf/driver.py", stack_file,
                                    tool, agent, scratch / "driver.log", ready, simulator],
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL)
@@ -189,16 +218,31 @@ def run_fixture(out, server, agent, device_family, scratch):
         if failed:
             raise RuntimeError("XCTest failed: " + ", ".join(failed))
     finally:
+        failures = []
         if driver and driver.poll() is None:
             driver.terminate()
-            driver.wait()
+            try:
+                driver.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                driver.kill()
+                driver.wait()
+                failures.append("fixture driver required forced shutdown")
         if simulator:
             subprocess.run(["xcrun", "simctl", "shutdown", simulator], capture_output=True)
-            subprocess.run(["xcrun", "simctl", "delete", simulator], capture_output=True)
+            result = subprocess.run(["xcrun", "simctl", "delete", simulator], capture_output=True)
+            if result.returncode:
+                failures.append(f"simulator deletion exited {result.returncode}")
         if stack_file.exists():
-            subprocess.run([tool, "down", "--root", stack], capture_output=True)
+            result = subprocess.run([tool, "down", "--root", stack], capture_output=True)
+            if result.returncode:
+                failures.append(f"stack shutdown exited {result.returncode}")
         if project.is_dir():
             shutil.rmtree(project)
+        if failures:
+            (out / "cleanup.json").write_text(json.dumps({
+                "failures": failures, "private_scratch_directory": scratch.name,
+            }, indent=2) + "\n")
+            raise CleanupError("; ".join(failures))
 
 
 def interrupt(*_):
@@ -231,19 +275,25 @@ def main():
         parser.error("Use a new output directory for each run.")
     signal.signal(signal.SIGTERM, interrupt)
     failed = False
-    with (out / "samples.tsv").open("w", newline="") as stream, tempfile.TemporaryDirectory(prefix="harklight-perf-") as temp:
+    scratch = Path(tempfile.mkdtemp(prefix="harklight-perf-"))
+    retain_scratch = False
+    with (out / "samples.tsv").open("w", newline="") as stream:
         writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
         writer.writerow(("journey", "metric", "unit", "value"))
         stream.flush()
         try:
             run_fixture(out, Path(server).resolve(), Path(agent).resolve(),
-                        {"iphone": "iPhone", "ipad": "iPad"}[device], Path(temp))
+                        {"iphone": "iPhone", "ipad": "iPad"}[device], scratch)
         except (RuntimeError, OSError, ValueError, KeyError) as error:
             failed = True
+            retain_scratch = isinstance(error, CleanupError)
             # Avoid copying unexpected OS errors that can include checkout paths.
-            detail = str(error) if type(error) is RuntimeError else type(error).__name__
+            detail = str(error) if isinstance(error, RuntimeError) else type(error).__name__
             (out / "failure.txt").write_text(detail + "\n")
             print(detail, file=sys.stderr)
+        finally:
+            if not retain_scratch:
+                shutil.rmtree(scratch)
         exported = summarize(out, writer)
     if failed or not exported:
         return 1
