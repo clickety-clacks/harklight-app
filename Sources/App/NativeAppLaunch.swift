@@ -1192,7 +1192,6 @@ final class NativeAppLaunch {
             store: store, context: context, diagnostics: diagnostics,
             replyItemAreaDefaults: .standard, conversationFiles: fileStorage)
         guard activationGeneration == generation else { return }
-        try Task.checkCancellation()
         let presentation = activation.presentation
         let log = ErrorLogStore(fileURL: directory.appendingPathComponent("error-log-v2.json"),
                                 build: Self.errorLogBuild())
@@ -1329,7 +1328,6 @@ final class NativeAppLaunch {
         guard activationGeneration == generation,
               activeEnrollmentRecord?.sameNotificationProfile(as: record) == true,
               case let .live(latest) = state, latest === presentation else { return }
-        try Task.checkCancellation()
         observeV2Connection(lifecycle)
         try lifecycle.activate(store: presentation.attentionStore, context: context,
                                      deviceURL: installation.deviceURL, clientIdentity: installation.keychainIdentity,
