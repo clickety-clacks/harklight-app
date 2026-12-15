@@ -61,6 +61,10 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     /// account; nil keeps everything in memory (tests and previews).
     private let usesDeviceSessions: Bool
 
+    public static func loadModel(in directory: URL?) -> ServerModelV2Store {
+        ServerModelV2Store(fileURL: directory?.appendingPathComponent("server-model-v2.json"))
+    }
+
     public init(transport: any ClientAPITransport, repository: ClientRepository, context: ProfileContext,
                 directory: URL?, errors: any ErrorLogging, foregroundOnlyWrites: Bool = false,
                 legacyReceiptCutoff: Date? = nil, usesDeviceSessions: Bool = false,
@@ -76,12 +80,13 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 onMe: @escaping @Sendable (APIMe) -> Void = { _ in },
                 onPriorityLevelsChanged: @escaping @Sendable () -> Void = {},
                 onPublished: @escaping @Sendable () -> Void = {},
-                apiPin: String = HarklightAPIVersion.pin) throws {
+                apiPin: String = HarklightAPIVersion.pin,
+                initialModel: ServerModelV2Store? = nil) throws {
         try repository.validateContext(context: context)
         if let directory {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         }
-        let model = ServerModelV2Store(fileURL: directory?.appendingPathComponent("server-model-v2.json"))
+        let model = initialModel ?? Self.loadModel(in: directory)
         // The pin changes only with a new build, so before any feed opens.
         // If the save fails, the next launch tries again.
         _ = try? model.configureAPIVersion(HarklightAPIVersion.pin)
