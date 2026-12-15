@@ -386,6 +386,7 @@ final class IOS03ChatTests: XCTestCase {
         let request = try agent.send("request", title: "Cancel queued images", extra: ["--reply"])
         let device = E2EApp()
         device.app.launchEnvironment["HARKLIGHT_TEST_SEED_IMAGES"] = "1"
+        device.app.launchEnvironment["HARKLIGHT_TEST_HOLD_FIRST_UPLOAD"] = "1"
         var allowed = CharacterSet.urlPathAllowed
         allowed.remove(charactersIn: "/")
         let path = try XCTUnwrap(request.itemID.addingPercentEncoding(withAllowedCharacters: allowed))
@@ -421,8 +422,11 @@ final class IOS03ChatTests: XCTestCase {
             .containing(.staticText, identifier: cancelled).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 15))
         let cardID = card.identifier
+        let releaseUpload = app.buttons["chat-test-release-upload"]
+        XCTAssertTrue(releaseUpload.waitForExistence(timeout: E2EApp.timeout),
+                      "the second reply is still uploading, before outbox handoff")
         let cancel = card.buttons["conversation-pending-cancel-upload"]
-        XCTAssertTrue(cancel.waitForExistence(timeout: 15), "the second image send can cancel without reaching the serialized sender")
+        XCTAssertTrue(cancel.waitForExistence(timeout: 15), "the second image send can cancel before its outbox handoff")
         XCTAssertEqual(cancel.label, "Cancel upload")
         XCTAssertTrue(release.exists, "the first POST remains held while the second is cancelled")
         device.tapScrolling(cancel)
@@ -431,6 +435,8 @@ final class IOS03ChatTests: XCTestCase {
         }
         XCTAssertFalse(app.otherElements[cardID].exists, "the cancelled operation leaves the queue")
         device.attachScreen("chat-images-cancelled-back-to-draft")
+        releaseUpload.tap()
+        try eventually("the image transport delay is removed before checking for unwanted sends") { !releaseUpload.exists }
         release.tap()
         try eventually("only the first explicit send commits") {
             let result = try agent.run(["message-entries", "--item-id", request.itemID])
@@ -441,6 +447,7 @@ final class IOS03ChatTests: XCTestCase {
         app.terminate()
         app.launchEnvironment.removeValue(forKey: "HARKLIGHT_TEST_HELD_REPLY_PATH")
         app.launchEnvironment.removeValue(forKey: "HARKLIGHT_TEST_HOLD_REPLY_BEFORE_SEND")
+        app.launchEnvironment.removeValue(forKey: "HARKLIGHT_TEST_HOLD_FIRST_UPLOAD")
         device.launch()
         try device.open(titled: request.title)
         device.tapScrolling(app.buttons["Chat"].firstMatch)

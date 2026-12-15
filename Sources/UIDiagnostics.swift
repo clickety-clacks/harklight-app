@@ -150,12 +150,39 @@ final class ChatUploadTestFault {
     private(set) var secondBlocked = false
     private(set) var firstAttempts = 0
     var allowsSecond = false
+    private(set) var uploadHeld = false
+    @ObservationIgnored private var heldUpload: CheckedContinuation<Void, Never>?
+    @ObservationIgnored private var didHoldUpload = false
     @ObservationIgnored private var keys: [UUID] = []
     @ObservationIgnored let seedsImages = ProcessInfo.processInfo.arguments.contains("--harklight-test-real-sign-in") &&
         (ProcessInfo.processInfo.environment["HARKLIGHT_TEST_SEED_IMAGES"] == "1" ||
          ProcessInfo.processInfo.environment["HARKLIGHT_TEST_FAIL_SECOND_UPLOAD"] == "1")
     @ObservationIgnored let enabled = ProcessInfo.processInfo.arguments.contains("--harklight-test-real-sign-in") &&
         ProcessInfo.processInfo.environment["HARKLIGHT_TEST_FAIL_SECOND_UPLOAD"] == "1"
+    @ObservationIgnored private let holdsFirstUpload = ProcessInfo.processInfo.arguments.contains("--harklight-test-real-sign-in") &&
+        ProcessInfo.processInfo.environment["HARKLIGHT_TEST_HOLD_FIRST_UPLOAD"] == "1"
+
+    /// A delay, not a failed upload: after cancellation the test releases this
+    /// request and checks that no reply can be committed from the retired intent.
+    func holdUploadIfNeeded(_ request: APIRequest) async {
+        guard holdsFirstUpload, !didHoldUpload, request.method == .post, request.path == "/v2/files" else { return }
+        didHoldUpload = true
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                heldUpload = continuation
+                uploadHeld = true
+            }
+        } onCancel: {
+            Task { @MainActor in self.releaseUpload() }
+        }
+    }
+
+    func releaseUpload() {
+        let pending = heldUpload
+        heldUpload = nil
+        uploadHeld = false
+        pending?.resume()
+    }
 
     func rejects(_ request: APIRequest) -> Bool {
         guard enabled, request.method == .post, request.path == "/v2/files",
@@ -177,6 +204,12 @@ private struct ChatReplyResponseTestControls: View {
     private let control = ChatReplyResponseTestControl.shared
     private let upload = ChatUploadTestFault.shared
     var body: some View {
+        VStack(spacing: 8) {
+        if upload.uploadHeld {
+            Button("Release test upload") { upload.releaseUpload() }
+                .accessibilityIdentifier("chat-test-release-upload")
+                .buttonStyle(.bordered).frame(minHeight: 44)
+        }
         if upload.enabled, upload.secondBlocked {
             Button("Allow test upload") { upload.allowsSecond = true }
                 .accessibilityIdentifier("chat-test-allow-upload")
@@ -188,6 +221,7 @@ private struct ChatReplyResponseTestControls: View {
                 .accessibilityIdentifier("chat-test-release-response")
                 .accessibilityValue(control.heldOperation + "|" + control.heldEntry)
                 .buttonStyle(.bordered).frame(minHeight: 44)
+        }
         }
     }
 }
@@ -215,6 +249,8 @@ final class ReplyResponseGate: ClientAPITransport {
     }
 
     func send(_ request: APIRequest) async throws -> APIResponse {
+        await ChatUploadTestFault.shared.holdUploadIfNeeded(request)
+        try Task.checkCancellation()
         if await ChatUploadTestFault.shared.rejects(request) {
             throw APIError(status: 500, token: .internalError, retryable: false, requestID: nil)
         }
@@ -243,6 +279,7 @@ final class ReplyResponseGate: ClientAPITransport {
     func close() {
         upstream.close()
         Task { await gate.release() }
+        Task { @MainActor in ChatUploadTestFault.shared.releaseUpload() }
     }
 
     func download(_ request: APIRequest, to destination: URL) async throws -> APIResponse {

@@ -839,7 +839,7 @@
           "id": "chat-stable-cards-and-receipts",
           "symbol": "checkmark.bubble",
           "title": "Follow your Chat message",
-          "detail": "Your message and image previews stay in the same card through confirmation and reopening Chat. Clear receipts distinguish saving, agent pickup and replies, while attachment progress and available recovery stay with the affected message. Cancel upload keeps your text and pictures in your draft."
+          "detail": "Your message and image previews stay in the same card through confirmation and reopening Chat. Clear receipts distinguish saving, agent pickup and replies, while attachment progress and available recovery stay with the affected message. Cancel upload keeps your text and pictures in your draft. Each image stays individually accessible."
         },
         {
           "id": "chat-popup-corner-spacing",

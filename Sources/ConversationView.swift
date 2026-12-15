@@ -2302,6 +2302,7 @@ private struct ConversationTurnView: View {
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("conversation-turn-" + turn.id.rawValue)
         .onChange(of: receiptAnnouncement) { _, announcement in
             guard UIAccessibility.isVoiceOverRunning, let announcement else { return }
