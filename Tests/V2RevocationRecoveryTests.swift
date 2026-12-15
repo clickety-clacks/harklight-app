@@ -449,7 +449,11 @@ final class V2RevocationRecoveryTests: XCTestCase {
             return true
         }
         store.unlock()
-        await launch.retryStoredInstallationIfNeeded()
+        // A scene task can be cancelled while reopening the account. The
+        // selected activation still owns reopening until it is superseded.
+        let retry = Task { @MainActor in await launch.retryStoredInstallationIfNeeded() }
+        retry.cancel()
+        await retry.value
         XCTAssertEqual(launch.route, .inbox)
         XCTAssertEqual(launch.inboxPresentation?.notificationContext.identity, record.accountIdentity)
         XCTAssertFalse(launch.waitingForStoredAccount)
