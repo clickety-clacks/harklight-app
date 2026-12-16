@@ -128,6 +128,9 @@ def run_device(family, mode, hosted, output):
             fixture["TEST_CHECKOUT"] = os.getenv("HARKLIGHT_STRIPE_TEST_CHECKOUT", "")
         for index, test in enumerate(tests):
             evidence = output / family / test
+            passed = output / f"{family}-{test}.passed"
+            passed.unlink(missing_ok=True)
+            (evidence / "field-entry-failure.txt").unlink(missing_ok=True)
             (evidence / "field-entry-observation.txt").unlink(missing_ok=True)
             (evidence / "signup-locator.txt").unlink(missing_ok=True)
             (evidence / "field-entry-recovery.txt").unlink(missing_ok=True)
@@ -157,7 +160,7 @@ def run_device(family, mode, hosted, output):
             export_screenshots(text, evidence)
             if failed:
                 raise RuntimeError(f"{family} {test} did not pass. See {log}")
-            (output / f"{family}-{test}.passed").write_text(email)
+            passed.write_text(email)
             print(f"PASS {family} {mode} {test} {email}", flush=True)
     finally:
         subprocess.run(["xcrun", "simctl", "shutdown", device], capture_output=True)
