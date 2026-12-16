@@ -94,6 +94,23 @@ struct E2EDriver {
                 try XCTUnwrap(body["unseen"] as? Bool))
     }
 
+    struct ChatState {
+        let cursor: UInt64
+        let loaded: Bool
+        let hasOriginReply: Bool
+        let entryIDs: [String]
+    }
+
+    func chatState(itemID: String) throws -> ChatState {
+        let body = try call("POST", "app-chat-state", ["person": person, "item_id": itemID])
+        if let error = body["error"] as? String { throw E2EUIError(error) }
+        let entries = try XCTUnwrap(body["entries"] as? [[String: Any]])
+        return ChatState(cursor: try XCTUnwrap(body["cursor"] as? NSNumber).uint64Value,
+                         loaded: try XCTUnwrap(body["loaded"] as? Bool),
+                         hasOriginReply: try XCTUnwrap(body["has_origin_reply"] as? Bool),
+                         entryIDs: try entries.map { try XCTUnwrap($0["id"] as? String) })
+    }
+
     @discardableResult
     func verb(_ args: [String], check: Bool = true) throws -> Output {
         let out = output(try call("POST", "verb", ["args": args]))

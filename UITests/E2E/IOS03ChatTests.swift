@@ -152,6 +152,116 @@ final class IOS03ChatTests: XCTestCase {
         XCTAssertFalse(release.exists, "Cached completed history needs no held older request")
     }
 
+    func testLiveEntrySurvivesFirstUncachedHistoryLoad() throws {
+        let driver = try E2EDriver.connect()
+        let agent = try driver.enrollAgent("chat-live-page")
+        let request = try agent.send("request", title: "Live Chat while paging", extra: ["--reply"])
+        let other = try SecondDevice(driver: driver, name: "chat-history-writer")
+        // Person entries exercise an opened Chat without the agent-reply
+        // metadata that independently enables background entry retention.
+        var seededIDs: [String] = []
+        for index in 1...205 {
+            let write = try other.run(["person-reply", "--item-id", request.itemID,
+                                       "--text", "History \(index) \(driver.run)"])
+            let envelope = try XCTUnwrap(write.json)
+            let response = envelope["response"] as? [String: Any] ?? envelope
+            let entry = try XCTUnwrap(response["entry"] as? [String: Any])
+            seededIDs.append(try XCTUnwrap(entry["entry_id"] as? String))
+        }
+        let device = E2EApp()
+        let app = device.app
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/")
+        let path = try XCTUnwrap(request.itemID.addingPercentEncoding(withAllowedCharacters: allowed))
+        app.launchEnvironment["HARKLIGHT_TEST_HOLD_OLDER_ENTRIES_PATH"] = "/v2/items/\(path)/entries"
+        device.launch()
+        defer { app.terminate() }
+        try device.join(driver: driver, invitation: try driver.invitation(), deviceName: "Live pages \(driver.run)")
+        let unopened = try driver.chatState(itemID: request.itemID)
+        XCTAssertFalse(unopened.loaded)
+        XCTAssertTrue(unopened.entryIDs.isEmpty, "The first open must be uncached")
+        XCTAssertFalse(unopened.hasOriginReply, "No agent reply may mask first-open feed retention")
+        try device.open(titled: request.title)
+        device.tapScrolling(app.buttons["Chat"].firstMatch)
+        let release = app.buttons["chat-test-release-response"]
+        XCTAssertTrue(release.waitForExistence(timeout: E2EApp.timeout))
+        XCTAssertTrue((release.value as? String)?.hasSuffix("|older-page") == true)
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        let newest = history.staticTexts["History 205 \(driver.run)"].firstMatch
+        try eventually("the full newest page publishes before the held older response") {
+            let saved = try driver.chatState(itemID: request.itemID)
+            return newest.exists && newest.isHittable && saved.entryIDs.count == 200 && !saved.loaded
+        }
+        XCTAssertFalse(app.buttons["Scroll to bottom"].exists)
+        let opening = newest.frame
+        history.swipeDown(velocity: .slow)
+        XCTAssertTrue(!newest.isHittable || abs(newest.frame.minY - opening.minY) > 2)
+        let visible = history.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "History "))
+            .allElementsBoundByIndex.filter {
+                $0.label != newest.label && $0.isHittable &&
+                $0.frame.minY >= history.frame.minY && $0.frame.maxY <= history.frame.maxY
+            }
+        let anchorText = try XCTUnwrap(visible.first, "An earlier message must be fully visible").label
+        let anchor = history.staticTexts[anchorText].firstMatch
+        let original = anchor.frame
+        XCTAssertTrue(app.buttons["Scroll to bottom"].waitForExistence(timeout: E2EApp.timeout))
+        let liveText = "Arrived during first history load \(driver.run)"
+        let write = try other.run(["person-reply", "--item-id", request.itemID, "--text", liveText])
+        let envelope = try XCTUnwrap(write.json)
+        let response = envelope["response"] as? [String: Any] ?? envelope
+        let entry = try XCTUnwrap(response["entry"] as? [String: Any])
+        let entryID = try XCTUnwrap(entry["entry_id"] as? String)
+        let revision = try XCTUnwrap(response["rev"] as? NSNumber).uint64Value
+        try eventually("the actual app feed cursor covers the committed live entry") {
+            try driver.chatState(itemID: request.itemID).cursor >= revision
+        }
+        let held = try driver.chatState(itemID: request.itemID)
+        XCTAssertFalse(held.hasOriginReply)
+        XCTAssertFalse(held.loaded)
+        XCTAssertTrue(release.exists, "The live event must arrive before older history is released")
+        let trace = XCTAttachment(string: "cursor=\(held.cursor); liveRev=\(revision); heldEntries=\(held.entryIDs.count); liveRetained=\(held.entryIDs.contains(entryID))")
+        trace.name = "chat-live-entry-before-older-release"
+        trace.lifetime = .keepAlways
+        add(trace)
+        device.attachScreen("chat-live-entry-older-held")
+        XCTAssertTrue(anchor.isHittable)
+        XCTAssertEqual(anchor.frame.minY, original.minY, accuracy: 2, "Live arrival preserves the person's read position")
+        release.tap()
+        try eventually("older history completes") { try driver.chatState(itemID: request.itemID).loaded }
+        let completed = try driver.chatState(itemID: request.itemID)
+        device.attachScreen("chat-live-entry-history-complete")
+        XCTAssertGreaterThanOrEqual(completed.cursor, revision)
+        XCTAssertFalse(completed.hasOriginReply)
+        XCTAssertEqual(completed.entryIDs.filter { $0 == entryID }.count, 1,
+                       "Completing older history must retain the already-consumed live entry exactly once")
+        XCTAssertEqual(completed.entryIDs.count, 206)
+        XCTAssertEqual(Set(completed.entryIDs).count, 206)
+        XCTAssertEqual(completed.entryIDs, seededIDs + [entryID], "The exact committed entries remain in creation order")
+        XCTAssertTrue(held.entryIDs.contains(entryID), "The live entry is retained while history is still incomplete")
+        XCTAssertTrue(anchor.isHittable)
+        XCTAssertEqual(anchor.frame.minY, original.minY, accuracy: 2, "Older history preserves the same read position")
+        device.closeChat()
+        device.tapScrolling(app.buttons["Chat"].firstMatch)
+        try eventually("cached reopen restores the selected message") { anchor.exists && anchor.isHittable }
+        XCTAssertFalse(release.exists)
+        XCTAssertEqual(anchor.frame.minY, original.minY, accuracy: 2)
+        device.tapScrolling(app.buttons["Scroll to bottom"])
+        let live = history.staticTexts[liveText].firstMatch
+        try eventually("the retained live entry is visible at the bottom") { live.exists && live.isHittable }
+        XCTAssertEqual(history.staticTexts.matching(NSPredicate(format: "label == %@", liveText)).count, 1)
+        let oldest = history.staticTexts["History 1 \(driver.run)"].firstMatch
+        for _ in 0..<80 {
+            if oldest.exists && oldest.isHittable { break }
+            history.swipeDown(velocity: .fast)
+        }
+        XCTAssertTrue(oldest.exists && oldest.isHittable)
+        let reopened = try driver.chatState(itemID: request.itemID)
+        XCTAssertTrue(reopened.loaded)
+        XCTAssertEqual(reopened.entryIDs, completed.entryIDs)
+        XCTAssertGreaterThanOrEqual(reopened.cursor, revision)
+        device.attachScreen("chat-live-entry-cached-complete-history")
+    }
+
     func testUnsentPromptSurvivesMessageRevision() throws {
         let driver = try E2EDriver.connect()
         let agent = try driver.enrollAgent("chat-draft")

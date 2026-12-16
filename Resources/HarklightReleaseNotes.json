@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "chat-live-during-first-load",
+          "symbol": "bubble.left.and.bubble.right",
+          "title": "Keep new messages while Chat loads",
+          "detail": "Messages arriving while you first open a long Chat stay in its history as older messages finish loading."
+        },
+        {
           "id": "chat-newest-page-first",
           "symbol": "bubble.left.and.bubble.right",
           "title": "Open long chats sooner",

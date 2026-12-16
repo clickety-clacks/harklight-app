@@ -111,6 +111,42 @@ class Driver:
             return {"api": api, "seen": features.get("seen", False), "unseen": features.get("unseen", False)}
         raise ValueError("no saved /v2/me for the enrolled test person")
 
+    def app_chat_state(self, person, item_id):
+        """Read this fixture person's actual app model and feed cursor together.
+
+        Return only the requested synthetic item's entry identities/revisions,
+        completion and agent-reply metadata; never copy account credentials.
+        """
+        person_id = self.stack()["servers"]["main"]["people"][person]["person_id"]
+        container = subprocess.run(
+            ["xcrun", "simctl", "get_app_container", self.device, "co.clicketyclacks.Harklight", "data"],
+            capture_output=True, text=True, check=True, timeout=15,
+        ).stdout.strip()
+
+        def exact_map(pairs):
+            # Swift dictionaries keyed by ExactText encode as alternating keys
+            # and values; ExactText itself has a single rawValue property.
+            return {pairs[i]["rawValue"]: pairs[i + 1] for i in range(0, len(pairs), 2)}
+
+        matches = []
+        for path in Path(container).joinpath("Library", "Application Support", "ClientAPIv2").glob("*/me-v2.json"):
+            me = json.loads(path.read_text())
+            if me.get("principal", {}).get("person_id") == person_id:
+                matches.append(path.parent / "server-model-v2.json")
+        if len(matches) != 1:
+            raise ValueError("expected one enrolled app model for the fixture person")
+        saved = json.loads(matches[0].read_text())
+        model = saved["model"]
+        item = exact_map(model["items"])[item_id]
+        entries = exact_map(exact_map(model["entries"]).get(item_id, []))
+        chat = item["chat"]
+        return {"cursor": saved["cursor"],
+                "loaded": item_id in [key["rawValue"] for key in model["loadedEntryItems"]],
+                "has_origin_reply": chat.get("replyGroup") is not None or chat.get("replyRankKey") is not None,
+                "entries": [{"id": entry["entryID"]["rawValue"], "rev": entry["rev"],
+                             "position": entry["position"]}
+                            for entry in sorted(entries.values(), key=lambda entry: entry["position"])]}
+
     def add_server(self, name, env=(), trust=False):
         """Another Server named `name` in this stack, started with `env`
         start-up settings. With `trust`, this simulator trusts its CA, as a
@@ -248,6 +284,8 @@ def serve(driver, ready_file):
                     return self.reply(200, driver.agent_run(body["identity"], [str(a) for a in body["args"]]))
                 if self.path == "/app-capabilities":
                     return self.reply(200, driver.app_capabilities(body["person"]))
+                if self.path == "/app-chat-state":
+                    return self.reply(200, driver.app_chat_state(body["person"], body["item_id"]))
                 if self.path == "/invite":
                     return self.reply(200, driver.invite(body.get("person"), body.get("server")))
                 if self.path == "/server":
