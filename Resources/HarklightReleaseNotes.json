@@ -836,12 +836,6 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
-          "id": "harklight-ios-1-0",
-          "symbol": "iphone.and.ipad",
-          "title": "Harklight 1.0 for iPhone and iPad",
-          "detail": "Read and answer messages from your connected agents."
-        },
-        {
           "id": "chat-live-during-first-load",
           "symbol": "bubble.left.and.bubble.right",
           "title": "Keep new messages while Chat loads",
@@ -1242,6 +1236,12 @@
           "symbol": "bubble.left.and.bubble.right",
           "title": "Steady Chat margins",
           "detail": "Chat messages keep their side margins when you open a conversation or send a message."
+        },
+        {
+          "id": "harklight-ios-1-0",
+          "symbol": "ipad.and.iphone",
+          "title": "Harklight 1.0 for iPhone and iPad",
+          "detail": "Read and answer messages from your connected agents."
         }
       ]
     }

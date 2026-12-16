@@ -46,9 +46,9 @@ final class ReleaseNotesUITests: XCTestCase {
         // The sheet shows at most five unseen rows, newest numbered release first; later
         // product changes add rows to the pending entry, so only rows the cap cannot push
         // out are asserted. The older updates stay in Settings, checked below.
-        let pendingHeader = app.staticTexts["Version 0.2.0 · Build 107"]
+        let pendingHeader = app.staticTexts["Version 1.0 · Build 107"]
         XCTAssertTrue(pendingHeader.waitForExistence(timeout: 5),
-                      "The pending 0.2 release uses the installed build number.")
+                      "The pending 1.0 release uses the installed build number.")
         let seeAll = app.descendants(matching: .any)["whats-new-see-all"].firstMatch
         revealHistoryElement(seeAll, in: app)
         XCTAssertTrue(seeAll.exists, "Rows past the What's New limit stay reachable in Settings.")
