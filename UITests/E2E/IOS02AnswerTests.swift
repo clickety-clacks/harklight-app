@@ -126,6 +126,9 @@ final class IOS02AnswerTests: XCTestCase {
                 XCTAssertFalse(app.buttons[label].firstMatch.exists,
                                "An ineligible participant has no answer choice")
             }
+            XCTAssertEqual(app.buttons.matching(NSPredicate(
+                format: "identifier BEGINSWITH %@", "request-choice-")).count, 0,
+                "An ineligible participant has no answer choice control")
             for id in ["request-no-comment", "request-form-edit", "request-form-retry"] {
                 XCTAssertFalse(app.buttons[id].firstMatch.exists,
                                "An ineligible participant has no answer submission or recovery action")
@@ -178,7 +181,13 @@ final class IOS02AnswerTests: XCTestCase {
             phone.attachScreen("Eligible participant sees confirmed answer")
         case "peer-settled":
             let answerer = try XCTUnwrap(env["HARKLIGHT_SHARED_ANSWER_NAME"])
-            XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(
+            let peer = try XCTUnwrap(env["HARKLIGHT_SHARED_PEER_NAME"])
+            XCTAssertFalse(answerer.isEmpty)
+            XCTAssertFalse(peer.isEmpty)
+            XCTAssertNotEqual(answerer, peer, "The fixture gives the two people distinct visible names")
+            let card = app.scrollViews["message-card-scroll"].firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 15))
+            XCTAssertTrue(card.descendants(matching: .any).matching(NSPredicate(
                 format: "label CONTAINS %@", "Answered by " + answerer)).firstMatch
                 .waitForExistence(timeout: 15))
             assertNoAnswerChoices()

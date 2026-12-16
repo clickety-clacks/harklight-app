@@ -10,6 +10,10 @@ two open named-policy requests with choices Proceed/Defer (and ordinary Other).
 Request A names person A as answerer; request B names person B. Both people
 receive both requests. Use unique synthetic titles and Chat text for each run.
 Person A uses iPhone and person B uses iPad: each device exercises both roles.
+Give them distinct reviewer-visible synthetic display names through the fixture's
+supported account/profile interface (for example, Example Answerer A and Example
+Answerer B). Do not reuse the same fallback display name for both people.
+Authoritative person IDs still establish identity in the service readback.
 
 Set `HARKLIGHT_SHARED_ANSWER_ROLE` to a stable fixture role for that disposable
 simulator. The value scopes its saved native sign-in across checkpoints.
@@ -43,7 +47,9 @@ Run these checkpoints serially under normal simulator admission:
    check. Independently verify the real terminal's answerer, request
    revision, and Proceed outcome through the supported Server/sender read.
 6. `peer-settled` on iPhone for B and iPad for A. Supply the answerer's visible
-   label in `HARKLIGHT_SHARED_ANSWER_NAME`, plus the original title/Chat text.
+   label in `HARKLIGHT_SHARED_ANSWER_NAME`, the peer's different visible label in
+   `HARKLIGHT_SHARED_PEER_NAME`, plus the original title/Chat text. Attribution
+   must appear inside `message-card-scroll`, not an adjacent Inbox row.
    Require the attributed settled view, no answer choices, the established
    disabled Send check, and exactly one retained peer Chat entry. Verify final authoritative state separately.
 
@@ -62,3 +68,7 @@ its actual source. A native checkpoint pass does not establish the independent
 Server assertions above. Preserve failures and original captures, and clean up
 only the owned disposable simulators, scoped trust and fixture after evidence
 is retained. No production shared-message activation is part of this journey.
+
+These checkpoints do not create a failed answer. Absence of Edit/Retry in the
+open peer view does not establish failure recovery behavior; preservation of
+that path is source-review evidence unless a separate runtime case exercises it.
