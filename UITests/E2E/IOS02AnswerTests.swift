@@ -159,7 +159,7 @@ final class IOS02AnswerTests: XCTestCase {
             composer.tap()
             composer.typeText(words)
             phone.tapScrolling(app.buttons["sample-chat-send"].firstMatch)
-            let reply = history.staticTexts[words]
+            let reply = history.staticTexts.matching(NSPredicate(format: "label == %@", words))
             XCTAssertTrue(reply.firstMatch.waitForExistence(timeout: 20))
             XCTAssertEqual(reply.count, 1)
             phone.attachScreen("Ineligible participant sends open-request Chat")
@@ -196,7 +196,7 @@ final class IOS02AnswerTests: XCTestCase {
             XCTAssertFalse(settledSend.isEnabled)
             let words = try XCTUnwrap(env["HARKLIGHT_SHARED_ANSWER_CHAT"])
             let history = openChat()
-            let reply = history.staticTexts[words]
+            let reply = history.staticTexts.matching(NSPredicate(format: "label == %@", words))
             XCTAssertTrue(reply.firstMatch.waitForExistence(timeout: 20))
             XCTAssertEqual(reply.count, 1, "The peer Chat survives eligible settlement without duplication")
             phone.attachScreen("Peer sees settlement and retained Chat")
