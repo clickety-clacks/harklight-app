@@ -605,6 +605,7 @@ final class HarklightUITests: XCTestCase {
                 } catch let loss as SignupKeyboardFailure where loss.canRestart {
                     originalCategory = loss.category
                     recovery.used = true
+                    print("Hosted auth recovery boundary: email pre-relaunch")
                     app.terminate()
                     app.launch()
                     let signIn = app.textFields["sign-in-email"]
@@ -734,18 +735,19 @@ final class HarklightUITests: XCTestCase {
         }
         func requireKeyboard(_ available: Bool, duringEntry: Bool, partial: Bool = false) throws {
             guard !available else { return }
+            let canRestart = recovery.map { partial && !$0.used } ?? false
+            if recovery != nil, duringEntry {
+                print(canRestart ? "Hosted auth recovery boundary: email eligibility=eligible"
+                                 : "Hosted auth recovery boundary: email eligibility=ineligible")
+            }
             // Record the focus reported at the failed keyboard query.
             let phase = duringEntry ? "mid-entry" : "initial"
             let focus = field.exists && field.hasFocus ? "reported" : "not-reported"
             let category = "keyboard-missing-\(phase)-focus-\(focus)"
-            if let recovery {
-                throw SignupKeyboardFailure(category: category, canRestart: partial && !recovery.used)
+            if recovery != nil {
+                throw SignupKeyboardFailure(category: category, canRestart: canRestart)
             }
             try require(false, category)
-        }
-        func observedText() -> String? {
-            guard field.exists, let value = field.value as? String else { return nil }
-            return value == field.placeholderValue ? "" : value
         }
         func readText(_ observed: String?) throws -> String {
             if recovery != nil, observed == nil {
@@ -779,6 +781,12 @@ final class HarklightUITests: XCTestCase {
             recovery.injected = true
         }
         markSignupObservation("initial_wait", stage: stage)
+        // A new editing session, including a fresh signup form, resolves its own placeholder.
+        let placeholder = field.placeholderValue
+        func observedText() -> String? {
+            guard let value = field.value as? String else { return nil }
+            return value == placeholder ? "" : value
+        }
         let readable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in observedText() != nil },
                                                  object: nil)
         _ = XCTWaiter.wait(for: [readable], timeout: 5)
@@ -878,7 +886,7 @@ final class HarklightUITests: XCTestCase {
         field.typeText(probe == .codeMismatch ? mismatchingDigit : text)
         markSignupObservation("progressive_wait", stage: "code")
         let matched = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            target.count == 1 && field.value as? String == text
+            field.value as? String == text
         }, object: nil)
         _ = XCTWaiter.wait(for: [matched], timeout: 5)
         markSignupObservation("progressive_verify", stage: "code")
