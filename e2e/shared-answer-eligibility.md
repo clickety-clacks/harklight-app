@@ -39,12 +39,13 @@ Run these checkpoints serially under normal simulator admission:
    sufficient evidence. Retain sanitized readback and checkpoint captures.
 5. `eligible-answer` on iPhone for A and iPad for B. The selected Proceed and
    Send controls must be enabled, and the request must appear answered in
-   Replied. Independently verify the real terminal's answerer, request
+   Replied with `request-answered` and a present but disabled `request-finish`
+   check. Independently verify the real terminal's answerer, request
    revision, and Proceed outcome through the supported Server/sender read.
 6. `peer-settled` on iPhone for B and iPad for A. Supply the answerer's visible
    label in `HARKLIGHT_SHARED_ANSWER_NAME`, plus the original title/Chat text.
-   Require the attributed settled view, no answer actions and exactly one
-   retained peer Chat entry. Verify final authoritative state separately.
+   Require the attributed settled view, no answer choices, the established
+   disabled Send check, and exactly one retained peer Chat entry. Verify final authoritative state separately.
 
 For the Server denial check, the fixture operator creates a **separate** open
 named request. Using the peer's normally authenticated supported person API,

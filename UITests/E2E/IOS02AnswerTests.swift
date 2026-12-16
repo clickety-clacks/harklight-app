@@ -121,12 +121,12 @@ final class IOS02AnswerTests: XCTestCase {
         try phone.waitForInbox()
         try phone.open(titled: title, tab: phase == "peer-settled" ? "Replied" : "Inbox")
 
-        func assertNoAnswerActions() {
+        func assertNoAnswerChoices() {
             for label in ["Proceed", "Defer", "Other"] {
                 XCTAssertFalse(app.buttons[label].firstMatch.exists,
                                "An ineligible participant has no answer choice")
             }
-            for id in ["request-finish", "request-no-comment", "request-form-edit", "request-form-retry"] {
+            for id in ["request-no-comment", "request-form-edit", "request-form-retry"] {
                 XCTAssertFalse(app.buttons[id].firstMatch.exists,
                                "An ineligible participant has no answer submission or recovery action")
             }
@@ -145,7 +145,8 @@ final class IOS02AnswerTests: XCTestCase {
             // The plain choice content proves this is the loaded request, not
             // an empty loading screen passing negative button assertions.
             XCTAssertTrue(app.staticTexts["Proceed"].firstMatch.waitForExistence(timeout: 15))
-            assertNoAnswerActions()
+            assertNoAnswerChoices()
+            XCTAssertFalse(app.buttons["request-finish"].firstMatch.exists)
             XCTAssertFalse(app.descendants(matching: .any)["request-answered"].firstMatch.exists)
             phone.attachScreen("Ineligible open shared request has no answer actions")
             let words = try XCTUnwrap(env["HARKLIGHT_SHARED_ANSWER_CHAT"])
@@ -171,13 +172,19 @@ final class IOS02AnswerTests: XCTestCase {
             try phone.open(titled: title, tab: "Replied")
             XCTAssertTrue(app.descendants(matching: .any)["request-answered"].firstMatch
                 .waitForExistence(timeout: E2EApp.timeout))
+            let settledSend = app.buttons["request-finish"].firstMatch
+            XCTAssertTrue(settledSend.exists, "A settled request keeps its Send check")
+            XCTAssertFalse(settledSend.isEnabled, "The settled Send check is disabled")
             phone.attachScreen("Eligible participant sees confirmed answer")
         case "peer-settled":
             let answerer = try XCTUnwrap(env["HARKLIGHT_SHARED_ANSWER_NAME"])
             XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(
                 format: "label CONTAINS %@", "Answered by " + answerer)).firstMatch
                 .waitForExistence(timeout: 15))
-            assertNoAnswerActions()
+            assertNoAnswerChoices()
+            let settledSend = app.buttons["request-finish"].firstMatch
+            XCTAssertTrue(settledSend.exists, "The peer keeps the established settled Send check")
+            XCTAssertFalse(settledSend.isEnabled)
             let words = try XCTUnwrap(env["HARKLIGHT_SHARED_ANSWER_CHAT"])
             let history = openChat()
             let reply = history.staticTexts[words]

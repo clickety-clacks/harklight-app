@@ -838,7 +838,7 @@
         {
           "id": "shared-request-answer-controls",
           "symbol": "person.crop.circle.badge.checkmark",
-          "title": "Show answers to the people who can give them",
+          "title": "Answer controls only for people who can answer",
           "detail": "Shared requests show answer controls only to people allowed to answer. Other participants can still use Chat."
         },
         {
