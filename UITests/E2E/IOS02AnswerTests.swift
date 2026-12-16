@@ -93,6 +93,118 @@ final class IOS02AnswerTests: XCTestCase {
         try agentSees(agent, fyi, ["kind": fyiOutcome])
     }
 
+    /// Coordinated Hosted fixture checkpoints. The fixture owner creates two named
+    /// requests with opposite answerers and verifies each actual person projection
+    /// and committed write; see e2e/shared-answer-eligibility.md.
+    func testSharedRequestEligibilityCheckpoint() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let phase = env["HARKLIGHT_SHARED_ANSWER_PHASE"] else {
+            throw XCTSkip("Requires the isolated shared-answer Hosted fixture")
+        }
+        let role = try XCTUnwrap(env["HARKLIGHT_SHARED_ANSWER_ROLE"])
+        let phone = E2EApp(namespace: "SharedAnswerEligibility." + role,
+                           extraArguments: ["--harklight-test-no-apns"])
+        let app = phone.app
+        defer { app.terminate() }
+        if phase == "sign-in" {
+            try await phone.signInWithHostedEmail()
+            phone.attachScreen("Shared answer signed-in Inbox")
+            return
+        }
+
+        let title = try XCTUnwrap(env["HARKLIGHT_SHARED_ANSWER_TITLE"])
+        phone.launch()
+        if phone.isPad {
+            let inbox = workspaceTab("Inbox", in: app)
+            if inbox.waitForExistence(timeout: 15), !inbox.isSelected { inbox.tap() }
+        }
+        try phone.waitForInbox()
+        try phone.open(titled: title, tab: phase == "peer-settled" ? "Replied" : "Inbox")
+
+        func assertNoAnswerChoices() {
+            for label in ["Proceed", "Defer", "Other"] {
+                XCTAssertFalse(app.buttons[label].firstMatch.exists,
+                               "An ineligible participant has no answer choice")
+            }
+            XCTAssertEqual(app.buttons.matching(NSPredicate(
+                format: "identifier BEGINSWITH %@", "request-choice-")).count, 0,
+                "An ineligible participant has no answer choice control")
+            for id in ["request-no-comment", "request-form-edit", "request-form-retry"] {
+                XCTAssertFalse(app.buttons[id].firstMatch.exists,
+                               "An ineligible participant has no answer submission or recovery action")
+            }
+            XCTAssertEqual(app.textViews.matching(NSPredicate(
+                format: "identifier BEGINSWITH %@", "request-compatibility-")).count, 0,
+                "An ineligible participant has no Other answer editor")
+        }
+        func openChat() -> XCUIElement {
+            phone.tapScrolling(app.buttons["Chat"].firstMatch)
+            let history = app.scrollViews["conversation-history-scroll"].firstMatch
+            XCTAssertTrue(history.waitForExistence(timeout: 15), "Peer Chat remains available")
+            return history
+        }
+        switch phase {
+        case "peer-open":
+            // The plain choice content proves this is the loaded request, not
+            // an empty loading screen passing negative button assertions.
+            XCTAssertTrue(app.staticTexts["Proceed"].firstMatch.waitForExistence(timeout: 15))
+            assertNoAnswerChoices()
+            XCTAssertFalse(app.buttons["request-finish"].firstMatch.exists)
+            XCTAssertFalse(app.descendants(matching: .any)["request-answered"].firstMatch.exists)
+            phone.attachScreen("Ineligible open shared request has no answer actions")
+            let words = try XCTUnwrap(env["HARKLIGHT_SHARED_ANSWER_CHAT"])
+            let history = openChat()
+            let composer = app.textViews["sample-chat-composer"].firstMatch
+            XCTAssertTrue(composer.waitForExistence(timeout: 15))
+            composer.tap()
+            composer.typeText(words)
+            phone.tapScrolling(app.buttons["sample-chat-send"].firstMatch)
+            let reply = history.staticTexts.matching(NSPredicate(format: "label == %@", words))
+            XCTAssertTrue(reply.firstMatch.waitForExistence(timeout: 20))
+            XCTAssertEqual(reply.count, 1)
+            phone.attachScreen("Ineligible participant sends open-request Chat")
+        case "eligible-answer":
+            let proceed = app.buttons["Proceed"].firstMatch
+            XCTAssertTrue(proceed.waitForExistence(timeout: 15))
+            XCTAssertTrue(proceed.isEnabled, "The named answerer can choose an answer")
+            phone.tapScrolling(proceed)
+            let send = app.buttons["request-finish"].firstMatch
+            XCTAssertTrue(send.waitForExistence(timeout: 10))
+            XCTAssertTrue(send.isEnabled, "The named answerer can send the selected answer")
+            try finish(phone)
+            try phone.open(titled: title, tab: "Replied")
+            XCTAssertTrue(app.descendants(matching: .any)["request-answered"].firstMatch
+                .waitForExistence(timeout: E2EApp.timeout))
+            let settledSend = app.buttons["request-finish"].firstMatch
+            XCTAssertTrue(settledSend.exists, "A settled request keeps its Send check")
+            XCTAssertFalse(settledSend.isEnabled, "The settled Send check is disabled")
+            phone.attachScreen("Eligible participant sees confirmed answer")
+        case "peer-settled":
+            let answerer = try XCTUnwrap(env["HARKLIGHT_SHARED_ANSWER_NAME"])
+            let peer = try XCTUnwrap(env["HARKLIGHT_SHARED_PEER_NAME"])
+            XCTAssertFalse(answerer.isEmpty)
+            XCTAssertFalse(peer.isEmpty)
+            XCTAssertNotEqual(answerer, peer, "The fixture gives the two people distinct visible names")
+            let card = app.scrollViews["message-card-scroll"].firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 15))
+            XCTAssertTrue(card.descendants(matching: .any).matching(NSPredicate(
+                format: "label CONTAINS %@", "Answered by " + answerer)).firstMatch
+                .waitForExistence(timeout: 15))
+            assertNoAnswerChoices()
+            let settledSend = app.buttons["request-finish"].firstMatch
+            XCTAssertTrue(settledSend.exists, "The peer keeps the established settled Send check")
+            XCTAssertFalse(settledSend.isEnabled)
+            let words = try XCTUnwrap(env["HARKLIGHT_SHARED_ANSWER_CHAT"])
+            let history = openChat()
+            let reply = history.staticTexts.matching(NSPredicate(format: "label == %@", words))
+            XCTAssertTrue(reply.firstMatch.waitForExistence(timeout: 20))
+            XCTAssertEqual(reply.count, 1, "The peer Chat survives eligible settlement without duplication")
+            phone.attachScreen("Peer sees settlement and retained Chat")
+        default:
+            XCTFail("Unknown isolated shared-answer checkpoint")
+        }
+    }
+
     private func finish(_ phone: E2EApp) throws {
         let send = phone.app.buttons["request-finish"]
         XCTAssertTrue(send.waitForExistence(timeout: 10), "the answer can be sent")
