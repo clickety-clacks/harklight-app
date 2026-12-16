@@ -242,9 +242,31 @@ final class IOS03ChatTests: XCTestCase {
         XCTAssertEqual(anchor.frame.minY, original.minY, accuracy: 2, "Older history preserves the same read position")
         device.closeChat()
         device.tapScrolling(app.buttons["Chat"].firstMatch)
-        try eventually("cached reopen restores the selected message") { anchor.exists && anchor.isHittable }
-        XCTAssertFalse(release.exists)
-        XCTAssertEqual(anchor.frame.minY, original.minY, accuracy: 2)
+        // Reopen restores a saved turn, not its former intra-row pixel offset.
+        // The partly visible predecessor may become the first complete row.
+        let historyLabels = (1...205).map { "History \($0) \(driver.run)" }
+        let anchorIndex = try XCTUnwrap(historyLabels.firstIndex(of: anchorText))
+        let expectedFirst = Set(historyLabels[max(0, anchorIndex - 1)...anchorIndex])
+        func reopenedPositionIsCorrect() -> Bool {
+            guard anchor.exists && anchor.isHittable else { return false }
+            let viewport = history.frame
+            let first = history.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "History "))
+                .allElementsBoundByIndex.filter {
+                    $0.isHittable && $0.frame.minY >= viewport.minY && $0.frame.maxY <= viewport.maxY
+                }.min { $0.frame.minY < $1.frame.minY }
+            return first.map { expectedFirst.contains($0.label) } ?? false
+        }
+        try eventually("cached reopen restores the exact anchor or its immediate predecessor at the top") {
+            reopenedPositionIsCorrect()
+        }
+        let cached = try driver.chatState(itemID: request.itemID)
+        XCTAssertTrue(cached.loaded)
+        XCTAssertEqual(cached.entryIDs, seededIDs + [entryID])
+        XCTAssertEqual(cached.entryIDs.count, 206)
+        XCTAssertGreaterThanOrEqual(cached.cursor, revision)
+        XCTAssertTrue(reopenedPositionIsCorrect(), "Reading the completed cache must not move the restored message")
+        XCTAssertFalse(release.exists, "Reopen uses the complete cache without another older-page read")
+        device.attachScreen("chat-live-entry-cached-reopen")
         device.tapScrolling(app.buttons["Scroll to bottom"])
         let live = history.staticTexts[liveText].firstMatch
         try eventually("the retained live entry is visible at the bottom") { live.exists && live.isHittable }
