@@ -289,6 +289,14 @@
           "chat"
         ],
         "test": "HarklightE2EUITests/IOS03ChatTests/testManuallyScrolledPageStaysPutWhenOlderHistoryArrives"
+      },
+      {
+        "name": "IOS-03 live person entry during first uncached Chat history load",
+        "areas": [
+          "chat",
+          "feed"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testLiveEntrySurvivesFirstUncachedHistoryLoad"
       }
     ],
     "ios-ipad": [
@@ -464,6 +472,14 @@
           "chat"
         ],
         "test": "HarklightE2EUITests/IOS03ChatTests/testManuallyScrolledPageStaysPutWhenOlderHistoryArrives"
+      },
+      {
+        "name": "IOS-03 live person entry during first uncached Chat history load",
+        "areas": [
+          "chat",
+          "feed"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testLiveEntrySurvivesFirstUncachedHistoryLoad"
       }
     ],
     "hosted-ios-iphone": [

@@ -147,9 +147,10 @@ public struct ServerModelV2: Equatable, Codable, Sendable {
         // whose entries were never read.
         guard !gate.isRemoved(Self.itemKey(entry.itemID)) else { return false }
         // Items with agent chat replies keep their feed entries so their reply
-        // rows can show the reply; other unopened items wait for the read on
-        // open. Only a full entries page marks an item loaded.
-        if fromFeed, !loadedEntryItems.contains(entry.itemID) {
+        // rows can show the reply. Once a page is held, keep live entries too,
+        // even while older pages are still loading. Completion remains separate
+        // so an incomplete history is still retried on open.
+        if fromFeed, !loadedEntryItems.contains(entry.itemID), entries[entry.itemID] == nil {
             let chat = items[entry.itemID]?.chat
             guard chat?.replyGroup != nil || chat?.replyRankKey != nil else { return false }
         }
