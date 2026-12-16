@@ -842,6 +842,12 @@
           "detail": "Messages arriving while you first open a long Chat stay in its history as older messages finish loading."
         },
         {
+          "id": "ipad-history-drag-keeps-chat-open",
+          "symbol": "bubble.left",
+          "title": "Keep Chat open while scrolling on iPad",
+          "detail": "In landscape, you can scroll through Chat history with the keyboard open without closing Chat."
+        },
+        {
           "id": "chat-newest-page-first",
           "symbol": "bubble.left.and.bubble.right",
           "title": "Open long chats sooner",

@@ -152,9 +152,8 @@ struct ConversationPanel: View {
         }
     }
 
-    /// A Chat sheet closes on a drag from its top 96 points. A side panel
-    /// reaches the window top under the message's navigation bar, so its zone
-    /// is measured from where its visible content starts.
+    /// Measure the inline dismissal zone from the visible panel below the
+    /// navigation bar, in the same coordinate space as the drag.
     private var topDragLimit: CGFloat {
         onDismissChat == nil ? 96 : max(96, visibleContentTop + 46)
     }
@@ -202,6 +201,7 @@ struct ConversationPanel: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, 8)
+                .contentShape(Rectangle())
             }
             ErrorLogContextBanner(surface: .thread)
             if let thread {
@@ -301,7 +301,9 @@ struct ConversationPanel: View {
         // the popover closes by Close or a tap outside, never by a drag inside.
         .simultaneousGesture(chatDismissGesture, isEnabled: onDismissChat != nil)
         .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.frame(in: .global).minY + proxy.safeAreaInsets.top
+            // The global frame starts below the navigation bar already.
+            // The drag's global start location uses that same origin.
+            proxy.frame(in: .global).minY
         } action: { visibleContentTop = $0 }
         .modifier(V2DiscussionOnOpen(store: store, key: key, loadedHistoryKey: $loadedHistoryKey))
         .onAppear {
