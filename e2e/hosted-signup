@@ -34,6 +34,71 @@ def export_screenshots(log, destination):
                     shutil.copyfile(Path(tmp) / attachment["exportedFileName"], destination / (name + ".png"))
 
 
+def export_field_failure(log, destination):
+    # Retain only the fixed stage and category, never XCTest text or field values.
+    failure = re.search(
+        r": error: .*?Hosted field \[(email|code|checkout-country|checkout-address|checkout-city)\] "
+        r"\[(missing|not-hittable|keyboard-missing(?:-(?:initial|mid-entry)-focus-(?:reported|not-reported))?"
+        r"|focus-missing|unreadable|empty|prefix|other-mismatch)\]", log)
+    if failure:
+        destination.mkdir(parents=True, exist_ok=True)
+        (destination / "field-entry-failure.txt").write_text(f"{failure[1]}: {failure[2]}\n")
+
+
+def export_field_observation(log, destination):
+    marker = re.compile(
+        r"Hosted auth diagnostic: signup_(email|code) "
+        r"observation=(initial_wait|initial_read|progressive_read|progressive_wait|progressive_verify)")
+    for line in reversed(log.split("\n")):
+        match = marker.fullmatch(line)
+        if match:
+            destination.mkdir(parents=True, exist_ok=True)
+            (destination / "field-entry-observation.txt").write_text(f"{match[1]}: {match[2]}\n")
+            break
+
+
+def export_field_recovery(log, destination):
+    marker = re.compile(
+        r"Hosted auth recovery: email original=(keyboard-missing-mid-entry-focus-(?:reported|not-reported)) "
+        r"restart=(restart-unavailable|keyboard-missing-(?:initial|mid-entry)-focus-(?:reported|not-reported)"
+        r"|missing|not-hittable|focus-missing|unreadable|empty|prefix|other-mismatch)")
+    for line in reversed(log.split("\n")):
+        match = marker.fullmatch(line)
+        if match:
+            destination.mkdir(parents=True, exist_ok=True)
+            (destination / "field-entry-recovery.txt").write_text(f"email: {match[1]} {match[2]}\n")
+            break
+
+
+def export_recovery_boundary(log, destination):
+    markers = {
+        "Hosted auth recovery boundary: email eligibility=eligible": "email: eligible",
+        "Hosted auth recovery boundary: email eligibility=ineligible": "email: ineligible",
+        "Hosted auth recovery boundary: email pre-relaunch": "email: pre-relaunch",
+    }
+    observed = [markers[line] for line in log.splitlines() if line in markers]
+    if observed:
+        destination.mkdir(parents=True, exist_ok=True)
+        (destination / "field-entry-recovery-boundary.txt").write_text("\n".join(observed) + "\n")
+
+
+def export_recovery_input(log, destination):
+    marker = re.compile(
+        r"Hosted auth recovery input: email phase=(initial|restart) keyboard=(present|absent|injected-absent)")
+    for line in reversed(log.splitlines()):
+        match = marker.fullmatch(line)
+        if match:
+            destination.mkdir(parents=True, exist_ok=True)
+            (destination / "field-entry-recovery-input.txt").write_text(f"email: {match[1]} {match[2]}\n")
+            break
+
+
+def export_code_recovery_input(log, destination):
+    if "Hosted auth recovery input: code keyboard=absent" in log.splitlines():
+        destination.mkdir(parents=True, exist_ok=True)
+        (destination / "field-entry-code-input.txt").write_text("code: keyboard absent\n")
+
+
 def run_device(family, mode, hosted, output):
     runtime, kind = pick_simulator(family)
     device = subprocess.check_output(
@@ -56,6 +121,12 @@ def run_device(family, mode, hosted, output):
             fixture["MODE"] = mode
             fixture["TEST_CHECKOUT"] = os.getenv("HARKLIGHT_STRIPE_TEST_CHECKOUT", "")
         for index, test in enumerate(tests):
+            evidence = output / family / test
+            (evidence / "field-entry-observation.txt").unlink(missing_ok=True)
+            (evidence / "field-entry-recovery.txt").unlink(missing_ok=True)
+            (evidence / "field-entry-recovery-boundary.txt").unlink(missing_ok=True)
+            (evidence / "field-entry-recovery-input.txt").unlink(missing_ok=True)
+            (evidence / "field-entry-code-input.txt").unlink(missing_ok=True)
             if index:
                 subprocess.run(["xcrun", "simctl", "uninstall", device, APP_BUNDLE],
                                check=True)
@@ -67,8 +138,16 @@ def run_device(family, mode, hosted, output):
                 result = subprocess.run(["Scripts/verify.sh", "test"], cwd=REPO, env=env,
                                         stdout=stream, stderr=subprocess.STDOUT)
             text = log.read_text()
-            export_screenshots(text, output / family / test)
-            if result.returncode or not re.search(r"Test [Cc]ase .*" + test + r".* passed", text):
+            export_field_failure(text, evidence)
+            export_recovery_boundary(text, evidence)
+            export_recovery_input(text, evidence)
+            export_code_recovery_input(text, evidence)
+            failed = result.returncode or not re.search(r"Test [Cc]ase .*" + test + r".* passed", text)
+            if failed:
+                export_field_observation(text, evidence)
+                export_field_recovery(text, evidence)
+            export_screenshots(text, evidence)
+            if failed:
                 raise RuntimeError(f"{family} {test} did not pass. See {log}")
             (output / f"{family}-{test}.passed").write_text(email)
             print(f"PASS {family} {mode} {test} {email}", flush=True)
