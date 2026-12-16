@@ -106,6 +106,27 @@ def export_signup_locator(log, destination):
 
 
 def run_device(family, mode, hosted, output):
+    tests = ["testHostedEmailCodeAndColdRelaunchAgainstIsolatedStack"]
+    if mode != "invite":
+        tests.insert(0, "testPublicSignupAgainstIsolatedStack")
+
+    # Later selected cases may never start if an earlier one fails.
+    for test in tests:
+        evidence = output / family / test
+        (output / f"{family}-{test}.passed").unlink(missing_ok=True)
+        (output / f"{family}-{test}.log").unlink(missing_ok=True)
+        (evidence / "field-entry-failure.txt").unlink(missing_ok=True)
+        (evidence / "field-entry-observation.txt").unlink(missing_ok=True)
+        (evidence / "signup-locator.txt").unlink(missing_ok=True)
+        (evidence / "field-entry-recovery.txt").unlink(missing_ok=True)
+        (evidence / "field-entry-recovery-boundary.txt").unlink(missing_ok=True)
+        (evidence / "field-entry-recovery-input.txt").unlink(missing_ok=True)
+        (evidence / "field-entry-code-input.txt").unlink(missing_ok=True)
+        for screenshot in evidence.glob("Hosted release *.png"):
+            screenshot.unlink()
+        if evidence.is_dir() and not any(evidence.iterdir()):
+            evidence.rmdir()
+
     runtime, kind = pick_simulator(family)
     device = subprocess.check_output(
         ["xcrun", "simctl", "create", f"Harklight-{family}-{uuid4()}", kind, runtime],
@@ -121,22 +142,12 @@ def run_device(family, mode, hosted, output):
         fixture = dict(ORIGIN=hosted["site_url"], MAIL=hosted["mail_url"], EMAIL=email)
         if mode == "invite":
             fixture["QUESTION"] = os.environ["HARKLIGHT_HOSTED_FIXTURE_QUESTION"]
-        tests = ["testHostedEmailCodeAndColdRelaunchAgainstIsolatedStack"]
         if mode != "invite":
-            tests.insert(0, "testPublicSignupAgainstIsolatedStack")
             fixture["MODE"] = mode
             fixture["TEST_CHECKOUT"] = os.getenv("HARKLIGHT_STRIPE_TEST_CHECKOUT", "")
         for index, test in enumerate(tests):
             evidence = output / family / test
             passed = output / f"{family}-{test}.passed"
-            passed.unlink(missing_ok=True)
-            (evidence / "field-entry-failure.txt").unlink(missing_ok=True)
-            (evidence / "field-entry-observation.txt").unlink(missing_ok=True)
-            (evidence / "signup-locator.txt").unlink(missing_ok=True)
-            (evidence / "field-entry-recovery.txt").unlink(missing_ok=True)
-            (evidence / "field-entry-recovery-boundary.txt").unlink(missing_ok=True)
-            (evidence / "field-entry-recovery-input.txt").unlink(missing_ok=True)
-            (evidence / "field-entry-code-input.txt").unlink(missing_ok=True)
             if index:
                 subprocess.run(["xcrun", "simctl", "uninstall", device, APP_BUNDLE],
                                check=True)
