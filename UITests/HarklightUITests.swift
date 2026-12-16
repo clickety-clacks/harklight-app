@@ -543,6 +543,46 @@ final class HarklightUITests: XCTestCase {
         }
     }
 
+    private let hostedSignupEmailLabel = "Email address for Harklight"
+
+    private func hostedSignupEmailFields(in app: XCUIApplication) -> XCUIElementQuery {
+        app.textFields.matching(NSPredicate(format: "label == %@", hostedSignupEmailLabel))
+    }
+
+    private func bindHostedSignupEmail(in app: XCUIApplication) throws -> XCUIElement {
+        let fields = hostedSignupEmailFields(in: app)
+        let present = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in fields.count > 0 }, object: nil)
+        _ = XCTWaiter.wait(for: [present], timeout: 15)
+        let matches = fields.allElementsBoundByAccessibilityElement
+        guard matches.count <= 1 else {
+            throw SignupKeyboardFailure(category: "ambiguous", canRestart: false)
+        }
+        guard let field = matches.first else {
+            throw SignupKeyboardFailure(category: "missing", canRestart: false)
+        }
+        try requireHostedSignupEmail(field, in: app)
+        return field
+    }
+
+    private func requireHostedSignupEmail(_ field: XCUIElement, in app: XCUIApplication,
+                                          focused: Bool = false) throws {
+        let count = hostedSignupEmailFields(in: app).count
+        guard count <= 1 else {
+            throw SignupKeyboardFailure(category: "ambiguous", canRestart: false)
+        }
+        // If the original accessibility-bound handle still resolves to the
+        // exact label, uniqueness ties it to the active app-wide match.
+        guard count == 1, field.exists, field.label == hostedSignupEmailLabel else {
+            throw SignupKeyboardFailure(category: "target-changed", canRestart: false)
+        }
+        guard field.isHittable else {
+            throw SignupKeyboardFailure(category: "not-hittable", canRestart: false)
+        }
+        guard !focused || field.hasFocus else {
+            throw SignupKeyboardFailure(category: "focus-missing", canRestart: false)
+        }
+    }
+
     private func hostedJourney(origin: String, emailAddress: String, mailURL: URL,
                                signup: String? = nil, question: String? = nil) async throws {
         struct Mail: Decodable {
@@ -595,13 +635,15 @@ final class HarklightUITests: XCTestCase {
             attachScreenshot("Hosted release offer", from: app)
 
             let recovery = SignupEmailRecovery(probe: probe, offer: offer)
-            let email = web.textFields["Email address"].firstMatch
             let expectedFailure = probe == .freshFormUnavailable || probe == .freshFocusUnavailable
                 || probe == .mismatch
             var originalCategory: String?
             do {
+                let email: XCUIElement
                 do {
-                    try enterHostedField(email, text: emailAddress, stage: "email", in: app, recovery: recovery)
+                    let initial = try bindHostedSignupEmail(in: app)
+                    try enterHostedField(initial, text: emailAddress, stage: "email", in: app, recovery: recovery)
+                    email = initial
                 } catch let loss as SignupKeyboardFailure where loss.canRestart {
                     originalCategory = loss.category
                     recovery.used = true
@@ -616,9 +658,12 @@ final class HarklightUITests: XCTestCase {
                           showSignupBrowser(in: app), acceptTerms(capture: false) else {
                         throw SignupKeyboardFailure(category: "restart-unavailable", canRestart: false)
                     }
-                    try enterHostedField(email, text: emailAddress, stage: "email", in: app,
+                    let fresh = try bindHostedSignupEmail(in: app)
+                    try enterHostedField(fresh, text: emailAddress, stage: "email", in: app,
                                          recovery: recovery, freshForm: true)
+                    email = fresh
                 }
+                try requireHostedSignupEmail(email, in: app, focused: true)
             } catch let failure as SignupKeyboardFailure {
                 if expectedFailure {
                     switch probe {
@@ -638,6 +683,7 @@ final class HarklightUITests: XCTestCase {
             }
             _ = try XCTUnwrap(!expectedFailure ? true : nil, "An unsafe recovery must stop before Return.")
             if probe != nil { XCTAssertTrue(recovery.used && recovery.injected) }
+            print("Hosted auth signup locator: verified")
             app.typeText("\n")
             codeField = web.textFields["Sign-in code"]
             XCTAssertTrue(codeField.waitForExistence(timeout: 20), "Hosted must show the signup code field.")
@@ -763,6 +809,7 @@ final class HarklightUITests: XCTestCase {
         try require(field.waitForExistence(timeout: 15), "missing")
         // A hit at the visible center avoids WebKit's sometimes offscreen activation point.
         try require(field.isHittable, "not-hittable")
+        if recovery != nil { try requireHostedSignupEmail(field, in: app) }
         let center = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         center.tap()
         let keyboard = app.keyboards.firstMatch
@@ -777,6 +824,7 @@ final class HarklightUITests: XCTestCase {
         }
         if recovery == nil { try requireKeyboard(available, duringEntry: false) }
         if let recovery, recovery.probe == .mismatch {
+            try requireHostedSignupEmail(field, in: app, focused: true)
             app.typeText("z")
             recovery.injected = true
         }
@@ -806,6 +854,7 @@ final class HarklightUITests: XCTestCase {
             recovery.used = true
             let phase = freshForm ? "restart" : "initial"
             let presence = injectedAbsence ? "injected-absent" : (keyboardPresent ? "present" : "absent")
+            try requireHostedSignupEmail(field, in: app, focused: true)
             print("Hosted auth recovery input: email phase=\(phase) keyboard=\(presence)")
             field.typeText(text)
             markSignupObservation("progressive_wait", stage: stage)
@@ -846,6 +895,7 @@ final class HarklightUITests: XCTestCase {
                     recovery.injected = true
                 }
                 try requireKeyboard(keyboard.exists, duringEntry: true, partial: !observed.isEmpty)
+                if recovery != nil { try requireHostedSignupEmail(field, in: app, focused: true) }
                 app.typeText(String(target.dropFirst(observed.count)))
                 markSignupObservation("progressive_wait", stage: stage)
                 let updated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in

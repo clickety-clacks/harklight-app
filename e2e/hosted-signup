@@ -38,7 +38,7 @@ def export_field_failure(log, destination):
     # Retain only the fixed stage and category, never XCTest text or field values.
     failure = re.search(
         r": error: .*?Hosted field \[(email|code|checkout-country|checkout-address|checkout-city)\] "
-        r"\[(missing|not-hittable|keyboard-missing(?:-(?:initial|mid-entry)-focus-(?:reported|not-reported))?"
+        r"\[(missing|ambiguous|target-changed|not-hittable|keyboard-missing(?:-(?:initial|mid-entry)-focus-(?:reported|not-reported))?"
         r"|focus-missing|unreadable|empty|prefix|other-mismatch)\]", log)
     if failure:
         destination.mkdir(parents=True, exist_ok=True)
@@ -61,7 +61,7 @@ def export_field_recovery(log, destination):
     marker = re.compile(
         r"Hosted auth recovery: email original=(keyboard-missing-mid-entry-focus-(?:reported|not-reported)) "
         r"restart=(restart-unavailable|keyboard-missing-(?:initial|mid-entry)-focus-(?:reported|not-reported)"
-        r"|missing|not-hittable|focus-missing|unreadable|empty|prefix|other-mismatch)")
+        r"|missing|ambiguous|target-changed|not-hittable|focus-missing|unreadable|empty|prefix|other-mismatch)")
     for line in reversed(log.split("\n")):
         match = marker.fullmatch(line)
         if match:
@@ -99,6 +99,12 @@ def export_code_recovery_input(log, destination):
         (destination / "field-entry-code-input.txt").write_text("code: keyboard absent\n")
 
 
+def export_signup_locator(log, destination):
+    if "Hosted auth signup locator: verified" in log.splitlines():
+        destination.mkdir(parents=True, exist_ok=True)
+        (destination / "signup-locator.txt").write_text("verified\n")
+
+
 def run_device(family, mode, hosted, output):
     runtime, kind = pick_simulator(family)
     device = subprocess.check_output(
@@ -123,6 +129,7 @@ def run_device(family, mode, hosted, output):
         for index, test in enumerate(tests):
             evidence = output / family / test
             (evidence / "field-entry-observation.txt").unlink(missing_ok=True)
+            (evidence / "signup-locator.txt").unlink(missing_ok=True)
             (evidence / "field-entry-recovery.txt").unlink(missing_ok=True)
             (evidence / "field-entry-recovery-boundary.txt").unlink(missing_ok=True)
             (evidence / "field-entry-recovery-input.txt").unlink(missing_ok=True)
@@ -139,6 +146,7 @@ def run_device(family, mode, hosted, output):
                                         stdout=stream, stderr=subprocess.STDOUT)
             text = log.read_text()
             export_field_failure(text, evidence)
+            export_signup_locator(text, evidence)
             export_recovery_boundary(text, evidence)
             export_recovery_input(text, evidence)
             export_code_recovery_input(text, evidence)
