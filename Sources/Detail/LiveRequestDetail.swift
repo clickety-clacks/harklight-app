@@ -129,6 +129,11 @@ struct LiveRequestDetail: View {
         context.isSupersedesTarget || request.lifecycleStatus == .superseded
     }
 
+    private var cannotAnswerSharedRequest: Bool {
+        request.informationalSeenStatus == nil &&
+            store.observedConversation(for: request.key)?.shared?.canAnswer == false
+    }
+
 
     private var failedResponseWarning: LivePresentationStore.FailedResponseWarning? {
 #if DEBUG
@@ -692,7 +697,8 @@ struct LiveRequestDetail: View {
     }
 
     private var canOfferNoComment: Bool {
-        guard !isSupersedesReadOnly, request.informationalSeenStatus == nil else { return false }
+        guard !isSupersedesReadOnly, !cannotAnswerSharedRequest,
+              request.informationalSeenStatus == nil else { return false }
         if let localReplySession { return localReplySession.canSubmitFromSnapshot }
         if let localExample { return localExample.canDeclineLocally }
         if let fixtureStore { return fixtureStore.canSendNoCommentLocally(for: request.key) }
@@ -752,6 +758,7 @@ struct LiveRequestDetail: View {
     /// The No comment row: offered for a new answer, and kept while a sent
     /// No comment is in flight or failed so it can carry that state.
     var showsNoCommentRow: Bool {
+        guard !cannotAnswerSharedRequest else { return false }
         if canOfferNoComment { return true }
         guard request.informationalSeenStatus == nil, !isSupersedesReadOnly,
               submissionPhase?.kind == .noComment else { return false }
@@ -1021,7 +1028,7 @@ struct LiveRequestDetail: View {
                     LiveRequestAnswerControls(
                         request: request, store: store,
                         controlsReadOnly: controlsReadOnly,
-                        isSupersedesReadOnly: isSupersedesReadOnly,
+                        hideAnswerControls: isSupersedesReadOnly || cannotAnswerSharedRequest,
                         sendControlsDisabled: sendControlsDisabled,
                         localExample: localExample,
                         canOfferNoComment: showsNoCommentRow,
@@ -1148,7 +1155,7 @@ struct LiveRequestDetail: View {
             // The action check stays in place once it cannot apply (completed,
             // answered or superseded), shown greyed out rather than removed.
             ToolbarItem(placement: .confirmationAction) {
-                if hidesProgressAcknowledgement {
+                if hidesProgressAcknowledgement || cannotAnswerSharedRequest {
                     EmptyView()
                 } else if isSupersedesReadOnly {
                     if request.informationalSeenStatus != nil {

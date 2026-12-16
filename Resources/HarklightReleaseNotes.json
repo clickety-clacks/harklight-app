@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "shared-request-answer-controls",
+          "symbol": "person.crop.circle.badge.checkmark",
+          "title": "Show answers to the people who can give them",
+          "detail": "Shared requests show answer controls only to people allowed to answer. Other participants can still use Chat."
+        },
+        {
           "id": "chat-live-during-first-load",
           "symbol": "bubble.left.and.bubble.right",
           "title": "Keep new messages while Chat loads",

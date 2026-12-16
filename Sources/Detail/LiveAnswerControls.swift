@@ -20,7 +20,7 @@ struct LiveRequestAnswerControls: View {
     let request: PresentedRequest
     let store: LivePresentationStore
     let controlsReadOnly: Bool
-    let isSupersedesReadOnly: Bool
+    let hideAnswerControls: Bool
     let sendControlsDisabled: Bool
     let localExample: SampleResponse?
     let canOfferNoComment: Bool
@@ -65,7 +65,7 @@ struct LiveRequestAnswerControls: View {
                                        node: sender.scene,
                                        store: store,
                                        readOnly: controlsReadOnly,
-                                       hideAnswerControls: isSupersedesReadOnly,
+                                       hideAnswerControls: hideAnswerControls,
                                        focusedReplyActionID: $focusedReplyActionID,
                                        activeReplyEditor: activeReplyEditor,
                                        localReplyDraftSession: localReplySession,
@@ -75,7 +75,7 @@ struct LiveRequestAnswerControls: View {
                                        onLocalReplyInteraction: markLocalReplyInteraction,
                                        localExample: localExample,
                                        enlargePicture: enlargePicture)
-                if !isSupersedesReadOnly, !showsFailureInPickedChoice(sender) {
+                if !hideAnswerControls, !showsFailureInPickedChoice(sender) {
                     FormSubmissionFailureRow()
                 }
                 if canOfferNoComment { noCommentChoice }
@@ -85,7 +85,7 @@ struct LiveRequestAnswerControls: View {
                                      actions: actions,
                                      store: store,
                                      readOnly: controlsReadOnly,
-                                     hideAnswerControls: isSupersedesReadOnly,
+                                     hideAnswerControls: hideAnswerControls,
                                      sendDisabled: sendControlsDisabled,
                                      localExample: localExample,
                                      onSeen: onSeen,
@@ -107,7 +107,7 @@ struct LiveRequestAnswerControls: View {
                                      groups: groups,
                                      store: store,
                                      readOnly: controlsReadOnly,
-                                     hideAnswerControls: isSupersedesReadOnly,
+                                     hideAnswerControls: hideAnswerControls,
                                      focusedReplyActionID: $focusedReplyActionID,
                                      replyTextBinding: { replyTextBinding($0) },
                                      localReplyDraftSession: localReplySession,
