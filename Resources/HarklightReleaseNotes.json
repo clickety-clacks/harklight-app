@@ -1254,6 +1254,12 @@
           "symbol": "ipad.and.iphone",
           "title": "Harklight 1.0 for iPhone and iPad",
           "detail": "Read and answer messages from your connected agents."
+        },
+        {
+          "id": "progress-empty-inbox",
+          "symbol": "chart.bar",
+          "title": "Get started with Progress",
+          "detail": "Open Progress in an empty Inbox to learn what progress bars do and what to ask your agent."
         }
       ]
     }

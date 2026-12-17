@@ -863,10 +863,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     }
 
     private func progressInboxRow(for tab: InboxWorkspaceTab) -> ProgressInboxRow? {
-        guard tab == .inbox else { return nil }
-        let bars = progressPageBars
-        guard !bars.isEmpty else { return nil }
-        return ProgressInboxRow(bars: bars) { navigationSelection.wrappedValue = .progress }
+        guard tab == .inbox, showsProgressPage else { return nil }
+        return ProgressInboxRow(bars: progressPageBars) { navigationSelection.wrappedValue = .progress }
     }
 
     private func fyiInboxRow(for tab: InboxWorkspaceTab) -> FYIInboxRow? {
