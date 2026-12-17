@@ -839,7 +839,7 @@
           "id": "chat-agent-hint",
           "symbol": "bubble.left",
           "title": "Chat with your agent",
-          "detail": "A small hint beside Chat appears the first three times you encounter it, to make clear that you are chatting with your agent."
+          "detail": "A small “Chat with your agent!” hint appears beside Chat for your first three encounters, staying out of the way while Chat is open."
         },
         {
           "id": "shared-request-answer-controls",
