@@ -703,7 +703,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                         ? { [self] in self.reopenInlineChat(for: key) }
                         : nil
                     requestDetail(key, cardContext(for: .request(key),
-                        inlineChat: inlineChat, reopenInlineChat: reopenInlineChat))
+                        inlineChat: inlineChat, hostsInlineChatColumn: true,
+                        reopenInlineChat: reopenInlineChat))
                         .id(key)
                         .simultaneousGesture(TapGesture().onEnded {
                             activatePassivePushContent(for: key)
@@ -713,7 +714,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                        samples.messages.contains(where: { $0.id == id }),
                        let response = samples.responses[id] {
                         SampleCardScreen(response: response,
-                            context: cardContext(for: .sample(id), inlineChat: inlineChat))
+                            context: cardContext(for: .sample(id), inlineChat: inlineChat,
+                                hostsInlineChatColumn: true))
                             .id(id)
                     }
                 case .fyis?:
@@ -1010,6 +1012,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     }
 
     private func cardContext(for id: InboxSelection, inlineChat: Bool = false,
+                             hostsInlineChatColumn: Bool = false,
                              reopenInlineChat: (() -> Void)? = nil,
                              inFYIList: Bool = false,
                              dismissToList: (() -> Void)? = nil) -> InboxCardContext {
@@ -1047,12 +1050,26 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         if case let .request(key) = id, let row = conversationStore?.inboxRow(for: key), row.canDismissProgress {
             dismissProgress = { conversationStore?.dismissProgressFromUser(key, revision: row.requestRevision) }
         } else { dismissProgress = nil }
+        let inlineChatVisible: Bool
+        // Pushed related messages inherit the workspace layout, but do not
+        // host its Chat column. Only the main detail can report it visible.
+        if hostsInlineChatColumn, inlineChat, !chatTargetFallsBack, case let .request(key) = id,
+           !dismissedInlineChatRequests.contains(key), let conversationStore,
+           let request = conversationStore.request(for: key), !request.isProcessNotice,
+           !conversationStore.progressInboxEnabled || !request.usesProgressControls {
+            inlineChatVisible = true
+        } else if hostsInlineChatColumn, inlineChat, case .sample = id {
+            inlineChatVisible = true
+        } else {
+            inlineChatVisible = false
+        }
         return InboxCardContext(position: index.map { $0 + 1 },
             total: index == nil ? nil : ids.count,
             hasPrevious: hasPrevious,
             hasNext: hasNext,
             dismissProgress: dismissProgress,
             inlineChat: inlineChat,
+            inlineChatVisible: inlineChatVisible,
             reopenInlineChat: reopenInlineChat,
             chatTargetFallsBackToMessage: chatTargetFallsBack,
             notificationChatRouteSerial: chatRouteSerial,

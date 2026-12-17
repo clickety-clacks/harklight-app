@@ -213,6 +213,7 @@ struct ProgressMessageDetail: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(.hkBackground)
+        .accessibilityIdentifier("progress.detail")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let onDismiss {
@@ -248,6 +249,8 @@ struct ProgressMessageDetail: View {
                 }
             }
         }
+        .modifier(ChatEncounterHint(requestKey: request.key, offersChat: !request.isProcessNotice,
+            chatOpen: chatPresented || chatOpenAwaitingSettle))
         .guardsChatPopoverNavigation(whilePresented: chatPresented)
         .task(id: offersChat) {
             if !offersChat { _ = await store.loadDiscussionOnOpen(request.key) }
@@ -294,7 +297,6 @@ struct ProgressMessageDetail: View {
                 context.notificationChatRouteDidOpen?()
             }
         }
-        .accessibilityIdentifier("progress.detail")
     }
 
     private func detailDidSettle() {

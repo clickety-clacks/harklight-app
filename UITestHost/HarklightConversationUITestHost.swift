@@ -17,6 +17,9 @@ struct HarklightConversationUITestHost: App {
 
     init() {
         let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("--reset-chat-hint") {
+            UserDefaults.standard.removeObject(forKey: "chatAgentHintEncounterCount")
+        }
         if arguments.contains("--focus-url-feed") || arguments.contains("--progress-rendered") || arguments.contains("--harklight-test-inbox-list-column")
             || arguments.contains("--free-rendered") || arguments.contains("--message-icon-comparison") {
             _prototypeFixture = State(initialValue: nil)
@@ -56,6 +59,8 @@ struct HarklightConversationUITestHost: App {
                     #if DEBUG
                     FocusURLFeedHost()
                     #endif
+                } else if ProcessInfo.processInfo.arguments.contains("--harklight-test-chat-hint") {
+                    ChatHintTestHost()
                 } else if ProcessInfo.processInfo.arguments.contains("--harklight-test-chat-insets") {
                     ConversationInsetTestHost()
                 } else if ProcessInfo.processInfo.arguments.contains("--harklight-test-superseded-status") {
@@ -92,6 +97,11 @@ struct HarklightConversationUITestHost: App {
                     }
                 } else {
                     ContentUnavailableView("Local test model unavailable", systemImage: "questionmark.folder")
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if ProcessInfo.processInfo.arguments.contains("--harklight-test-chat-hint-counter") {
+                    ChatHintCounterProbe().allowsHitTesting(false)
                 }
             }
             .preferredColorScheme(testColorScheme)
@@ -494,5 +504,72 @@ private struct ConversationInsetTestHost: View {
                     }
                 }
         }
+    }
+}
+
+/// Real detail surfaces and Chat presentations, with local-only model content.
+@MainActor
+private struct ChatHintTestHost: View {
+    private let fixture: SampleFixtureDomain
+    private let requests: [PresentedRequest]
+    @AppStorage("chatAgentHintEncounterCount") private var encounterCount = 0
+
+    init() {
+        do {
+            let fixture = try SampleFixtureDomain()
+            try fixture.populate()
+            let requestMessage = SampleCatalog.messages.first { $0.id == "sample-approval-0" }!
+            let fyiMessage = SampleCatalog.messages.first { $0.id == "sample-information-0" }!
+            let progressKey = RequestKey(accountScope: fixture.context.identity.personID,
+                senderID: ExactText("Example agent"), messageID: ExactText("hint-progress"))
+            let payload = try JSONValue.parse(Data(#"{"title":"Progress example","message_type":"progress","progress":{"updated_at":"2026-12-17T00:00:00Z","percent":25,"stage":"coding","segments":[{"stage":"coding","width":25}]}}"#.utf8))
+            try fixture.domain.registerFixtureRequests([
+                StoredRequest(key: progressKey, originalPayload: payload)
+            ], context: fixture.context)
+            let sequence = try fixture.domain.conversationSnapshot(context: fixture.context).cursor + 1
+            try fixture.domain.applyConversation(ConversationEvent(sequence: sequence,
+                binding: ConversationBinding(request: progressKey, revision: 1),
+                fact: .request(sessionHandle: ExactText("local-session-hint-progress"), payload: payload)),
+                context: fixture.context)
+            try fixture.viewModel.refreshFromDurableStore()
+            self.fixture = fixture
+            requests = [fixture.viewModel.request(for: fixture.key(for: requestMessage))!,
+                        fixture.viewModel.request(for: fixture.key(for: fyiMessage))!,
+                        fixture.viewModel.request(for: progressKey)!]
+        } catch { preconditionFailure("Cannot prepare Chat hint examples: \(error)") }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(Array(requests.enumerated()), id: \.element.key) { index, request in
+                    NavigationLink(value: index) {
+                        Text(["Request example", "FYI example", "Progress example"][index])
+                    }
+                    .accessibilityIdentifier("chat-hint-example-\(index)")
+                }
+                Text("Encounters: \(encounterCount)")
+                    .accessibilityIdentifier("chat-hint-count")
+            }
+            .navigationTitle("Messages")
+            .navigationDestination(for: Int.self) { index in
+                let request = requests[index]
+                if let progress = request.messageProgress {
+                    ProgressMessageDetail(request: request, progress: progress,
+                                          store: fixture.viewModel, context: .standalone)
+                } else {
+                    LiveRequestDetail(request: request, store: fixture.viewModel)
+                }
+            }
+        }
+    }
+}
+
+private struct ChatHintCounterProbe: View {
+    @AppStorage("chatAgentHintEncounterCount") private var encounterCount = 0
+    var body: some View {
+        Text("Encounters: \(encounterCount)")
+            .font(.caption2)
+            .accessibilityIdentifier("chat-hint-count")
     }
 }

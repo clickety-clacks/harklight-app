@@ -1240,6 +1240,8 @@ struct LiveRequestDetail: View {
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
         }
+        .modifier(ChatEncounterHint(requestKey: request.key, offersChat: !request.isProcessNotice,
+            chatOpen: chatPresented || context.inlineChatVisible || detailState.chatOpenAwaitingSettle))
         .guardsChatPopoverNavigation(whilePresented: chatPresented)
         .preference(key: ReplyEditorFocusKey.self, value: focusedReplyActionID != nil)
     }

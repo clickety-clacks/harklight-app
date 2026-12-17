@@ -4,6 +4,188 @@ import UIKit
 
 @MainActor
 final class ConversationSampleUITests: XCTestCase {
+    func testChatHintAppearsForThreeVisibleEncountersAcrossMessageKinds() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-chat-hint", "--reset-chat-hint",
+                               "--harklight-test-chat-status-light"]
+        app.launch()
+        defer { app.terminate() }
+        let hint = app.staticTexts["chat-agent-hint"]
+        let chat = app.buttons["Chat"].firstMatch
+        let count = app.staticTexts["chat-hint-count"]
+        XCTAssertTrue(count.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(count.label, "Encounters: 0", "List indicators must not consume a hint.")
+
+        // The same per-install budget covers request, FYI and Progress details.
+        for index in 0..<3 {
+            app.buttons["chat-hint-example-\(index)"].tap()
+            XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(chat.isHittable, app.debugDescription)
+            XCTAssertTrue(hint.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertEqual(hint.label, "Chat with your agent!")
+            assertChatHintPlacement(hint, chat: chat, in: app)
+            capture("chat-hint-encounter-\(index + 1)", app)
+            if index == 0 {
+                XCUIDevice.shared.orientation = .landscapeLeft
+                XCTAssertTrue(hint.waitForExistence(timeout: 5), app.debugDescription)
+                assertChatHintPlacement(hint, chat: chat, in: app)
+                capture("chat-hint-rotation-landscape", app)
+                XCUIDevice.shared.orientation = .portrait
+                XCTAssertTrue(hint.waitForExistence(timeout: 5), app.debugDescription)
+                if UIDevice.current.userInterfaceIdiom == .phone {
+                    let window = app.windows.firstMatch
+                    let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.001, dy: 0.5))
+                    let end = window.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+                    start.press(forDuration: 0.05, thenDragTo: end,
+                                withVelocity: .slow, thenHoldForDuration: 0.5)
+                    XCTAssertTrue(app.navigationBars.buttons["Messages"].isHittable,
+                                  "The partial back swipe must cancel and retain this detail.")
+                    XCTAssertTrue(hint.waitForExistence(timeout: 5), app.debugDescription)
+                    capture("chat-hint-cancelled-back-swipe", app)
+                }
+                let scroll = app.scrollViews["message-card-scroll"].firstMatch
+                let last = scroll.staticTexts["request-action-unavailable"].firstMatch
+                for _ in 0..<6 where !last.isHittable { scroll.swipeUp() }
+                XCTAssertTrue(last.isHittable, app.debugDescription)
+                XCTAssertLessThanOrEqual(last.frame.maxY, hint.frame.minY,
+                    "The last message content must scroll clear of the hint.")
+                capture("chat-hint-last-content-clear", app)
+            }
+            // Opening and dismissing Chat twice keeps this encounter, even
+            // when opening reads the existing unread reply on the FYI.
+            for _ in 0..<2 {
+                chat.tap()
+                let history = app.scrollViews["conversation-history-scroll"].firstMatch
+                XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
+                let composer = app.textViews["sample-chat-composer"]
+                XCTAssertTrue(composer.exists, app.debugDescription)
+                XCTAssertFalse(hint.exists, "The hint must not cover Chat.")
+                dismissChatPresentation(app)
+                XCTAssertTrue(chat.isHittable, app.debugDescription)
+                XCTAssertTrue(hint.waitForExistence(timeout: 5), app.debugDescription)
+                XCTAssertEqual(hint.label, "Chat with your agent!")
+            }
+            app.navigationBars.buttons["Messages"].tap()
+            XCTAssertTrue(count.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertEqual(count.label, "Encounters: \(index + 1)")
+            XCTAssertFalse(hint.exists)
+        }
+        // Re-enter the very first message, not a new fourth message.
+        app.buttons["chat-hint-example-0"].tap()
+        XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(chat.isHittable)
+        XCTAssertFalse(hint.waitForExistence(timeout: 3), app.debugDescription)
+        capture("chat-hint-fourth-encounter", app)
+        app.navigationBars.buttons["Messages"].tap()
+        XCTAssertEqual(count.label, "Encounters: 3")
+
+        app.terminate()
+        app.launchArguments.removeAll { $0 == "--reset-chat-hint" }
+        app.launch()
+        XCTAssertTrue(count.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(count.label, "Encounters: 3")
+        app.buttons["chat-hint-example-2"].tap()
+        XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(chat.isHittable)
+        XCTAssertFalse(hint.waitForExistence(timeout: 3), app.debugDescription)
+        capture("chat-hint-relaunch-exhausted", app)
+    }
+
+    func testChatHintWaitsUntilInlineChatCloses() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("The inline workspace is exercised on iPad.")
+        }
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-inline-chat-sender", "--reset-chat-hint",
+                               "--harklight-test-chat-hint-counter", "--harklight-test-chat-status-light"]
+        app.launch()
+        defer { app.terminate() }
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        let hint = app.staticTexts["chat-agent-hint"]
+        let count = app.staticTexts["chat-hint-count"]
+        XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.popovers.firstMatch.exists)
+        XCTAssertFalse(hint.waitForExistence(timeout: 3), app.debugDescription)
+        XCTAssertEqual(count.label, "Encounters: 0", "An already-open Chat spends no impression.")
+        let composer = app.textViews["sample-chat-composer"].firstMatch
+        composer.tap()
+        composer.typeText("Keep this unsent Chat draft")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(composer.isHittable)
+        XCTAssertFalse(hint.exists)
+        capture("chat-hint-inline-keyboard-uncovered", app)
+        // The inline Close accessibility frame spans its row; tap the visible trailing label.
+        app.buttons["conversation-close"].coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -24, dy: 0)).tap()
+        XCTAssertTrue(history.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(hint.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(count.label, "Encounters: 1")
+        let chat = app.buttons["Chat"].firstMatch
+        assertChatHintPlacement(hint, chat: chat, in: app)
+        capture("chat-hint-after-inline-close", app)
+        chat.tap()
+        XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(hint.exists)
+        XCTAssertEqual(composer.value as? String, "Keep this unsent Chat draft")
+        // The inline Close accessibility frame spans its row; tap the visible trailing label.
+        app.buttons["conversation-close"].coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -24, dy: 0)).tap()
+        XCTAssertTrue(hint.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(count.label, "Encounters: 1", "Chat reopen does not start a new encounter.")
+    }
+
+    func testChatHintAppearsOnPushedReplacementWithoutInlineColumn() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("The replacement in an inline workspace is exercised on iPad.")
+        }
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-superseded-status", "--reset-chat-hint",
+                               "--harklight-test-chat-hint-counter", "--harklight-test-chat-status-light"]
+        app.launch()
+        defer { app.terminate() }
+        let status = app.buttons["request-lifecycle-status"]
+        XCTAssertTrue(status.waitForExistence(timeout: 15), app.debugDescription)
+        let scroll = app.scrollViews["message-card-scroll"].firstMatch
+        for _ in 0..<6 where !status.isHittable { scroll.swipeUp() }
+        XCTAssertEqual(status.label, "Superseded")
+        let count = app.staticTexts["chat-hint-count"]
+        let before = try XCTUnwrap(Int(count.label.replacingOccurrences(of: "Encounters: ", with: "")))
+        XCTAssertLessThan(before, 3)
+        status.tap()
+        let heading = app.buttons["request-heading"]
+        let destination = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@", "replacement-a"), object: heading)
+        XCTAssertEqual(XCTWaiter.wait(for: [destination], timeout: 10), .completed, app.debugDescription)
+        let hint = app.staticTexts["chat-agent-hint"]
+        XCTAssertTrue(hint.waitForExistence(timeout: 5), app.debugDescription)
+        assertChatHintPlacement(hint, chat: app.buttons["Chat"].firstMatch, in: app)
+        XCTAssertEqual(count.label, "Encounters: \(before + 1)",
+                       "The pushed replacement has no inline column and must show one hint.")
+        capture("chat-hint-pushed-replacement", app)
+    }
+
+    private func assertChatHintPlacement(_ hint: XCUIElement, chat: XCUIElement,
+                                        in app: XCUIApplication,
+                                        file: StaticString = #filePath, line: UInt = #line) {
+        let window = app.windows.firstMatch.frame
+        XCTAssertGreaterThan(hint.frame.width, 0, file: file, line: line)
+        XCTAssertGreaterThan(hint.frame.height, 0, file: file, line: line)
+        XCTAssertTrue(window.contains(hint.frame), "Hint must be fully inside the window: \(hint.frame), \(window)",
+                      file: file, line: line)
+        XCTAssertFalse(hint.frame.intersects(chat.frame), "Hint must leave Chat clear.", file: file, line: line)
+        XCTAssertTrue(chat.isHittable, file: file, line: line)
+        XCTAssertEqual(chat.label, "Chat", file: file, line: line)
+        XCTAssertEqual(hint.label, "Chat with your agent!", file: file, line: line)
+    }
+
     func testQueuedChatCardKeepsSymmetricInsetsWithoutScrolling() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()

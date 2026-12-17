@@ -230,6 +230,87 @@ struct DetailChatPopoverButton<Panel: View>: View {
     }
 }
 
+/// Kept on the detail, rather than the toolbar hosting view, so rebuilding a
+/// toolbar or rotating does not start another encounter. The preference is
+/// shared by every message kind and account on this installation.
+struct ChatEncounterHint: ViewModifier {
+    let requestKey: RequestKey
+    let offersChat: Bool
+    let chatOpen: Bool
+    @AppStorage("chatAgentHintEncounterCount") private var encounterCount = 0
+    @State private var activeRequest: RequestKey?
+    @State private var settled = false
+    @State private var showsHint = false
+
+    func body(content: Content) -> some View {
+        content
+            // Reserve actual space above the toolbar. The last message lines
+            // and choices can scroll clear of the hint, including large type.
+            .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
+                if showsHint && offersChat && !chatOpen {
+                    ChatEncounterHintBubble()
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                }
+            }
+            .background {
+                DetailSettleProbe(settled: { _ in
+                    settled = true
+                    beginEncounterIfNeeded()
+                }, unsettled: {
+                    settled = false
+                }, departed: {
+                    // A cancelled interactive pop never did disappear. A
+                    // covering Chat sheet also retains the same encounter.
+                    if !chatOpen { endEncounter() }
+                })
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+            }
+            .onChange(of: requestKey) { _, _ in
+                endEncounter()
+                if settled { beginEncounterIfNeeded() }
+            }
+            .onChange(of: chatOpen) { _, _ in
+                if settled { beginEncounterIfNeeded() }
+            }
+            .onChange(of: offersChat) { _, offered in
+                if !offered { endEncounter() }
+                else if settled { beginEncounterIfNeeded() }
+            }
+    }
+
+    private func beginEncounterIfNeeded() {
+        // A visit that starts with Chat already open has no visible hint and
+        // spends no impression. Closing Chat can expose its first hint once.
+        guard offersChat, !chatOpen, activeRequest != requestKey else { return }
+        activeRequest = requestKey
+        showsHint = encounterCount < 3
+        if showsHint { encounterCount += 1 }
+    }
+
+    private func endEncounter() {
+        activeRequest = nil
+        showsHint = false
+    }
+}
+
+private struct ChatEncounterHintBubble: View {
+    var body: some View {
+        Text("Chat with your agent!")
+            .font(.callout)
+            .foregroundStyle(.hkText)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: 250)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
+            .allowsHitTesting(false)
+            .accessibilityIdentifier("chat-agent-hint")
+    }
+}
+
 /// UIKit can retain an adapted sheet after rotation. Keep its dismissal
 /// controls together until this presentation closes; a fresh open uses the
 /// current layout again.
@@ -352,23 +433,28 @@ struct DetailSettleProbe: UIViewControllerRepresentable {
     /// unmeasured scene.
     let settled: (CGSize) -> Void
     let unsettled: () -> Void
+    var departed: () -> Void = {}
 
     func makeUIViewController(context: Context) -> Controller {
-        Controller(settled: settled, unsettled: unsettled)
+        Controller(settled: settled, unsettled: unsettled, departed: departed)
     }
 
     func updateUIViewController(_ controller: Controller, context: Context) {
         controller.settled = settled
         controller.unsettled = unsettled
+        controller.departed = departed
     }
 
     final class Controller: UIViewController {
         var settled: (CGSize) -> Void
         var unsettled: () -> Void
+        var departed: () -> Void
 
-        init(settled: @escaping (CGSize) -> Void, unsettled: @escaping () -> Void) {
+        init(settled: @escaping (CGSize) -> Void, unsettled: @escaping () -> Void,
+             departed: @escaping () -> Void) {
             self.settled = settled
             self.unsettled = unsettled
+            self.departed = departed
             super.init(nibName: nil, bundle: nil)
         }
 
@@ -393,6 +479,11 @@ struct DetailSettleProbe: UIViewControllerRepresentable {
             reported = false
             generation &+= 1
             unsettled()
+        }
+
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            departed()
         }
 
         /// Checks again on the next main-queue turn, after the current
