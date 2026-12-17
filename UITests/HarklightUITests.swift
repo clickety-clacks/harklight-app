@@ -525,6 +525,31 @@ final class HarklightUITests: XCTestCase {
         try await hostedJourney(origin: origin, emailAddress: email, mailURL: mail, signup: mode)
     }
 
+    func testHostedSignupHandoffCanaryReceivesMatchingRedirect() throws {
+        try verifyHostedSignupHandoffCanary(outcome: "Signup handoff received")
+    }
+
+    func testHostedSignupHandoffCanaryRejectsMismatchedRedirect() throws {
+        try verifyHostedSignupHandoffCanary(outcome: "Signup handoff rejected")
+    }
+
+    func testHostedSignupHandoffCanaryRejectsInvalidAttempt() throws {
+        try verifyHostedSignupHandoffCanary(outcome: "Signup handoff unavailable", invalidAttempt: true)
+    }
+
+    private func verifyHostedSignupHandoffCanary(outcome: String, invalidAttempt: Bool = false) throws {
+        guard let token = ProcessInfo.processInfo.environment["HARKLIGHT_E2E_SIGNUP_ATTEMPT"] else {
+            throw XCTSkip("Requires the isolated signup handoff coordinator.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-signup-handoff-canary", "--harklight-test-no-apns"]
+        app.launchEnvironment["HARKLIGHT_E2E_SIGNUP_ATTEMPT"] = invalidAttempt ? "invalid" : token
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.staticTexts[outcome].waitForExistence(timeout: 30),
+                      "The isolated signup handoff must report the expected outcome.")
+    }
+
     // XCTest-only faults used by the isolated no-card qualification.
     private enum SignupKeyboardProbe: String {
         case initial, partial, freshFormUnavailable, freshFocusUnavailable, mismatch
@@ -633,8 +658,30 @@ final class HarklightUITests: XCTestCase {
         app.launchArguments = ["--harklight-test-real-sign-in", "--harklight-test-no-apns"]
         app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = "Harklight.hosted-ui." + UUID().uuidString
         app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = origin
+        let handoffToken = ProcessInfo.processInfo.environment["HARKLIGHT_E2E_SIGNUP_ATTEMPT"]
+        if signup != nil, let handoffToken {
+            app.launchArguments.append("--harklight-test-signup-handoff")
+            app.launchEnvironment["HARKLIGHT_E2E_SIGNUP_ATTEMPT"] = handoffToken
+        }
         app.launch()
         defer { app.terminate() }
+
+        if signup != nil, handoffToken != nil {
+            let button = app.buttons["hosted-sign-up"]
+            _ = try XCTUnwrap(button.waitForExistence(timeout: 15) && button.isHittable ? true : nil,
+                              "The native signup action must be available.")
+            button.tap()
+            verifyHostedAccountPicker(in: app, timeout: 180)
+            saveAccountName(in: app, timeout: 180)
+            verifyHostedInbox(in: app, question: question)
+            let deliveries = try await newCodeMail()
+            XCTAssertEqual(deliveries.count, 1, "Signup must request exactly one email code.")
+            verifyHostedColdRelaunch(in: app)
+            if testRun?.totalFailureCount == 0 {
+                print("Hosted signup handoff receipt: native-signup-assertions")
+            }
+            return
+        }
 
         let codeField: XCUIElement
         let submit: XCUIElement
@@ -765,24 +812,38 @@ final class HarklightUITests: XCTestCase {
         if signup == "card" {
             try completeTestCheckout(in: app, email: emailAddress)
         }
-        if let account = ProcessInfo.processInfo.environment["HARKLIGHT_HOSTED_FIXTURE_ACCOUNT"] {
-            let picker = app.buttons[account]
-            XCTAssertTrue(picker.waitForExistence(timeout: 15), app.debugDescription)
-            picker.tap()
-        }
-        // Allow the browser sheet to dismiss, as we do after Checkout.
+        verifyHostedAccountPicker(in: app)
         saveAccountName(in: app, timeout: signup == "no_card" ? 60 : 20)
-        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 25), app.debugDescription)
-        if let question {
-            let row = app.descendants(matching: .any).matching(NSPredicate(
-                format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "request-row-", question)).firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 60), "The first agent question must reach the Inbox.")
-        }
+        verifyHostedInbox(in: app, question: question)
         if signup != nil {
             let deliveries = try await newCodeMail().map(\.id)
             XCTAssertTrue(deliveries == signupMail, "Signup must request exactly one email code.")
         }
         attachScreenshot("Hosted release Inbox", from: app)
+        verifyHostedColdRelaunch(in: app)
+        if signup == nil, handoffToken != nil, testRun?.totalFailureCount == 0 {
+            print("Hosted signup handoff receipt: native-returning-assertions")
+        }
+    }
+
+    private func verifyHostedAccountPicker(in app: XCUIApplication, timeout: TimeInterval = 15) {
+        if let account = ProcessInfo.processInfo.environment["HARKLIGHT_HOSTED_FIXTURE_ACCOUNT"] {
+            let picker = app.buttons[account]
+            XCTAssertTrue(picker.waitForExistence(timeout: timeout), app.debugDescription)
+            picker.tap()
+        }
+    }
+
+    private func verifyHostedInbox(in app: XCUIApplication, question: String?, timeout: TimeInterval = 25) {
+        XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: timeout), app.debugDescription)
+        if let question {
+            let row = app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "request-row-", question)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 60), "The first agent question must reach the Inbox.")
+        }
+    }
+
+    private func verifyHostedColdRelaunch(in app: XCUIApplication) {
         app.terminate()
         app.launch()
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 25), app.debugDescription)
