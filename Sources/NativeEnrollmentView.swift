@@ -1329,15 +1329,23 @@ private final class NativeSignInSheet: NSObject, ASWebAuthenticationPresentation
 /// Drives the inert handoff without starting or redeeming a signup transaction.
 struct SignupBrowserFixtureCanary: View {
     @State private var outcome: String?
+    @State private var rejected = false
 
     var body: some View {
-        Group {
+        VStack {
             if let outcome {
                 Text(outcome)
+            } else if rejected {
+                Text("Signup handoff rejected; still pending")
+                Button("Cancel signup handoff") {
+                    SignupBrowserFixtureTransport.shared.cancelCanary()
+                }
             }
         }
         .task {
-            outcome = await SignupBrowserFixtureTransport.shared.runCanary()
+            outcome = await SignupBrowserFixtureTransport.shared.runCanary {
+                rejected = true
+            }
         }
     }
 }
@@ -1346,7 +1354,9 @@ struct SignupBrowserFixtureCanary: View {
 @MainActor
 final class SignupBrowserFixtureTransport {
     static let shared = SignupBrowserFixtureTransport()
-    static var signupEnabled: Bool { hasArgument("--harklight-test-signup-handoff") }
+    static var signupEnabled: Bool {
+        !canaryEnabled && hasArgument("--harklight-test-signup-handoff")
+    }
     static var canaryEnabled: Bool { hasArgument("--harklight-test-signup-handoff-canary") }
 
     private struct Attempt {
@@ -1371,20 +1381,26 @@ final class SignupBrowserFixtureTransport {
         return try await waitForRedirect(url, matchesCallback: matchesCallback)
     }
 
-    func runCanary() async -> String {
+    func runCanary(onMismatch: @escaping @MainActor () -> Void) async -> String {
         let nonce = UUID().uuidString
         guard let launch = URL(string: "https://localhost/harklight-inert/\(nonce)"),
               let expected = URL(string: "harklight://fixture-canary/\(nonce)") else {
             return "Signup handoff unavailable"
         }
         do {
-            _ = try await waitForRedirect(launch, matchesCallback: { $0 == expected })
+            _ = try await waitForRedirect(launch, matchesCallback: { $0 == expected },
+                                          onMismatch: onMismatch)
             return "Signup handoff received"
-        } catch let error as URLError where error.code == .badServerResponse {
-            return "Signup handoff rejected"
+        } catch is CancellationError {
+            return "Signup handoff cancelled"
         } catch {
             return "Signup handoff unavailable"
         }
+    }
+
+    func cancelCanary() {
+        guard Self.canaryEnabled, let active else { return }
+        complete(active.token, with: .failure(CancellationError()))
     }
 
     private static var attemptToken: String? {
@@ -1396,7 +1412,11 @@ final class SignupBrowserFixtureTransport {
         return token
     }
 
-    private func waitForRedirect(_ url: URL, matchesCallback: @escaping (URL) -> Bool) async throws -> URL {
+    private func waitForRedirect(
+        _ url: URL,
+        matchesCallback: @escaping (URL) -> Bool,
+        onMismatch: @escaping @MainActor () -> Void = {}
+    ) async throws -> URL {
         guard active == nil, let token = Self.attemptToken else { throw URLError(.badURL) }
         try Task.checkCancellation()
         let directory = try makeDirectory(token)
@@ -1422,13 +1442,13 @@ final class SignupBrowserFixtureTransport {
                 guard let value = String(data: data, encoding: .utf8),
                       let redirect = URL(string: value), redirect.absoluteString == value,
                       matchesCallback(redirect) else {
-                    throw URLError(.badServerResponse)
+                    // The one claim was spent. Leave this await pending until cancellation.
+                    onMismatch()
+                    return
                 }
                 complete(token, with: .success(redirect))
             } catch is CancellationError {
                 complete(token, with: .failure(CancellationError()))
-            } catch let error as URLError where error.code == .badServerResponse {
-                complete(token, with: .failure(error))
             } catch {
                 // Filesystem errors can carry private paths. Return a fixed error.
                 complete(token, with: .failure(URLError(.cannotOpenFile)))
