@@ -119,7 +119,9 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(composer.isHittable)
         XCTAssertFalse(hint.exists)
         capture("chat-hint-inline-keyboard-uncovered", app)
-        app.buttons["conversation-close"].tap()
+        // The inline Close accessibility frame spans its row; tap the visible trailing label.
+        app.buttons["conversation-close"].coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -24, dy: 0)).tap()
         XCTAssertTrue(history.waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(hint.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(count.label, "Encounters: 1")
@@ -130,7 +132,9 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(hint.exists)
         XCTAssertEqual(composer.value as? String, "Keep this unsent Chat draft")
-        app.buttons["conversation-close"].tap()
+        // The inline Close accessibility frame spans its row; tap the visible trailing label.
+        app.buttons["conversation-close"].coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -24, dy: 0)).tap()
         XCTAssertTrue(hint.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(count.label, "Encounters: 1", "Chat reopen does not start a new encounter.")
     }
