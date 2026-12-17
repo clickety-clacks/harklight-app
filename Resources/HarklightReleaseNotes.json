@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "chat-agent-hint",
+          "symbol": "bubble.left",
+          "title": "Chat with your agent",
+          "detail": "A small hint beside Chat appears the first three times you encounter it, to make clear that you are chatting with your agent."
+        },
+        {
           "id": "shared-request-answer-controls",
           "symbol": "person.crop.circle.badge.checkmark",
           "title": "Answer controls only for people who can answer",

@@ -1591,7 +1591,7 @@ struct LiveRequestDetail: View {
     }
 
     private var chatButton: some View {
-        DetailChatPopoverButton(isPresented: $detailState.chatPresented,
+        DetailChatPopoverButton(isPresented: $detailState.chatPresented, requestKey: request.key,
                                 hasUnreadReply: conversationIndicator == true,
                                 fillsScreen: chatFillsScreen) {
             if localExample == nil {

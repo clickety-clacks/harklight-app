@@ -202,6 +202,7 @@ struct RequestDetailLifecycleContent: View {
 @MainActor
 struct DetailChatPopoverButton<Panel: View>: View {
     @Binding var isPresented: Bool
+    let requestKey: RequestKey
     let hasUnreadReply: Bool
     /// On a short compact screen (a folded Duo) a popover leaves room for only
     /// a few lines above the keyboard, so Chat adapts to a full-height sheet
@@ -222,11 +223,80 @@ struct DetailChatPopoverButton<Panel: View>: View {
         .badge(hasUnreadReply ? 1 : 0)
         .accessibilityLabel("Chat")
         .accessibilityHint(hasUnreadReply ? "Unread conversation" : "")
+        .modifier(ChatEncounterHint(requestKey: requestKey, chatPresented: isPresented))
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             DetailChatPresentedPanel(isPresented: $isPresented,
                                      requestsSheet: fillsScreen,
                                      panel: panel())
         }
+    }
+}
+
+/// The preference is installation-wide. The active encounter belongs to the
+/// visible affordance, not its unread state or the Chat presentation it opens.
+private struct ChatEncounterHint: ViewModifier {
+    let requestKey: RequestKey
+    let chatPresented: Bool
+    @AppStorage("chatAgentHintEncounterCount") private var encounterCount = 0
+    @State private var activeRequest: RequestKey?
+    @State private var settled = false
+    @State private var showsHint = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .topTrailing) {
+                if showsHint && !chatPresented {
+                    ChatEncounterHintBubble()
+                        .alignmentGuide(.top) { $0[.bottom] + 12 }
+                }
+            }
+            .background {
+                DetailSettleProbe(settled: { _ in
+                    settled = true
+                    beginEncounterIfNeeded()
+                }, unsettled: {
+                    settled = false
+                    // A full-height Chat sheet covers the presenting detail;
+                    // uncovering that same affordance is still one encounter.
+                    if !chatPresented { endEncounter() }
+                })
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+            }
+            .onChange(of: requestKey) { _, _ in
+                if settled { beginEncounterIfNeeded() }
+            }
+            .onDisappear {
+                if !chatPresented { endEncounter() }
+            }
+    }
+
+    private func beginEncounterIfNeeded() {
+        guard activeRequest != requestKey else { return }
+        activeRequest = requestKey
+        showsHint = encounterCount < 3
+        if showsHint { encounterCount += 1 }
+    }
+
+    private func endEncounter() {
+        activeRequest = nil
+        showsHint = false
+    }
+}
+
+private struct ChatEncounterHintBubble: View {
+    var body: some View {
+        Text("Chat with your agent!")
+            .font(.callout)
+            .foregroundStyle(.hkText)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(idealWidth: 210, maxWidth: 250)
+            .fixedSize(horizontal: true, vertical: true)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
+            .allowsHitTesting(false)
+            .accessibilityIdentifier("chat-agent-hint")
     }
 }
 

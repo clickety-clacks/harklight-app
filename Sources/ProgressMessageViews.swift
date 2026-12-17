@@ -327,7 +327,7 @@ struct ProgressMessageDetail: View {
     }
 
     private var chatButton: some View {
-        DetailChatPopoverButton(isPresented: $chatPresented, hasUnreadReply: store.hasUnreadAgentReply(request.key),
+        DetailChatPopoverButton(isPresented: $chatPresented, requestKey: request.key, hasUnreadReply: store.hasUnreadAgentReply(request.key),
                                 fillsScreen: chatFillsScreen) {
             if !store.isLocalExample {
                 // Opening Chat counts as touching the content; Seen stays explicit.
