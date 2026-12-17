@@ -135,6 +135,39 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertEqual(count.label, "Encounters: 1", "Chat reopen does not start a new encounter.")
     }
 
+    func testChatHintAppearsOnPushedReplacementWithoutInlineColumn() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("The replacement in an inline workspace is exercised on iPad.")
+        }
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-superseded-status", "--reset-chat-hint",
+                               "--harklight-test-chat-hint-counter", "--harklight-test-chat-status-light"]
+        app.launch()
+        defer { app.terminate() }
+        let status = app.buttons["request-lifecycle-status"]
+        XCTAssertTrue(status.waitForExistence(timeout: 15), app.debugDescription)
+        let scroll = app.scrollViews["message-card-scroll"].firstMatch
+        for _ in 0..<6 where !status.isHittable { scroll.swipeUp() }
+        XCTAssertEqual(status.label, "Superseded")
+        let count = app.staticTexts["chat-hint-count"]
+        let before = try XCTUnwrap(Int(count.label.replacingOccurrences(of: "Encounters: ", with: "")))
+        XCTAssertLessThan(before, 3)
+        status.tap()
+        let heading = app.buttons["request-heading"]
+        let destination = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@", "replacement-a"), object: heading)
+        XCTAssertEqual(XCTWaiter.wait(for: [destination], timeout: 10), .completed, app.debugDescription)
+        let hint = app.staticTexts["chat-agent-hint"]
+        XCTAssertTrue(hint.waitForExistence(timeout: 5), app.debugDescription)
+        assertChatHintPlacement(hint, chat: app.buttons["Chat"].firstMatch, in: app)
+        XCTAssertEqual(count.label, "Encounters: \(before + 1)",
+                       "The pushed replacement has no inline column and must show one hint.")
+        capture("chat-hint-pushed-replacement", app)
+    }
+
     private func assertChatHintPlacement(_ hint: XCUIElement, chat: XCUIElement,
                                         in app: XCUIApplication,
                                         file: StaticString = #filePath, line: UInt = #line) {

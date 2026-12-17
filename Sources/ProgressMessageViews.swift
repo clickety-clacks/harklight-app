@@ -213,6 +213,7 @@ struct ProgressMessageDetail: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(.hkBackground)
+        .accessibilityIdentifier("progress.detail")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let onDismiss {
@@ -296,7 +297,6 @@ struct ProgressMessageDetail: View {
                 context.notificationChatRouteDidOpen?()
             }
         }
-        .accessibilityIdentifier("progress.detail")
     }
 
     private func detailDidSettle() {

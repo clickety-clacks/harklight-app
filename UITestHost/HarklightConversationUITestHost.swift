@@ -526,6 +526,11 @@ private struct ChatHintTestHost: View {
             try fixture.domain.registerFixtureRequests([
                 StoredRequest(key: progressKey, originalPayload: payload)
             ], context: fixture.context)
+            let sequence = try fixture.domain.conversationSnapshot(context: fixture.context).cursor + 1
+            try fixture.domain.applyConversation(ConversationEvent(sequence: sequence,
+                binding: ConversationBinding(request: progressKey, revision: 1),
+                fact: .request(sessionHandle: ExactText("local-session-hint-progress"), payload: payload)),
+                context: fixture.context)
             try fixture.viewModel.refreshFromDurableStore()
             self.fixture = fixture
             requests = [fixture.viewModel.request(for: fixture.key(for: requestMessage))!,

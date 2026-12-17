@@ -839,7 +839,7 @@
           "id": "chat-agent-hint",
           "symbol": "bubble.left",
           "title": "Chat with your agent",
-          "detail": "A small “Chat with your agent!” hint appears beside Chat for your first three encounters, staying out of the way while Chat is open."
+          "detail": "A small “Chat with your agent!” hint appears beside Chat for your first three message visits, shared across requests, FYIs and Progress. It stays out of the way while Chat is open and remembers your visits across launches."
         },
         {
           "id": "shared-request-answer-controls",

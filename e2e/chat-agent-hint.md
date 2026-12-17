@@ -11,8 +11,9 @@ open consumes nothing until closing Chat exposes the hint.
 Focused acceptance tests:
 - `HarklightConversationUITests/ConversationSampleUITests/testChatHintAppearsForThreeVisibleEncountersAcrossMessageKinds`
 - `HarklightConversationUITests/ConversationSampleUITests/testChatHintWaitsUntilInlineChatCloses` (iPad)
+- `HarklightConversationUITests/ConversationSampleUITests/testChatHintAppearsOnPushedReplacementWithoutInlineColumn` (iPad)
 
-Run through `Scripts/verify.sh test` with `HARKLIGHT_ONLY_TESTING` set to that
+Run through `Scripts/verify.sh test` with `HARKLIGHT_ONLY_TESTING` set to the
 selected tests on isolated iPhone and iPad simulators. It uses the existing isolated UI
 test host with real request/FYI and Progress detail views and real Chat
 presentations. No account enrollment or external send occurs. Only the test
@@ -33,3 +34,10 @@ split workspace on iPad: an already-open inline Chat consumes no impression,
 its keyboard/composer remain clear, closing Chat exposes the first hint, and
 reopening retains the draft without spending a second impression. The optional
 count label exists only in the isolated UI test host.
+
+The replacement journey follows the existing Superseded link in the real Inbox
+workspace. Its pushed destination inherits the wide layout but has no inline
+Chat column, so the hint must appear, leave Chat hittable and count once.
+The Progress example seeds a request conversation through the same repository
+event path as the other local examples, so opening Chat exercises its history
+and composer rather than the no-conversation empty state.
