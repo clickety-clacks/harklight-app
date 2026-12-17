@@ -87,6 +87,39 @@ final class ProgressRenderedUITests: XCTestCase {
         }
     }
 
+    func testEmptyInboxProgressExplainsBarsAndUpdatesWhenTheFirstBarArrives() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--progress-rendered", "--progress-page", "--progress-empty-inbox"]
+        app.launch()
+
+        let emptyEntry = app.buttons["inbox-progress-empty"].firstMatch
+        let activeEntry = app.buttons["inbox-progress"].firstMatch
+        XCTAssertTrue(emptyEntry.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(activeEntry.exists)
+        emptyEntry.tap()
+
+        let description = app.staticTexts["progress-empty-description"]
+        XCTAssertTrue(description.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(description.label, "A Harklight progress bar shows how your agent’s work is going. Your agent updates it as work moves forward and can tell you if it gets blocked.")
+        let prompt = app.staticTexts["progress-empty-prompt"]
+        XCTAssertEqual(prompt.label, "give me a Harklight progress bar for [subject]")
+        capture("progress-empty-help", app)
+
+        app.buttons["fixture-publish-progress"].tap()
+        let bar = app.descendants(matching: .any)["progress-bar-progress-0"].firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(prompt.exists)
+        if !activeEntry.isHittable {
+            let back = workspaceBackButton(in: app)
+            XCTAssertTrue(back.isHittable, app.debugDescription)
+            back.tap()
+        }
+        XCTAssertTrue(activeEntry.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(emptyEntry.exists)
+        capture("progress-first-bar", app)
+    }
+
     func testProgressMoreMenuClearsOnlyCompletedBars() {
         let app = XCUIApplication()
         app.launchArguments = ["--progress-rendered", "--progress-page", "--progress-menu-controls"]

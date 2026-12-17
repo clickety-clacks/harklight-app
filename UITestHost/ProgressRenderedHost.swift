@@ -7,12 +7,14 @@ import SwiftUI
 struct ProgressRenderedHost: View {
     @State private var store: LivePresentationStore
     @State private var samples = SampleLibrary()
-    @State private var planEditApplied = false
-    private let applyPlanEdit: (() throws -> Void)?
+    @State private var updateApplied = false
+    private let fixtureUpdate: (title: String, identifier: String, apply: () throws -> Void)?
 
     init() {
         do {
-            let projectsChat = ProcessInfo.processInfo.arguments.contains("--progress-chat-projection")
+            let arguments = ProcessInfo.processInfo.arguments
+            let startsEmpty = arguments.contains("--progress-empty-inbox")
+            let projectsChat = startsEmpty || arguments.contains("--progress-chat-projection")
             let identity = ProfileIdentity(trustedRelayAuthority: ExactText("fixture-only:progress"),
                 personID: ExactText("progress-person"), deviceID: ExactText("progress-device"))
             let context = ProfileContext(identity: identity, transportMode: projectsChat ? .relay : .fixture)
@@ -29,7 +31,8 @@ struct ProgressRenderedHost: View {
             var messages: [StoredRequest] = []
             var projection = ServerModelV2Store(fileURL: nil)
             var planEdit: Data?
-            for index in 0..<(projectsChat ? 3 : 7) {
+            let count = startsEmpty ? 1 : (projectsChat ? 3 : 7)
+            for index in 0..<count {
                 // The Progress page fades bars as their next update comes due,
                 // so its captures use fresh updates; index 5 is past due.
                 let date = ProcessInfo.processInfo.arguments.contains("--progress-page")
@@ -62,22 +65,28 @@ struct ProgressRenderedHost: View {
                                                  progress: nil, context: context))
             }
             if projectsChat {
-                try domain.restoreCachedServerState(ServerModelV2Projection.cachedState(projection.snapshot, identity: identity),
+                let initial = startsEmpty ? ServerModelV2Store(fileURL: nil) : projection
+                try domain.restoreCachedServerState(ServerModelV2Projection.cachedState(initial.snapshot, identity: identity),
                                                     context: context)
-                if let planEdit {
+                if startsEmpty {
+                    let cached = try ServerModelV2Projection.cachedState(projection.snapshot, identity: identity)
+                    fixtureUpdate = ("Publish Progress", "fixture-publish-progress",
+                                     { try domain.restoreCachedServerState(cached, context: context) })
+                } else if let planEdit {
                     var edited = projection
                     try edited.apply([.init(rev: 4, kind: "item", data: planEdit)], cursor: 4)
                     let cached = try ServerModelV2Projection.cachedState(edited.snapshot, identity: identity)
-                    applyPlanEdit = { try domain.restoreCachedServerState(cached, context: context) }
+                    fixtureUpdate = ("Apply plan revision", "fixture-apply-plan-revision",
+                                     { try domain.restoreCachedServerState(cached, context: context) })
                 } else {
-                    applyPlanEdit = nil
+                    fixtureUpdate = nil
                 }
                 let availability = NativeConversationAvailability()
                 availability.confirm(for: context, conversationsUnavailable: false)
                 _store = State(initialValue: try LivePresentationStore(store: domain, context: context,
                     conversationAvailability: availability, replyItemAreaDefaults: defaults))
             } else {
-                applyPlanEdit = nil
+                fixtureUpdate = nil
                 try domain.registerFixtureRequests(messages, context: context)
                 _store = State(initialValue: try LivePresentationStore(localFixtureStore: domain, context: context,
                     replyItemAreaDefaults: defaults))
@@ -94,22 +103,22 @@ struct ProgressRenderedHost: View {
             }
         }
             .onAppear {
-                if applyPlanEdit != nil { store.startObserving() }
+                if fixtureUpdate != nil { store.startObserving() }
             }
             .onDisappear {
-                if applyPlanEdit != nil { store.stopObserving() }
+                if fixtureUpdate != nil { store.stopObserving() }
             }
             .safeAreaInset(edge: .bottom) {
-                if let applyPlanEdit, !planEditApplied {
-                    Button("Apply plan revision") {
+                if let fixtureUpdate, !updateApplied {
+                    Button(fixtureUpdate.title) {
                         do {
-                            try applyPlanEdit()
-                            planEditApplied = true
+                            try fixtureUpdate.apply()
+                            updateApplied = true
                         } catch {
-                            preconditionFailure("Could not publish plan fixture revision: \(error)")
+                            preconditionFailure("Could not publish Progress fixture update: \(error)")
                         }
                     }
-                    .accessibilityIdentifier("fixture-apply-plan-revision")
+                    .accessibilityIdentifier(fixtureUpdate.identifier)
                 }
             }
     }
