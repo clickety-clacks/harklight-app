@@ -250,7 +250,7 @@ struct ProgressInboxRow: View {
         .accessibilityLabel(latest?.progress?.snapshot?.blockedReason.map {
             Text("\(label), blocked, \($0)")
         } ?? label)
-        .accessibilityIdentifier("inbox-progress")
+        .accessibilityIdentifier(bars.isEmpty ? "inbox-progress-empty" : "inbox-progress")
     }
 }
 
@@ -266,21 +266,20 @@ struct ProgressPage: View {
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: minimumBarWidth), spacing: 14, alignment: .top)],
-                      alignment: .leading, spacing: 14) {
-                ForEach(bars) { row in
-                    ProgressPageBar(row: row, clear: row.canDismissProgress ? { clear(row) } : nil,
-                                    open: { open(row.key) })
+            if bars.isEmpty {
+                ProgressEmptyState()
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: minimumBarWidth), spacing: 14, alignment: .top)],
+                          alignment: .leading, spacing: 14) {
+                    ForEach(bars) { row in
+                        ProgressPageBar(row: row, clear: row.canDismissProgress ? { clear(row) } : nil,
+                                        open: { open(row.key) })
+                    }
                 }
+                .padding(16)
             }
-            .padding(16)
         }
         .background(.hkBackground)
-        .overlay {
-            if bars.isEmpty {
-                ContentUnavailableView("No Progress", systemImage: "chart.bar")
-            }
-        }
         .navigationTitle("Progress")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -309,6 +308,24 @@ struct ProgressPage: View {
             }
         }
         .accessibilityIdentifier("progress-page")
+    }
+}
+
+private struct ProgressEmptyState: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("A Harklight progress bar shows how your agent’s work is going. Your agent updates it as work moves forward and can tell you if it gets blocked.")
+                .foregroundStyle(.hkText)
+                .accessibilityIdentifier("progress-empty-description")
+            Text("Ask your agent:")
+                .foregroundStyle(.hkSecondary)
+            Text("give me a Harklight progress bar for [subject]")
+                .font(.body.weight(.medium))
+                .foregroundStyle(.hkText)
+                .accessibilityIdentifier("progress-empty-prompt")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
     }
 }
 

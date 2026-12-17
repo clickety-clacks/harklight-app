@@ -43,8 +43,9 @@ final class IOS04FYIProgressTests: XCTestCase {
             let clear = bar.buttons["Clear \(progress.title)"]
             XCTAssertTrue(clear.waitForExistence(timeout: 10), "the Progress bar can be cleared")
             clear.tap()
-            XCTAssertTrue(app.staticTexts["No Progress"].waitForExistence(timeout: E2EApp.timeout),
-                          "the cleared progress leaves the page")
+            XCTAssertTrue(app.staticTexts["progress-empty-prompt"].waitForExistence(timeout: E2EApp.timeout),
+                          "clearing the last bar shows the Progress help")
+            XCTAssertFalse(bar.exists, "the cleared progress leaves the page")
             phone.goBack()
         } else {
             let updated = app.descendants(matching: .any).matching(NSPredicate(
