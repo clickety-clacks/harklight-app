@@ -248,6 +248,8 @@ struct ProgressMessageDetail: View {
                 }
             }
         }
+        .modifier(ChatEncounterHint(requestKey: request.key, offersChat: !request.isProcessNotice,
+            chatOpen: chatPresented || chatOpenAwaitingSettle))
         .guardsChatPopoverNavigation(whilePresented: chatPresented)
         .task(id: offersChat) {
             if !offersChat { _ = await store.loadDiscussionOnOpen(request.key) }
@@ -327,7 +329,7 @@ struct ProgressMessageDetail: View {
     }
 
     private var chatButton: some View {
-        DetailChatPopoverButton(isPresented: $chatPresented, requestKey: request.key, hasUnreadReply: store.hasUnreadAgentReply(request.key),
+        DetailChatPopoverButton(isPresented: $chatPresented, hasUnreadReply: store.hasUnreadAgentReply(request.key),
                                 fillsScreen: chatFillsScreen) {
             if !store.isLocalExample {
                 // Opening Chat counts as touching the content; Seen stays explicit.

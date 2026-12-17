@@ -20,6 +20,8 @@ struct InboxCardContext {
     let hasNext: Bool
     var dismissProgress: (() -> Void)? = nil
     var inlineChat = false
+    /// The column is actually open, rather than merely supported by this layout.
+    var inlineChatVisible = false
     var reopenInlineChat: (() -> Void)? = nil
     var isSupersedesTarget = false
     var chatTargetFallsBackToMessage = false

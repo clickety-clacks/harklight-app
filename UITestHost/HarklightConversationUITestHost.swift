@@ -99,6 +99,11 @@ struct HarklightConversationUITestHost: App {
                     ContentUnavailableView("Local test model unavailable", systemImage: "questionmark.folder")
                 }
             }
+            .overlay(alignment: .topLeading) {
+                if ProcessInfo.processInfo.arguments.contains("--harklight-test-chat-hint-counter") {
+                    ChatHintCounterProbe().allowsHitTesting(false)
+                }
+            }
             .preferredColorScheme(testColorScheme)
             .modifier(WorkspaceViewportTestChrome())
             .task {
@@ -490,7 +495,7 @@ private struct ConversationInsetTestHost: View {
             Text("Chat margin example")
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
-                        DetailChatPopoverButton(isPresented: $showsChat, requestKey: key, hasUnreadReply: false,
+                        DetailChatPopoverButton(isPresented: $showsChat, hasUnreadReply: false,
                             fillsScreen: true, open: { showsChat = true }) {
                             ConversationPanel(store: store, key: key, sender: "Example sender", title: "Chat margin example",
                                 initialScrollTarget: ConversationScrollTarget(serial: 1, request: key,
@@ -552,5 +557,14 @@ private struct ChatHintTestHost: View {
                 }
             }
         }
+    }
+}
+
+private struct ChatHintCounterProbe: View {
+    @AppStorage("chatAgentHintEncounterCount") private var encounterCount = 0
+    var body: some View {
+        Text("Encounters: \(encounterCount)")
+            .font(.caption2)
+            .accessibilityIdentifier("chat-hint-count")
     }
 }

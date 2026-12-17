@@ -202,7 +202,6 @@ struct RequestDetailLifecycleContent: View {
 @MainActor
 struct DetailChatPopoverButton<Panel: View>: View {
     @Binding var isPresented: Bool
-    let requestKey: RequestKey
     let hasUnreadReply: Bool
     /// On a short compact screen (a folded Duo) a popover leaves room for only
     /// a few lines above the keyboard, so Chat adapts to a full-height sheet
@@ -223,7 +222,6 @@ struct DetailChatPopoverButton<Panel: View>: View {
         .badge(hasUnreadReply ? 1 : 0)
         .accessibilityLabel("Chat")
         .accessibilityHint(hasUnreadReply ? "Unread conversation" : "")
-        .modifier(ChatEncounterHint(requestKey: requestKey, chatPresented: isPresented))
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             DetailChatPresentedPanel(isPresented: $isPresented,
                                      requestsSheet: fillsScreen,
@@ -232,11 +230,13 @@ struct DetailChatPopoverButton<Panel: View>: View {
     }
 }
 
-/// The preference is installation-wide. The active encounter belongs to the
-/// visible affordance, not its unread state or the Chat presentation it opens.
-private struct ChatEncounterHint: ViewModifier {
+/// Kept on the detail, rather than the toolbar hosting view, so rebuilding a
+/// toolbar or rotating does not start another encounter. The preference is
+/// shared by every message kind and account on this installation.
+struct ChatEncounterHint: ViewModifier {
     let requestKey: RequestKey
-    let chatPresented: Bool
+    let offersChat: Bool
+    let chatOpen: Bool
     @AppStorage("chatAgentHintEncounterCount") private var encounterCount = 0
     @State private var activeRequest: RequestKey?
     @State private var settled = false
@@ -244,10 +244,13 @@ private struct ChatEncounterHint: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .overlay(alignment: .topTrailing) {
-                if showsHint && !chatPresented {
+            // Reserve actual space above the toolbar. The last message lines
+            // and choices can scroll clear of the hint, including large type.
+            .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
+                if showsHint && offersChat && !chatOpen {
                     ChatEncounterHintBubble()
-                        .alignmentGuide(.top) { $0[.bottom] + 12 }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
                 }
             }
             .background {
@@ -256,23 +259,31 @@ private struct ChatEncounterHint: ViewModifier {
                     beginEncounterIfNeeded()
                 }, unsettled: {
                     settled = false
-                    // A full-height Chat sheet covers the presenting detail;
-                    // uncovering that same affordance is still one encounter.
-                    if !chatPresented { endEncounter() }
+                }, departed: {
+                    // A cancelled interactive pop never did disappear. A
+                    // covering Chat sheet also retains the same encounter.
+                    if !chatOpen { endEncounter() }
                 })
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
             }
             .onChange(of: requestKey) { _, _ in
+                endEncounter()
                 if settled { beginEncounterIfNeeded() }
             }
-            .onDisappear {
-                if !chatPresented { endEncounter() }
+            .onChange(of: chatOpen) { _, _ in
+                if settled { beginEncounterIfNeeded() }
+            }
+            .onChange(of: offersChat) { _, offered in
+                if !offered { endEncounter() }
+                else if settled { beginEncounterIfNeeded() }
             }
     }
 
     private func beginEncounterIfNeeded() {
-        guard activeRequest != requestKey else { return }
+        // A visit that starts with Chat already open has no visible hint and
+        // spends no impression. Closing Chat can expose its first hint once.
+        guard offersChat, !chatOpen, activeRequest != requestKey else { return }
         activeRequest = requestKey
         showsHint = encounterCount < 3
         if showsHint { encounterCount += 1 }
@@ -291,8 +302,8 @@ private struct ChatEncounterHintBubble: View {
             .foregroundStyle(.hkText)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .frame(idealWidth: 210, maxWidth: 250)
-            .fixedSize(horizontal: true, vertical: true)
+            .frame(maxWidth: 250)
+            .fixedSize(horizontal: false, vertical: true)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
             .allowsHitTesting(false)
@@ -422,23 +433,28 @@ struct DetailSettleProbe: UIViewControllerRepresentable {
     /// unmeasured scene.
     let settled: (CGSize) -> Void
     let unsettled: () -> Void
+    var departed: () -> Void = {}
 
     func makeUIViewController(context: Context) -> Controller {
-        Controller(settled: settled, unsettled: unsettled)
+        Controller(settled: settled, unsettled: unsettled, departed: departed)
     }
 
     func updateUIViewController(_ controller: Controller, context: Context) {
         controller.settled = settled
         controller.unsettled = unsettled
+        controller.departed = departed
     }
 
     final class Controller: UIViewController {
         var settled: (CGSize) -> Void
         var unsettled: () -> Void
+        var departed: () -> Void
 
-        init(settled: @escaping (CGSize) -> Void, unsettled: @escaping () -> Void) {
+        init(settled: @escaping (CGSize) -> Void, unsettled: @escaping () -> Void,
+             departed: @escaping () -> Void) {
             self.settled = settled
             self.unsettled = unsettled
+            self.departed = departed
             super.init(nibName: nil, bundle: nil)
         }
 
@@ -463,6 +479,11 @@ struct DetailSettleProbe: UIViewControllerRepresentable {
             reported = false
             generation &+= 1
             unsettled()
+        }
+
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            departed()
         }
 
         /// Checks again on the next main-queue turn, after the current

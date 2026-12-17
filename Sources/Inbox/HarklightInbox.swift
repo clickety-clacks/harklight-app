@@ -1049,12 +1049,24 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         if case let .request(key) = id, let row = conversationStore?.inboxRow(for: key), row.canDismissProgress {
             dismissProgress = { conversationStore?.dismissProgressFromUser(key, revision: row.requestRevision) }
         } else { dismissProgress = nil }
+        let inlineChatVisible: Bool
+        if inlineChat, !chatTargetFallsBack, case let .request(key) = id,
+           !dismissedInlineChatRequests.contains(key), let conversationStore,
+           let request = conversationStore.request(for: key), !request.isProcessNotice,
+           !conversationStore.progressInboxEnabled || !request.usesProgressControls {
+            inlineChatVisible = true
+        } else if inlineChat, case .sample = id {
+            inlineChatVisible = true
+        } else {
+            inlineChatVisible = false
+        }
         return InboxCardContext(position: index.map { $0 + 1 },
             total: index == nil ? nil : ids.count,
             hasPrevious: hasPrevious,
             hasNext: hasNext,
             dismissProgress: dismissProgress,
             inlineChat: inlineChat,
+            inlineChatVisible: inlineChatVisible,
             reopenInlineChat: reopenInlineChat,
             chatTargetFallsBackToMessage: chatTargetFallsBack,
             notificationChatRouteSerial: chatRouteSerial,
