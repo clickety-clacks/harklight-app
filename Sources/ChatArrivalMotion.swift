@@ -1,25 +1,29 @@
 import SwiftUI
 import AttentionDomain
 
-/// An agent's message that arrives while its chat is open moves up into place
-/// and fades in, on the same spring as a sent chat (`ChatSendMorph`). The row
-/// itself moves: there is no copy, and it is transparent from its first frame,
-/// so the finished message never shows ahead of the motion.
+/// An agent's message that arrives while its chat is open travels from the
+/// prompt field up into place and fades in, on the same spring as a sent chat
+/// (`ChatSendMorph`). The row itself moves: there is no copy, and it is
+/// transparent from its first frame, so the finished message never shows ahead
+/// of the motion. The history clips it at the composer, so it never covers the
+/// prompt field.
 ///
 /// Only arrivals move. History shown when the chat opens, loads older pages or
 /// scrolls is never registered here, so it stays still.
 @MainActor
 @Observable
 final class ChatArrivalMotion {
-    /// How far below its place an arriving message starts. Shared with web.
-    static let rise: CGFloat = 28
     static let spring = ChatSendMorph.spring
     /// Reduce Motion, or a reader further up: a plain fade in place.
     static let fade = ChatSendMorph.reducedMotion
 
-    /// Arrivals that have not settled, and whether each one travels. Recorded
-    /// while the history projects its rows, before an arriving row first draws.
-    @ObservationIgnored private var travels: [ExactText: Bool] = [:]
+    /// Arrivals that have not settled, and the rows each one travels with; none
+    /// for a fade in place. Recorded while the history projects its rows, before
+    /// an arriving row first draws.
+    @ObservationIgnored private var groups: [ExactText: Set<ExactText>] = [:]
+    /// The top of each arrival in its place, and of the composer, in the chat panel.
+    private var tops: [ExactText: CGFloat] = [:]
+    var composerTop: CGFloat = 0
     @ObservationIgnored private var known: Set<ExactText>?
     @ObservationIgnored private var wasLoaded = false
     /// False while the person reads further up, where an arrival must not move them.
@@ -41,36 +45,61 @@ final class ChatArrivalMotion {
         }
         guard let known, wasLoaded, loaded, isActive else { return }
         let newer = turns.reversed().prefix { !known.contains($0.id) }
-        for turn in newer where turn.author == .origin || turn.author == .agent {
-            travels[turn.id] = !reduceMotion && readerIsAtBottom
+        let arrivals = Set(newer.filter { $0.author == .origin || $0.author == .agent }.map(\.id))
+        for id in arrivals {
+            groups[id] = !reduceMotion && readerIsAtBottom ? arrivals : []
         }
     }
 
+    func isArriving(_ rowID: ExactText) -> Bool { groups[rowID] != nil }
+
     func isHidden(_ rowID: ExactText) -> Bool {
-        travels[rowID] != nil && !started.contains(rowID)
+        groups[rowID] != nil && !started.contains(rowID)
     }
 
-    func offset(_ rowID: ExactText) -> CGFloat {
-        travels[rowID] == true && !started.contains(rowID) ? Self.rise : 0
+    /// How far below its place an arrival starts: its top at the composer. Rows
+    /// that arrive together share the top one's distance, so they keep their spacing.
+    func distance(_ rowID: ExactText) -> CGFloat {
+        guard let top = groups[rowID]?.compactMap({ tops[$0] }).min() else { return 0 }
+        return composerTop - top
+    }
+
+    func place(_ rowID: ExactText, top: CGFloat) {
+        if isArriving(rowID) { tops[rowID] = top }
     }
 
     /// Starts every waiting arrival together. While the person's own message is
     /// still flying to its bubble, arrivals wait for it to land.
     func start(after sendMorph: ChatSendMorph?) {
         guard sendMorph?.isFlying != true else { return }
-        let waiting = travels.filter { !started.contains($0.key) }
+        let waiting = groups.filter { !started.contains($0.key) }
         for (moves, animation) in [(true, Self.spring), (false, Self.fade)] {
-            let rows = Set(waiting.filter { $0.value == moves }.keys)
+            let rows = Set(waiting.filter { $0.value.isEmpty != moves }.keys)
             guard !rows.isEmpty else { continue }
             begun += rows.count
-            last = moves ? "rise" : "fade"
             withAnimation(animation) { started.formUnion(rows) } completion: { [weak self] in
                 guard let self else { return }
-                for row in rows { self.travels[row] = nil }
+                self.last = moves ? "rise from=\(Int(rows.map(self.distance).max() ?? 0))" : "fade"
+                for row in rows { self.groups[row] = nil; self.tops[row] = nil }
                 self.started.subtract(rows)
                 self.finished += rows.count
             }
         }
+    }
+}
+
+/// Animates the share of the way still to go, not the offset, so the start stays
+/// at the composer when the history scrolls to make room for the arrival.
+private struct ChatArrivalTravel: ViewModifier, Animatable {
+    nonisolated var remaining: CGFloat
+    let distance: CGFloat
+    nonisolated var animatableData: CGFloat {
+        get { remaining }
+        set { remaining = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.offset(y: remaining * distance)
     }
 }
 
@@ -80,9 +109,13 @@ private struct ChatArrivalRow: ViewModifier {
     @Environment(\.chatSendMorph) private var sendMorph
 
     func body(content: Content) -> some View {
+        let isArriving = motion.isArriving(rowID)
         content
-            .offset(y: motion.offset(rowID))
+            .modifier(ChatArrivalTravel(remaining: motion.isHidden(rowID) ? 1 : 0, distance: motion.distance(rowID)))
             .opacity(motion.isHidden(rowID) ? 0 : 1)
+            .onGeometryChange(for: CGFloat?.self) {
+                isArriving ? $0.frame(in: .named(ChatSendMorph.coordinateSpace)).minY : nil
+            } action: { if let top = $0 { motion.place(rowID, top: top) } }
             .onAppear { if motion.isHidden(rowID) { motion.start(after: sendMorph) } }
     }
 }
@@ -97,6 +130,10 @@ private struct ChatArrivalStarts: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // The history ends where the composer begins.
+            .onGeometryChange(for: CGFloat.self) {
+                $0.frame(in: .named(ChatSendMorph.coordinateSpace)).maxY
+            } action: { motion.composerTop = $0 }
             .uiDiagnostics("chat-arrival-diagnostics", motion.diagnosticSummary)
             .onChange(of: sendMorph?.isFlying) { motion.start(after: sendMorph) }
             .onChange(of: newest) {
