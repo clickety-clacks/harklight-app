@@ -323,10 +323,15 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertEqual(pending.frame, landed, file: file, line: line)
     }
 
-    /// An agent's message arriving in an open chat rises into place once. The
-    /// history shown on opening, which is all agent messages, never moves.
+    /// An agent's message arriving in an open chat rises from the prompt field
+    /// into place once. The history shown on opening, all agent messages, never moves.
     func testAgentMessageRisesIntoAnOpenChatOnce() {
         assertArrival(begun: 1, motion: "rise")
+    }
+
+    /// With room in the chat, the message travels all the way up from the prompt field.
+    func testAgentMessageRisesThroughAShortChat() {
+        assertArrival(begun: 1, motion: "rise", arguments: ["--harklight-test-chat-short"])
     }
 
     func testLongAgentMessageRisesIntoAnOpenChat() {
@@ -391,7 +396,8 @@ final class ConversationSampleUITests: XCTestCase {
         addTeardownBlock { @MainActor in app.terminate() }
         let history = app.scrollViews["conversation-history-scroll"].firstMatch
         XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
-        let latest = history.staticTexts["Cached history row 40. A message to read before the next reply arrives."]
+        let newest = arguments.contains("--harklight-test-chat-short") ? 1 : 40
+        let latest = history.staticTexts["Cached history row \(newest). A message to read before the next reply arrives."]
         XCTAssertTrue(latest.waitForExistence(timeout: 5), app.debugDescription)
         // Someone is in the chat for a moment before anything arrives.
         Thread.sleep(forTimeInterval: 1.5)
@@ -410,6 +416,17 @@ final class ConversationSampleUITests: XCTestCase {
         let landed = copies.firstMatch.frame
         Thread.sleep(forTimeInterval: 0.5)
         XCTAssertEqual(copies.firstMatch.frame, landed)
+        if motion == "rise" {
+            // It started with its top (the first one's, for several) at the composer,
+            // where the history ends, so it was never over the prompt field.
+            let history = app.scrollViews["conversation-history-scroll"].firstMatch.frame
+            let first = app.descendants(matching: .any)["conversation-card-scroll-arrival-1"].firstMatch.frame
+            let summary = app.descendants(matching: .any)["chat-arrival-diagnostics"].firstMatch.label
+            let started = summary.components(separatedBy: "from=").last.flatMap { Double($0.prefix { $0.isNumber }) }
+            XCTAssertEqual(started ?? 0, history.maxY - first.minY, accuracy: 2, summary)
+            XCTAssertLessThanOrEqual(history.maxY,
+                app.descendants(matching: .any)["sample-chat-input-surface"].firstMatch.frame.minY)
+        }
         return app
     }
 

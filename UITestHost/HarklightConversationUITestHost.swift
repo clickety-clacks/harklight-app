@@ -255,7 +255,8 @@ private struct ConversationScrollTestHost: View {
             let message = SampleCatalog.messages.first { $0.id == "sample-information-0" }!
             let key = fixture.key(for: message)
             let binding = ConversationBinding(request: key, revision: 1)
-            for index in 1...40 {
+            let short = ProcessInfo.processInfo.arguments.contains("--harklight-test-chat-short")
+            for index in 1...(short ? 1 : 40) {
                 let sequence = try fixture.domain.conversationSnapshot(context: fixture.context).cursor + 1
                 let turn = ConversationTurn(id: ExactText("scroll-history-\(index)"), binding: binding,
                     author: .origin, sessionHandle: ExactText("local-session-" + message.id),
