@@ -3,8 +3,11 @@
 When the person sends a chat message, the whole input field, its outline and
 its words, moves and reshapes into the sent message's bubble. Nothing pops or
 jumps: the bubble stays hidden until the field has landed on it, then the two
-crossfade (0.16 s) and the bubble's heading and status appear.
+crossfade (0.16 s).
 
+- The bubble's extra info (who and when, attachments, the delivery status)
+  fades in over 0.3 s, starting when the field lands. Later status changes,
+  such as "Sending" giving way to a receipt, use the same fade.
 - The composer itself never leaves. A copy of the field flies, and the real
   field fades back in empty (0.3 s) so the person can write again at once.
 - A long, multi-line draft starts from the lines the composer showed and opens
@@ -27,7 +30,8 @@ the new bubble fades in over 0.2 s.
 Acceptance tests (offline fixture, `HarklightConversationUITests`):
 - `ConversationSampleUITests/testChatSendMorphsTheFieldIntoTheBubbleWithoutAGhost`.
   After a multi-line send, the morph diagnostics show one morph that began and
-  finished and handed over on the bubble's exact frame; the sent words show
+  finished and handed over on the bubble's exact frame, and that the extra
+  info stayed hidden until then and faded in; the sent words show
   once (no ghost copy is left), the composer field is back and empty, and the
   sent card does not move after the handover.
 - `.../testChatSendFadesInWithReducedMotion`: the same with Reduce Motion on,

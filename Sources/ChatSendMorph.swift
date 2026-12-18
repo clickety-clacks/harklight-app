@@ -16,6 +16,9 @@ final class ChatSendMorph {
     static let reducedMotion = AnswerMorph.reducedMotion
     /// The copy and the real bubble trade places with a short crossfade.
     static let handoff = Animation.easeInOut(duration: 0.16)
+    /// The bubble's extra info (heading with the time, attachments, status)
+    /// fades in from the moment the copy lands.
+    static let infoFade = Animation.easeInOut(duration: 0.3)
     static let coordinateSpace = "chat-send-morph"
 
     struct Flight: Equatable {
@@ -44,9 +47,19 @@ final class ChatSendMorph {
     private(set) var begun = 0
     private(set) var finished = 0
     private(set) var lastLanding = "none"
+    private(set) var lastInfo = "none"
+
+    /// The rows whose extra info is hidden or still fading in. It outlives the
+    /// flight, because the fade is longer than the handoff.
+    private struct Info {
+        let flightID: UUID
+        let rowIDs: Set<ExactText>
+        var shown = false
+    }
+    private var info: Info?
 
     var diagnosticSummary: String {
-        "begun=\(begun) finished=\(finished) active=\(flight != nil) last=\(lastLanding)"
+        "begun=\(begun) finished=\(finished) active=\(flight != nil) last=\(lastLanding) info=\(lastInfo)"
     }
 
     func begin(text: String, source: CGRect, targetRowIDs: Set<ExactText>, reduceMotion: Bool) {
@@ -54,6 +67,9 @@ final class ChatSendMorph {
         let next = Flight(targetRowIDs: targetRowIDs, text: text, source: source,
                           reduceMotion: reduceMotion, frame: source)
         flight = next
+        // With Reduce Motion the info is part of the bubble's own fade.
+        info = reduceMotion ? nil : Info(flightID: next.id, rowIDs: targetRowIDs)
+        lastInfo = reduceMotion ? "with-bubble" : "hidden"
         begun += 1
         // A flight always ends, even if its bubble never reports where it is
         // (not built yet, replaced, the app backgrounded). Then the composer
@@ -76,14 +92,24 @@ final class ChatSendMorph {
         lastLanding = "abandoned"
         var transaction = Transaction()
         transaction.disablesAnimations = true
-        withTransaction(transaction) { flight = nil }
+        withTransaction(transaction) {
+            flight = nil
+            info = nil
+        }
+        lastInfo = "shown"
         finished += 1
     }
 
     @ObservationIgnored private var latestTarget: CGRect?
 
     func isTarget(_ rowID: ExactText) -> Bool {
-        flight?.targetRowIDs.contains(rowID) == true
+        flight?.targetRowIDs.contains(rowID) == true || info?.rowIDs.contains(rowID) == true
+    }
+
+    /// The bubble's extra info stays invisible until the copy has landed.
+    func hidesInfo(_ rowID: ExactText) -> Bool {
+        guard let info, info.rowIDs.contains(rowID) else { return false }
+        return !info.shown
     }
 
     /// The real bubble stays invisible until the copy has landed on it.
@@ -136,6 +162,11 @@ final class ChatSendMorph {
         lastLanding = current.progress == 1 && current.frame == latestTarget ? "on-bubble" : "off-bubble"
         withAnimation(Self.handoff) { flight?.landed = true } completion: { [weak self] in
             self?.finish(id)
+        }
+        withAnimation(Self.infoFade) { info?.shown = true } completion: { [weak self] in
+            guard self?.info?.flightID == id else { return }
+            self?.info = nil
+            self?.lastInfo = "faded"
         }
     }
 
@@ -244,6 +275,15 @@ private struct ChatSendMorphBubbleText: ViewModifier {
     }
 }
 
+private struct ChatSendMorphInfo: ViewModifier {
+    let rowID: ExactText
+    @Environment(\.chatSendMorph) private var morph
+
+    func body(content: Content) -> some View {
+        content.opacity(morph?.hidesInfo(rowID) == true ? 0 : 1)
+    }
+}
+
 extension View {
     /// Marks a sent message's bubble as a place the chat-send morph can land.
     func chatSendMorphBubble(_ rowID: ExactText) -> some View {
@@ -254,5 +294,11 @@ extension View {
     /// Marks the words inside a bubble, so the flying words land on them.
     func chatSendMorphBubbleText(_ rowID: ExactText) -> some View {
         modifier(ChatSendMorphBubbleText(rowID: rowID))
+    }
+
+    /// Marks what a bubble shows besides the sent words, so it fades in once
+    /// the flying words have landed.
+    func chatSendMorphInfo(_ rowID: ExactText) -> some View {
+        modifier(ChatSendMorphInfo(rowID: rowID))
     }
 }

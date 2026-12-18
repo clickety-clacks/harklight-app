@@ -1219,6 +1219,7 @@ private struct ConversationPendingSubmissionView: View {
                     editEnabled: actions.editEnabled, retry: actions.retry, edit: actions.edit)
             }
         }
+        .animation(ChatSendMorph.infoFade, value: submission.disposition)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("conversation-pending-" + submission.id.uuidString.lowercased())
     }
@@ -2029,7 +2030,7 @@ private struct ConversationActivitySymbol: View {
 }
 
 enum ConversationSentChatStatusPresentation {
-    enum Delivery: Equatable {
+    enum Delivery: Hashable {
         case noCaption
         case sent
         case notDeliveredYet
@@ -2148,22 +2149,24 @@ private struct ConversationSentChatStatus: View {
                 Text("Local example · status is simulated; nothing was sent.")
                     .foregroundStyle(.hkSecondary)
             }
-            deliveryStatus
+            // A new status fades in over the old one (or over nothing).
+            deliveryLabel(delivery).id(delivery).transition(.opacity)
             if !hasReply, facts.personDelivery?.agentActed != true, facts.personDelivery?.agentSeen != true,
                case let .notHanded(_, reason, _, _)? = facts.deliveryAck2, !reason.rawValue.isEmpty {
                 Text(verbatim: reason.rawValue).foregroundStyle(.hkCoral)
             }
         }
+        .animation(ChatSendMorph.infoFade, value: delivery)
         .harklightType(.delivered)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityIdentifier("conversation-sent-chat-status")
     }
 
-    private var deliveryStatus: some View {
-        deliveryLabel(ConversationSentChatStatusPresentation.delivery(
+    private var delivery: ConversationSentChatStatusPresentation.Delivery {
+        ConversationSentChatStatusPresentation.delivery(
             for: turn, facts: facts, availability: availability, hasReply: hasReply,
             conversationAgentName: conversationAgentName,
-            nowMilliseconds: Self.milliseconds(.now), personFeed: personFeed, handoffCaptions: handoffCaptions))
+            nowMilliseconds: Self.milliseconds(.now), personFeed: personFeed, handoffCaptions: handoffCaptions)
     }
 
     @ViewBuilder
@@ -2317,6 +2320,7 @@ private struct ConversationTurnView: View {
                 revision: turn.binding.revision != 1 ? turn.binding.revision : nil)
                 .accessibilityIdentifier(turn.text.rawValue.isEmpty || turn.kind == .unrecognized || turn.contentRedacted == true
                     ? "conversation-turn-" + turn.id.rawValue : "conversation-message-heading")
+                .chatSendMorphInfo(morphRowID ?? turn.id)
             if isUnread {
                 HStack(spacing: 6) {
                     Circle().fill(.hkLink).frame(width: 7, height: 7).accessibilityHidden(true)
@@ -2330,6 +2334,7 @@ private struct ConversationTurnView: View {
                 Text(MessageMarkdown.attributed(replyContext, prefixedBy: "Replying to: "))
                     .harklightMessageFont(.caption2, relativeTo: .caption2, weight: .regular)
                     .lineLimit(2).foregroundStyle(.hkSecondary)
+                    .chatSendMorphInfo(morphRowID ?? turn.id)
             }
             if turn.contentRedacted == true {
                 Text("Person-authored content is not included in this device projection.")
@@ -2377,6 +2382,7 @@ private struct ConversationTurnView: View {
                     ConversationFileReceipt(file: file, facts: facts, local: local)
                 }
             }
+            .chatSendMorphInfo(morphRowID ?? turn.id)
             if isOwnTurn {
                 ZStack(alignment: .topLeading) {
                     if submittedAt != nil, !local {
@@ -2389,6 +2395,9 @@ private struct ConversationTurnView: View {
                             hasReply: hasReply, conversationAgentName: sender, local: local, personFeed: personFeed, handoffCaptions: handoffCaptions)
                     }
                 }
+                // "Sending" gives way to the sent status with a fade.
+                .animation(ChatSendMorph.infoFade, value: pending == nil)
+                .chatSendMorphInfo(morphRowID ?? turn.id)
             }
         }
         .accessibilityElement(children: .contain)
