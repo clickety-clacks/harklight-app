@@ -14,11 +14,11 @@ While the answer sends, the card shows the existing sending spinner where the
 check goes. When the Server confirms the answer, the spinner turns into the
 check. If the send fails, the card turns back into the controls, and the
 picked choice offers the existing Retry. On iPhone, sending still returns to
-the list, but only after the morph has finished (about 0.4 s; 0.2 s with
+the list, but only after the morph has finished (about 0.5 s; 0.2 s with
 Reduce Motion).
 
 The motion is one SwiftUI `matchedGeometryEffect` shared by the picked control
-and the card (`AnswerMorph`). It runs on `.spring(duration: 0.34, bounce: 0.18)`.
+and the card (`AnswerMorph`). It runs on `.spring(duration: 0.44, bounce: 0)`: unhurried, with no overshoot.
 With Reduce Motion on, nothing moves or changes shape: the controls and the
 card crossfade over 0.2 s. Grouped (multi-question) requests and No comment
 only get the spring crossfade. Earlier versions of a message never morph.

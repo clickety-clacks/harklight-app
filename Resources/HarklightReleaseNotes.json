@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "chat-send-morph",
+          "symbol": "bubble.left.and.bubble.right",
+          "title": "Sent chats glide into place",
+          "detail": "When you send a chat message, the message field moves smoothly into your sent message. Answers now settle a little more gently too."
+        },
+        {
           "id": "answer-morph",
           "symbol": "checkmark.circle",
           "title": "Answers settle into place",

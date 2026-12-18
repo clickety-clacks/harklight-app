@@ -125,6 +125,7 @@ struct ConversationPanel: View {
     /// navigation bar, so the top-drag zone is measured from here too.
     @State private var visibleContentTop: CGFloat = 0
     @State private var loadedHistoryKey: RequestKey?
+    @State private var sendMorph = ChatSendMorph()
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.chatUsesPresentationCorners) private var usesPresentationCorners
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -300,6 +301,10 @@ struct ConversationPanel: View {
         // Only the inline side panel keeps the pull-down from its top edge;
         // the popover closes by Close or a tap outside, never by a drag inside.
         .simultaneousGesture(chatDismissGesture, isEnabled: onDismissChat != nil)
+        .overlay(alignment: .topLeading) { ChatSendMorphCopy(morph: sendMorph) }
+        .uiDiagnostics("chat-send-morph-diagnostics", sendMorph.diagnosticSummary)
+        .coordinateSpace(.named(ChatSendMorph.coordinateSpace))
+        .environment(\.chatSendMorph, sendMorph)
         .onGeometryChange(for: CGFloat.self) { proxy in
             // The global frame starts below the navigation bar already.
             // The drag's global start location uses that same origin.
@@ -694,6 +699,7 @@ private struct ConversationHistoryContent: View, Equatable {
                             inspect: inspect,
                             submittedAt: row.submittedAt,
                             pending: row.pending,
+                            morphRowID: row.id,
                             attachments: row.attachments,
                             thumbnailStorage: store.conversationThumbnailStorage,
                             isUnread: row.turn.isIncomingReply && (row.turn.conversationSequence.map {
@@ -723,6 +729,7 @@ private struct ConversationHistoryContent: View, Equatable {
                                 },
                                 checkAgain: { await store.checkAcceptedDiscussion(for: key) }))
                         }
+                            .chatSendMorphBubble(row.id)
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("conversation-card-" + row.id.rawValue)
                             .id(row.id)
@@ -974,6 +981,32 @@ private struct ConversationBottomControls: ViewModifier {
 }
 
 /// One presentation row survives the handoff from local work to a Server entry.
+/// The transcript rows a just-sent message can appear under: its pending row,
+/// or (sample chat) the person's turn it was saved as.
+enum ConversationSendMorphTarget {
+    /// UI tests can send a message whose bubble never matches the morph.
+    static func targets(_ ids: Set<ExactText>) -> Set<ExactText> {
+#if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--harklight-test-chat-send-morph-no-target") {
+            return ids.isEmpty ? ids : [ExactText("chat-send-morph-test-no-such-row")]
+        }
+#endif
+        return ids
+    }
+
+    static func ownRowIDs(in thread: ConversationThread?) -> Set<ExactText> {
+        guard let thread else { return [] }
+        var ids = Set(ConversationPendingSubmission.rows(in: thread).map { ConversationTranscriptRow.operationID($0.id) })
+        for turn in thread.turns where turn.isOwnTurn {
+            ids.insert(turn.id)
+            if let operation = thread.localSubmissions?[turn.id]?.operationID ?? turn.operationID {
+                ids.insert(ConversationTranscriptRow.operationID(operation))
+            }
+        }
+        return ids
+    }
+}
+
 /// A pending turn is a rendering value only; it is never written to server history.
 private struct ConversationTranscriptAttachment: Identifiable {
     let id: ExactText
@@ -1505,8 +1538,14 @@ private struct ConversationComposer: View {
     @State private var unsentPrompts: [UnsentConversationPrompt] = []
     @State private var showsUnsentPrompts = false
     @State private var presentationCorners: RectangleCornerRadii?
+    /// The input field's frame in the chat panel, where a send morph starts.
+    @State private var fieldFrame: CGRect = .zero
     @Environment(\.chatUsesPresentationCorners) private var usesPresentationCorners
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.chatSendMorph) private var sendMorph
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
+    private var reduceMotion: Bool { reduceMotionOverride ?? systemReduceMotion }
     private var thread: ConversationThread? { store.conversation(for: key) }
     private var draft: ConversationDraft { store.conversationDraft(for: key, revision: revision) }
     private var allowsDraftEditing: Bool { store.canEditDiscussionDraft(for: key) }
@@ -1655,6 +1694,12 @@ private struct ConversationComposer: View {
             }
             .padding(.horizontal, 12)
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20))
+            .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .named(ChatSendMorph.coordinateSpace))
+            } action: { fieldFrame = $0 }
+            // The sent words leave as a copy of the field; a fresh field fades in.
+            .opacity(sendMorph?.hidesComposerField == true ? 0 : 1)
+            .animation(.easeOut(duration: 0.3), value: sendMorph?.hidesComposerField == true)
             .accessibilityElement(children: .contain).accessibilityIdentifier("sample-chat-input-surface")
             ConversationComposerSendButton(session: textSession,
                 isLocalExample: store.isLocalExample, frozen: frozen,
@@ -1854,7 +1899,15 @@ private struct ConversationComposer: View {
         guard persistStagedText(), let binding = textSession.stagedBinding else { return }
         let submittedText = textSession.stagedText
         let submittedEdit = textSession.textEditRevision
+        let rowsBeforeSend = ConversationSendMorphTarget.ownRowIDs(in: store.conversation(for: binding.request))
+        let source = fieldFrame
         store.sendDiscussion(for: binding.request, revision: binding.revision, onQueued: {
+            // Only a message that was actually queued gets a bubble to morph into.
+            sendMorph?.begin(text: submittedText, source: source,
+                targetRowIDs: ConversationSendMorphTarget.targets(
+                    ConversationSendMorphTarget.ownRowIDs(in: store.conversation(for: binding.request))
+                        .subtracting(rowsBeforeSend)),
+                reduceMotion: reduceMotion)
             guard textSession.stagedBinding == binding else { return }
             let remaining = ConversationSubmittedText.afterResult(
                 accepted: true, submitted: submittedText, submittedEdit: submittedEdit,
@@ -2207,6 +2260,7 @@ private struct ConversationTurnView: View {
     let inspect: (ConversationFile, UInt64) -> Void
     var submittedAt: Date? = nil
     var pending: ConversationPendingSubmission? = nil
+    var morphRowID: ExactText? = nil
     var attachments: [ConversationTranscriptAttachment] = []
     var thumbnailStorage: ConversationFileStorage? = nil
     @State private var availablePreviews: Set<ExactText> = []
@@ -2292,6 +2346,7 @@ private struct ConversationTurnView: View {
                         .harklightType(.chatTurn, scalesWithMessageText: true)
                         .foregroundStyle(.hkText)
                         .textSelection(.enabled)
+                        .chatSendMorphBubbleText(morphRowID ?? turn.id)
                         .accessibilityIdentifier("conversation-turn-" + turn.id.rawValue)
                 }
             }

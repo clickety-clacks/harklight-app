@@ -249,6 +249,72 @@ final class ConversationSampleUITests: XCTestCase {
                          trailing: viewport.maxX - pending.frame.maxX)
     }
 
+    /// Sending a chat morphs the input field into the new message's bubble:
+    /// the copy lands exactly on the bubble, the sent words show once (no
+    /// ghost copy left behind) and the composer is back, empty and usable.
+    func testChatSendMorphsTheFieldIntoTheBubbleWithoutAGhost() {
+        assertChatSendMorph(reduceMotion: false, expectedLanding: "on-bubble")
+    }
+
+    /// Reduce Motion: nothing travels; the bubble only fades in.
+    func testChatSendFadesInWithReducedMotion() {
+        assertChatSendMorph(reduceMotion: true, expectedLanding: "fade")
+    }
+
+    /// A morph whose bubble never reports still ends: the composer and the
+    /// sent bubble show normally, with nothing left hidden.
+    func testChatSendMorphEndsWhenItsBubbleNeverReports() {
+        assertChatSendMorph(reduceMotion: false, expectedLanding: "abandoned",
+                            extraArguments: ["--harklight-test-chat-send-morph-no-target"])
+    }
+
+    private func assertChatSendMorph(reduceMotion: Bool, expectedLanding: String, extraArguments: [String] = [],
+                                     file: StaticString = #filePath, line: UInt = #line) {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        // No forced appearance: recordings follow the simulator's light or dark.
+        app.launchArguments = ["--harklight-test-chat-insets", "--harklight-ui-diagnostics"]
+            + (reduceMotion ? ["--harklight-test-reduce-motion-on"] : []) + extraArguments
+        app.launch()
+        defer { app.terminate() }
+        let chat = app.buttons["Chat"].firstMatch
+        XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+        chat.tap()
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+        let composer = app.textViews["sample-chat-composer"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+        composer.tap()
+        // Long enough to wrap onto several lines in the composer.
+        let sent = "The whole field travels into the bubble. It keeps every word, "
+            + "wraps across several lines and lands where the message sits."
+        composer.typeText(sent)
+        app.buttons["sample-chat-send"].tap()
+
+        let diagnostics = app.descendants(matching: .any)["chat-send-morph-diagnostics"].firstMatch
+        XCTAssertTrue(diagnostics.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+        let settled = NSPredicate(format: "label CONTAINS %@",
+                                  "begun=1 finished=1 active=false last=" + expectedLanding)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: settled, evaluatedWith: diagnostics)], timeout: 5),
+                       .completed, String(describing: diagnostics.label), file: file, line: line)
+        capture("chat-send-morph-settled" + (reduceMotion ? "-reduced-motion" : ""), app)
+
+        let pending = history.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "conversation-pending-")).firstMatch
+        XCTAssertTrue(pending.exists, app.debugDescription, file: file, line: line)
+        let copies = app.staticTexts.matching(NSPredicate(format: "label == %@", sent))
+        XCTAssertEqual(copies.count, 1, "The sent words show once: \(app.debugDescription)", file: file, line: line)
+        XCTAssertTrue(copies.firstMatch.isHittable, app.debugDescription, file: file, line: line)
+        let field = app.descendants(matching: .any)["sample-chat-input-surface"].firstMatch
+        XCTAssertTrue(field.isHittable, app.debugDescription, file: file, line: line)
+        // The empty field reports its placeholder; the sent words are gone from it.
+        XCTAssertEqual(composer.value as? String ?? "", "Write a message…", file: file, line: line)
+        // Nothing moves after the morph has handed over to the bubble.
+        let landed = pending.frame
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertEqual(pending.frame, landed, file: file, line: line)
+    }
+
     func testSavedChatKeepsItsLeadingInsetOnOpeningWithoutScrolling() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()

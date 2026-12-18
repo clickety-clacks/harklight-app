@@ -1,0 +1,42 @@
+# Chat send morph
+
+When the person sends a chat message, the whole input field, its outline and
+its words, moves and reshapes into the sent message's bubble. Nothing pops or
+jumps: the bubble stays hidden until the field has landed on it, then the two
+crossfade (0.16 s) and the bubble's heading and status appear.
+
+- The composer itself never leaves. A copy of the field flies, and the real
+  field fades back in empty (0.3 s) so the person can write again at once.
+- A long, multi-line draft starts from the lines the composer showed and opens
+  out to the full bubble.
+- If the bubble moves while the copy is in flight (the history settling at the
+  bottom, the keyboard), the same spring retargets instead of jumping.
+- If the send is refused before it is queued, nothing morphs: the words stay
+  in the composer and no bubble appears. A message refused later keeps the
+  existing failed card with Retry and Edit.
+- A flight always ends. If the bubble hasn't reported where it is within
+  0.5 s (not built yet, replaced, the app sent to the background), or the
+  flight is still going after 2 s, it is dropped: the composer and the bubble
+  simply show, without animation.
+
+The motion is `ChatSendMorph`, `.spring(duration: 0.55, bounce: 0)`: the
+same family as the answer morph (`AnswerMorph`, `.spring(duration: 0.44,
+bounce: 0)`) and a little lazier. With Reduce Motion on, nothing travels:
+the new bubble fades in over 0.2 s.
+
+Acceptance tests (offline fixture, `HarklightConversationUITests`):
+- `ConversationSampleUITests/testChatSendMorphsTheFieldIntoTheBubbleWithoutAGhost`.
+  After a multi-line send, the morph diagnostics show one morph that began and
+  finished and handed over on the bubble's exact frame; the sent words show
+  once (no ghost copy is left), the composer field is back and empty, and the
+  sent card does not move after the handover.
+- `.../testChatSendFadesInWithReducedMotion`: the same with Reduce Motion on,
+  ending in a fade.
+- `.../testChatSendMorphEndsWhenItsBubbleNeverReports`: a debug launch
+  argument points the morph at a bubble that never exists; the morph is
+  abandoned and the composer field and the sent bubble are both visible.
+
+Run them through `Scripts/verify.sh test`, with `HARKLIGHT_ONLY_TESTING` set to
+the tests, on isolated iPhone and iPad simulators. A test can't judge the
+feel, so screen recordings on iPhone and iPad, in light and dark, are the
+evidence for how it looks.
