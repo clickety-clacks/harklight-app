@@ -1219,6 +1219,7 @@ private struct ConversationPendingSubmissionView: View {
                     editEnabled: actions.editEnabled, retry: actions.retry, edit: actions.edit)
             }
         }
+        .animation(ChatSendMorph.infoFade, value: submission.disposition)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("conversation-pending-" + submission.id.uuidString.lowercased())
     }
@@ -2029,7 +2030,7 @@ private struct ConversationActivitySymbol: View {
 }
 
 enum ConversationSentChatStatusPresentation {
-    enum Delivery: Equatable {
+    enum Delivery: Hashable {
         case noCaption
         case sent
         case notDeliveredYet
@@ -2160,10 +2161,15 @@ private struct ConversationSentChatStatus: View {
     }
 
     private var deliveryStatus: some View {
-        deliveryLabel(ConversationSentChatStatusPresentation.delivery(
+        let delivery = ConversationSentChatStatusPresentation.delivery(
             for: turn, facts: facts, availability: availability, hasReply: hasReply,
             conversationAgentName: conversationAgentName,
-            nowMilliseconds: Self.milliseconds(.now), personFeed: personFeed, handoffCaptions: handoffCaptions))
+            nowMilliseconds: Self.milliseconds(.now), personFeed: personFeed, handoffCaptions: handoffCaptions)
+        // A new status fades in over the old one (or over nothing).
+        return ZStack(alignment: .topLeading) {
+            deliveryLabel(delivery).id(delivery).transition(.opacity)
+        }
+        .animation(ChatSendMorph.infoFade, value: delivery)
     }
 
     @ViewBuilder
@@ -2317,6 +2323,7 @@ private struct ConversationTurnView: View {
                 revision: turn.binding.revision != 1 ? turn.binding.revision : nil)
                 .accessibilityIdentifier(turn.text.rawValue.isEmpty || turn.kind == .unrecognized || turn.contentRedacted == true
                     ? "conversation-turn-" + turn.id.rawValue : "conversation-message-heading")
+                .chatSendMorphInfo(morphRowID ?? turn.id)
             if isUnread {
                 HStack(spacing: 6) {
                     Circle().fill(.hkLink).frame(width: 7, height: 7).accessibilityHidden(true)
@@ -2330,6 +2337,7 @@ private struct ConversationTurnView: View {
                 Text(MessageMarkdown.attributed(replyContext, prefixedBy: "Replying to: "))
                     .harklightMessageFont(.caption2, relativeTo: .caption2, weight: .regular)
                     .lineLimit(2).foregroundStyle(.hkSecondary)
+                    .chatSendMorphInfo(morphRowID ?? turn.id)
             }
             if turn.contentRedacted == true {
                 Text("Person-authored content is not included in this device projection.")
@@ -2377,6 +2385,7 @@ private struct ConversationTurnView: View {
                     ConversationFileReceipt(file: file, facts: facts, local: local)
                 }
             }
+            .chatSendMorphInfo(morphRowID ?? turn.id)
             if isOwnTurn {
                 ZStack(alignment: .topLeading) {
                     if submittedAt != nil, !local {
@@ -2389,6 +2398,9 @@ private struct ConversationTurnView: View {
                             hasReply: hasReply, conversationAgentName: sender, local: local, personFeed: personFeed, handoffCaptions: handoffCaptions)
                     }
                 }
+                // "Sending" gives way to the sent status with a fade.
+                .animation(ChatSendMorph.infoFade, value: pending == nil)
+                .chatSendMorphInfo(morphRowID ?? turn.id)
             }
         }
         .accessibilityElement(children: .contain)

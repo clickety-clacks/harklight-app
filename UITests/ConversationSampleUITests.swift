@@ -253,22 +253,23 @@ final class ConversationSampleUITests: XCTestCase {
     /// the copy lands exactly on the bubble, the sent words show once (no
     /// ghost copy left behind) and the composer is back, empty and usable.
     func testChatSendMorphsTheFieldIntoTheBubbleWithoutAGhost() {
-        assertChatSendMorph(reduceMotion: false, expectedLanding: "on-bubble")
+        assertChatSendMorph(reduceMotion: false, expectedLanding: "on-bubble", expectedInfo: "faded")
     }
 
     /// Reduce Motion: nothing travels; the bubble only fades in.
     func testChatSendFadesInWithReducedMotion() {
-        assertChatSendMorph(reduceMotion: true, expectedLanding: "fade")
+        assertChatSendMorph(reduceMotion: true, expectedLanding: "fade", expectedInfo: "with-bubble")
     }
 
     /// A morph whose bubble never reports still ends: the composer and the
     /// sent bubble show normally, with nothing left hidden.
     func testChatSendMorphEndsWhenItsBubbleNeverReports() {
-        assertChatSendMorph(reduceMotion: false, expectedLanding: "abandoned",
+        assertChatSendMorph(reduceMotion: false, expectedLanding: "abandoned", expectedInfo: "shown",
                             extraArguments: ["--harklight-test-chat-send-morph-no-target"])
     }
 
-    private func assertChatSendMorph(reduceMotion: Bool, expectedLanding: String, extraArguments: [String] = [],
+    private func assertChatSendMorph(reduceMotion: Bool, expectedLanding: String, expectedInfo: String,
+                                     extraArguments: [String] = [],
                                      file: StaticString = #filePath, line: UInt = #line) {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
@@ -297,11 +298,16 @@ final class ConversationSampleUITests: XCTestCase {
                                   "begun=1 finished=1 active=false last=" + expectedLanding)
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: settled, evaluatedWith: diagnostics)], timeout: 5),
                        .completed, String(describing: diagnostics.label), file: file, line: line)
+        // The time and status stay hidden until the field lands, then fade in.
+        let info = NSPredicate(format: "label CONTAINS %@", "info=" + expectedInfo)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: info, evaluatedWith: diagnostics)], timeout: 5),
+                       .completed, String(describing: diagnostics.label), file: file, line: line)
         capture("chat-send-morph-settled" + (reduceMotion ? "-reduced-motion" : ""), app)
 
         let pending = history.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "conversation-pending-")).firstMatch
         XCTAssertTrue(pending.exists, app.debugDescription, file: file, line: line)
+        XCTAssertTrue(pending.staticTexts["Sending"].exists, app.debugDescription, file: file, line: line)
         let copies = app.staticTexts.matching(NSPredicate(format: "label == %@", sent))
         XCTAssertEqual(copies.count, 1, "The sent words show once: \(app.debugDescription)", file: file, line: line)
         XCTAssertTrue(copies.firstMatch.isHittable, app.debugDescription, file: file, line: line)

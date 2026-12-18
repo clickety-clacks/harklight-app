@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "chat-send-info-fade",
+          "symbol": "clock",
+          "title": "Chat details fade in",
+          "detail": "The time and delivery status on a chat message you send now fade in once the message settles, instead of popping into view."
+        },
+        {
           "id": "chat-send-morph",
           "symbol": "bubble.left.and.bubble.right",
           "title": "Sent chats glide into place",
