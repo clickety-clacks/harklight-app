@@ -21,15 +21,32 @@ final class SubmissionStateUITests: XCTestCase {
         openSentMessage(app)
         XCTAssertTrue(app.buttons["request-finish"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons["request-finish"].label, "Sending")
-        XCTAssertFalse(app.buttons["Cover B"].isEnabled, "Other choices step back while sending.")
+        // From the tap, the picked choice is the answer card, spinning until
+        // confirmed; the choices that were not picked have gone.
+        assertSettledCard("request-answer-sending", showing: "Cover A", in: app)
+        XCTAssertEqual(element("request-answer-sending", in: app).value as? String, "Sending")
         capture("02-choice-sending", app)
 
         simulate("ownOperationAccepted", app)
         XCTAssertTrue(element("request-answered", in: app).waitForExistence(timeout: 10))
         XCTAssertTrue(element("submission-status-mark", in: app).waitForExistence(timeout: 5))
+        assertSettledCard("request-answered", showing: "Cover A", in: app)
         XCTAssertNoStatusText(app)
         app.scrollViews["message-card-scroll"].swipeDown()
         capture("03-choice-confirmed", app)
+    }
+
+    func testPickedChoiceReachesTheAnswerWithReducedMotion() {
+        let app = launch(reset: true, reduceMotion: true)
+        openMessage(app)
+        app.buttons["Cover A"].tap()
+        send(app)
+        openSentMessage(app)
+        assertSettledCard("request-answer-sending", showing: "Cover A", in: app)
+        simulate("ownOperationAccepted", app)
+        XCTAssertTrue(element("request-answered", in: app).waitForExistence(timeout: 10))
+        assertSettledCard("request-answered", showing: "Cover A", in: app)
+        capture("03-choice-confirmed-reduced-motion", app)
     }
 
     func testFailedChoiceShowsRetryInThePickedChoice() {
@@ -55,16 +72,19 @@ final class SubmissionStateUITests: XCTestCase {
         XCTAssertTrue(note.waitForExistence(timeout: 5))
         note.tap()
         Thread.sleep(forTimeInterval: 1)
-        app.typeText("Book the Avenida, and ask for a quiet room")
+        app.typeText(SubmissionText.reply)
         send(app)
         capture("05-reply-row-sending", app)
         openSentMessage(app)
         XCTAssertEqual(app.buttons["request-finish"].label, "Sending")
+        // The written reply is the answer card from the tap; its editor has gone.
+        assertSettledCard("request-answer-sending", showing: SubmissionText.reply, in: app)
         capture("06-reply-sending", app)
         simulate("ownOperationAccepted", app)
         let confirmed = element("request-answered", in: app)
         XCTAssertTrue(confirmed.waitForExistence(timeout: 5))
         XCTAssertTrue(confirmed.descendants(matching: .any)["submission-status-mark"].exists)
+        assertSettledCard("request-answered", showing: SubmissionText.reply, in: app)
         capture("06-reply-confirmed", app)
 
         // A real definitively failed written reply, seeded through the store.
@@ -283,11 +303,38 @@ final class SubmissionStateUITests: XCTestCase {
 
     // MARK: - Steps
 
-    private func launch(reset: Bool, phase: String? = nil) -> XCUIApplication {
+    private enum SubmissionText {
+        static let reply = "Book the Avenida, and ask for a quiet room"
+    }
+
+    /// The answer area once the morph has settled: exactly one card, showing
+    /// the answer once, with none of the controls it grew from left behind.
+    private func assertSettledCard(_ identifier: String, showing answer: String, in app: XCUIApplication,
+                                   file: StaticString = #filePath, line: UInt = #line) {
+        let card = element(identifier, in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+        XCTAssertEqual(count(identifier, in: app), 1, "One answer card.", file: file, line: line)
+        for other in ["request-answer-sending", "request-answered"] where other != identifier {
+            XCTAssertEqual(count(other, in: app), 0, "No second card left behind.", file: file, line: line)
+        }
+        let message = app.scrollViews["message-card-scroll"]
+        XCTAssertEqual(message.staticTexts.matching(NSPredicate(format: "label == %@", answer)).count, 1,
+                       "The answer shows once.", file: file, line: line)
+        XCTAssertTrue(card.staticTexts[answer].exists, "The card shows the answer.", file: file, line: line)
+        for choice in ["Cover A", "Cover B"] {
+            XCTAssertFalse(message.buttons[choice].exists, "The choices have gone.", file: file, line: line)
+        }
+        XCTAssertEqual(message.textViews.matching(NSPredicate(format: "identifier BEGINSWITH %@ OR identifier BEGINSWITH %@",
+                                                              "request-input-", "request-compatibility-")).count,
+                       0, "No reply field is left.", file: file, line: line)
+    }
+
+    private func launch(reset: Bool, phase: String? = nil, reduceMotion: Bool = false) -> XCUIApplication {
         XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
         let app = XCUIApplication()
         app.launchArguments = [reset ? "--reset-attention-fixture" : "--attention-fixture"] +
-            (phase.map { [hook + message + ":" + $0] } ?? [])
+            (phase.map { [hook + message + ":" + $0] } ?? []) +
+            (reduceMotion ? ["--harklight-test-reduce-motion-on"] : [])
         app.launch()
         // The message row, not Settings: iPad landscape keeps Settings out of the Inbox toolbar.
         XCTAssertTrue(element("request-row-" + message, in: app).waitForExistence(timeout: 20), app.debugDescription)

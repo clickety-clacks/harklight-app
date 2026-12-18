@@ -405,6 +405,9 @@ struct AnswerConfirmationCard: View {
     /// The person's note under the chosen answer.
     var note: String? = nil
     var showsSentMark = false
+    /// The answer is still sending: the mark spins in place of the check,
+    /// and becomes the check when the Server confirms it.
+    var sending = false
     /// Picked picture choices, each shown by its picture under the answer.
     var pictures: [AnsweredPicture] = []
     var deliveredFiles: [ConversationFile] = []
@@ -469,8 +472,9 @@ struct AnswerConfirmationCard: View {
             HStack(alignment: .firstTextBaseline, spacing: symbolSpacing) {
                 if let symbolName {
                     Group {
-                        if showsSentMark {
-                            SubmissionStatusMark(state: .sent, tint: messageColors.beam, sentSymbol: symbolName)
+                        if sending || showsSentMark {
+                            SubmissionStatusMark(state: sending ? .sending : .sent,
+                                                 tint: messageColors.beam, sentSymbol: symbolName)
                         } else {
                             Image(systemName: symbolName)
                                 .foregroundStyle(messageColors.beam)

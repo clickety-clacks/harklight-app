@@ -81,6 +81,15 @@ final class IOS02AnswerTests: XCTestCase {
                     NSPredicate(format: "label CONTAINS %@", otherText)).firstMatch.exists,
                               "Replied shows the words that were sent")
             }
+            // The control the person used became this card: nothing it grew
+            // from, and no in-flight card, is left behind.
+            switch sent.title {
+            case choice.title: assertSettledCard("request-answered", showing: "Proceed", in: app)
+            case other.title: assertSettledCard("request-answered", showing: otherText, in: app)
+            case fyi.title where fyiOutcome == "acknowledged":
+                assertSettledCard("request-seen-confirmation", showing: "Acknowledged", in: app)
+            default: break
+            }
             phone.attachScreen("replied-\(sent.title)")
         }
 
@@ -203,6 +212,27 @@ final class IOS02AnswerTests: XCTestCase {
         default:
             XCTFail("Unknown isolated shared-answer checkpoint")
         }
+    }
+
+    /// The answer area after the morph settles: exactly one card showing the
+    /// answer once, and none of the controls or in-flight card it replaced.
+    private func assertSettledCard(_ identifier: String, showing answer: String, in app: XCUIApplication,
+                                   file: StaticString = #filePath, line: UInt = #line) {
+        let any = app.descendants(matching: .any)
+        let card = any[identifier].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: E2EApp.timeout), "\(identifier) shows", file: file, line: line)
+        XCTAssertEqual(any.matching(identifier: identifier).count, 1, "one \(identifier)", file: file, line: line)
+        for ghost in ["request-answer-sending", "request-seen-sending"] {
+            XCTAssertFalse(any[ghost].firstMatch.exists, "no \(ghost) is left behind", file: file, line: line)
+        }
+        let message = app.scrollViews["message-card-scroll"].firstMatch
+        XCTAssertEqual(message.staticTexts.matching(NSPredicate(format: "label == %@", answer)).count, 1,
+                       "the answer shows once", file: file, line: line)
+        XCTAssertEqual(message.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "request-choice-")).count,
+                       0, "no answer choice is left", file: file, line: line)
+        XCTAssertEqual(message.textViews.matching(NSPredicate(format: "identifier BEGINSWITH %@", "request-compatibility-"))
+                       .count, 0, "no reply field is left", file: file, line: line)
+        XCTAssertFalse(app.buttons["request-seen-action"].exists, "no Seen control is left", file: file, line: line)
     }
 
     private func finish(_ phone: E2EApp) throws {
