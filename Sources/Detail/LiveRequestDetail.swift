@@ -28,6 +28,13 @@ struct LiveRequestDetail: View {
     @Environment(\.workspaceLayout) private var workspaceLayout
     @ScaledMetric(relativeTo: .body) private var savedConversationHeight: CGFloat = 320
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
+    /// Shared by the control the person picks and the answered card it becomes.
+    @Namespace private var answerMorphNamespace
+    /// Set when a single-pane send waits for the answer morph to settle
+    /// before returning to the list.
+    @State private var morphReturnToken: UUID?
     private struct DetailPresentationState {
         var chatPresented: Bool = false
         /// The detail's push has finished and its toolbar is in the window.
@@ -387,7 +394,7 @@ struct LiveRequestDetail: View {
             guard localExample.canFinishLocally else { return }
             localExample.finishLocally()
         } else if let availableSeenAction {
-            finishSeenAction(availableSeenAction, returnToList: returnToListIfSinglePane)
+            finishSeenAction(availableSeenAction, returnToList: returnToListAfterSeenMorph)
             return
         } else {
             return
@@ -600,6 +607,60 @@ struct LiveRequestDetail: View {
     private func returnToListIfSinglePane() {
         guard isSinglePanePresentation else { return }
         context.dismissToList?()
+    }
+
+    private var reduceMotion: Bool { reduceMotionOverride ?? systemReduceMotion }
+
+    /// On a single pane, a send that morphs into the answered card stays on
+    /// screen until the morph settles, then returns to the list as before.
+    private func returnToListAfterMorph() {
+        guard isSinglePanePresentation else { return }
+        morphReturnToken = UUID()
+    }
+
+    /// Acknowledge morphs into its card; a plain Seen has no card to show.
+    private func returnToListAfterSeenMorph() {
+        if store.usesAcknowledgement { returnToListAfterMorph() } else { returnToListIfSinglePane() }
+    }
+
+    /// A sent answer is shown as its card while it sends. A grouped answer,
+    /// No comment and local examples keep their controls until confirmed.
+    private var sendMorphsIntoCard: Bool {
+        guard localExample == nil, request.informationalSeenStatus == nil,
+              !noCommentSelected else { return false }
+        if case .groups = request.projection { return false }
+        return true
+    }
+
+    /// The answer area's stage: the morph runs when it changes.
+    private var answerMorphStage: [AnswerMorph.Stage] {
+        [answerConfirmation == nil ? .controls : .card, seenControlStage]
+    }
+
+    private var seenControlStage: AnswerMorph.Stage {
+        guard let status = request.informationalSeenStatus else { return .controls }
+        return InformationalSeenControl.stage(status: status,
+                                              locallyCompleted: localExample?.localSeenSelected == true,
+                                              acknowledges: store.usesAcknowledgement,
+                                              sending: submissionDisplay.isSending(.seen),
+                                              failed: submissionDisplay.isFailed(.seen))
+    }
+
+    /// The answer this device is sending, shown as its card from the tap
+    /// until the Server confirms it. A failed send returns to the controls.
+    private var showsSendingAnswerCard: Bool {
+        guard localExample == nil, request.informationalSeenStatus == nil, !isSupersedesReadOnly,
+              !storePresentationSnapshot.isRetracted,
+              submissionPhase?.kind == .answer, submissionPhase?.phase == .sending else { return false }
+        if case .groups = request.projection { return false }
+        return sendingAnswerText != nil
+    }
+
+    private var sendingAnswerText: String? {
+        let pictures = AnsweredPictureChoice.pictures(acceptedOwnAnswer: request.submittedAnswer,
+                                                      projection: request.projection)
+        guard let text = attemptedAnswerText ?? Self.pictureAnswerText(pictures), !text.isEmpty else { return nil }
+        return text
     }
 
     private var hasUnconfirmedAnswer: Bool {
@@ -883,6 +944,20 @@ struct LiveRequestDetail: View {
                 deliveredFiles: request.deliveredFiles,
                 pictureLoader: senderPictureLoader(for: request, store: store),
                 groups: answeredGroups)
+        } else if showsSendingAnswerCard {
+            return AnswerConfirmationCard(
+                title: nil,
+                answer: sendingAnswerText,
+                identifier: "request-answer-sending",
+                accessibilityValue: "Sending",
+                symbolName: MessageIconRole.answered.token.sfSymbol,
+                answerIdentifier: "request-account-answer",
+                note: AnswerConfirmationText.notes(request.submittedAnswer, projection: request.projection),
+                sending: true,
+                pictures: AnsweredPictureChoice.pictures(acceptedOwnAnswer: request.submittedAnswer,
+                                                         projection: request.projection),
+                deliveredFiles: request.deliveredFiles,
+                pictureLoader: senderPictureLoader(for: request, store: store))
         } else if showsNoCommentConfirmation {
             return AnswerConfirmationCard(title: "No comment", answer: nil,
                 identifier: "request-no-comment-status",
@@ -1031,6 +1106,8 @@ struct LiveRequestDetail: View {
                     secondaryTextColor: detailColors.secondary,
                     messageTextColor: detailColors.text,
                     messageBackgroundColor: detailColors.tint)
+                    // Earlier versions show their picks read-only; they never morph.
+                    .environment(\.harklightAnswerMorphNamespace, nil)
                 if storePresentationSnapshot.isRetracted {
                     Text("The sender retracted this request. Saved work and its original delivery status are retained; no further answer will be sent.")
                         .font(.caption).foregroundStyle(detailColors.secondary)
@@ -1048,6 +1125,7 @@ struct LiveRequestDetail: View {
                 }
                 if let answerConfirmation {
                     answerConfirmation
+                        .answerMorph()
                     if showsAnsweredConfirmation || showsNoCommentConfirmation { closingScene }
                 } else if case let .compatibility(actions) = request.projection,
                           let seenStatus = request.informationalSeenStatus {
@@ -1063,7 +1141,7 @@ struct LiveRequestDetail: View {
                         secondaryTextColor: detailColors.secondary,
                         onSeen: {
                             guard let action = actions.first else { return }
-                            finishSeenAction(action.id, returnToList: returnToListIfSinglePane)
+                            finishSeenAction(action.id, returnToList: returnToListAfterSeenMorph)
                         })
                     .environment(\.harklightSubmissionDisplay, submissionDisplay)
                 } else {
@@ -1090,7 +1168,7 @@ struct LiveRequestDetail: View {
                         markLocalReplyInteraction: markLocalReplyInteraction,
                         selectNoCommentAction: selectNoCommentAction,
                         onSeen: { action in
-                            finishSeenAction(action, returnToList: returnToListIfSinglePane)
+                            finishSeenAction(action, returnToList: returnToListAfterSeenMorph)
                         },
                         enlargePicture: { enlargedPicture = $0 })
                     .environment(\.harklightSubmissionDisplay, submissionDisplay)
@@ -1170,6 +1248,18 @@ struct LiveRequestDetail: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(detailColors.text)
             .tint(detailColors.text)
+            // The picked control and its card share this namespace; the
+            // stage change that swaps them runs on the morph spring, and the
+            // content below follows on the same curve.
+            .environment(\.harklightAnswerMorphNamespace, reduceMotion ? nil : answerMorphNamespace)
+            .animation(AnswerMorph.animation(reduceMotion: reduceMotion), value: answerMorphStage)
+        }
+        .task(id: morphReturnToken) {
+            guard morphReturnToken != nil else { return }
+            try? await Task.sleep(for: AnswerMorph.settleDuration(reduceMotion: reduceMotion))
+            guard !Task.isCancelled else { return }
+            morphReturnToken = nil
+            returnToListIfSinglePane()
         }
         .toolbar {
             if skippedMessageWarning != nil, failedResponseWarning != nil {
@@ -1587,7 +1677,7 @@ struct LiveRequestDetail: View {
             localReplyEditingActive = false
             replyDraftSession = nil
             closeReplyEditor()
-            returnToListIfSinglePane()
+            if sendMorphsIntoCard { returnToListAfterMorph() } else { returnToListIfSinglePane() }
         } label: {
             if submissionIsSendingAnswer {
                 // The send itself spins until the server answers.

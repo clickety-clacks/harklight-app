@@ -250,6 +250,10 @@ private struct LiveProjectedInputView: View {
     /// choices open again so another answer can be picked.
     private var inputLocked: Bool { readOnly || submission.isFailed(.answer) }
 
+    /// With one input, its picked choice or written answer is what morphs
+    /// into the answered card.
+    private var morphs: Bool { sender.inputs.count == 1 }
+
     private var readOnlyContent: some View {
         VStack(alignment: .leading, spacing: 8) {
             if input.label.rawValue != "Response" {
@@ -456,6 +460,7 @@ private struct LiveProjectedInputView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(input.label.rawValue).font(.headline)
                         textEditor
+                            .answerMorph(morphs, idleID: input.id.rawValue)
                     }
                 }
             case let .point(illustrationID):
@@ -550,6 +555,7 @@ private struct LiveProjectedInputView: View {
             : selectedActionID == action.id
         if action.kind == .text && (selected || hasReplyText(for: action)) {
             inlineReplyAction(action, selected: selected)
+                .answerMorph(morphs && selected, idleID: input.id.rawValue + ":" + action.id.rawValue)
         } else if let localExample,
            let option = localExample.message.options.first(where: { $0.id == action.id.rawValue }) {
             SampleChoiceRow(option: option, selected: selected,
@@ -578,8 +584,10 @@ private struct LiveProjectedInputView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .modifier(ChoiceCardSurface(selected: selected, colors: detailColors))
+                .answerMorph(morphs && selected, idleID: input.id.rawValue + ":" + action.id.rawValue)
             } else {
                 projectedChoiceButton(action, selected: selected, drawsSurface: true)
+                    .answerMorph(morphs && selected, idleID: input.id.rawValue + ":" + action.id.rawValue)
                 if showsNote {
                     pickNote(action, inCard: false)
                 }
@@ -709,16 +717,41 @@ struct InformationalSeenControl: View {
         .accessibilityIdentifier("request-seen-action")
     }
 
+    /// What the control shows: Acknowledge becomes its card from the tap,
+    /// spinning until confirmed; a plain Seen goes away once confirmed.
+    static func stage(status: InformationalSeenStatus, locallyCompleted: Bool,
+                      acknowledges: Bool, sending: Bool, failed: Bool) -> AnswerMorph.Stage {
+        let completed = locallyCompleted || SeenActionPresentation(status: status).isCompleted
+        guard acknowledges else { return completed ? .gone : .controls }
+        if completed { return .card }
+        guard !failed else { return .controls }
+        switch status {
+        case .available: return sending ? .card : .controls
+        case .pending: return .card
+        case .confirmed: return .card
+        case .resolvedWithoutSeen: return .controls
+        }
+    }
+
+    private var stage: AnswerMorph.Stage {
+        Self.stage(status: status, locallyCompleted: locallyCompleted, acknowledges: acknowledges,
+                   sending: submission.isSending(.seen),
+                   failed: submission.isFailed(.seen))
+    }
+
     var body: some View {
         if hidden {
             EmptyView()
-        } else if locallyCompleted || seenActionPresentation.isCompleted {
+        } else if stage == .card {
+            let completed = locallyCompleted || seenActionPresentation.isCompleted
+            AnswerConfirmationCard(title: "Acknowledged", answer: nil,
+                identifier: completed ? "request-seen-confirmation" : "request-seen-sending",
+                accessibilityValue: completed ? "Completed" : "Sending",
+                symbolName: "checkmark", showsSentMark: true, sending: !completed)
+                .answerMorph()
+        } else if stage == .gone {
             // A seen item carries no mark: the Seen control simply goes away.
-            if acknowledges {
-                AnswerConfirmationCard(title: "Acknowledged", answer: nil,
-                    identifier: "request-seen-confirmation",
-                    accessibilityValue: "Completed", symbolName: "checkmark", showsSentMark: true)
-            }
+            EmptyView()
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 switch status {
@@ -741,6 +774,7 @@ struct InformationalSeenControl: View {
                     .controlSize(.large)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(submission.retryAction(.seen) == nil && sendDisabled)
+                    .answerMorph(acknowledges, idleID: "seen")
                     .accessibilityLabel(acknowledges ? "Retry Acknowledgment" : "Retry Seen")
                     .accessibilityValue("Did not send")
                     .accessibilityIdentifier("request-seen-action")
@@ -757,22 +791,22 @@ struct InformationalSeenControl: View {
                     .controlSize(.large)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(sendDisabled)
+                    .answerMorph(acknowledges, idleID: "seen")
                     .accessibilityLabel(Text(acknowledges ? "Acknowledge" : seenActionPresentation.accessibilityLabel))
                     .accessibilityValue(Text(seenActionPresentation.accessibilityValue))
                     .accessibilityIdentifier("request-seen-action")
                 case .pending:
                     sendingSeenButton
                 case .confirmed:
-                    if acknowledges {
-                        AnswerConfirmationCard(title: "Acknowledged", answer: nil,
-                            identifier: "request-seen-confirmation",
-                            accessibilityValue: "Completed", symbolName: "checkmark", showsSentMark: true)
-                    }
+                    // Shown by the card or gone (stage).
+                    EmptyView()
                 case .resolvedWithoutSeen:
                     Image(systemName: "checkmark.circle")
                         .accessibilityLabel("Resolved without Seen confirmation")
                 }
             }
+            // A confirmed Seen leaves by shrinking into place.
+            .transition(.scale(scale: 0.85, anchor: .leading).combined(with: .opacity))
         }
     }
 }
@@ -1024,6 +1058,7 @@ struct LiveCompatibilityActions: View {
                     let hasText = hasReplyText(for: action)
                     if action.kind == .text && (isSelected || hasText) {
                         compatibilityChoice(action, selected: isSelected, detail: option?.detail ?? "")
+                            .answerMorph(isSelected, idleID: action.id.rawValue)
                     } else {
                         let showsNote = choiceNotesMode && Self.isChoice(action) && isSelected
                             && !(readOnly && !hasText)
@@ -1038,8 +1073,10 @@ struct LiveCompatibilityActions: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .modifier(ChoiceCardSurface(selected: isSelected, colors: detailColors))
+                            .answerMorph(isSelected, idleID: action.id.rawValue)
                         } else {
                             choiceButton(action, option: option, selected: isSelected, drawsSurface: true)
+                                .answerMorph(isSelected, idleID: action.id.rawValue)
                             if showsNote {
                                 choiceNote(action, inCard: false)
                             }

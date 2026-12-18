@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "answer-morph",
+          "symbol": "checkmark.circle",
+          "title": "Answers settle into place",
+          "detail": "When you send an answer, write a reply or acknowledge a message, what you picked moves smoothly into your finished answer."
+        },
+        {
           "id": "group-check-scroll",
           "symbol": "checkmark.circle",
           "title": "Checkmark finds your next question",
