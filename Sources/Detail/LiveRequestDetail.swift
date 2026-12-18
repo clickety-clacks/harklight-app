@@ -607,7 +607,15 @@ struct LiveRequestDetail: View {
             (request.receiptFacts?.ownOutcome == .unconfirmed && request.intentReceipt != nil)
     }
 
+    /// This device's latest answer, No comment or Seen is still on its way.
+    /// Its control already shows Sending; an operation still in flight is
+    /// not an unconfirmed delivery.
+    private var ownSendIsInFlight: Bool {
+        submissionPhase?.phase == .sending
+    }
+
     private var answerStatusText: String? {
+        guard !ownSendIsInFlight else { return nil }
         return Self.answerStatusText(lifecycleStatus: request.lifecycleStatus,
                                      ownOutcome: request.receiptFacts?.ownOutcome,
                                      answeredFromThisDevice: request.intentReceipt != nil,
@@ -854,7 +862,7 @@ struct LiveRequestDetail: View {
         if showsAnsweredConfirmation {
             let confirmsAnswer = isDurablyAccepted(.answer) ||
                 request.receiptFacts?.ownOutcome == .accepted || request.accountAnswerOutcome != nil
-            let symbol = confirmsAnswer || request.isDefaultAnswered
+            let symbol = confirmsAnswer || request.isDefaultAnswered || ownSendIsInFlight
                 ? MessageIconRole.answered.token.sfSymbol : "questionmark.circle"
             let pictures = request.isDefaultAnswered ? [] : AnsweredPictureChoice.pictures(
                 acceptedOwnAnswer: request.answeredSelections ?? request.acceptedOwnAnswer,

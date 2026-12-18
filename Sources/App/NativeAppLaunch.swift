@@ -266,7 +266,7 @@ final class NativeAppLaunch {
                 state = .live(seeded)
                 isIsolatedRelayTestSeed = true
                 switch failureSeed {
-                case .seenPending, .seenConfirmed, .seenFailed:
+                case .seenAvailable, .seenPending, .seenConfirmed, .seenFailed:
                     if let row = seeded.inboxRows.first(where: { $0.key.messageID == ExactText("status-seen-01") }) {
                         notificationNavigation = NativeInboxNavigation(serial: 1, request: row.key,
                                                                        showsMessageOnly: true)
