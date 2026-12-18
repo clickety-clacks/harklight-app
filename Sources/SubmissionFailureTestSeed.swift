@@ -6,7 +6,7 @@ import Foundation
 /// The relay lifecycle is never started.
 enum SubmissionFailureTestSeed {
     enum Kind: Equatable {
-        case choice, reply, noComment, seenPending, seenConfirmed, seenFailed, groups
+        case choice, reply, noComment, seenAvailable, seenPending, seenConfirmed, seenFailed, groups
     }
 
     static let choiceArgument = "--harklight-test-relay-failed-choice"
@@ -22,6 +22,7 @@ enum SubmissionFailureTestSeed {
     static func requestedKind(in arguments: [String]) -> Kind? {
         let requested = [(choiceArgument, Kind.choice), (replyArgument, .reply),
                          (noCommentArgument, .noComment), (groupsArgument, .groups),
+                         ("--harklight-test-relay-seen-available", .seenAvailable),
                          ("--harklight-test-relay-seen-pending", .seenPending),
                          ("--harklight-test-relay-seen-confirmed", .seenConfirmed),
                          ("--harklight-test-relay-seen-failed", .seenFailed)].filter { arguments.contains($0.0) }
@@ -39,7 +40,7 @@ enum SubmissionFailureTestSeed {
         guard let fixture = fixtures.requests.first(where: { $0.key.messageID == ExactText("review-01") }) else {
             throw AttentionStoreError.intentMissing
         }
-        let isSeen = [.seenPending, .seenConfirmed, .seenFailed].contains(kind)
+        let isSeen = [.seenAvailable, .seenPending, .seenConfirmed, .seenFailed].contains(kind)
         let key = RequestKey(accountScope: identity.personID, senderID: fixture.key.senderID,
                              messageID: isSeen ? ExactText("status-seen-01") : fixture.key.messageID)
         let payload = isSeen ? try JSONValue.parse(Data(#"""
@@ -62,7 +63,10 @@ enum SubmissionFailureTestSeed {
         guard let selector = try port.inspect(context: port.context, request: key).requests.first?.selector else {
             throw AttentionStoreError.intentMissing
         }
-        if isSeen {
+        if kind == .seenAvailable {
+            // Nothing sent yet: the test taps Seen itself. No relay runs, so
+            // the send stays in flight.
+        } else if isSeen {
             let receipt = try port.submit(SubmitIntent(context: port.context, selector: selector, intentID: UUID(),
                 inputs: [.compatibilityValue(action: ExactText("seen"))]))
             if kind == .seenConfirmed {

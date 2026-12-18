@@ -179,6 +179,108 @@ final class SubmissionStateUITests: XCTestCase {
         capture("14-seen-failed-reduced-motion", failed)
     }
 
+    // MARK: - Unconfirmed delivery mark
+
+    /// A normal send never shows the unconfirmed-delivery question mark: not
+    /// the moment it is tapped, not while it is in flight, not once accepted.
+    /// Seen is tapped in a real store with no connection, so it stays in flight.
+    func testSeenInFlightNeverShowsTheUnconfirmedQuestionMark() {
+        let app = launchSeeded("--harklight-test-relay-seen-available")
+        openInformation(app)
+        let seen = app.buttons["request-finish-seen"]
+        XCTAssertTrue(seen.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(seen.isEnabled, app.debugDescription)
+        XCTAssertFalse(unconfirmedMark(in: app).exists)
+        seen.tap()
+        assertNoUnconfirmedMark(in: app, for: 4)
+        // A single-pane layout returns to the list after Seen, and an in-flight
+        // Seen is hidden from the lists, so the detail is checked where it stays.
+        if app.scrollViews["message-card-scroll"].exists {
+            XCTAssertEqual(app.buttons["request-finish-seen"].value as? String, "Sending",
+                           "The Seen check itself shows the send.")
+            assertNoUnconfirmedMark(in: app, for: 3)
+        }
+        capture("15-seen-in-flight-no-question-mark", app)
+    }
+
+    func testChoiceInFlightAndAcceptedNeverShowsTheUnconfirmedQuestionMark() {
+        let app = launch(reset: true)
+        openMessage(app)
+        app.buttons["Cover A"].tap()
+        let finish = app.buttons["request-finish"]
+        XCTAssertTrue(finish.waitForExistence(timeout: 5))
+        finish.tap()
+        assertNoUnconfirmedMark(in: app, for: 3)
+        openSentMessage(app)
+        XCTAssertEqual(app.buttons["request-finish"].label, "Sending")
+        assertNoUnconfirmedMark(in: app, for: 2)
+        capture("16-choice-in-flight-no-question-mark", app)
+        simulate("ownOperationAccepted", app)
+        XCTAssertTrue(element("request-answered", in: app).waitForExistence(timeout: 10))
+        XCTAssertTrue(element("submission-status-mark", in: app).waitForExistence(timeout: 5),
+                      "The accepted answer shows its check, not a question mark.")
+        assertNoUnconfirmedMark(in: app, for: 2)
+    }
+
+    func testReplyInFlightAndAcceptedNeverShowsTheUnconfirmedQuestionMark() {
+        let app = launch(reset: true)
+        openMessage(app)
+        let note = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Send a note")).firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        note.tap()
+        Thread.sleep(forTimeInterval: 1)
+        app.typeText("Book the Avenida, and ask for a quiet room")
+        let finish = app.buttons["request-finish"]
+        XCTAssertTrue(finish.waitForExistence(timeout: 5))
+        XCTAssertTrue(finish.isEnabled, app.debugDescription)
+        finish.tap()
+        assertNoUnconfirmedMark(in: app, for: 3)
+        openSentMessage(app)
+        XCTAssertEqual(app.buttons["request-finish"].label, "Sending")
+        assertNoUnconfirmedMark(in: app, for: 2)
+        simulate("ownOperationAccepted", app)
+        XCTAssertTrue(element("request-answered", in: app).waitForExistence(timeout: 10))
+        assertNoUnconfirmedMark(in: app, for: 2)
+    }
+
+    /// A send whose outcome the server never confirmed keeps its signal.
+    func testUnconfirmedDeliveryStillShowsTheQuestionMark() {
+        let app = launch(reset: true)
+        openMessage(app)
+        app.buttons["Cover A"].tap()
+        send(app)
+        openSentMessage(app)
+        simulate("answerOutcomeUnconfirmed", app)
+        let mark = unconfirmedMark(in: app)
+        let card = app.scrollViews["message-card-scroll"]
+        XCTAssertTrue(mark.waitForExistence(timeout: 10), app.debugDescription)
+        for _ in 0..<4 where !mark.isHittable { card.swipeUp() }
+        XCTAssertEqual(mark.value as? String, "Submission unconfirmed · saved draft retained")
+        XCTAssertFalse(element("submission-status-mark", in: app).exists,
+                       "An unconfirmed answer is not shown as sent.")
+        capture("17-unconfirmed-delivery-question-mark", app)
+    }
+
+    private func unconfirmedMark(in app: XCUIApplication) -> XCUIElement {
+        app.buttons["request-unconfirmed-answer"]
+    }
+
+    /// Checks repeatedly, from right now, that the mark never appears.
+    private func assertNoUnconfirmedMark(in app: XCUIApplication, for seconds: TimeInterval,
+                                         file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(seconds)
+        var checks = 0
+        repeat {
+            checks += 1
+            if unconfirmedMark(in: app).exists {
+                capture("unexpected-question-mark", app)
+                XCTFail("The unconfirmed-delivery question mark appeared on check \(checks).",
+                        file: file, line: line)
+                return
+            }
+        } while Date() < deadline
+    }
+
     // MARK: - Steps
 
     private func launch(reset: Bool, phase: String? = nil) -> XCUIApplication {
@@ -187,7 +289,8 @@ final class SubmissionStateUITests: XCTestCase {
         app.launchArguments = [reset ? "--reset-attention-fixture" : "--attention-fixture"] +
             (phase.map { [hook + message + ":" + $0] } ?? [])
         app.launch()
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 20), app.debugDescription)
+        // The message row, not Settings: iPad landscape keeps Settings out of the Inbox toolbar.
+        XCTAssertTrue(element("request-row-" + message, in: app).waitForExistence(timeout: 20), app.debugDescription)
         return app
     }
 
@@ -199,7 +302,7 @@ final class SubmissionStateUITests: XCTestCase {
         app.launchArguments = [argument] + (reduceMotion ? ["--harklight-test-reduce-motion-on"] : [])
         app.launch()
         let initialControl = argument.hasPrefix("--harklight-test-relay-seen-")
-            ? app.buttons["request-heading"] : app.buttons["inbox-settings"]
+            ? app.buttons["request-heading"] : element("request-row-" + message, in: app)
         XCTAssertTrue(initialControl.waitForExistence(timeout: 20), app.debugDescription)
         return app
     }
