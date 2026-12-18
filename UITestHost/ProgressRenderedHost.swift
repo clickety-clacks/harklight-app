@@ -142,7 +142,12 @@ struct ProgressRenderedHost: View {
                                         "current_step": "Export final files"]
             case 1: progress["plan"] = ["steps": ten, "current_step": ten[3]]
             default: progress["plan"] = ["steps": Array(ten.prefix(4))]
+                     // Segment widths must sum to the percent.
                      progress["percent"] = 100
+                     var segments = progress["segments"] as! [[String: Any]]
+                     segments[1]["width"] = 85
+                     segments[3]["reported_percent"] = 100
+                     progress["segments"] = segments
             }
         }
         if plans {
