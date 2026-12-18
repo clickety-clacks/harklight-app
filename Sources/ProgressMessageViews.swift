@@ -476,7 +476,7 @@ private struct ProgressDetailPlan: View {
         switch state {
         case .done: Image(systemName: "checkmark").imageScale(.small).foregroundStyle(.hkSecondary)
         case .current, .blocked, .upcoming:
-            Image(systemName: "circle").imageScale(.small).foregroundStyle(.hkSecondary.opacity(0.5))
+            Image(systemName: "circle").imageScale(.small).foregroundStyle(.hkSecondary).opacity(0.5)
         }
     }
 
