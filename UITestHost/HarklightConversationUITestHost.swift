@@ -105,6 +105,8 @@ struct HarklightConversationUITestHost: App {
                 }
             }
             .preferredColorScheme(testColorScheme)
+            .environment(\.harklightReduceMotionOverride,
+                         ProcessInfo.processInfo.arguments.contains("--harklight-test-reduce-motion-on") ? true : nil)
             .modifier(WorkspaceViewportTestChrome())
             .task {
                 if ProcessInfo.processInfo.arguments.contains("--harklight-samples") { samples.populate() }

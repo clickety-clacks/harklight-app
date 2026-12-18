@@ -8,8 +8,9 @@ import SwiftUI
 enum AnswerMorph {
     static let id = "answer-morph"
 
-    /// Fast start, confident settle with a touch of overshoot.
-    static let spring = Animation.spring(duration: 0.34, bounce: 0.18)
+    /// An unhurried, gentle settle with barely any overshoot. The chat-send
+    /// morph (`ChatSendMorph`) is the same family, a little lazier still.
+    static let spring = Animation.spring(duration: 0.44, bounce: 0.08)
 
     /// Reduce Motion: no travel or reshaping, only a short crossfade.
     static let reducedMotion = Animation.easeInOut(duration: 0.2)
@@ -21,7 +22,7 @@ enum AnswerMorph {
     /// How long the morph takes to settle, so a single-pane detail can stay
     /// on screen until it has played before returning to the list.
     static func settleDuration(reduceMotion: Bool) -> Duration {
-        reduceMotion ? .milliseconds(200) : .milliseconds(380)
+        reduceMotion ? .milliseconds(200) : .milliseconds(480)
     }
 
     /// What the answer area shows; the morph runs when this changes.
