@@ -31,6 +31,9 @@ final class ChatSendMorph {
         var progress: CGFloat = 0
         /// Where the message's words start inside the bubble.
         var targetTextTop: CGFloat?
+        /// The bubble's text width. The words are laid out once at the
+        /// composer's width and once at this width, never re-wrapped mid-flight.
+        var targetTextWidth: CGFloat?
         var hasTarget = false
         /// The copy has arrived; the real bubble is showing.
         var landed = false
@@ -93,6 +96,7 @@ final class ChatSendMorph {
         }
         if !current.hasTarget {
             flight?.hasTarget = true
+            flight?.targetTextWidth = frame.width - ChatSendMorphCopy.textInset * 2
         }
         // `.removed` waits for the spring to come to rest, not just look done.
         withAnimation(Self.spring, completionCriteria: .removed) {
@@ -130,6 +134,16 @@ struct ChatSendMorphCopy: View {
 
     private static let fieldRadius: CGFloat = 20
     private static let fieldTextInset = EdgeInsets(top: 11, leading: 12, bottom: 11, trailing: 12)
+    /// The composer's and the bubble's leading and trailing text inset.
+    static let textInset: CGFloat = 12
+
+    private func words(_ text: String, width: CGFloat) -> some View {
+        Text(text)
+            .harklightType(.chatTurn, scalesWithMessageText: true)
+            .foregroundStyle(.hkText)
+            .frame(width: max(0, width), alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+    }
 
     var body: some View {
         if let flight = morph.flight, !flight.reduceMotion {
@@ -147,14 +161,18 @@ struct ChatSendMorphCopy: View {
                 shape.fill(.hkRaised)
                     .overlay(shape.strokeBorder(.hkLine, lineWidth: HarklightDesignSystem.shape(.lineWidth)))
                     .opacity(p)
-                Text(flight.text)
-                    .harklightType(.chatTurn, scalesWithMessageText: true)
-                    .foregroundStyle(.hkText)
-                    .fixedSize(horizontal: false, vertical: true)
+                let textOffset = CGSize(width: Self.textInset, height: sourceTop + (targetTop - sourceTop) * p)
+                // Animating one Text's width re-wraps it word by word mid-flight;
+                // instead the composer's wrapping fades into the bubble's.
+                words(flight.text, width: flight.source.width - Self.textInset * 2)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
-                    .padding(.leading, Self.fieldTextInset.leading)
-                    .padding(.trailing, Self.fieldTextInset.trailing)
-                    .offset(y: sourceTop + (targetTop - sourceTop) * p)
+                    .offset(textOffset)
+                    .opacity(1 - p)
+                if let width = flight.targetTextWidth {
+                    words(flight.text, width: width)
+                        .offset(textOffset)
+                        .opacity(p)
+                }
             }
             .frame(width: flight.frame.width, height: flight.frame.height, alignment: .topLeading)
             .clipShape(shape)
