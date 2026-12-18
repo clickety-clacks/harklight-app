@@ -264,11 +264,11 @@ struct ProgressPage: View {
 
     @ScaledMetric(relativeTo: .body) private var minimumBarWidth: CGFloat = 300
 
-    var body: some View {
-        ScrollView {
-            if bars.isEmpty {
-                ProgressEmptyState()
-            } else {
+    @ViewBuilder private var content: some View {
+        if bars.isEmpty {
+            ProgressEmptyState()
+        } else {
+            ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: minimumBarWidth), spacing: 14, alignment: .top)],
                           alignment: .leading, spacing: 14) {
                     ForEach(bars) { row in
@@ -279,6 +279,10 @@ struct ProgressPage: View {
                 .padding(16)
             }
         }
+    }
+
+    var body: some View {
+        content
         .background(.hkBackground)
         .navigationTitle("Progress")
         .navigationBarTitleDisplayMode(.inline)
@@ -312,20 +316,114 @@ struct ProgressPage: View {
 }
 
 private struct ProgressEmptyState: View {
+    private static let prompt = "give me a Harklight progress bar for [subject]"
+    @State private var copied: UUID?
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("A Harklight progress bar shows how your agent’s work is going. Your agent updates it as work moves forward and can tell you if it gets blocked.")
-                .foregroundStyle(.hkText)
-                .accessibilityIdentifier("progress-empty-description")
-            Text("Ask your agent:")
-                .foregroundStyle(.hkSecondary)
-            Text("give me a Harklight progress bar for [subject]")
-                .font(.body.weight(.medium))
-                .foregroundStyle(.hkText)
-                .accessibilityIdentifier("progress-empty-prompt")
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing: 28) {
+                    ProgressEmptyPreview()
+                    VStack(spacing: 12) {
+                        Text("Follow your agent’s work")
+                            .harklightType(.messageTitle)
+                            .foregroundStyle(.hkText)
+                            .multilineTextAlignment(.center)
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("progress-empty-title")
+                        Text("A Harklight progress bar shows how your agent’s work is going. Your agent updates it as work moves forward and can tell you if it gets blocked.")
+                            .harklightType(.messageBody)
+                            .foregroundStyle(.hkSecondary)
+                            .multilineTextAlignment(.center)
+                            .accessibilityIdentifier("progress-empty-description")
+                    }
+                    VStack(spacing: 10) {
+                        Text(copied == nil ? "Ask your agent" : "Copied")
+                            .harklightType(.rowTime)
+                            .foregroundStyle(copied == nil ? .hkLabel : .hkLink)
+                            .accessibilityIdentifier(copied == nil ? "progress-empty-ask" : "progress-empty-copied")
+                        promptPill
+                    }
+                }
+                .frame(maxWidth: 440)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 32)
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: copied) {
+            guard copied != nil else { return }
+            do {
+                try await Task.sleep(for: .seconds(2))
+            } catch {
+                return
+            }
+            copied = nil
+        }
+    }
+
+    private var promptPill: some View {
+        Button {
+            UIPasteboard.general.string = Self.prompt
+            copied = UUID()
+            AccessibilityNotification.Announcement(String(localized: "Copied")).post()
+        } label: {
+            HStack(spacing: 10) {
+                Text(verbatim: Self.prompt)
+                    .harklightType(.rowBody)
+                    .foregroundStyle(.hkText)
+                    .multilineTextAlignment(.leading)
+                    .accessibilityIdentifier("progress-empty-prompt")
+                Image(systemName: copied == nil ? "doc.on.doc" : "checkmark")
+                    .foregroundStyle(.hkLink)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+            .frame(minHeight: 44)
+            .background(.hkRaised, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(.hkLine, lineWidth: 1))
+            .animation(.easeOut(duration: 0.15), value: copied)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Copy prompt")
+        .accessibilityValue(Text(verbatim: Self.prompt))
+        .accessibilityIdentifier("progress-empty-copy")
+    }
+}
+
+/// A static sample of a Progress bar card, so a first-time user sees what to expect.
+private struct ProgressEmptyPreview: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Draft the launch post")
+                .harklightType(.rowTitle)
+                .foregroundStyle(.hkText)
+            Text("Your agent")
+                .harklightType(.rowSender)
+                .foregroundStyle(.hkSecondary)
+            Capsule()
+                .fill(.hkLine)
+                .frame(height: 10)
+                .overlay(alignment: .leading) {
+                    GeometryReader { geometry in
+                        Capsule().fill(.hkAmber).frame(width: geometry.size.width * 0.62)
+                    }
+                }
+                .padding(.top, 4)
+            Text("62% · Drafting")
+                .harklightType(.rowTime)
+                .foregroundStyle(.hkLabel)
+        }
         .padding(16)
+        .frame(maxWidth: 300, alignment: .leading)
+        .background(.hkPanel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(.hkLine, lineWidth: 1))
+        .shadow(color: .black.opacity(0.10), radius: 14, y: 6)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Example progress bar: Draft the launch post, 62 percent, Drafting")
+        .accessibilityIdentifier("progress-empty-preview")
     }
 }
 

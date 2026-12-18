@@ -102,9 +102,24 @@ final class ProgressRenderedUITests: XCTestCase {
         let description = app.staticTexts["progress-empty-description"]
         XCTAssertTrue(description.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(description.label, "A Harklight progress bar shows how your agent’s work is going. Your agent updates it as work moves forward and can tell you if it gets blocked.")
+        XCTAssertTrue(app.staticTexts["progress-empty-title"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["progress-empty-preview"].firstMatch.exists)
         let prompt = app.staticTexts["progress-empty-prompt"]
         XCTAssertEqual(prompt.label, "give me a Harklight progress bar for [subject]")
         capture("progress-empty-help", app)
+        app.buttons["progress-empty-copy"].tap()
+        XCTAssertTrue(app.staticTexts["progress-empty-copied"].waitForExistence(timeout: 5), app.debugDescription)
+        capture("progress-empty-copied", app)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        waitForWindowShape(app, landscape: true)
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5), app.debugDescription)
+        let landscape = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        landscape.name = "progress-empty-help-landscape"
+        landscape.lifetime = .keepAlways
+        add(landscape)
+        XCUIDevice.shared.orientation = .portrait
+        waitForWindowShape(app, landscape: false)
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5), app.debugDescription)
 
         app.buttons["fixture-publish-progress"].tap()
         let bar = app.descendants(matching: .any)["progress-bar-progress-0"].firstMatch
@@ -572,6 +587,13 @@ final class ProgressRenderedUITests: XCTestCase {
             if towardTop { list.swipeDown() } else { list.swipeUp() }
         }
         XCTAssertTrue(element.exists, app.debugDescription)
+    }
+
+    private func waitForWindowShape(_ app: XCUIApplication, landscape: Bool) {
+        let window = app.windows.firstMatch
+        let predicate = NSPredicate { _, _ in (window.frame.width > window.frame.height) == landscape }
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: 10), .completed, "the window rotates")
     }
 
     private func capture(_ name: String, _ app: XCUIApplication) {
