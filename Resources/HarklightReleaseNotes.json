@@ -1259,7 +1259,7 @@
           "id": "progress-empty-inbox",
           "symbol": "chart.bar",
           "title": "Get started with Progress",
-          "detail": "Open Progress in an empty Inbox to learn what progress bars do and what to ask your agent."
+          "detail": "Open Progress in an empty Inbox to see what a progress bar looks like and copy the prompt to ask your agent for one."
         }
       ]
     }
