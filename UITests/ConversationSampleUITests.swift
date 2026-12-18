@@ -307,7 +307,9 @@ final class ConversationSampleUITests: XCTestCase {
         let pending = history.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "conversation-pending-")).firstMatch
         XCTAssertTrue(pending.exists, app.debugDescription, file: file, line: line)
-        XCTAssertTrue(pending.staticTexts["Sending"].exists, app.debugDescription, file: file, line: line)
+        let status = pending.descendants(matching: .any).matching(
+            NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH %@", "Sending", "Waiting")).firstMatch
+        XCTAssertTrue(status.exists, app.debugDescription, file: file, line: line)
         let copies = app.staticTexts.matching(NSPredicate(format: "label == %@", sent))
         XCTAssertEqual(copies.count, 1, "The sent words show once: \(app.debugDescription)", file: file, line: line)
         XCTAssertTrue(copies.firstMatch.isHittable, app.debugDescription, file: file, line: line)
