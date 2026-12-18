@@ -18,7 +18,7 @@ the list, but only after the morph has finished (about 0.5 s; 0.2 s with
 Reduce Motion).
 
 The motion is one SwiftUI `matchedGeometryEffect` shared by the picked control
-and the card (`AnswerMorph`). It runs on `.spring(duration: 0.44, bounce: 0.08)`: unhurried, with barely any overshoot.
+and the card (`AnswerMorph`). It runs on `.spring(duration: 0.44, bounce: 0)`: unhurried, with no overshoot.
 With Reduce Motion on, nothing moves or changes shape: the controls and the
 card crossfade over 0.2 s. Grouped (multi-question) requests and No comment
 only get the spring crossfade. Earlier versions of a message never morph.

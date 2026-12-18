@@ -8,9 +8,9 @@ import SwiftUI
 enum AnswerMorph {
     static let id = "answer-morph"
 
-    /// An unhurried, gentle settle with barely any overshoot. The chat-send
+    /// An unhurried, gentle settle with no overshoot. The chat-send
     /// morph (`ChatSendMorph`) is the same family, a little lazier still.
-    static let spring = Animation.spring(duration: 0.44, bounce: 0.08)
+    static let spring = Animation.spring(duration: 0.44, bounce: 0)
 
     /// Reduce Motion: no travel or reshaping, only a short crossfade.
     static let reducedMotion = Animation.easeInOut(duration: 0.2)

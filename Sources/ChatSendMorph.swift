@@ -10,8 +10,8 @@ import AttentionDomain
 @MainActor
 @Observable
 final class ChatSendMorph {
-    /// A gentle spring with almost no overshoot, slower than the answer morph.
-    static let spring = Animation.spring(duration: 0.55, bounce: 0.04)
+    /// A gentle spring with no overshoot, slower than the answer morph.
+    static let spring = Animation.spring(duration: 0.55, bounce: 0)
     /// Reduce Motion: nothing travels; the new bubble fades in.
     static let reducedMotion = AnswerMorph.reducedMotion
     /// The copy and the real bubble trade places with a short crossfade.

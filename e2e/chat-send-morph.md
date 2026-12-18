@@ -15,9 +15,9 @@ crossfade (0.16 s) and the bubble's heading and status appear.
   in the composer and no bubble appears. A message refused later keeps the
   existing failed card with Retry and Edit.
 
-The motion is `ChatSendMorph`, `.spring(duration: 0.55, bounce: 0.04)`: the
+The motion is `ChatSendMorph`, `.spring(duration: 0.55, bounce: 0)`: the
 same family as the answer morph (`AnswerMorph`, `.spring(duration: 0.44,
-bounce: 0.08)`) and a little lazier. With Reduce Motion on, nothing travels:
+bounce: 0)`) and a little lazier. With Reduce Motion on, nothing travels:
 the new bubble fades in over 0.2 s.
 
 Acceptance tests (offline fixture, `HarklightConversationUITests`):
