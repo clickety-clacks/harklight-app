@@ -449,9 +449,16 @@ private struct ProgressDetailPlan: View {
                     mark(row.state)
                         .frame(width: markWidth, alignment: .leading)
                         .accessibilityHidden(true)
-                    Text(row.text)
-                        .fontWeight(row.state == .current || row.state == .blocked ? .semibold : .regular)
-                        .foregroundStyle(.hkText)
+                    Group {
+                        if row.state == .blocked {
+                            Text(row.text).fontWeight(.semibold).foregroundStyle(.hkText)
+                                + Text(" blocked").foregroundStyle(.hkSecondary)
+                        } else {
+                            Text(row.text)
+                                .fontWeight(row.state == .current ? .semibold : .regular)
+                                .foregroundStyle(.hkText)
+                        }
+                    }
                 }
                 .harklightType(.rowBody, scalesWithMessageText: true)
                 .accessibilityElement(children: .ignore)
@@ -468,8 +475,8 @@ private struct ProgressDetailPlan: View {
     @ViewBuilder private func mark(_ state: ProgressPlanStepState) -> some View {
         switch state {
         case .done: Image(systemName: "checkmark").imageScale(.small).foregroundStyle(.hkSecondary)
-        case .blocked: Text("!").foregroundStyle(.hkSecondary)
-        case .current, .upcoming: Color.clear.frame(height: 1)
+        case .current, .blocked, .upcoming:
+            Image(systemName: "circle").imageScale(.small).foregroundStyle(.hkSecondary.opacity(0.5))
         }
     }
 

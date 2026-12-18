@@ -3,9 +3,9 @@
 The Progress detail shows an agent's plan as ordinary text lines, the minimum
 effective difference from plain text. There is no "Plan" or "Current step"
 heading and no numbers. A done step has a small quiet checkmark in a leading
-column; the current step is semibold; upcoming steps have no mark. When the bar is
-blocked, the current step also carries a small "!" and VoiceOver says "Current
-step, blocked". No cards, fills, connecting line or colour: it uses only the
+column; every not-done step has a faint empty ring; the current step is semibold.
+When the bar is blocked, the current step is semibold with a small grey "blocked"
+after it, and VoiceOver says "Current step, blocked". No cards, fills, connecting line or colour: it uses only the
 existing text and secondary tokens, so it follows light and dark. The coral
 "Blocked ·" line under the bar is unchanged.
 
