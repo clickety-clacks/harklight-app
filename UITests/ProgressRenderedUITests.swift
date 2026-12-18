@@ -113,7 +113,10 @@ final class ProgressRenderedUITests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         waitForWindowShape(app, landscape: true)
         XCTAssertTrue(prompt.waitForExistence(timeout: 5), app.debugDescription)
-        capture("progress-empty-help-landscape", app)
+        let landscape = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        landscape.name = "progress-empty-help-landscape"
+        landscape.lifetime = .keepAlways
+        add(landscape)
         XCUIDevice.shared.orientation = .portrait
         waitForWindowShape(app, landscape: false)
         XCTAssertTrue(prompt.waitForExistence(timeout: 5), app.debugDescription)
