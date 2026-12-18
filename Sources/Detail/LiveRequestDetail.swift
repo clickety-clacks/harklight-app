@@ -1607,7 +1607,7 @@ struct LiveRequestDetail: View {
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture { scrollToNextUnansweredGroup() }
-                    .accessibilityIdentifier("request-finish-scroll")
+                    .accessibilityHidden(true)
             }
         }
     }
