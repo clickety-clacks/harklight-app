@@ -2149,27 +2149,24 @@ private struct ConversationSentChatStatus: View {
                 Text("Local example · status is simulated; nothing was sent.")
                     .foregroundStyle(.hkSecondary)
             }
-            deliveryStatus
+            // A new status fades in over the old one (or over nothing).
+            deliveryLabel(delivery).id(delivery).transition(.opacity)
             if !hasReply, facts.personDelivery?.agentActed != true, facts.personDelivery?.agentSeen != true,
                case let .notHanded(_, reason, _, _)? = facts.deliveryAck2, !reason.rawValue.isEmpty {
                 Text(verbatim: reason.rawValue).foregroundStyle(.hkCoral)
             }
         }
+        .animation(ChatSendMorph.infoFade, value: delivery)
         .harklightType(.delivered)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityIdentifier("conversation-sent-chat-status")
     }
 
-    private var deliveryStatus: some View {
-        let delivery = ConversationSentChatStatusPresentation.delivery(
+    private var delivery: ConversationSentChatStatusPresentation.Delivery {
+        ConversationSentChatStatusPresentation.delivery(
             for: turn, facts: facts, availability: availability, hasReply: hasReply,
             conversationAgentName: conversationAgentName,
             nowMilliseconds: Self.milliseconds(.now), personFeed: personFeed, handoffCaptions: handoffCaptions)
-        // A new status fades in over the old one (or over nothing).
-        return ZStack(alignment: .topLeading) {
-            deliveryLabel(delivery).id(delivery).transition(.opacity)
-        }
-        .animation(ChatSendMorph.infoFade, value: delivery)
     }
 
     @ViewBuilder
