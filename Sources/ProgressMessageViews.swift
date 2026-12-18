@@ -385,7 +385,9 @@ private struct ProgressDetailUpdates: View {
                     ProgressBlockedReason(reason: reason)
                 }
                 if !snapshot.plan.isEmpty || snapshot.currentStep != nil {
-                    ProgressDetailPlan(steps: snapshot.plan, currentStep: snapshot.currentStep)
+                    ProgressDetailPlan(steps: snapshot.plan, currentStep: snapshot.currentStep,
+                                       blocked: snapshot.blockedReason != nil,
+                                       complete: snapshot.percent >= 100)
                 }
                 if let note = snapshot.note, !note.isEmpty {
                     ProgressDetailNote(note: note, update: snapshot.visits.indices.last,
@@ -402,42 +404,82 @@ private struct ProgressDetailUpdates: View {
     }
 }
 
+/// One plan line. The Progress data has no per-step state, only the step list and the
+/// current step, so state is inferred here and nowhere else. A future per-step flag
+/// replaces `progressPlanRows`.
+enum ProgressPlanStepState: Equatable {
+    case done, current, blocked, upcoming
+}
+
+struct ProgressPlanRow: Equatable {
+    let text: String
+    let state: ProgressPlanStepState
+}
+
+func progressPlanRows(steps: [String], currentStep: String?, blocked: Bool, complete: Bool) -> [ProgressPlanRow] {
+    let currentState: ProgressPlanStepState = blocked ? .blocked : .current
+    guard let currentStep else {
+        // No current step: a finished bar has done every step; otherwise nothing is inferred.
+        return steps.map { ProgressPlanRow(text: $0, state: complete ? .done : .upcoming) }
+    }
+    guard let at = steps.firstIndex(of: currentStep) else {
+        // A current step outside the list is shown on its own line; nothing is inferred done.
+        return [ProgressPlanRow(text: currentStep, state: currentState)]
+            + steps.map { ProgressPlanRow(text: $0, state: .upcoming) }
+    }
+    return steps.enumerated().map { index, text in
+        ProgressPlanRow(text: text, state: index < at ? .done : (index == at ? currentState : .upcoming))
+    }
+}
+
 private struct ProgressDetailPlan: View {
     let steps: [String]
     let currentStep: String?
+    let blocked: Bool
+    let complete: Bool
+    @ScaledMetric(relativeTo: .body) private var markWidth: CGFloat = 16
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let currentStep {
-                Text("Current step")
-                    .harklightType(.rowSender)
-                    .foregroundStyle(.hkSecondary)
-                Text(currentStep)
-                    .harklightType(.messageBody, scalesWithMessageText: true)
-                    .foregroundStyle(.hkText)
-                    .accessibilityIdentifier("progress-current-step")
-            }
-            if !steps.isEmpty {
-                Text("Plan")
-                    .harklightType(.rowSender)
-                    .foregroundStyle(.hkSecondary)
-                    .accessibilityAddTraits(.isHeader)
-                ForEach(steps.indices, id: \.self) { index in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("\(index + 1).")
-                            .monospacedDigit()
-                            .foregroundStyle(.hkSecondary)
-                        Text(steps[index])
-                            .foregroundStyle(.hkText)
-                    }
-                    .harklightType(.rowBody, scalesWithMessageText: true)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("progress-plan-step-\(index)")
+        let rows = progressPlanRows(steps: steps, currentStep: currentStep, blocked: blocked,
+                                     complete: complete)
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(rows.indices, id: \.self) { index in
+                let row = rows[index]
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    mark(row.state)
+                        .frame(width: markWidth, alignment: .leading)
+                        .accessibilityHidden(true)
+                    Text(row.text)
+                        .fontWeight(row.state == .current || row.state == .blocked ? .semibold : .regular)
+                        .foregroundStyle(.hkText)
                 }
+                .harklightType(.rowBody, scalesWithMessageText: true)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(row.text)
+                .accessibilityValue(Self.spoken(row.state))
+                .accessibilityAddTraits(row.state == .done ? .isSelected : [])
+                .accessibilityIdentifier("progress-plan-step-\(index)")
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("progress-plan")
+    }
+
+    @ViewBuilder private func mark(_ state: ProgressPlanStepState) -> some View {
+        switch state {
+        case .done: Image(systemName: "checkmark").imageScale(.small).foregroundStyle(.hkSecondary)
+        case .blocked: Text("!").foregroundStyle(.hkSecondary)
+        case .current, .upcoming: Color.clear.frame(height: 1)
+        }
+    }
+
+    private static func spoken(_ state: ProgressPlanStepState) -> String {
+        switch state {
+        case .done: "Done"
+        case .current: "Current step"
+        case .blocked: "Current step, blocked"
+        case .upcoming: ""
+        }
     }
 }
 

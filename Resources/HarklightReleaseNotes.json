@@ -1187,7 +1187,7 @@
           "id": "progress-plan-detail",
           "symbol": "list.bullet",
           "title": "See the plan behind a Progress bar",
-          "detail": "When an agent shares a plan, open the Progress bar to see its steps and the step the agent is on."
+          "detail": "When an agent shares a plan, open the Progress bar to see its steps, with a quiet checkmark beside each finished step and the current step in bold."
         },
         {
           "id": "go-for-a-walk-colors",

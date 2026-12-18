@@ -332,8 +332,9 @@ final class ProgressRenderedUITests: XCTestCase {
         app.terminate()
 
         let detail = openProgress(2)
-        let current = detail.staticTexts["progress-current-step"]
+        let current = detail.descendants(matching: .any)["progress-plan-step-0"].firstMatch
         XCTAssertEqual(current.label, "Collect artwork")
+        XCTAssertEqual(current.value as? String, "Current step, blocked")
         XCTAssertTrue(detail.descendants(matching: .any)["progress-plan-step-1"].label.contains("Package the handoff"))
         let bar = detail.descendants(matching: .any)["progress-update-bar"].firstMatch
         XCTAssertEqual(bar.value as? String, "45 percent")
@@ -343,16 +344,72 @@ final class ProgressRenderedUITests: XCTestCase {
         capture("progress-plan-blocked-before", app)
 
         app.buttons["fixture-apply-plan-revision"].tap()
-        let edited = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Export final files"),
+        let edited = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Review corrected artwork"),
                                                 object: current)
         XCTAssertEqual(XCTWaiter.wait(for: [edited], timeout: 10), .completed)
         XCTAssertTrue(detail.descendants(matching: .any)["progress-plan-step-0"].label.contains("Review corrected artwork"))
         XCTAssertTrue(detail.descendants(matching: .any)["progress-plan-step-2"].label.contains("Package the handoff"))
+        XCTAssertEqual(current.value as? String, "Done")
+        XCTAssertEqual(detail.descendants(matching: .any)["progress-plan-step-1"].value as? String,
+                       "Current step, blocked")
         XCTAssertEqual(bar.value as? String, "45 percent")
         XCTAssertEqual(try barPixels(in: detail, fractions: [0.04, 0.2, 0.49], app: app), before)
         XCTAssertTrue(detail.staticTexts["progress-blocked-reason"].label.contains("Waiting for the corrected artwork."))
         XCTAssertTrue(detail.staticTexts["progress-update-note-1"].exists)
         capture("progress-plan-blocked-after", app)
+    }
+
+    /// Plan steps read as plain text lines: a quiet checkmark on done steps, bold for the
+    /// current step, nothing on upcoming steps, in light and dark.
+    func testProgressPlanStepsShowDoneAndCurrentMarks() throws {
+        XCUIDevice.shared.orientation = .portrait
+        for mode in ["light", "dark"] {
+            let app = XCUIApplication()
+            func openDetail(_ index: Int) -> XCUIElement {
+                app.launchArguments = ["--progress-rendered", "--progress-chat-projection", "--progress-page",
+                                       "--progress-plan-variants", "--harklight-test-inbox-list-\(mode)"]
+                app.launch()
+                let entry = app.buttons["inbox-progress"].firstMatch
+                XCTAssertTrue(entry.waitForExistence(timeout: 10))
+                entry.tap()
+                let card = app.descendants(matching: .any)["progress-bar-progress-\(index)"].firstMatch
+                XCTAssertTrue(card.waitForExistence(timeout: 5))
+                card.tap()
+                let detail = app.scrollViews["progress.detail"]
+                XCTAssertTrue(detail.waitForExistence(timeout: 5))
+                return detail
+            }
+            func step(_ detail: XCUIElement, _ index: Int) -> XCUIElement {
+                detail.descendants(matching: .any)["progress-plan-step-\(index)"].firstMatch
+            }
+
+            // Mid-progress: two done, one current, two upcoming; no "Plan" heading or numbers.
+            var detail = openDetail(0)
+            XCTAssertFalse(detail.staticTexts["Current step"].exists, "The plan is the single treatment.")
+            XCTAssertEqual(step(detail, 0).value as? String, "Done")
+            XCTAssertEqual(step(detail, 1).value as? String, "Done")
+            XCTAssertEqual(step(detail, 2).label, "Export final files")
+            XCTAssertEqual(step(detail, 2).value as? String, "Current step")
+            XCTAssertEqual(step(detail, 3).value as? String, "")
+            XCTAssertEqual(step(detail, 4).value as? String, "")
+            XCTAssertFalse(detail.staticTexts["progress-blocked-reason"].exists)
+            capture("progress-plan-steps-mid-\(mode)", app)
+            app.terminate()
+
+            // Ten steps stay plain lines, and the current step is the fourth.
+            detail = openDetail(1)
+            XCTAssertEqual((0..<10).filter { step(detail, $0).value as? String == "Done" }.count, 3)
+            XCTAssertEqual(step(detail, 3).value as? String, "Current step")
+            XCTAssertTrue(step(detail, 9).exists)
+            capture("progress-plan-steps-ten-\(mode)", app)
+            app.terminate()
+
+            // Finished: every step is done.
+            detail = openDetail(2)
+            XCTAssertEqual((0..<4).filter { step(detail, $0).value as? String == "Done" }.count, 4)
+            capture("progress-plan-steps-done-\(mode)", app)
+            app.terminate()
+        }
     }
 
     private struct RGB: Equatable {
