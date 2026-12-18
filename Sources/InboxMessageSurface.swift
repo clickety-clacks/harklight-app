@@ -44,11 +44,22 @@ struct InboxCardContext {
     }
 }
 
+/// A request to scroll the message card to a grouped question.
+struct GroupScrollRequest: Equatable {
+    let groupID: String
+    let serial: Int
+}
+
+extension GroupScrollRequest {
+    static func anchorID(_ groupID: String) -> String { "group-question-anchor:" + groupID }
+}
+
 /// Native scroll and toolbar host shared by admitted messages and local examples.
 @MainActor
 struct MessageCardSurface<Content: View>: View {
     let context: InboxCardContext
     let replyEditorIsOpen: Bool
+    var scrollRequest: GroupScrollRequest? = nil
     private let onDownwardContentSwipe: () -> Void
     private let content: () -> Content
     @Environment(\.colorScheme) private var colorScheme
@@ -60,10 +71,12 @@ struct MessageCardSurface<Content: View>: View {
 
     init(context: InboxCardContext,
          replyEditorIsOpen: Bool,
+         scrollRequest: GroupScrollRequest? = nil,
          onDownwardContentSwipe: @escaping () -> Void = {},
          @ViewBuilder content: @escaping () -> Content) {
         self.context = context
         self.replyEditorIsOpen = replyEditorIsOpen
+        self.scrollRequest = scrollRequest
         self.onDownwardContentSwipe = onDownwardContentSwipe
         self.content = content
     }
@@ -73,6 +86,7 @@ struct MessageCardSurface<Content: View>: View {
             let availableHeight = max(0, viewport.size.height - bottomControlClearance)
             let needsBottomControlClearance = contentHeight > availableHeight + 1
 
+            ScrollViewReader { proxy in
             ScrollView {
                 content()
                     .environment(\.harklightMessageType, context.messageType)
@@ -85,6 +99,12 @@ struct MessageCardSurface<Content: View>: View {
                         }
                         .allowsHitTesting(false)
                     }
+            }
+            .onChange(of: scrollRequest) { _, request in
+                guard let request else { return }
+                withAnimation(.smooth(duration: 0.35)) {
+                    proxy.scrollTo(GroupScrollRequest.anchorID(request.groupID), anchor: .top)
+                }
             }
             .accessibilityIdentifier("message-card-scroll")
             .scrollBounceBehavior(.always)
@@ -165,6 +185,7 @@ struct MessageCardSurface<Content: View>: View {
             #endif
             .accessibilityAction(named: "Previous message") { if context.hasPrevious { context.move(-1) } }
             .accessibilityAction(named: "Next message") { if context.hasNext { context.move(1) } }
+            }
         }
     }
 }

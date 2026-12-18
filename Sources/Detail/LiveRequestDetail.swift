@@ -45,6 +45,9 @@ struct LiveRequestDetail: View {
         var activeReplyEditor: ReplyEditorTarget? = nil
         var replyDraftSession: ReplyEditorDraftSession? = nil
         var localReplyEditingActive: Bool = false
+        /// The question the checkmark last scrolled to, and the pending scroll.
+        var lastGroupScrollID: String? = nil
+        var groupScrollRequest: GroupScrollRequest? = nil
         var storePresentationSnapshot: StorePresentationSnapshot
     }
 
@@ -685,6 +688,10 @@ struct LiveRequestDetail: View {
             locallyValid = canAnswer
         }
         guard locallyValid, groupedQuestionsAnswered else { return false }
+        return canReachServerForAnswer
+    }
+
+    private var canReachServerForAnswer: Bool {
         if localExample != nil || fixtureStore != nil { return true }
         return store.canSendToCurrentServer
     }
@@ -692,11 +699,37 @@ struct LiveRequestDetail: View {
     /// A grouped request is sent only once every question has an answer: a
     /// picked choice, or Other with text. No comment needs none.
     private var groupedQuestionsAnswered: Bool {
-        guard case let .groups(groups) = request.projection, !noCommentSelected else { return true }
+        unansweredGroupIDs.isEmpty
+    }
+
+    /// The questions still needing an answer, in order.
+    private var unansweredGroupIDs: [String] {
+        guard case let .groups(groups) = request.projection, !noCommentSelected else { return [] }
         let draft = localReplySession?.draft
             ?? store.draft(for: request.key, revision: request.requestRevision)
             ?? request.draft
-        return groups.allSatisfy { $0.isAnswered(by: draft.inputs[$0.id]) }
+        return groups.filter { !$0.isAnswered(by: draft.inputs[$0.id]) }.map(\.id.rawValue)
+    }
+
+    /// True when the only thing keeping the checkmark from sending is a
+    /// grouped question still without an answer.
+    private var onlyUnansweredGroupsBlockSubmit: Bool {
+        guard !unansweredGroupIDs.isEmpty else { return false }
+        let locallyValid = localReplySession?.canSubmitFromSnapshot ?? canAnswer
+        return locallyValid && canReachServerForAnswer
+    }
+
+    /// Scrolls to the next unanswered question after the one last shown,
+    /// wrapping to the first unanswered one.
+    private func scrollToNextUnansweredGroup() {
+        let unanswered = unansweredGroupIDs
+        guard !unanswered.isEmpty, case let .groups(groups) = request.projection else { return }
+        let order = groups.map(\.id.rawValue)
+        let lastIndex = detailState.lastGroupScrollID.flatMap { order.firstIndex(of: $0) } ?? -1
+        let target = unanswered.first { (order.firstIndex(of: $0) ?? -1) > lastIndex } ?? unanswered[0]
+        detailState.lastGroupScrollID = target
+        let serial = (detailState.groupScrollRequest?.serial ?? 0) + 1
+        detailState.groupScrollRequest = GroupScrollRequest(groupID: target, serial: serial)
     }
 
     private var canOfferNoComment: Bool {
@@ -883,6 +916,7 @@ struct LiveRequestDetail: View {
     var body: some View {
         MessageCardSurface(context: context,
                            replyEditorIsOpen: activeReplyEditor != nil || focusedReplyActionID != nil,
+                           scrollRequest: detailState.groupScrollRequest,
                            onDownwardContentSwipe: {
                                focusedReplyActionID = nil
                            }) {
@@ -1566,6 +1600,16 @@ struct LiveRequestDetail: View {
                   : (fixtureStore.map { !$0.canSend(for: request.key) } ?? !canSubmitCurrentAnswer)))
         .accessibilityLabel(submissionIsSendingAnswer ? Text("Sending") : Text(submitLabel))
         .accessibilityIdentifier("request-finish")
+        // Looks as it does now, but while grouped questions are unanswered a
+        // tap scrolls to the next one instead of doing nothing.
+        .overlay {
+            if !submissionIsSendingAnswer, onlyUnansweredGroupsBlockSubmit {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { scrollToNextUnansweredGroup() }
+                    .accessibilityIdentifier("request-finish-scroll")
+            }
+        }
     }
 
     private var submissionIsSendingAnswer: Bool {
