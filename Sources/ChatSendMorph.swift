@@ -51,9 +51,33 @@ final class ChatSendMorph {
 
     func begin(text: String, source: CGRect, targetRowIDs: Set<ExactText>, reduceMotion: Bool) {
         guard !targetRowIDs.isEmpty else { return }
-        flight = Flight(targetRowIDs: targetRowIDs, text: text, source: source,
-                        reduceMotion: reduceMotion, frame: source)
+        let next = Flight(targetRowIDs: targetRowIDs, text: text, source: source,
+                          reduceMotion: reduceMotion, frame: source)
+        flight = next
         begun += 1
+        // A flight always ends, even if its bubble never reports where it is
+        // (not built yet, replaced, the app backgrounded). Then the composer
+        // and the bubble simply show, with no animation.
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.targetWait)
+            if self?.flight?.id == next.id, self?.flight?.hasTarget == false { self?.abandon(next.id) }
+            try? await Task.sleep(for: Self.longestFlight - Self.targetWait)
+            if self?.flight?.id == next.id { self?.abandon(next.id) }
+        }
+    }
+
+    /// How long the copy waits for its bubble before giving up.
+    static let targetWait = Duration.milliseconds(500)
+    /// No flight, retargets included, outlasts this.
+    static let longestFlight = Duration.seconds(2)
+
+    private func abandon(_ id: UUID) {
+        guard flight?.id == id else { return }
+        lastLanding = "abandoned"
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { flight = nil }
+        finished += 1
     }
 
     @ObservationIgnored private var latestTarget: CGRect?

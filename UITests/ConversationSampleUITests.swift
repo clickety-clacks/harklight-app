@@ -261,13 +261,20 @@ final class ConversationSampleUITests: XCTestCase {
         assertChatSendMorph(reduceMotion: true, expectedLanding: "fade")
     }
 
-    private func assertChatSendMorph(reduceMotion: Bool, expectedLanding: String,
+    /// A morph whose bubble never reports still ends: the composer and the
+    /// sent bubble show normally, with nothing left hidden.
+    func testChatSendMorphEndsWhenItsBubbleNeverReports() {
+        assertChatSendMorph(reduceMotion: false, expectedLanding: "abandoned",
+                            extraArguments: ["--harklight-test-chat-send-morph-no-target"])
+    }
+
+    private func assertChatSendMorph(reduceMotion: Bool, expectedLanding: String, extraArguments: [String] = [],
                                      file: StaticString = #filePath, line: UInt = #line) {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         // No forced appearance: recordings follow the simulator's light or dark.
         app.launchArguments = ["--harklight-test-chat-insets", "--harklight-ui-diagnostics"]
-            + (reduceMotion ? ["--harklight-test-reduce-motion-on"] : [])
+            + (reduceMotion ? ["--harklight-test-reduce-motion-on"] : []) + extraArguments
         app.launch()
         defer { app.terminate() }
         let chat = app.buttons["Chat"].firstMatch

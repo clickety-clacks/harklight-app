@@ -984,6 +984,16 @@ private struct ConversationBottomControls: ViewModifier {
 /// The transcript rows a just-sent message can appear under: its pending row,
 /// or (sample chat) the person's turn it was saved as.
 enum ConversationSendMorphTarget {
+    /// UI tests can send a message whose bubble never matches the morph.
+    static func targets(_ ids: Set<ExactText>) -> Set<ExactText> {
+#if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--harklight-test-chat-send-morph-no-target") {
+            return ids.isEmpty ? ids : [ExactText("chat-send-morph-test-no-such-row")]
+        }
+#endif
+        return ids
+    }
+
     static func ownRowIDs(in thread: ConversationThread?) -> Set<ExactText> {
         guard let thread else { return [] }
         var ids = Set(ConversationPendingSubmission.rows(in: thread).map { ConversationTranscriptRow.operationID($0.id) })
@@ -1894,8 +1904,9 @@ private struct ConversationComposer: View {
         store.sendDiscussion(for: binding.request, revision: binding.revision, onQueued: {
             // Only a message that was actually queued gets a bubble to morph into.
             sendMorph?.begin(text: submittedText, source: source,
-                targetRowIDs: ConversationSendMorphTarget.ownRowIDs(in: store.conversation(for: binding.request))
-                    .subtracting(rowsBeforeSend),
+                targetRowIDs: ConversationSendMorphTarget.targets(
+                    ConversationSendMorphTarget.ownRowIDs(in: store.conversation(for: binding.request))
+                        .subtracting(rowsBeforeSend)),
                 reduceMotion: reduceMotion)
             guard textSession.stagedBinding == binding else { return }
             let remaining = ConversationSubmittedText.afterResult(
