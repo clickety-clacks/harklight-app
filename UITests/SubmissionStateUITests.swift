@@ -296,7 +296,8 @@ final class SubmissionStateUITests: XCTestCase {
         app.launchArguments = [reset ? "--reset-attention-fixture" : "--attention-fixture"] +
             (phase.map { [hook + message + ":" + $0] } ?? [])
         app.launch()
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 20), app.debugDescription)
+        // The message row, not Settings: iPad landscape keeps Settings out of the Inbox toolbar.
+        XCTAssertTrue(element("request-row-" + message, in: app).waitForExistence(timeout: 20), app.debugDescription)
         return app
     }
 
@@ -308,7 +309,7 @@ final class SubmissionStateUITests: XCTestCase {
         app.launchArguments = [argument] + (reduceMotion ? ["--harklight-test-reduce-motion-on"] : [])
         app.launch()
         let initialControl = argument.hasPrefix("--harklight-test-relay-seen-")
-            ? app.buttons["request-heading"] : app.buttons["inbox-settings"]
+            ? app.buttons["request-heading"] : element("request-row-" + message, in: app)
         XCTAssertTrue(initialControl.waitForExistence(timeout: 20), app.debugDescription)
         return app
     }
