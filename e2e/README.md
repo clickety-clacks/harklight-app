@@ -127,6 +127,31 @@ picker. Run each device with an isolated mailbox and account fixture. Each
 leg writes its own result with the app, Hosted and Server revisions for
 the Hosted result merge.
 
+### Debug simulator signup handoff
+
+The isolated browser coordinator can select the App-owned redirect handoff
+by supplying `TEST_RUNNER_HARKLIGHT_E2E_SIGNUP_ATTEMPT` to the signup test.
+The value is a fresh 32-character lowercase hexadecimal attempt ID. Only the
+opted-in Debug simulator App consumes the redirect. Signup still uses the
+existing pending native transaction and redemption. Ordinary signup and
+returning sign-in use their usual paths.
+
+The coordinator reads readiness from `launch.url` in the App's
+`tmp/harklight-e2e-signup/<attempt>` directory, claims it once, and stages
+`callback.url` atomically. Use the fixture's advertised HTTPS loopback origin
+and port. The App claims and removes the redirect privately. `await.closed`
+reports closure only. After the corresponding fixed native assertion marker
+and exact XCTest pass, the coordinator publishes `signup.passed` or
+`returning.passed` as an empty, owner-only file without replacing an existing
+receipt. Keep the directory through both tests and remove it after both
+peers stop. The browser coordinator supplies the web form and Checkout
+assertions and retains no URL evidence.
+
+Run the matching, mismatched and invalid-attempt canary selectors in
+`HarklightUITests` first. The mismatch case verifies the await stays pending
+until the test cancels it. These cases exercise the private handoff without
+opening a browser or redeeming a signup.
+
 ### Hosted signup and sign-in before release
 
 From a `harklight-e2e` checkout with the prerelease runner, use the following
