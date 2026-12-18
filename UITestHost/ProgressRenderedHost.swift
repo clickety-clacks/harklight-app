@@ -133,6 +133,23 @@ struct ProgressRenderedHost: View {
         if index == 2, plans || ProcessInfo.processInfo.arguments.contains("--progress-blocked") {
             progress["blocked"] = "Waiting for the corrected artwork."
         }
+        if ProcessInfo.processInfo.arguments.contains("--progress-plan-variants") {
+            // 0: mid-progress, 1: ten steps, 2: finished.
+            let ten = (1...10).map { "Step \($0) of the studio handoff" }
+            switch index {
+            case 0: progress["plan"] = ["steps": ["Collect artwork", "Review the layout", "Export final files",
+                                                  "Package the handoff", "Send for approval"],
+                                        "current_step": "Export final files"]
+            case 1: progress["plan"] = ["steps": ten, "current_step": ten[3]]
+            default: progress["plan"] = ["steps": Array(ten.prefix(4))]
+                     // Segment widths must sum to the percent.
+                     progress["percent"] = 100
+                     var segments = progress["segments"] as! [[String: Any]]
+                     segments[1]["width"] = 85
+                     segments[3]["reported_percent"] = 100
+                     progress["segments"] = segments
+            }
+        }
         if plans {
             progress["plan"] = ["steps": ["Collect artwork", "Package the handoff"],
                                 "current_step": "Collect artwork"]
