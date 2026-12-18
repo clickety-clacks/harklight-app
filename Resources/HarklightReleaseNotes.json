@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "chat-arrival-motion",
+          "symbol": "arrow.up.message",
+          "title": "Replies glide into place",
+          "detail": "When an agent replies in a chat you have open, the message moves up into place as it fades in. If you are reading further up, you stay where you are."
+        },
+        {
           "id": "chat-send-info-fade",
           "symbol": "clock",
           "title": "Chat details fade in",

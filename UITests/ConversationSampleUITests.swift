@@ -323,6 +323,104 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertEqual(pending.frame, landed, file: file, line: line)
     }
 
+    /// An agent's message arriving in an open chat rises into place once. The
+    /// history shown on opening, which is all agent messages, never moves.
+    func testAgentMessageRisesIntoAnOpenChatOnce() {
+        assertArrival(begun: 1, motion: "rise")
+    }
+
+    func testLongAgentMessageRisesIntoAnOpenChat() {
+        assertArrival(begun: 1, motion: "rise", arguments: ["--harklight-test-arrival-long"])
+    }
+
+    func testAgentMessagesArrivingTogetherRiseTogether() {
+        let app = assertArrival(begun: 3, motion: "rise", arguments: ["--harklight-test-arrivals-together"])
+        let frames = (1...3).map { app.staticTexts["New arrival \($0)"].firstMatch.frame }
+        XCTAssertLessThan(frames[0].maxY, frames[1].minY)
+        XCTAssertLessThan(frames[1].maxY, frames[2].minY)
+    }
+
+    func testAgentMessageFadesInWithReducedMotion() {
+        assertArrival(begun: 1, motion: "fade", arguments: ["--harklight-test-reduce-motion-on"])
+    }
+
+    /// A reply that lands mid-send waits for the person's own message, whose
+    /// morph still lands exactly on its bubble.
+    func testAgentMessageArrivingDuringASendLeavesTheSendMorphAlone() {
+        let app = openArrivalChat(arguments: ["--harklight-test-arrival-during-send"])
+        let composer = app.textViews["sample-chat-composer"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+        composer.tap()
+        composer.typeText("How is the build going?")
+        app.buttons["sample-chat-send"].tap()
+        waitForDiagnostics("chat-send-morph-diagnostics", "begun=1 finished=1 active=false last=on-bubble", app)
+        waitForDiagnostics("chat-arrival-diagnostics", "begun=1 finished=1 last=rise", app)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "New arrival 1")).count, 1)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "How is the build going?")).count, 1)
+    }
+
+    /// Someone reading further up stays exactly where they are, and the new
+    /// message is already still when they scroll down to it.
+    func testAgentMessageLeavesAReaderFurtherUpInPlace() {
+        let app = openArrivalChat()
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        history.swipeDown()
+        let arrow = app.buttons["Scroll to bottom"]
+        XCTAssertTrue(arrow.waitForExistence(timeout: 5), app.debugDescription)
+        let read = history.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Cached history row"))
+            .allElementsBoundByIndex.first { $0.isHittable }
+        guard let read else { return XCTFail(app.debugDescription) }
+        let row = history.staticTexts[read.label].firstMatch
+        let place = row.frame
+        app.buttons["receive-scroll-reply"].tap()
+        waitForDiagnostics("chat-arrival-diagnostics", "begun=1 finished=1 last=fade", app)
+        XCTAssertEqual(row.frame, place)
+        arrow.tap()
+        let message = history.staticTexts["New arrival 1"].firstMatch
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in message.exists && message.isHittable },
+                                              object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 5), .completed, app.debugDescription)
+        waitForDiagnostics("chat-arrival-diagnostics", "begun=1 finished=1 last=fade", app)
+    }
+
+    private func openArrivalChat(arguments: [String] = []) -> XCUIApplication {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-chat-scroll", "--harklight-ui-diagnostics"] + arguments
+        app.launch()
+        addTeardownBlock { @MainActor in app.terminate() }
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
+        let latest = history.staticTexts["Cached history row 40. A message to read before the next reply arrives."]
+        XCTAssertTrue(latest.waitForExistence(timeout: 5), app.debugDescription)
+        // Someone is in the chat for a moment before anything arrives.
+        Thread.sleep(forTimeInterval: 1.5)
+        waitForDiagnostics("chat-arrival-diagnostics", "begun=0 finished=0 last=none", app)
+        return app
+    }
+
+    @discardableResult
+    private func assertArrival(begun: Int, motion: String, arguments: [String] = []) -> XCUIApplication {
+        let app = openArrivalChat(arguments: arguments)
+        app.buttons["receive-scroll-reply"].tap()
+        waitForDiagnostics("chat-arrival-diagnostics", "begun=\(begun) finished=\(begun) last=\(motion)", app)
+        let copies = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "New arrival \(begun)"))
+        XCTAssertEqual(copies.count, 1, "The message shows once: \(app.debugDescription)")
+        XCTAssertTrue(copies.firstMatch.isHittable, app.debugDescription)
+        let landed = copies.firstMatch.frame
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertEqual(copies.firstMatch.frame, landed)
+        return app
+    }
+
+    private func waitForDiagnostics(_ identifier: String, _ summary: String, _ app: XCUIApplication,
+                                    file: StaticString = #filePath, line: UInt = #line) {
+        let diagnostics = app.descendants(matching: .any)[identifier].firstMatch
+        XCTAssertTrue(diagnostics.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+        let settled = expectation(for: NSPredicate(format: "label CONTAINS %@", summary), evaluatedWith: diagnostics)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 8), .completed, diagnostics.label, file: file, line: line)
+    }
+
     func testSavedChatKeepsItsLeadingInsetOnOpeningWithoutScrolling() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()

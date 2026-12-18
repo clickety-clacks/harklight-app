@@ -43,6 +43,8 @@ final class ChatSendMorph {
     }
 
     private(set) var flight: Flight?
+    /// The copy is still on its way to the bubble.
+    var isFlying: Bool { flight.map { !$0.landed } ?? false }
     /// Test diagnostics: how many sends morphed, and how the last one ended.
     private(set) var begun = 0
     private(set) var finished = 0
