@@ -8,11 +8,13 @@ final class ConversationSampleUITests: XCTestCase {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["--harklight-test-chat-hint", "--reset-chat-hint",
-                               "--harklight-test-chat-status-light"]
+        // TEST_RUNNER_HARKLIGHT_CHAT_HINT_DARK=1 reruns the journey in dark.
+        let appearance = ProcessInfo.processInfo.environment["HARKLIGHT_CHAT_HINT_DARK"] == "1"
+            ? "--harklight-test-chat-status-dark" : "--harklight-test-chat-status-light"
+        app.launchArguments = ["--harklight-test-chat-hint", "--reset-chat-hint", appearance]
         app.launch()
         defer { app.terminate() }
-        let hint = app.staticTexts["chat-agent-hint"]
+        let hint = app.buttons["chat-agent-hint"]
         let chat = app.buttons["Chat"].firstMatch
         let count = app.staticTexts["chat-hint-count"]
         XCTAssertTrue(count.waitForExistence(timeout: 10), app.debugDescription)
@@ -67,6 +69,20 @@ final class ConversationSampleUITests: XCTestCase {
                 XCTAssertTrue(hint.waitForExistence(timeout: 5), app.debugDescription)
                 XCTAssertEqual(hint.label, "Chat with your agent!")
             }
+            if index == 2 {
+                // Tapping the hint dismisses it for the rest of this encounter
+                // without spending another impression; Chat stays usable.
+                hint.tap()
+                XCTAssertTrue(hint.waitForNonExistence(timeout: 5), app.debugDescription)
+                XCTAssertTrue(chat.isHittable, app.debugDescription)
+                capture("chat-hint-tap-dismissed", app)
+                chat.tap()
+                XCTAssertTrue(app.scrollViews["conversation-history-scroll"].firstMatch
+                    .waitForExistence(timeout: 5), app.debugDescription)
+                dismissChatPresentation(app)
+                XCTAssertTrue(chat.isHittable, app.debugDescription)
+                XCTAssertFalse(hint.waitForExistence(timeout: 3), "A dismissed hint must not return.")
+            }
             app.navigationBars.buttons["Messages"].tap()
             XCTAssertTrue(count.waitForExistence(timeout: 5), app.debugDescription)
             XCTAssertEqual(count.label, "Encounters: \(index + 1)")
@@ -106,7 +122,7 @@ final class ConversationSampleUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         let history = app.scrollViews["conversation-history-scroll"].firstMatch
-        let hint = app.staticTexts["chat-agent-hint"]
+        let hint = app.buttons["chat-agent-hint"]
         let count = app.staticTexts["chat-hint-count"]
         XCTAssertTrue(history.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertFalse(app.popovers.firstMatch.exists)
@@ -164,7 +180,7 @@ final class ConversationSampleUITests: XCTestCase {
         let destination = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "label CONTAINS %@", "replacement-a"), object: heading)
         XCTAssertEqual(XCTWaiter.wait(for: [destination], timeout: 10), .completed, app.debugDescription)
-        let hint = app.staticTexts["chat-agent-hint"]
+        let hint = app.buttons["chat-agent-hint"]
         XCTAssertTrue(hint.waitForExistence(timeout: 5), app.debugDescription)
         assertChatHintPlacement(hint, chat: app.buttons["Chat"].firstMatch, in: app)
         XCTAssertEqual(count.label, "Encounters: \(before + 1)",
@@ -181,6 +197,19 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(window.contains(hint.frame), "Hint must be fully inside the window: \(hint.frame), \(window)",
                       file: file, line: line)
         XCTAssertFalse(hint.frame.intersects(chat.frame), "Hint must leave Chat clear.", file: file, line: line)
+        // The beak points straight down at the center of the Chat button. In
+        // landscape on iPhone the bar reaches past the side safe area, so the
+        // hint is drawn that little way further out than its accessibility
+        // frame reports; the button's center is at most 40pt beyond that frame.
+        // A rotation settles the bar a moment after the hint exists.
+        let aligned = NSPredicate { _, _ in
+            chat.frame.midX <= hint.frame.maxX + 40 && chat.frame.midX >= hint.frame.minX + 8
+        }
+        let wait = XCTNSPredicateExpectation(predicate: aligned, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [wait], timeout: 5), .completed,
+                       "The hint's beak must point at the Chat button: \(hint.frame) \(chat.frame)",
+                       file: file, line: line)
+        XCTAssertLessThanOrEqual(hint.frame.maxY, chat.frame.minY + 4, file: file, line: line)
         XCTAssertTrue(chat.isHittable, file: file, line: line)
         XCTAssertEqual(chat.label, "Chat", file: file, line: line)
         XCTAssertEqual(hint.label, "Chat with your agent!", file: file, line: line)
