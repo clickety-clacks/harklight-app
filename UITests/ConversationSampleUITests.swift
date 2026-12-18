@@ -300,7 +300,8 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(copies.firstMatch.isHittable, app.debugDescription, file: file, line: line)
         let field = app.descendants(matching: .any)["sample-chat-input-surface"].firstMatch
         XCTAssertTrue(field.isHittable, app.debugDescription, file: file, line: line)
-        XCTAssertEqual(composer.value as? String ?? "", "", file: file, line: line)
+        // The empty field reports its placeholder; the sent words are gone from it.
+        XCTAssertEqual(composer.value as? String ?? "", "Write a message…", file: file, line: line)
         // Nothing moves after the morph has handed over to the bubble.
         let landed = pending.frame
         Thread.sleep(forTimeInterval: 0.5)
