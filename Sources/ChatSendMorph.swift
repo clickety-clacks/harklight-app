@@ -1,4 +1,5 @@
 import SwiftUI
+import AttentionDomain
 
 /// The chat-send morph: when the person sends a chat message, the whole input
 /// field (its outline and its words) travels and reshapes into the sent
