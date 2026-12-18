@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "group-check-scroll",
+          "symbol": "checkmark.circle",
+          "title": "Checkmark finds your next question",
+          "detail": "On a message with several questions, tapping the checkmark before every question is answered scrolls to the next one that still needs an answer."
+        },
+        {
           "id": "chat-agent-hint",
           "symbol": "bubble.left",
           "title": "Chat with your agent",

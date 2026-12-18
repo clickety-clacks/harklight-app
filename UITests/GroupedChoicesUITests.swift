@@ -90,6 +90,70 @@ final class GroupedChoicesUITests: XCTestCase {
         XCTAssertTrue(finish.waitForEnabled(timeout: 5), "Every question is answered.\n\(app.debugDescription)")
     }
 
+    /// With questions unanswered the checkmark still looks unavailable but a
+    /// tap scrolls to the next unanswered question, wrapping to the first, and
+    /// sends nothing. Once every question is answered the tap sends.
+    func testCheckmarkScrollsToNextUnansweredQuestionThenSends() {
+        let app = launch()
+        openGroupedRequest(in: app)
+        let dayQuestion = element("request-group-day-question", in: app)
+        let placeQuestion = element("request-group-place-question", in: app)
+        let finish = app.buttons["request-finish"]
+        XCTAssertTrue(finish.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(finish.isEnabled, "The checkmark keeps its unavailable look.")
+
+        // Nothing answered: the first question is the next to answer.
+        finish.tap()
+        XCTAssertTrue(dayQuestion.isHittable, "A tap shows the first unanswered question.\n\(app.debugDescription)")
+        XCTAssertFalse(element("fixture-outcome-menu", in: app).exists, "Nothing was sent.")
+        XCTAssertFalse(finish.isEnabled)
+
+        // Day answered: the tap scrolls down to the Where question.
+        let tuesday = app.buttons["request-group-day-choice-tue"]
+        tuesday.tap()
+        let dayNote = app.textFields["request-choice-note-day-tue"]
+        XCTAssertTrue(dayNote.waitForExistence(timeout: 5), app.debugDescription)
+        let before = placeQuestion.frame.minY
+        finish.tap()
+        XCTAssertTrue(placeQuestion.isHittable, "A tap shows the next unanswered question.\n\(app.debugDescription)")
+        XCTAssertLessThanOrEqual(placeQuestion.frame.minY, before, "The card scrolled toward the question.")
+        capture("grouped-checkmark-scrolled-to-next")
+        XCTAssertFalse(element("fixture-outcome-menu", in: app).exists, "Nothing was sent.")
+
+        // Wrap: with only Where answered, the tap returns to Day.
+        app.terminate()
+        let again = launch()
+        openGroupedRequest(in: again)
+        let park = again.buttons["request-group-place-choice-park"]
+        scrollTo(park, in: again)
+        park.tap()
+        let finishAgain = again.buttons["request-finish"]
+        finishAgain.tap()
+        XCTAssertTrue(element("request-group-day-question", in: again).waitForHittable(timeout: 5),
+                      "Wraps to the first unanswered question.\n\(again.debugDescription)")
+        XCTAssertFalse(element("fixture-outcome-menu", in: again).exists, "Nothing was sent.")
+
+        // Everything answered: the tap sends as before.
+        again.buttons["request-group-day-choice-tue"].tap()
+        let note = again.textFields["request-choice-note-day-tue"]
+        XCTAssertTrue(note.waitForExistence(timeout: 5), again.debugDescription)
+        XCTAssertTrue(finishAgain.waitForEnabled(timeout: 5), again.debugDescription)
+        finishAgain.tap()
+        // Sent: the request moves to Replied, where its fixture outcome menu shows.
+        let menu = again.buttons["fixture-outcome-menu"]
+        if !menu.waitForExistence(timeout: 5) {
+            let back = workspaceBackButton(in: again)
+            if back.exists && back.isHittable { back.tap() }
+            let replied = workspaceTab("Replied", in: again)
+            XCTAssertTrue(replied.waitForExistence(timeout: 5), again.debugDescription)
+            if !replied.isSelected { replied.tap() }
+            let row = again.descendants(matching: .any)["request-row-groups-01"]
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "The answer was sent.\n\(again.debugDescription)")
+            row.tap()
+        }
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), "The answer was sent.\n\(again.debugDescription)")
+    }
+
     func testTheAnsweredCardShowsEachQuestionsAnswer() {
         let app = launch()
         openGroupedRequest(in: app)
@@ -161,6 +225,12 @@ final class GroupedChoicesUITests: XCTestCase {
 }
 
 private extension XCUIElement {
+    func waitForHittable(timeout: TimeInterval) -> Bool {
+        let predicate = NSPredicate(format: "isHittable == true")
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: self)
+        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+    }
+
     func waitForEnabled(timeout: TimeInterval) -> Bool {
         let predicate = NSPredicate(format: "isEnabled == true")
         let expectation = XCTNSPredicateExpectation(predicate: predicate, object: self)
