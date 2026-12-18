@@ -280,17 +280,8 @@ private struct ConversationScrollTestHost: View {
     var body: some View {
         VStack {
             Button("Receive reply \(arrivals + 1)") {
-                do {
-                    let sequence = try fixture.domain.conversationSnapshot(context: fixture.context).cursor + 1
-                    let binding = ConversationBinding(request: key, revision: 1)
-                    let turn = ConversationTurn(id: ExactText("scroll-arrival-\(arrivals + 1)"), binding: binding,
-                        author: .origin, sessionHandle: ExactText("local-session-sample-information-0"),
-                        text: ExactText("New arrival \(arrivals + 1)"), kind: .reply)
-                    try fixture.domain.applyConversation(ConversationEvent(sequence: sequence,
-                        binding: binding, fact: .turn(turn)), context: fixture.context)
-                    try fixture.viewModel.refreshFromDurableStore()
-                    arrivals += 1
-                } catch { preconditionFailure("Cannot receive reply: \(error)") }
+                let count = ProcessInfo.processInfo.arguments.contains("--harklight-test-arrivals-together") ? 3 : 1
+                receiveReplies(count)
             }
             .accessibilityIdentifier("receive-scroll-reply")
             if ProcessInfo.processInfo.arguments.contains("--harklight-test-open-chat-target") {
@@ -303,6 +294,34 @@ private struct ConversationScrollTestHost: View {
             ConversationPanel(store: fixture.viewModel, key: key, sender: "Example sender", title: "Scroll history",
                               initialScrollTarget: target)
         }
+        // A reply that lands while the person's own message is still flying.
+        .onChange(of: fixture.viewModel.conversation(for: key)?.turns.last?.isOwnTurn) { _, sent in
+            guard sent == true,
+                  ProcessInfo.processInfo.arguments.contains("--harklight-test-arrival-during-send") else { return }
+            Task {
+                try? await Task.sleep(for: .milliseconds(150))
+                receiveReplies(1)
+            }
+        }
+    }
+
+    private func receiveReplies(_ count: Int) {
+        do {
+            for _ in 0..<count {
+                arrivals += 1
+                let sequence = try fixture.domain.conversationSnapshot(context: fixture.context).cursor + 1
+                let binding = ConversationBinding(request: key, revision: 1)
+                let long = ProcessInfo.processInfo.arguments.contains("--harklight-test-arrival-long")
+                    ? String(repeating: " The build finished, every check passed and the notes are ready to read.", count: 6) : ""
+                let turn = ConversationTurn(id: ExactText("scroll-arrival-\(arrivals)"), binding: binding,
+                    author: .origin, sessionHandle: ExactText("local-session-sample-information-0"),
+                    text: ExactText("New arrival \(arrivals)" + long), kind: .reply)
+                try fixture.domain.applyConversation(ConversationEvent(sequence: sequence,
+                    binding: binding, fact: .turn(turn)), context: fixture.context)
+            }
+            // One refresh, so replies received together reach the chat together.
+            try fixture.viewModel.refreshFromDurableStore()
+        } catch { preconditionFailure("Cannot receive reply: \(error)") }
     }
 }
 

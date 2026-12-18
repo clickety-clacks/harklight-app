@@ -574,6 +574,9 @@ private struct ConversationHistoryContent: View, Equatable {
     @State private var timestampDay = Date.now
     @ScaledMetric(relativeTo: .body) private var jumpLabelSize: CGFloat = 30
     @State private var openingPosition = ConversationOpeningPosition()
+    @State private var arrivalMotion = ChatArrivalMotion()
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
     @Environment(\.isFYIDetail) private var isFYIDetail
     @Environment(\.calendar) private var calendar
     @Environment(\.timeZone) private var timeZone
@@ -607,6 +610,11 @@ private struct ConversationHistoryContent: View, Equatable {
                 self = .between
             }
         }
+    }
+
+    private struct ReaderPlace: Equatable {
+        let isAtBottom: Bool
+        let viewportHeight: CGFloat
     }
 
     private var canReportItemFocus: Bool {
@@ -675,6 +683,8 @@ private struct ConversationHistoryContent: View, Equatable {
         let timestamps = InboxFriendlyDate.DetailFormatter(now: timestampDay,
                                                            calendar: timestampCalendar, locale: locale)
         let visibleHistory = ConversationOpeningPosition.History(turns: thread.turns, loaded: historyLoaded)
+        let _ = arrivalMotion.observe(thread.turns, loaded: historyLoaded, isActive: scenePhase == .active,
+                                      reduceMotion: reduceMotionOverride ?? systemReduceMotion)
 
         return ScrollViewReader { proxy in
             ScrollView {
@@ -729,6 +739,7 @@ private struct ConversationHistoryContent: View, Equatable {
                                 },
                                 checkAgain: { await store.checkAcceptedDiscussion(for: key) }))
                         }
+                            .chatArrivalRow(row.id, motion: arrivalMotion)
                             .chatSendMorphBubble(row.id)
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("conversation-card-" + row.id.rawValue)
@@ -801,6 +812,16 @@ private struct ConversationHistoryContent: View, Equatable {
                     isAwayFromBottom = false
                 }
             }
+            .onScrollGeometryChange(for: ReaderPlace.self) { geometry in
+                ReaderPlace(isAtBottom: BottomProximity(geometry) == .near,
+                            viewportHeight: geometry.containerSize.height)
+            } action: { previous, place in
+                // The keyboard covering the newest message is not reading further up.
+                if place.isAtBottom || place.viewportHeight == previous.viewportHeight {
+                    arrivalMotion.readerIsAtBottom = place.isAtBottom
+                }
+            }
+            .chatArrivalStarts(arrivalMotion, newest: thread.turns.last?.id)
             .simultaneousGesture(TapGesture().onEnded { activatePassivePushContent() })
             .onPreferenceChange(FocusVisibleGeometryKey.self) { geometry in
                 focusTurnTracker.updateVisibleRect(geometry.visibleRect)
@@ -819,7 +840,10 @@ private struct ConversationHistoryContent: View, Equatable {
             } action: { _, isAtNewestTurn in
                 focusTurnTracker.updateIsAtNewestTurn(isAtNewestTurn)
             }
-            .onScrollPhaseChange { _, phase in
+            .onScrollPhaseChange { _, phase, context in
+                if phase == .idle {
+                    arrivalMotion.readerIsAtBottom = BottomProximity(context.geometry) == .near
+                }
                 focusScrollSampling.phaseChanged(isIdle: phase == .idle)
                 if canReportItemFocus, phase != .idle {
                     NativeFocusReporter.shared.conversationScrollBegan(
@@ -878,6 +902,9 @@ private struct ConversationHistoryContent: View, Equatable {
                     if thread.localSubmissions?[entry] != nil { return }
                 default: break
                 }
+                // A message that arrives while the person reads further up leaves them there.
+                if case .newest = move, previous.loaded, !arrivalMotion.readerIsAtBottom,
+                   scrollPosition.edge != .bottom { return }
                 applyPosition(move, proxy: proxy)
             }
             .onChange(of: scenePhase) { _, phase in
