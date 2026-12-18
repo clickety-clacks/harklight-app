@@ -217,6 +217,7 @@ struct DetailChatPopoverButton<Panel: View>: View {
             Label("Chat", systemImage: "bubble.left")
                 .labelStyle(.iconOnly)
                 .foregroundStyle(color)
+
         }
         .tint(color)
         .badge(hasUnreadReply ? 1 : 0)
@@ -227,6 +228,52 @@ struct DetailChatPopoverButton<Panel: View>: View {
                                      requestsSheet: fillsScreen,
                                      panel: panel())
         }
+    }
+}
+
+/// Where the Chat toolbar button sits horizontally in the window, so the hint's
+/// beak can point at its center on any device, size or orientation.
+@MainActor @Observable
+final class ChatHintAnchor {
+    static let shared = ChatHintAnchor()
+    var chatMidX: CGFloat?
+}
+
+/// A toolbar item is hosted outside the detail's SwiftUI tree, where SwiftUI
+/// geometry cannot see the window. This finds its UIKit view and reports its
+/// center in window coordinates.
+private struct ChatHintAnchorReporter: UIViewRepresentable {
+    final class ReportingView: UIView {
+        override func didMoveToWindow() { super.didMoveToWindow(); report() }
+        override func layoutSubviews() { super.layoutSubviews(); report() }
+        func report() {
+            measure()
+            // The bar lays out after this view during rotation and size changes.
+            for delay in [0.1, 0.5] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.measure() }
+            }
+        }
+        private func measure() {
+            guard let window else { return }
+            var midX: CGFloat?
+            func visit(_ view: UIView) {
+                if midX == nil, view.accessibilityLabel == "Chat", view is UIControl,
+                   !view.isHidden, view.window != nil {
+                    midX = view.convert(view.bounds, to: window).midX
+                }
+                view.subviews.forEach(visit)
+            }
+            visit(window)
+            if let midX, ChatHintAnchor.shared.chatMidX != midX { ChatHintAnchor.shared.chatMidX = midX }
+        }
+    }
+    func makeUIView(context: Context) -> ReportingView {
+        let view = ReportingView()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+    func updateUIView(_ view: ReportingView, context: Context) {
+        DispatchQueue.main.async { view.report() }
     }
 }
 
@@ -248,7 +295,10 @@ struct ChatEncounterHint: ViewModifier {
             // and choices can scroll clear of the hint, including large type.
             .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
                 if showsHint && offersChat && !chatOpen {
-                    ChatEncounterHintBubble()
+                    // Dismissing keeps the encounter active, so redraws and
+                    // returning from Chat do not bring this hint back or spend
+                    // another impression.
+                    ChatEncounterHintBubble(dismiss: { showsHint = false })
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
                 }
@@ -296,18 +346,77 @@ struct ChatEncounterHint: ViewModifier {
 }
 
 private struct ChatEncounterHintBubble: View {
+    let dismiss: () -> Void
+    // The theme amber that keeps white text readable. The dark palette's amber
+    // is a light gold with poor contrast under white, so both appearances use
+    // the light palette's deeper amber.
+    private let fill = HarklightDesignSystem.palette(for: .light).amber
+    private let anchor = ChatHintAnchor.shared
+    @State private var hintFrame: (minX: CGFloat, maxX: CGFloat)?
+    @State private var trailingShift: CGFloat = 0
+    private static let beakWidth: CGFloat = 16
+    private static let defaultInset: CGFloat = 36
+
+    /// Distance from the trailing edge to the beak's center, aiming at the
+    /// center of the Chat button and kept inside the bubble's rounded edge.
+    private var beakTrailingInset: CGFloat {
+        guard let hintFrame, let midX = anchor.chatMidX else { return Self.defaultInset }
+        return min(max(Self.beakWidth, hintFrame.maxX - midX),
+                   hintFrame.maxX - hintFrame.minX - Self.beakWidth)
+    }
+
+    /// The bottom bar reaches past the side safe area in landscape, so the
+    /// hint moves outward just enough for its beak to meet the Chat button.
+    /// The measured frame already includes the current shift.
+    private func updateShift() {
+        guard let hintFrame, let midX = anchor.chatMidX else { return }
+        let needed = max(0, midX + Self.beakWidth - (hintFrame.maxX - trailingShift))
+        if abs(needed - trailingShift) > 0.5 { trailingShift = needed }
+    }
+
     var body: some View {
-        Text("Chat with your agent!")
-            .font(.callout)
-            .foregroundStyle(.hkText)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .frame(maxWidth: 250)
-            .fixedSize(horizontal: false, vertical: true)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-            .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
-            .allowsHitTesting(false)
-            .accessibilityIdentifier("chat-agent-hint")
+        VStack(alignment: .trailing, spacing: 0) {
+            Text("Chat with your agent!")
+                .font(.callout)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: 250)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(fill, in: RoundedRectangle(cornerRadius: 12))
+            ChatHintBeak()
+                .fill(fill)
+                .frame(width: Self.beakWidth, height: 8)
+                // An offset leaves the hint's own size alone, which this
+                // placement is measured from.
+                .offset(x: Self.beakWidth / 2 - beakTrailingInset)
+        }
+        .onGeometryChange(for: CGSize.self) { proxy in
+            let frame = proxy.frame(in: .global)
+            return CGSize(width: frame.minX, height: frame.maxX)
+        } action: { hintFrame = (minX: $0.width, maxX: $0.height); updateShift() }
+        .offset(x: trailingShift)
+        .onChange(of: anchor.chatMidX) { _, _ in updateShift() }
+        .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
+        .background(ChatHintAnchorReporter())
+        .contentShape(Rectangle())
+        .onTapGesture(perform: dismiss)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Chat with your agent!")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("chat-agent-hint")
+    }
+}
+
+/// A downward-pointing triangle joined to the bottom of the hint bubble.
+private struct ChatHintBeak: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 }
 

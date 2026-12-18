@@ -2,8 +2,10 @@
 
 The native request/FYI and Progress detail Chat buttons share one installation
 preference. The first three separate visible encounters show exactly
-“Chat with your agent!”. Returning from Chat, unread changes and redraws keep
-the current encounter. Leaving the message and re-entering counts again.
+“Chat with your agent!”. The hint is a theme-amber bubble with white text and a beak pointing down at
+the Chat button; tapping it dismisses it for the rest of that encounter without
+spending another impression. Returning from Chat, unread changes and redraws
+keep the current encounter. Leaving the message and re-entering counts again.
 After three encounters the hint remains absent across app launches. A cancelled
 back swipe stays in the same encounter. A visit that starts with Chat already
 open consumes nothing until closing Chat exposes the hint.
@@ -23,7 +25,9 @@ first launch; the cold relaunch removes that argument.
 The journey checks exact text on request, FYI and Progress, opens/dismisses
 Chat twice per encounter, checks the shared count, revisits the first request
 without a fourth hint, then terminates/relaunches and opens Progress without
-a hint. Keep screenshots for each encounter and the exhausted/relaunch cases.
+a hint. The third encounter taps the hint away, checks Chat is still hittable, and
+that opening and closing Chat does not bring it back. The placement check also
+checks the beak points at the Chat button's center. Keep screenshots for each encounter and the exhausted/relaunch cases.
 This is focused local UI proof, not a Server or full-suite qualification.
 
 The first journey checks the hint bounds and clear Chat hit target, rotates the
