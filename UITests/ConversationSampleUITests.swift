@@ -265,8 +265,8 @@ final class ConversationSampleUITests: XCTestCase {
                                      file: StaticString = #filePath, line: UInt = #line) {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["--harklight-test-chat-insets", "--harklight-test-chat-status-light",
-                               "--harklight-ui-diagnostics"]
+        // No forced appearance: recordings follow the simulator's light or dark.
+        app.launchArguments = ["--harklight-test-chat-insets", "--harklight-ui-diagnostics"]
             + (reduceMotion ? ["--harklight-test-reduce-motion-on"] : [])
         app.launch()
         defer { app.terminate() }
