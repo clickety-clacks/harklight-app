@@ -285,6 +285,30 @@
         "test": "HarklightE2EUITests/PersonSeenSwipeTests/testRightSwipeChangesPersonSeenOnMessagesAndFYIs"
       },
       {
+        "name": "IOS-09 Not pressing, Buried and Undo move a message for an administrator",
+        "areas": [
+          "inbox",
+          "focus-priority"
+        ],
+        "test": "HarklightE2EUITests/ImportanceFeedbackTests/testAdministratorMarksAndUnmarksMessages"
+      },
+      {
+        "name": "IOS-09 Buried is offered only to a message found low in Priority order",
+        "areas": [
+          "inbox",
+          "focus-priority"
+        ],
+        "test": "HarklightE2EUITests/ImportanceFeedbackTests/testBuriedFollowsHowTheMessageWasOpened"
+      },
+      {
+        "name": "IOS-09 an ordinary account has no importance controls and reports nothing",
+        "areas": [
+          "inbox",
+          "focus-priority"
+        ],
+        "test": "HarklightE2EUITests/ImportanceFeedbackTests/testOrdinaryAccountSeesAndSendsNothing"
+      },
+      {
         "name": "IOS-03 newest uncached Chat page before older history",
         "areas": [
           "chat"
@@ -474,6 +498,30 @@
           "fyi-progress"
         ],
         "test": "HarklightE2EUITests/PersonSeenSwipeTests/testRightSwipeChangesPersonSeenOnMessagesAndFYIs"
+      },
+      {
+        "name": "IOS-09 Not pressing, Buried and Undo move a message for an administrator",
+        "areas": [
+          "inbox",
+          "focus-priority"
+        ],
+        "test": "HarklightE2EUITests/ImportanceFeedbackTests/testAdministratorMarksAndUnmarksMessages"
+      },
+      {
+        "name": "IOS-09 Buried is offered only to a message found low in Priority order",
+        "areas": [
+          "inbox",
+          "focus-priority"
+        ],
+        "test": "HarklightE2EUITests/ImportanceFeedbackTests/testBuriedFollowsHowTheMessageWasOpened"
+      },
+      {
+        "name": "IOS-09 an ordinary account has no importance controls and reports nothing",
+        "areas": [
+          "inbox",
+          "focus-priority"
+        ],
+        "test": "HarklightE2EUITests/ImportanceFeedbackTests/testOrdinaryAccountSeesAndSendsNothing"
       },
       {
         "name": "IOS-03 newest uncached Chat page before older history",

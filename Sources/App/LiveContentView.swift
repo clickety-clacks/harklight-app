@@ -157,7 +157,7 @@ struct LiveContentView: View {
                                                       connectionStatus: connectionWarning),
                 warnings: [launch?.notificationNavigationMessage, connectionWarning,
                            store.observationError, store.notificationWarning,
-                           store.pushRegistrationWarning, store.unresolvedSendWarning,
+                           store.pushRegistrationWarning, store.unresolvedSendWarning, store.importanceMarkWarning,
                            launch?.archiveCatalogWarning,
                            launch?.disconnectedAccount?.removed == true ? nil : launch?.disconnectMessage,
                            fixtureStore?.persistenceError,

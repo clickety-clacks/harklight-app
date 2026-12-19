@@ -1033,7 +1033,10 @@ struct LiveRequestDetail: View {
                     deadline: byWhenDate, stake: request.stakeText?.rawValue,
                     supersedesMessageIDs: request.supersedesMessageIDs,
                     supersedesTarget: { store.supersedesDestination($0, relativeTo: request.key) },
-                    secondaryTextColor: detailColors.secondary)
+                    secondaryTextColor: detailColors.secondary,
+                    needsAnswer: request.messageType != .fyi && request.informationalSeenStatus == nil,
+                    importanceControl: store.openMessageImportanceControl(for: request.key),
+                    setImportanceMark: { store.setOpenMessageImportanceMark($0, for: request.key) })
                 if let shared = storePresentationSnapshot.shared, !shared.members.isEmpty {
                     DisclosureGroup("People and Seen") {
                         VStack(alignment: .leading, spacing: 8) {

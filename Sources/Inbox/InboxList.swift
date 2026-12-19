@@ -318,6 +318,7 @@ struct InboxMessageRowContent: View {
     let row: InboxItem
     let isSelected: Bool
     let tab: InboxWorkspaceTab
+    var setImportanceMark: ((InboxRequestRow, ImportanceMark?) -> Void)? = nil
 
     var body: some View {
         let renderedRow: InboxRequestRow? = {
@@ -330,7 +331,8 @@ struct InboxMessageRowContent: View {
         }()
         if let request = renderedRow {
             NavigationLink(value: row.id) {
-                InboxRowContent(row: request, selected: isSelected, messageTab: tab.messageTab)
+                InboxRowContent(row: request, selected: isSelected, messageTab: tab.messageTab,
+                                setImportanceMark: setImportanceMark.map { set in { set(request, $0) } })
             }
             .buttonStyle(.plain)
             .navigationLinkIndicatorVisibility(.hidden)
@@ -364,6 +366,7 @@ struct InboxMessageActions {
     let markNoComment: (InboxSelection) -> Void
     var markViewed: ((InboxRequestRow) -> Void)?
     var markUnviewed: ((InboxRequestRow) -> Void)?
+    var setImportanceMark: ((InboxRequestRow, ImportanceMark?) -> Void)?
 }
 
 /// The person's Seen state is separate from the sender-facing trailing action.
@@ -398,7 +401,8 @@ struct InboxMessageRow: View {
 
     var body: some View {
         let allowsFullSwipe: Bool = if case let .request(request) = row { !request.canDismissProgress } else { true }
-        InboxMessageRowContent(row: row, isSelected: isSelected, tab: tab)
+        InboxMessageRowContent(row: row, isSelected: isSelected, tab: tab,
+                               setImportanceMark: actions.setImportanceMark)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .tag(row.id)
             .swipeActions(edge: .trailing, allowsFullSwipe: allowsFullSwipe) {
@@ -729,6 +733,7 @@ struct InboxList: View {
     let showSettings: () -> Void
     let markSeen: (InboxSelection) -> Void
     let markNoComment: (InboxSelection) -> Void
+    var setImportanceMark: ((InboxRequestRow, ImportanceMark?) -> Void)? = nil
     let fetchOlderInboxPage: (() async -> Bool)?
     let notificationNavigation: NativeInboxNavigation?
     var notificationPendingPresentation: InboxNotificationPendingPresentation? = nil
@@ -1257,7 +1262,8 @@ struct InboxList: View {
                 dismissProgress: { [store = conversationStore] key, revision in
                     store?.dismissProgressFromUser(key, revision: revision)
                 }, markSeen: markSeen,
-                markNoComment: markNoComment, markViewed: markViewed, markUnviewed: markUnviewed))
+                markNoComment: markNoComment, markViewed: markViewed, markUnviewed: markUnviewed,
+                setImportanceMark: setImportanceMark))
     }
 
     private func markViewed(_ row: InboxRequestRow) {
@@ -1322,7 +1328,7 @@ struct InboxList: View {
                         dismissProgress: { [store = conversationStore] key, revision in
                             store?.dismissProgressFromUser(key, revision: revision)
                         }, markSeen: markSeen, markNoComment: markNoComment, markViewed: markViewed,
-                        markUnviewed: markUnviewed),
+                        markUnviewed: markUnviewed, setImportanceMark: setImportanceMark),
                     isExpanded: threadExpansionBinding(for: messageEntry.id)) { memberSelection, isVisible in
                     guard memberSelection == members[0].id else { return }
                     if isVisible { visibleThreadGroups.insert(group) }

@@ -94,6 +94,29 @@ struct E2EDriver {
                 try XCTUnwrap(body["unseen"] as? Bool))
     }
 
+    /// Whether the enrolled app was offered Not pressing, Buried and the open report.
+    func importanceFeedbackOffered() throws -> Bool {
+        let body = try call("POST", "app-capabilities", ["person": person])
+        if let error = body["error"] as? String { throw E2EUIError(error) }
+        return try XCTUnwrap(body["importance_feedback"] as? Bool)
+    }
+
+    /// Offers Not pressing, Buried and the open report to this journey's person, as
+    /// Hosted does for an administrator.
+    func turnOnImportanceFeedback(server: String) throws {
+        let out = try verb(["importance-feedback", "--server", server, "--person", person, "on"], check: false)
+        if out.status != 0, out.stderr.contains("invalid choice") {
+            throw XCTSkip("does not apply: the stack under test predates importance feedback")
+        }
+        if out.status != 0 { throw E2EUIError("stack importance-feedback exited \(out.status): \(out.stderr.suffix(500))") }
+    }
+
+    /// What the Server recorded for this journey's person, oldest first.
+    func importanceTrace() throws -> [[String: Any]] {
+        let body = try call("POST", "importance-trace", ["person": person])
+        return try XCTUnwrap(body["rows"] as? [[String: Any]], "importance-trace failed: \(body["stderr"] ?? body)")
+    }
+
     struct ChatState {
         let cursor: UInt64
         let loaded: Bool
@@ -208,6 +231,17 @@ struct E2EDriver {
     func pushServer(_ name: String = "push") throws -> String {
         let body = try call("POST", "push-server", ["name": name])
         if let error = body["error"] as? String { throw E2EUIError(error) }
+        return try XCTUnwrap(body["server"] as? String)
+    }
+
+    /// Another Server in this stack, ranked by a local stand-in that gives each
+    /// message the score named for its title (0.3 for the rest). This journey's
+    /// person becomes the one on that Server. Returns the Server's name.
+    mutating func rankingServer(scores: [String: Double]) throws -> String {
+        let name = "ranked-\(run.suffix(6))"
+        let body = try call("POST", "ranking-server", ["name": name, "person": "ranked-" + person, "scores": scores])
+        if let error = body["error"] as? String { throw E2EUIError(error) }
+        person = "ranked-" + person
         return try XCTUnwrap(body["server"] as? String)
     }
 

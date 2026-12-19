@@ -916,7 +916,8 @@ final class NativeAppLaunch {
                                                         opensChat: opensChat,
                                                         chatTargetFallsBackToMessage: chatTargetFallsBackToMessage,
                                                         isPushed: deepLink.isPushed,
-                                                        showsMessageOnly: deepLink.isPushed && !opensChat)
+                                                        showsMessageOnly: deepLink.isPushed && !opensChat,
+                                                        openedFrom: deepLink.isPushed ? .agent : .other)
         if presentation.request(for: key) != nil {
             presentation.selectRequest(key)
         } else {
@@ -1351,6 +1352,7 @@ final class NativeAppLaunch {
     private func applyV2FeedOpening(for context: ProfileContext, attempt: UUID) {
         guard case let .live(presentation) = state, !presentation.isReadOnly,
               presentation.notificationContext == context, !presentation.v2AccountPaused else { return }
+        presentation.reportHeldOpen()
         let scope = NativeFirstAgentScope(context: context, attempt: attempt)
         if firstAgentScope == scope, pendingFirstAgentAction(for: scope.context.identity) != nil {
             Task { await sendPendingFirstAgentAction(for: scope) }

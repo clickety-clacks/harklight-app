@@ -373,6 +373,12 @@ final class LivePresentationStore {
         set { storedConnectionWarning = newValue }
     }
     private(set) var failedResponseWarnings: [RequestKey: FailedResponseWarning] = [:]
+    /// Why the last Not pressing or Undo tapped in a list was not saved.
+    private(set) var importanceMarkWarning: String?
+    /// How each message was last opened, for this run of the app.
+    private var openContexts: [RequestKey: MessageOpenContext] = [:]
+    @ObservationIgnored private var unreportedOpen: (key: RequestKey, context: MessageOpenContext)?
+    @ObservationIgnored private var sendingImportanceMarks: Set<RequestKey> = []
 
     /// Present while any send from this device remains unresolved; nil once
     /// every such send resolves, which also clears the inbox warning indicator.
@@ -510,6 +516,7 @@ final class LivePresentationStore {
         /// Each row's position in `rows`, the first when a key repeats.
         let rowIndices: [RequestKey: Int]
         let canDismissProgress: Bool
+        let importanceFeedback: Bool
         let validUntil: Date
         let duePhraseFormat: DuePhraseFormat
     }
@@ -542,6 +549,7 @@ final class LivePresentationStore {
         let progressInboxEnabled: Bool
         let isReadOnly: Bool
         let canDismissProgress: Bool
+        let importanceFeedback: Bool
         let duePhraseFormat: DuePhraseFormat
     }
     private final class InboxRowMemo {
@@ -1744,6 +1752,86 @@ final class LivePresentationStore {
         }
     }
 
+    /// The Server offers this account Not pressing, Buried and the open
+    /// report. Without it nothing below is shown or sent.
+    var supportsImportanceFeedback: Bool {
+        NativeRelayLifecycle.shared.supportsImportanceFeedback(expected: profileContext)
+    }
+
+    /// The person opened a message's own view. The report is only a record,
+    /// so one that fails is dropped.
+    func messageOpened(_ key: RequestKey, from context: MessageOpenContext) {
+        unreportedOpen = nil
+        guard canSendToCurrentServer else { return }
+        openContexts[key] = context
+        guard NativeRelayLifecycle.shared.hasConnection(for: profileContext),
+              let request = requestsByKey[key] else {
+            // At launch a message can open before the connection is ready, and
+            // a notification can open one that has not loaded.
+            unreportedOpen = (key, context)
+            return
+        }
+        guard supportsImportanceFeedback else { return }
+        let expected = profileContext
+        Task {
+            await NativeRelayLifecycle.shared.reportOpened(key, revision: request.requestRevision,
+                                                           from: context, expected: expected)
+        }
+    }
+
+    func reportHeldOpen() {
+        guard let open = unreportedOpen, requestsByKey[open.key] != nil,
+              NativeRelayLifecycle.shared.hasConnection(for: profileContext) else { return }
+        messageOpened(open.key, from: open.context)
+    }
+
+    /// What a message's own view offers: Buried when it was found low in its
+    /// list, or the mark it already carries.
+    func openMessageImportanceControl(for key: RequestKey) -> ImportanceControl? {
+        guard let row = inboxRow(for: key), row.canMarkImportance, row.isWaiting else { return nil }
+        if let mark = row.importanceMark { return .marked(mark) }
+        guard row.prominentPriority == nil,
+              case let .list(.priority, _, waitingAbove)? = openContexts[key], waitingAbove >= 3 else { return nil }
+        return .offer(.buried)
+    }
+
+    /// A mark set from the message's own view carries how it was opened.
+    func setOpenMessageImportanceMark(_ mark: ImportanceMark?, for key: RequestKey) {
+        guard let row = inboxRow(for: key) else { return }
+        clearActionError()
+        sendImportanceMark(mark, on: row, from: openContexts[key] ?? .other) { [weak self] in
+            self?.actionErrorRequest = key
+            self?.actionError = Self.importanceMarkFailure
+        }
+    }
+
+    /// A mark set from the message's row carries the row's place.
+    func setImportanceMark(_ mark: ImportanceMark?, on row: InboxRequestRow, from context: MessageOpenContext) {
+        importanceMarkWarning = nil
+        sendImportanceMark(mark, on: row, from: context) { [weak self] in
+            self?.importanceMarkWarning = Self.importanceMarkFailure
+        }
+    }
+
+    private static let importanceMarkFailure = "That change could not be saved. Try again."
+
+    /// The Server's answer carries the message's new mark and place; until it
+    /// arrives nothing here changes and further taps do nothing.
+    private func sendImportanceMark(_ mark: ImportanceMark?, on row: InboxRequestRow,
+                                    from context: MessageOpenContext, failed: @escaping () -> Void) {
+        guard row.canMarkImportance, sendingImportanceMarks.insert(row.key).inserted else { return }
+        let expected = profileContext
+        Task {
+            defer { sendingImportanceMarks.remove(row.key) }
+            do {
+                _ = try await NativeRelayLifecycle.shared.setImportanceMark(
+                    mark, for: row.key, revision: row.requestRevision, openedFrom: context, expected: expected)
+            } catch {
+                failed()
+            }
+        }
+    }
+
     /// Seen (viewed) for the revision the person is looking at. The row reads
     /// as viewed at once; a refusal reverts it, and a moved revision is
     /// dropped silently.
@@ -1826,6 +1914,7 @@ final class LivePresentationStore {
         Self.lastInboxRowsBuild &+= 1
         inboxRowsCacheGeneration = Self.lastInboxRowsBuild
         let generation = inboxRowsCacheGeneration
+        let importanceFeedback = supportsImportanceFeedback
         var built: (rows: [InboxRequestRow], dueTimes: [Int]) = ([], [])
         withObservationTracking {
             built = buildInboxRows(canDismissProgress: canDismissProgress, now: now,
@@ -1843,6 +1932,7 @@ final class LivePresentationStore {
                                         rowIndices: Dictionary(built.rows.indices.map { (built.rows[$0].key, $0) },
                                                                uniquingKeysWith: { first, _ in first }),
                                         canDismissProgress: canDismissProgress,
+                                        importanceFeedback: importanceFeedback,
                                         validUntil: validUntil,
                                         duePhraseFormat: duePhraseFormat)
         return built.rows
@@ -1857,6 +1947,7 @@ final class LivePresentationStore {
     private func currentInboxRowsCache(canDismissProgress: Bool, now: Date,
                                        duePhraseFormat: DuePhraseFormat) -> InboxRowsCache? {
         guard let cached = inboxRowsCache, cached.canDismissProgress == canDismissProgress,
+              cached.importanceFeedback == supportsImportanceFeedback,
               now < cached.validUntil, cached.duePhraseFormat == duePhraseFormat else { return nil }
         return cached
     }
@@ -1901,6 +1992,7 @@ final class LivePresentationStore {
                                         progressInboxEnabled: progressInboxEnabled,
                                         isReadOnly: isReadOnly,
                                         canDismissProgress: canDismissProgress,
+                                        importanceFeedback: supportsImportanceFeedback,
                                         duePhraseFormat: duePhraseFormat)
         if settings != inboxRowMemoSettings || now >= inboxRowMemoValidUntil {
             inboxRowMemos = [:]
@@ -2170,6 +2262,9 @@ final class LivePresentationStore {
         row.isSuperseded = request.lifecycleStatus == .superseded
         row.usesAcknowledgement = usesAcknowledgement
         row.viewed = localViewed[request.key] == request.requestRevision ? true : inboxEntry?.itemViewed
+        row.isOpen = request.lifecycleStatus == .open
+        row.canMarkImportance = supportsImportanceFeedback && canSendToCurrentServer && thread?.shared == nil
+        row.importanceMark = row.canMarkImportance ? inboxEntry?.importanceMark : nil
         guard row.isFYI || row.isProgress else { return row }
 
         row.usesSharedSeenFlag = thread?.shared.map { $0.answerPolicy == nil } == true
@@ -3549,6 +3644,7 @@ final class LivePresentationStore {
         requestsByKey = Dictionary(uniqueKeysWithValues: snapshot.requests.map { ($0.key, $0) })
         reconcileExplicitSeenFlags()
         reconcileLocalViewed()
+        reportHeldOpen()
         if !locallyReconciledRead { reconcileReplyItemArea() }
         refreshFailedResponseWarnings(for: snapshot.requests)
         recordNoReplyRoutingChanges(from: previousRoutingStates, in: snapshot.requests)

@@ -48,7 +48,28 @@ public enum ClientAPIWrites {
         return APIRequest(method: .post, path: "/v2/items/seen", body: Data(body.jsonString.utf8))
     }
 
-    private static func number(_ value: UInt64) -> JSONValue {
+    /// `POST /v2/items/{item_id}/importance-mark`; nil removes the mark.
+    public static func importanceMark(itemID: ExactText, requestRevision: UInt64, mark: ImportanceMark?,
+                                      context: MessageOpenContext) -> APIRequest {
+        let body = JSONValue.object([
+            JSONMember("mark", .string(ExactText(mark?.rawValue ?? "none"))),
+            JSONMember("request_revision", number(requestRevision)),
+            JSONMember("context", context.json)
+        ])
+        return APIRequest(method: .post, path: "/v2/items/\(component(itemID))/importance-mark",
+                          body: Data(body.jsonString.utf8))
+    }
+
+    /// `POST /v2/items/{item_id}/opened`: the person opened the message's own view.
+    public static func opened(itemID: ExactText, requestRevision: UInt64,
+                              context: MessageOpenContext) -> APIRequest {
+        let body = JSONValue.object([JSONMember("request_revision", number(requestRevision)),
+                                     JSONMember("context", context.json)])
+        return APIRequest(method: .post, path: "/v2/items/\(component(itemID))/opened",
+                          body: Data(body.jsonString.utf8))
+    }
+
+    fileprivate static func number(_ value: UInt64) -> JSONValue {
         .number(JSONNumber(lexeme: String(value)))
     }
 
@@ -256,5 +277,33 @@ public struct ViewedResult: Equatable, Sendable {
         self.itemID = itemID
         self.requestRevision = requestRevision
         self.outcome = outcome
+    }
+}
+
+/// How the person reached a message: its place in the list it was opened
+/// from, or what opened it instead.
+public enum MessageOpenContext: Equatable, Sendable {
+    public enum ListOrder: String, Sendable {
+        case priority, posted
+    }
+
+    /// `position` is 1-based among the list's messages as shown;
+    /// `waitingAbove` counts the waiting messages placed before this one.
+    case list(order: ListOrder, position: Int, waitingAbove: Int)
+    case notification
+    case agent
+    case other
+
+    var json: JSONValue {
+        func via(_ value: String) -> JSONMember { JSONMember("via", .string(ExactText(value))) }
+        switch self {
+        case let .list(order, position, waitingAbove):
+            return .object([via("list"), JSONMember("order", .string(ExactText(order.rawValue))),
+                            JSONMember("position", ClientAPIWrites.number(UInt64(position))),
+                            JSONMember("waiting_above", ClientAPIWrites.number(UInt64(waitingAbove)))])
+        case .notification: return .object([via("notification")])
+        case .agent: return .object([via("agent")])
+        case .other: return .object([via("other")])
+        }
     }
 }

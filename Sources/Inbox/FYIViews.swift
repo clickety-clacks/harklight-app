@@ -422,7 +422,8 @@ struct FYIList: View {
     var markItemViewed: ((InboxRequestRow) -> Void)? = nil
     var markItemUnviewed: ((InboxRequestRow) -> Void)? = nil
     var acknowledges = false
-    let open: (RequestKey) -> Void
+    var setImportanceMark: ((InboxRequestRow, ImportanceMark?, MessageOpenContext) -> Void)? = nil
+    let open: (RequestKey, MessageOpenContext) -> Void
     @State private var order = InboxOrder.priority
     @AppStorage(FYIList.compressionPreferenceKey) private var compressMessages = false
     @State private var confirmsMarkAllSeen = false
@@ -519,6 +520,10 @@ struct FYIList: View {
         }
     }
 
+    private func place(of item: InboxRequestRow) -> MessageOpenContext {
+        .inList(item.key, projection.sorted(order), order: order)
+    }
+
     private func fyiRow(_ item: InboxRequestRow, foregroundColor: Color) -> some View {
         let actions = item.fyiRowActions(isLive: activeFYIsOnly, isReplied: isReplied)
         return VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.fyiListRowSpacing)) {
@@ -529,16 +534,22 @@ struct FYIList: View {
                                metadata: item.messageMetadata, inFYIList: true, isRepliedFYI: isReplied)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
-                    .onTapGesture { open(item.key) }
+                    .onTapGesture { open(item.key, place(of: item)) }
                 if item.showsUnseenMark {
                     // Centered on the sender line.
                     UnseenDot(isReplied: isReplied)
                         .frame(height: HarklightDesignSystem.shape(.rowInitials))
                 }
             }
+            // FYI rows carry no High mark, so they only ever show a mark already set.
+            if let setImportanceMark, case .marked? = item.importanceControl, let control = item.importanceControl {
+                ImportanceControlText(control: control) { setImportanceMark(item, $0, place(of: item)) }
+                    .harklightType(.priorityLine)
+                    .foregroundStyle(HarklightDesignSystem.palette(for: colorScheme).label)
+            }
             if let body = item.bodyText {
                 FYIDigestMessageBody(text: body, foregroundColor: foregroundColor,
-                                     onPlainTap: { open(item.key) },
+                                     onPlainTap: { open(item.key, place(of: item)) },
                                      lineLimit: !isReplied && compressMessages ? 5 : nil)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -563,11 +574,11 @@ struct FYIList: View {
         .background {
             Rectangle().fill(Color.clear)
                 .contentShape(Rectangle())
-                .onTapGesture { open(item.key) }
+                .onTapGesture { open(item.key, place(of: item)) }
         }
         .foregroundStyle(foregroundColor)
         .tint(isReplied ? foregroundColor : HarklightDesignSystem.palette(for: colorScheme).link)
-        .accessibilityAction { open(item.key) }
+        .accessibilityAction { open(item.key, place(of: item)) }
         .accessibilityIdentifier("fyi-row-\(item.key.messageID.rawValue)")
         .swipeActions(edge: .leading, allowsFullSwipe: markViewed != nil) {
             if acknowledges {

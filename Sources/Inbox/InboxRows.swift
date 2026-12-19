@@ -81,7 +81,32 @@ struct InboxRequestRow: Identifiable {
     var canAnswerProgressSeen = false
     var fyiPriority: InboxMessagePriority? = nil
     var fyiPriorityScore: Double? = nil
+    /// Not answered and not closed, as the Server last said.
+    var isOpen = false
+    /// The Server takes importance marks from this account on this message.
+    var canMarkImportance = false
+    var importanceMark: ImportanceMark? = nil
     var id: RequestKey { key }
+
+    /// An open message still waiting for the person; Progress never waits.
+    var isWaiting: Bool {
+        isOpen && !isProgress && !isRetracted && !isSuperseded && !hidesDuringInboxSubmission && !belongsToReplied
+    }
+
+    /// The level whose mark the row carries: High, Urgent or an alarm.
+    var prominentPriority: InboxPriorityDisplay? {
+        guard let level = InboxPriorityDisplay.forEntry(score: inboxScore, priority: inboxPriority, isAlarm: isAlarm),
+              level != .low else { return nil }
+        return level
+    }
+
+    /// What the message's row offers: Not pressing beside a High or Urgent
+    /// mark, or the mark the message already carries.
+    var importanceControl: ImportanceControl? {
+        guard canMarkImportance, isWaiting else { return nil }
+        if let importanceMark { return .marked(importanceMark) }
+        return prominentPriority == .high || prominentPriority == .urgent ? .offer(.notPressing) : nil
+    }
 
     var isFYI: Bool {
         declaredMessageType == .fyi ||

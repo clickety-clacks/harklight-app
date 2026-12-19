@@ -1065,6 +1065,27 @@ final class NativeRelayLifecycle {
         return try await connection.markViewed(itemID: key.messageID, requestRevision: revision, seen: seen)
     }
 
+    func hasConnection(for expected: ProfileContext) -> Bool { context == expected && v2Connection != nil }
+
+    func supportsImportanceFeedback(expected: ProfileContext) -> Bool {
+        context == expected && v2Connection?.supportsImportanceFeedback == true
+    }
+
+    func setImportanceMark(_ mark: ImportanceMark?, for key: RequestKey, revision: UInt64,
+                           openedFrom openContext: MessageOpenContext, expected: ProfileContext) async throws -> Bool {
+        guard context == expected, let connection = v2Connection,
+              key.accountScope == expected.identity.personID else { return false }
+        return try await connection.setImportanceMark(mark, itemID: key.messageID, requestRevision: revision,
+                                                      context: openContext)
+    }
+
+    func reportOpened(_ key: RequestKey, revision: UInt64, from openContext: MessageOpenContext,
+                      expected: ProfileContext) async {
+        guard context == expected, let connection = v2Connection,
+              key.accountScope == expected.identity.personID else { return }
+        try? await connection.reportOpened(itemID: key.messageID, requestRevision: revision, context: openContext)
+    }
+
     /// Seen (viewed) for a displayed snapshot, one result per row sent.
     func markViewed(_ rows: [(key: RequestKey, revision: UInt64)],
                     expected: ProfileContext) async throws -> [ViewedResult] {

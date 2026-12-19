@@ -71,6 +71,7 @@ struct NativeInboxNavigation: Equatable {
     var isPushed = false
     var showsMessageOnly = false
     var opensInbox = false
+    var openedFrom: MessageOpenContext = .notification
 
     var isPending: Bool { request == nil && !opensInbox }
 
