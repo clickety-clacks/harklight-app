@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "written-line-breaks",
+          "symbol": "return",
+          "title": "Line breaks stay as written",
+          "detail": "Messages and chats now start a new line where the writer did."
+        },
+        {
           "id": "chat-arrival-motion",
           "symbol": "arrow.up.message",
           "title": "Replies glide into place",

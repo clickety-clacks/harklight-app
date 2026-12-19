@@ -140,6 +140,14 @@
         "test": "HarklightE2EUITests/IOS03ChatTests/testChatWithAPictureAndDeliveryStatus"
       },
       {
+        "name": "IOS-03 single line breaks show as written",
+        "areas": [
+          "chat",
+          "inbox"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testSingleLineBreaksShowAsWritten"
+      },
+      {
         "name": "IOS-03 identical pending messages retain their cards through real confirmation",
         "areas": [
           "chat"
@@ -321,6 +329,14 @@
           "files"
         ],
         "test": "HarklightE2EUITests/IOS03ChatTests/testChatWithAPictureAndDeliveryStatus"
+      },
+      {
+        "name": "IOS-03 single line breaks show as written",
+        "areas": [
+          "chat",
+          "inbox"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testSingleLineBreaksShowAsWritten"
       },
       {
         "name": "IOS-03 identical pending messages retain their cards through real confirmation",

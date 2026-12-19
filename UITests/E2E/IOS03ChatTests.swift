@@ -62,6 +62,62 @@ final class IOS03ChatTests: XCTestCase {
         phone.attachScreen("chat-picture")
     }
 
+    /// A single line break shows as it was written: in the Inbox preview, in
+    /// the message (paragraph, list item and quote) and in chat bubbles.
+    func testSingleLineBreaksShowAsWritten() throws {
+        let driver = try E2EDriver.connect()
+        let agent = try driver.enrollAgent("ios03-lines")
+        let request = try agent.send("request", title: "Garden plan", body: """
+            Water the basil today
+            then check the mint
+
+            - Order potting soil
+              before Friday
+
+            > The gate key hangs
+            > beside the shed door
+
+            The full list is at https://example.com/garden
+            """, extra: ["--reply"])
+        _ = try agent.send("fyi", title: "Greenhouse check",
+                           body: "Three trays sprouted\nTwo need more light")
+
+        let phone = E2EApp()
+        phone.launch()
+        try phone.join(driver: driver, invitation: try driver.invitation(), deviceName: "Lines \(driver.run)")
+        let app = phone.app
+
+        let row = try XCTUnwrap(phone.row(titled: request.title))
+        XCTAssertTrue(row.label.contains("Water the basil today\nthen check the mint"),
+                      "the Inbox preview keeps the written line break: \(row.label)")
+        XCTAssertNotNil(phone.row(titled: "Greenhouse check"), "the FYI arrives in the digest")
+        phone.attachScreen("line-breaks-inbox")
+
+        try phone.open(titled: request.title)
+        for written in ["Water the basil today\nthen check the mint",
+                        "Order potting soil\nbefore Friday",
+                        "▏ The gate key hangs\n▏ beside the shed door"] {
+            let body = app.textViews.matching(NSPredicate(format: "value CONTAINS %@", written)).firstMatch
+            XCTAssertTrue(body.waitForExistence(timeout: E2EApp.timeout), "the message shows: \(written)")
+        }
+        phone.attachScreen("line-breaks-message")
+
+        // Return sends from this composer, so another of the person's devices
+        // writes the multi-line chat that appears here as a sent bubble.
+        let other = try SecondDevice(driver: driver, name: "lines-writer")
+        let mine = "Thanks, I will do the basil\nand the mint tonight"
+        _ = try other.run(["person-reply", "--item-id", request.itemID, "--text", mine])
+        phone.tapScrolling(app.buttons["Chat"].firstMatch)
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        let theirs = "Good, the soil arrives Thursday\nI will remind you then"
+        _ = try agent.run(["reply", "--item-id", request.itemID, "--body", theirs])
+        for written in [mine, theirs] {
+            let bubble = history.staticTexts.matching(NSPredicate(format: "label == %@", written)).firstMatch
+            XCTAssertTrue(bubble.waitForExistence(timeout: E2EApp.timeout), "the chat shows: \(written)")
+        }
+        phone.attachScreen("line-breaks-chat")
+    }
+
     func testNewestUncachedPageAppearsBeforeOlderHistory() throws {
         try verifyProgressiveHistory(manuallyScrolled: false)
     }
