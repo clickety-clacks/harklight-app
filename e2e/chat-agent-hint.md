@@ -2,8 +2,9 @@
 
 The native request/FYI and Progress detail Chat buttons share one installation
 preference. The first three separate visible encounters show exactly
-“Chat with your agent!”. The hint is a theme-amber bubble with white text and a beak pointing down at
-the Chat button; tapping it dismisses it for the rest of that encounter without
+“Chat with your agent!”. The hint is a theme-amber bubble with white text and a beak pointing at
+the Chat button: down when Chat is in the bar below, sideways from the bubble's
+edge when the system puts Chat in a rail beside it (a folded iPhone Duo). Tapping it dismisses it for the rest of that encounter without
 spending another impression. Returning from Chat, unread changes and redraws
 keep the current encounter. Leaving the message and re-entering counts again.
 After three encounters the hint remains absent across app launches. A cancelled
@@ -27,7 +28,8 @@ Chat twice per encounter, checks the shared count, revisits the first request
 without a fourth hint, then terminates/relaunches and opens Progress without
 a hint. The third encounter taps the hint away, checks Chat is still hittable, and
 that opening and closing Chat does not bring it back. The placement check also
-checks the beak points at the Chat button's center. Keep screenshots for each encounter and the exhausted/relaunch cases.
+checks the beak is level with the Chat button's center, below or beside the hint.
+Run the first journey on a folded iPhone Duo (iOS 27.1 or newer) for the rail. Keep screenshots for each encounter and the exhausted/relaunch cases.
 This is focused local UI proof, not a Server or full-suite qualification.
 
 The first journey checks the hint bounds and clear Chat hit target, rotates the

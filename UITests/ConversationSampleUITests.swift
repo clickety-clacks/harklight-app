@@ -17,6 +17,8 @@ final class ConversationSampleUITests: XCTestCase {
         let hint = app.buttons["chat-agent-hint"]
         let chat = app.buttons["Chat"].firstMatch
         let count = app.staticTexts["chat-hint-count"]
+        // Found by identifier: a folded Duo keeps it in the rail, unlabeled.
+        let back = app.buttons["BackButton"].firstMatch
         XCTAssertTrue(count.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertEqual(count.label, "Encounters: 0", "List indicators must not consume a hint.")
 
@@ -42,7 +44,7 @@ final class ConversationSampleUITests: XCTestCase {
                     let end = window.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
                     start.press(forDuration: 0.05, thenDragTo: end,
                                 withVelocity: .slow, thenHoldForDuration: 0.5)
-                    XCTAssertTrue(app.navigationBars.buttons["Messages"].isHittable,
+                    XCTAssertTrue(back.isHittable,
                                   "The partial back swipe must cancel and retain this detail.")
                     XCTAssertTrue(hint.waitForExistence(timeout: 5), app.debugDescription)
                     capture("chat-hint-cancelled-back-swipe", app)
@@ -83,7 +85,7 @@ final class ConversationSampleUITests: XCTestCase {
                 XCTAssertTrue(chat.isHittable, app.debugDescription)
                 XCTAssertFalse(hint.waitForExistence(timeout: 3), "A dismissed hint must not return.")
             }
-            app.navigationBars.buttons["Messages"].tap()
+            back.tap()
             XCTAssertTrue(count.waitForExistence(timeout: 5), app.debugDescription)
             XCTAssertEqual(count.label, "Encounters: \(index + 1)")
             XCTAssertFalse(hint.exists)
@@ -94,7 +96,7 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(chat.isHittable)
         XCTAssertFalse(hint.waitForExistence(timeout: 3), app.debugDescription)
         capture("chat-hint-fourth-encounter", app)
-        app.navigationBars.buttons["Messages"].tap()
+        back.tap()
         XCTAssertEqual(count.label, "Encounters: 3")
 
         app.terminate()
@@ -197,19 +199,22 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(window.contains(hint.frame), "Hint must be fully inside the window: \(hint.frame), \(window)",
                       file: file, line: line)
         XCTAssertFalse(hint.frame.intersects(chat.frame), "Hint must leave Chat clear.", file: file, line: line)
-        // The beak points straight down at the center of the Chat button. In
-        // landscape on iPhone the bar reaches past the side safe area, so the
-        // hint is drawn that little way further out than its accessibility
-        // frame reports; the button's center is at most 40pt beyond that frame.
-        // A rotation settles the bar a moment after the hint exists.
+        // The beak reaches the center of the Chat button: straight down when
+        // Chat is in a bar below, sideways when it is in a rail beside the
+        // hint (a folded Duo). A rotation settles the bar a moment after the
+        // hint exists.
         let aligned = NSPredicate { _, _ in
-            chat.frame.midX <= hint.frame.maxX + 40 && chat.frame.midX >= hint.frame.minX + 8
+            let hint = hint.frame, chat = chat.frame
+            if chat.minY < hint.maxY - 8 {
+                return (hint.maxX <= chat.minX || hint.minX >= chat.maxX)
+                    && chat.midY >= hint.minY + 8 && chat.midY <= hint.maxY - 16
+            }
+            return chat.midX >= hint.minX + 8 && chat.midX <= hint.maxX - 8
         }
         let wait = XCTNSPredicateExpectation(predicate: aligned, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [wait], timeout: 5), .completed,
                        "The hint's beak must point at the Chat button: \(hint.frame) \(chat.frame)",
                        file: file, line: line)
-        XCTAssertLessThanOrEqual(hint.frame.maxY, chat.frame.minY + 4, file: file, line: line)
         XCTAssertTrue(chat.isHittable, file: file, line: line)
         XCTAssertEqual(chat.label, "Chat", file: file, line: line)
         XCTAssertEqual(hint.label, "Chat with your agent!", file: file, line: line)
