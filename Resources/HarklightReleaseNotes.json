@@ -842,6 +842,12 @@
           "detail": "Sending while you read further up in a long chat no longer leaves an empty screen. The chat goes straight to the message you sent."
         },
         {
+          "id": "sent-chat-even-padding",
+          "symbol": "text.alignleft",
+          "title": "Even padding in sent chats",
+          "detail": "A chat message you send now has the same space above its first line as below its last, whatever its delivery status says."
+        },
+        {
           "id": "links-in-messages",
           "symbol": "link",
           "title": "Web addresses are links everywhere",
