@@ -530,14 +530,16 @@ final class HarklightUITests: XCTestCase {
     }
 
     func testHostedSignupHandoffCanaryRejectsMismatchedRedirect() throws {
-        try verifyHostedSignupHandoffCanary(outcome: "Signup handoff rejected")
+        try verifyHostedSignupHandoffCanary(outcome: "Signup handoff rejected; still pending",
+                                           cancelAfterObservation: true)
     }
 
     func testHostedSignupHandoffCanaryRejectsInvalidAttempt() throws {
         try verifyHostedSignupHandoffCanary(outcome: "Signup handoff unavailable", invalidAttempt: true)
     }
 
-    private func verifyHostedSignupHandoffCanary(outcome: String, invalidAttempt: Bool = false) throws {
+    private func verifyHostedSignupHandoffCanary(outcome: String, invalidAttempt: Bool = false,
+                                                cancelAfterObservation: Bool = false) throws {
         guard let token = ProcessInfo.processInfo.environment["HARKLIGHT_E2E_SIGNUP_ATTEMPT"] else {
             throw XCTSkip("Requires the isolated signup handoff coordinator.")
         }
@@ -546,8 +548,14 @@ final class HarklightUITests: XCTestCase {
         app.launchEnvironment["HARKLIGHT_E2E_SIGNUP_ATTEMPT"] = invalidAttempt ? "invalid" : token
         app.launch()
         defer { app.terminate() }
-        XCTAssertTrue(app.staticTexts[outcome].waitForExistence(timeout: 30),
-                      "The isolated signup handoff must report the expected outcome.")
+        _ = try XCTUnwrap(app.staticTexts[outcome].waitForExistence(timeout: 30) ? true : nil,
+                          "The isolated signup handoff must report the expected outcome.")
+        if cancelAfterObservation {
+            XCTAssertFalse(app.staticTexts["Signup handoff received"].exists)
+            XCTAssertFalse(app.staticTexts["Signup handoff cancelled"].exists)
+            app.buttons["Cancel signup handoff"].tap()
+            XCTAssertTrue(app.staticTexts["Signup handoff cancelled"].waitForExistence(timeout: 5))
+        }
     }
 
     // XCTest-only faults used by the isolated no-card qualification.
