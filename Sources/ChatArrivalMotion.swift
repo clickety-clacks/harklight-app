@@ -6,7 +6,8 @@ import AttentionDomain
 /// (`ChatSendMorph`). The row itself moves: there is no copy, and it is
 /// transparent from its first frame, so the finished message never shows ahead
 /// of the motion. The history clips it at the composer, so it never covers the
-/// prompt field.
+/// prompt field. When the history has to scroll to make room, it glides up first
+/// (`ChatSendMorph.scrollGlide`) and the message starts as the glide ends.
 ///
 /// Only arrivals move. History shown when the chat opens, loads older pages or
 /// scrolls is never registered here, so it stays still.
@@ -21,6 +22,8 @@ final class ChatArrivalMotion {
     /// for a fade in place. Recorded while the history projects its rows, before
     /// an arriving row first draws.
     @ObservationIgnored private var groups: [ExactText: Set<ExactText>] = [:]
+    /// When the history has finished gliding up for each arrival, if it has to.
+    @ObservationIgnored private var roomOpens: [ExactText: ContinuousClock.Instant] = [:]
     /// The top of each arrival in its place, and of the composer, in the chat panel.
     private var tops: [ExactText: CGFloat] = [:]
     var composerTop: CGFloat = 0
@@ -28,6 +31,10 @@ final class ChatArrivalMotion {
     @ObservationIgnored private var wasLoaded = false
     /// False while the person reads further up, where an arrival must not move them.
     @ObservationIgnored var readerIsAtBottom = true
+    /// The person's finger is on the history; nothing may scroll it under them.
+    @ObservationIgnored var readerIsScrolling = false
+    /// The history is taller than its viewport, so a new message needs a scroll.
+    @ObservationIgnored var historyOverflows = false
     private var started: Set<ExactText> = []
 
     /// Test diagnostics.
@@ -46,8 +53,11 @@ final class ChatArrivalMotion {
         guard let known, wasLoaded, loaded, isActive else { return }
         let newer = turns.reversed().prefix { !known.contains($0.id) }
         let arrivals = Set(newer.filter { $0.author == .origin || $0.author == .agent }.map(\.id))
+        let opens = ContinuousClock.now + .seconds(ChatSendMorph.scrollGlideDuration)
         for id in arrivals {
-            groups[id] = !reduceMotion && readerIsAtBottom ? arrivals : []
+            let rises = !reduceMotion && readerIsAtBottom && !readerIsScrolling
+            groups[id] = rises ? arrivals : []
+            roomOpens[id] = rises ? opens : nil
         }
     }
 
@@ -68,22 +78,36 @@ final class ChatArrivalMotion {
         if isArriving(rowID) { tops[rowID] = top }
     }
 
-    /// Starts every waiting arrival together. While the person's own message is
-    /// still flying to its bubble, arrivals wait for it to land.
+    /// Starts every waiting arrival together, once the history has made room.
+    /// While the person's own message is still flying to its bubble, arrivals
+    /// wait for it to land.
     func start(after sendMorph: ChatSendMorph?) {
         guard sendMorph?.isFlying != true else { return }
-        let waiting = groups.filter { !started.contains($0.key) }
-        for (moves, animation) in [(true, Self.spring), (false, Self.fade)] {
-            let rows = Set(waiting.filter { $0.value.isEmpty != moves }.keys)
-            guard !rows.isEmpty else { continue }
-            begun += rows.count
-            withAnimation(animation) { started.formUnion(rows) } completion: { [weak self] in
-                guard let self else { return }
-                self.last = moves ? "rise from=\(Int(rows.map(self.distance).max() ?? 0))" : "fade"
-                for row in rows { self.groups[row] = nil; self.tops[row] = nil }
-                self.started.subtract(rows)
-                self.finished += rows.count
+        begin(rising: false)
+        Task {
+            // The layout with the new message has now said whether it fits.
+            if historyOverflows, let opens = roomOpens.values.max() {
+                try? await Task.sleep(until: opens, clock: .continuous)
             }
+            guard sendMorph?.isFlying != true else { return }
+            begin(rising: true)
+        }
+    }
+
+    private func begin(rising: Bool) {
+        let now = ContinuousClock.now
+        let rows = Set(groups.filter { id, group in
+            group.isEmpty != rising && !started.contains(id)
+                && (!historyOverflows || roomOpens[id].map { $0 <= now } ?? true)
+        }.keys)
+        guard !rows.isEmpty else { return }
+        begun += rows.count
+        withAnimation(rising ? Self.spring : Self.fade) { started.formUnion(rows) } completion: { [weak self] in
+            guard let self else { return }
+            self.last = rising ? "rise from=\(Int(rows.map(self.distance).max() ?? 0))" : "fade"
+            for row in rows { self.groups[row] = nil; self.roomOpens[row] = nil; self.tops[row] = nil }
+            self.started.subtract(rows)
+            self.finished += rows.count
         }
     }
 }

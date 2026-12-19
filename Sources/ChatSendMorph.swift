@@ -12,9 +12,14 @@ import AttentionDomain
 final class ChatSendMorph {
     /// How long a sent prompt and an arriving agent message travel, in seconds.
     /// One value for both: the arrival motion uses `spring` too.
-    static let duration = 0.85
+    static let duration = 0.7
     /// A gentle spring with no overshoot, slower than the answer morph.
     static let spring = Animation.spring(duration: duration, bounce: 0)
+    /// How long the history takes to glide up and make room for a new message,
+    /// in seconds. An arriving message rises once the glide is over; a sent
+    /// prompt travels while it runs.
+    static let scrollGlideDuration = 0.25
+    static let scrollGlide = Animation.easeInOut(duration: scrollGlideDuration)
     /// Reduce Motion: nothing travels; the new bubble fades in.
     static let reducedMotion = AnswerMorph.reducedMotion
     /// The copy and the real bubble trade places with a short crossfade.
@@ -158,6 +163,9 @@ final class ChatSendMorph {
             flight?.frame = frame
             flight?.progress = 1
         } completion: { [weak self] in
+            // While the history glides the bubble keeps moving: only the travel
+            // to its newest place can land.
+            guard self?.latestTarget == frame else { return }
             self?.land(id)
         }
     }

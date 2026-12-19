@@ -839,7 +839,7 @@
           "id": "chat-arrival-motion",
           "symbol": "arrow.up.message",
           "title": "Replies glide into place",
-          "detail": "When an agent replies in a chat you have open, the message travels up from the message field into place as it fades in, a little more slowly now. If you are reading further up, you stay where you are."
+          "detail": "When an agent replies in a chat you have open, the chat scrolls up smoothly to make room, then the message travels up from the message field into place as it fades in. If you are reading further up, you stay where you are."
         },
         {
           "id": "chat-send-info-fade",
@@ -851,7 +851,7 @@
           "id": "chat-send-morph",
           "symbol": "bubble.left.and.bubble.right",
           "title": "Sent chats glide into place",
-          "detail": "When you send a chat message, the message field moves smoothly into your sent message, a little more slowly now. Answers now settle a little more gently too."
+          "detail": "When you send a chat message, the message field moves smoothly into your sent message while the chat scrolls smoothly to make room. Answers now settle a little more gently too."
         },
         {
           "id": "answer-morph",

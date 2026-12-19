@@ -399,6 +399,9 @@ struct ConversationPanel: View {
 enum ConversationHistoryAnchor: Hashable {
     case terminalStatus
 
+    /// The space below the newest message.
+    static let endGap: CGFloat = 16
+
     static func arrivalTarget<ID: Hashable>(last: ID?, showsTerminalStatus: Bool) -> AnyHashable? {
         guard let last else { return nil }
         return showsTerminalStatus ? AnyHashable(Self.terminalStatus) : AnyHashable(last)
@@ -597,12 +600,14 @@ private struct ConversationHistoryContent: View, Equatable {
     private enum BottomProximity {
         case near, between, away
 
-        init(_ geometry: ScrollGeometry) {
+        static func canScroll(_ geometry: ScrollGeometry) -> Bool {
             // The arrow's additional clearance is scrollable space, not history.
-            let bottom = geometry.contentSize.height + 16
-            let canScroll = bottom + geometry.contentInsets.top > geometry.containerSize.height
-            let gap = bottom - geometry.contentOffset.y - geometry.containerSize.height
-            if !canScroll || gap <= 44 {
+            geometry.contentSize.height + geometry.contentInsets.top > geometry.containerSize.height
+        }
+
+        init(_ geometry: ScrollGeometry) {
+            let gap = geometry.contentSize.height - geometry.contentOffset.y - geometry.containerSize.height
+            if !Self.canScroll(geometry) || gap <= 44 {
                 self = .near
             } else if gap >= 150 {
                 self = .away
@@ -775,6 +780,10 @@ private struct ConversationHistoryContent: View, Equatable {
                     }
                 }
                 .scrollTargetLayout()
+                // Part of the content, not a margin: a bottom margin is counted
+                // twice when the history is held at its end, and the next message
+                // would then start its glide with a jump back.
+                .padding(.bottom, ConversationHistoryAnchor.endGap)
             }
             .padding(.horizontal, 16)
             // Keep the top and side gaps equal inside presented Chat, and
@@ -816,10 +825,15 @@ private struct ConversationHistoryContent: View, Equatable {
                 ReaderPlace(isAtBottom: BottomProximity(geometry) == .near,
                             viewportHeight: geometry.containerSize.height)
             } action: { previous, place in
-                // The keyboard covering the newest message is not reading further up.
-                if place.isAtBottom || place.viewportHeight == previous.viewportHeight {
+                // The keyboard covering the newest message is not reading further up,
+                // and neither is a glide to the end that is still under way.
+                if place.isAtBottom || (place.viewportHeight == previous.viewportHeight
+                                        && scrollPosition.edge != .bottom) {
                     arrivalMotion.readerIsAtBottom = place.isAtBottom
                 }
+            }
+            .onScrollGeometryChange(for: Bool.self, of: BottomProximity.canScroll) { _, canScroll in
+                arrivalMotion.historyOverflows = canScroll
             }
             .chatArrivalStarts(arrivalMotion, newest: thread.turns.last?.id)
             .simultaneousGesture(TapGesture().onEnded { activatePassivePushContent() })
@@ -836,11 +850,12 @@ private struct ConversationHistoryContent: View, Equatable {
                 }
             }
             .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.visibleRect.maxY >= geometry.contentSize.height - 24
+                geometry.visibleRect.maxY >= geometry.contentSize.height - ConversationHistoryAnchor.endGap - 24
             } action: { _, isAtNewestTurn in
                 focusTurnTracker.updateIsAtNewestTurn(isAtNewestTurn)
             }
             .onScrollPhaseChange { _, phase, context in
+                arrivalMotion.readerIsScrolling = phase == .tracking || phase == .interacting
                 if phase == .idle {
                     arrivalMotion.readerIsAtBottom = BottomProximity(context.geometry) == .near
                 }
@@ -855,6 +870,12 @@ private struct ConversationHistoryContent: View, Equatable {
                     activatePassivePushContent()
                 }
                 if phase == .idle { saveViewingPosition(in: turnIDs) }
+                // Back at the end of the history, hold that edge again: the next
+                // message's glide then knows its exact height from the start.
+                if phase == .idle, context.geometry.isAtEnd, scrollPosition.edge != .bottom,
+                   !openingPosition.hasPendingPosition {
+                    scrollPosition.scrollTo(edge: .bottom)
+                }
             }
             .onChange(of: store.canUseCurrentServerState(for: key)) { _, canUseCurrentServerState in
                 guard canUseCurrentServerState else { return }
@@ -882,7 +903,7 @@ private struct ConversationHistoryContent: View, Equatable {
                 if let sent = ids.last, !previous.contains(sent) {
                     // Your own queued message always comes into view.
                     openingPosition.ownMessageSent(operation: sent)
-                    scrollPosition.scrollTo(edge: .bottom)
+                    glideToBottom()
                     return
                 }
                 // Removing a pending entry is a receipt update, not an arrival.
@@ -905,7 +926,14 @@ private struct ConversationHistoryContent: View, Equatable {
                 // A message that arrives while the person reads further up leaves them there.
                 if case .newest = move, previous.loaded, !arrivalMotion.readerIsAtBottom,
                    scrollPosition.edge != .bottom { return }
-                applyPosition(move, proxy: proxy)
+                // So does one that arrives while their finger is on the history.
+                if case .newest = move, arrivalMotion.readerIsScrolling { return }
+                // A message that joins the open chat makes the history glide up;
+                // what a chat shows as it opens or loads is simply there.
+                switch move {
+                case .ownSend, .newest where previous.loaded && current.loaded: glideToBottom()
+                default: applyPosition(move, proxy: proxy)
+                }
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { saveViewingPosition(in: turnIDs) }
@@ -913,6 +941,14 @@ private struct ConversationHistoryContent: View, Equatable {
             .onDisappear {
                 saveViewingPosition(in: turnIDs)
             }
+        }
+    }
+
+    /// Scrolls the history up to make room for a message that just joined it.
+    private func glideToBottom() {
+        let reduceMotion = reduceMotionOverride ?? systemReduceMotion
+        withAnimation(reduceMotion ? nil : ChatSendMorph.scrollGlide) {
+            scrollPosition.scrollTo(edge: .bottom)
         }
     }
 
@@ -973,6 +1009,13 @@ private struct ConversationHistoryContent: View, Equatable {
     }
 }
 
+private extension ScrollGeometry {
+    /// Nothing is left to scroll below what is showing.
+    var isAtEnd: Bool {
+        contentSize.height + contentInsets.bottom - contentOffset.y - containerSize.height < 1
+    }
+}
+
 /// Observe scroll position only in the controls, not the history projection.
 private struct ConversationBottomControls: ViewModifier {
     @Binding var scrollPosition: ScrollPosition
@@ -986,8 +1029,9 @@ private struct ConversationBottomControls: ViewModifier {
         let showsArrow = isAwayFromBottom && scrollPosition.edge != .bottom
         content
             // Regular glass adds 14 points around the label. Reserve room
-            // inside the scroll content for the arrow and its bottom padding.
-            .contentMargins(.bottom, showsArrow ? 36 + max(30, jumpLabelSize) : 16,
+            // inside the scroll content for the arrow and its bottom padding,
+            // on top of the gap the history already ends with.
+            .contentMargins(.bottom, showsArrow ? 36 + max(30, jumpLabelSize) - ConversationHistoryAnchor.endGap : 0,
                             for: .scrollContent)
             .overlay(alignment: .bottomTrailing) {
                 if showsArrow {
