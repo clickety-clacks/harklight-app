@@ -10,8 +10,11 @@ import AttentionDomain
 @MainActor
 @Observable
 final class ChatSendMorph {
+    /// How long a sent prompt and an arriving agent message travel, in seconds.
+    /// One value for both: the arrival motion uses `spring` too.
+    static let duration = 0.85
     /// A gentle spring with no overshoot, slower than the answer morph.
-    static let spring = Animation.spring(duration: 0.55, bounce: 0)
+    static let spring = Animation.spring(duration: duration, bounce: 0)
     /// Reduce Motion: nothing travels; the new bubble fades in.
     static let reducedMotion = AnswerMorph.reducedMotion
     /// The copy and the real bubble trade places with a short crossfade.

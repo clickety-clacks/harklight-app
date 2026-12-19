@@ -22,7 +22,7 @@ crossfade (0.16 s).
   flight is still going after 2 s, it is dropped: the composer and the bubble
   simply show, without animation.
 
-The motion is `ChatSendMorph`, `.spring(duration: 0.55, bounce: 0)`: the
+The motion is `ChatSendMorph`, `.spring(duration: 0.85, bounce: 0)`: the
 same family as the answer morph (`AnswerMorph`, `.spring(duration: 0.44,
 bounce: 0)`) and a little lazier. With Reduce Motion on, nothing travels:
 the new bubble fades in over 0.2 s.

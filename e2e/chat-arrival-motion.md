@@ -4,8 +4,9 @@ When an agent's message arrives in a chat that is open, it travels from the
 prompt field up into its place and fades in on the way, like a sent chat. It
 starts fully transparent with its top at the top of the composer, so the start
 offset is the distance from the message's top, in its place, to the composer.
-Both run on the sent chat's motion, `.spring(duration: 0.55, bounce: 0)`
-(`ChatArrivalMotion`, `ChatSendMorph.spring`).
+Both run on the sent chat's motion, `.spring(duration: 0.85, bounce: 0)`
+(`ChatArrivalMotion`, `ChatSendMorph.spring`; the one shared value is
+`ChatSendMorph.duration`).
 
 - It never covers the prompt field: the history clips it where the composer
   begins.
