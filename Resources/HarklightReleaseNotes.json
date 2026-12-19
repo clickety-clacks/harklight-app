@@ -869,7 +869,7 @@
           "id": "chat-agent-hint",
           "symbol": "bubble.left",
           "title": "Chat with your agent",
-          "detail": "A small “Chat with your agent!” hint appears beside Chat for your first three message visits, shared across requests, FYIs and Progress. It stays out of the way while Chat is open and remembers your visits across launches. Tap the hint to dismiss it."
+          "detail": "A small “Chat with your agent!” hint appears beside Chat for your first three message visits, shared across requests, FYIs and Progress. It stays out of the way while Chat is open and remembers your visits across launches. Its arrow points at Chat wherever it sits, including beside the message on a folded iPhone. Tap the hint to dismiss it."
         },
         {
           "id": "shared-request-answer-controls",
