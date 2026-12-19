@@ -2,6 +2,9 @@ import AuthenticationServices
 import HarklightNativeRelay
 import UIKit
 import SwiftUI
+#if DEBUG && targetEnvironment(simulator)
+import Darwin
+#endif
 
 @MainActor
 struct NativeEnrollmentView: View {
@@ -625,7 +628,17 @@ struct NativeSharedSignInView: View {
         signupURL = url
         guard let url else { return }
         try launch.saveSharedSignIn(pending)
-        let callback = try await NativeSignInSheet().authenticate(url)
+        let callback: URL
+#if DEBUG && targetEnvironment(simulator)
+        if SignupBrowserFixtureTransport.signupEnabled {
+            callback = try await SignupBrowserFixtureTransport.shared.authenticate(
+                url, origin: origin, matchesCallback: pending.transaction.matchesCallback)
+        } else {
+            callback = try await NativeSignInSheet().authenticate(url)
+        }
+#else
+        callback = try await NativeSignInSheet().authenticate(url)
+#endif
         try Task.checkCancellation()
         guard pending.transaction.matchesCallback(callback) else { throw URLError(.badServerResponse) }
         self.pending = pending
@@ -1310,3 +1323,201 @@ private final class NativeSignInSheet: NSObject, ASWebAuthenticationPresentation
         anchor ?? ASPresentationAnchor()
     }
 }
+
+
+#if DEBUG && targetEnvironment(simulator)
+/// Drives the inert handoff without starting or redeeming a signup transaction.
+struct SignupBrowserFixtureCanary: View {
+    @State private var outcome: String?
+    @State private var rejected = false
+
+    var body: some View {
+        VStack {
+            if let outcome {
+                Text(outcome)
+            } else if rejected {
+                Text("Signup handoff rejected; still pending")
+                Button("Cancel signup handoff") {
+                    SignupBrowserFixtureTransport.shared.cancelCanary()
+                }
+            }
+        }
+        .task {
+            outcome = await SignupBrowserFixtureTransport.shared.runCanary {
+                rejected = true
+            }
+        }
+    }
+}
+
+/// Opt-in simulator transport for the existing signup await.
+@MainActor
+final class SignupBrowserFixtureTransport {
+    static let shared = SignupBrowserFixtureTransport()
+    static var signupEnabled: Bool {
+        !canaryEnabled && hasArgument("--harklight-test-signup-handoff")
+    }
+    static var canaryEnabled: Bool { hasArgument("--harklight-test-signup-handoff-canary") }
+
+    private struct Attempt {
+        let token: String
+        let continuation: CheckedContinuation<URL, Error>
+    }
+
+    private var active: Attempt?
+
+    private init() {}
+
+    private static func hasArgument(_ argument: String) -> Bool {
+        ProcessInfo.processInfo.arguments.contains(argument)
+    }
+
+    func authenticate(_ url: URL, origin: URL, matchesCallback: @escaping (URL) -> Bool) async throws -> URL {
+        guard origin.scheme == "https", origin.host == "localhost" || origin.host == "127.0.0.1",
+              url.scheme == origin.scheme, url.host == origin.host, url.port == origin.port,
+              url.user == nil, url.password == nil else {
+            throw URLError(.badURL)
+        }
+        return try await waitForRedirect(url, matchesCallback: matchesCallback)
+    }
+
+    func runCanary(onMismatch: @escaping @MainActor () -> Void) async -> String {
+        let nonce = UUID().uuidString
+        guard let launch = URL(string: "https://localhost/harklight-inert/\(nonce)"),
+              let expected = URL(string: "harklight://fixture-canary/\(nonce)") else {
+            return "Signup handoff unavailable"
+        }
+        do {
+            _ = try await waitForRedirect(launch, matchesCallback: { $0 == expected },
+                                          onMismatch: onMismatch)
+            return "Signup handoff received"
+        } catch is CancellationError {
+            return "Signup handoff cancelled"
+        } catch {
+            return "Signup handoff unavailable"
+        }
+    }
+
+    func cancelCanary() {
+        guard Self.canaryEnabled, let active else { return }
+        complete(active.token, with: .failure(CancellationError()))
+    }
+
+    private static var attemptToken: String? {
+        guard let token = ProcessInfo.processInfo.environment["HARKLIGHT_E2E_SIGNUP_ATTEMPT"],
+              token.utf8.count == 32,
+              token.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            return nil
+        }
+        return token
+    }
+
+    private func waitForRedirect(
+        _ url: URL,
+        matchesCallback: @escaping (URL) -> Bool,
+        onMismatch: @escaping @MainActor () -> Void = {}
+    ) async throws -> URL {
+        guard active == nil, let token = Self.attemptToken else { throw URLError(.badURL) }
+        try Task.checkCancellation()
+        let directory = try makeDirectory(token)
+        let files = FileManager.default
+        let terminal = directory.appendingPathComponent("await.closed")
+        let launch = directory.appendingPathComponent("launch.url")
+        let staging = directory.appendingPathComponent("launch.staging")
+        let callback = directory.appendingPathComponent("callback.url")
+        let claimed = directory.appendingPathComponent("callback.claimed")
+        let observer = Task { @MainActor in
+            do {
+                while !files.fileExists(atPath: callback.path) {
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                try Task.checkCancellation()
+                guard active?.token == token, !files.fileExists(atPath: terminal.path) else { return }
+                try linkExclusively(callback, to: claimed)
+                try files.removeItem(at: callback)
+                let data = try Data(contentsOf: claimed)
+                try files.removeItem(at: claimed)
+                try Task.checkCancellation()
+                guard active?.token == token, !files.fileExists(atPath: terminal.path) else { return }
+                guard let value = String(data: data, encoding: .utf8),
+                      let redirect = URL(string: value), redirect.absoluteString == value,
+                      matchesCallback(redirect) else {
+                    // The one claim was spent. Leave this await pending until cancellation.
+                    onMismatch()
+                    return
+                }
+                complete(token, with: .success(redirect))
+            } catch is CancellationError {
+                complete(token, with: .failure(CancellationError()))
+            } catch {
+                // Filesystem errors can carry private paths. Return a fixed error.
+                complete(token, with: .failure(URLError(.cannotOpenFile)))
+            }
+        }
+        defer {
+            observer.cancel()
+            _ = files.createFile(atPath: terminal.path, contents: Data(),
+                                 attributes: [.posixPermissions: 0o600])
+            for file in [launch, staging, callback, claimed] {
+                try? files.removeItem(at: file)
+            }
+        }
+        let redirect: URL = try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                active = Attempt(token: token, continuation: continuation)
+                do {
+                    guard files.createFile(atPath: staging.path, contents: Data(url.absoluteString.utf8),
+                                           attributes: [.posixPermissions: 0o600]) else {
+                        throw URLError(.cannotWriteToFile)
+                    }
+                    try linkExclusively(staging, to: launch)
+                    try files.removeItem(at: staging)
+                } catch {
+                    complete(token, with: .failure(URLError(.cannotWriteToFile)))
+                }
+            }
+        } onCancel: {
+            observer.cancel()
+            Task { @MainActor in
+                self.complete(token, with: .failure(CancellationError()))
+            }
+        }
+        try Task.checkCancellation()
+        return redirect
+    }
+
+    private func makeDirectory(_ token: String) throws -> URL {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("harklight-e2e-signup", isDirectory: true)
+        let directory = root.appendingPathComponent(token, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+        } catch {
+            throw URLError(.cannotWriteToFile)
+        }
+        let created = directory.withUnsafeFileSystemRepresentation { path in
+            path.map { Darwin.mkdir($0, 0o700) == 0 } ?? false
+        }
+        guard created else { throw URLError(.cannotWriteToFile) }
+        return directory
+    }
+
+    private func linkExclusively(_ source: URL, to destination: URL) throws {
+        let linked = source.withUnsafeFileSystemRepresentation { source in
+            destination.withUnsafeFileSystemRepresentation { destination in
+                guard let source, let destination else { return false }
+                return Darwin.link(source, destination) == 0
+            }
+        }
+        guard linked else { throw URLError(.cannotWriteToFile) }
+    }
+
+    private func complete(_ token: String, with result: Result<URL, Error>) {
+        guard let active, active.token == token else { return }
+        self.active = nil
+        active.continuation.resume(with: result)
+    }
+}
+#endif
