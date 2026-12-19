@@ -152,6 +152,13 @@ struct HarklightApp: App {
                 }
                 Task { await launch.receiveInvitation(url) }
             }
+#if DEBUG && targetEnvironment(simulator)
+            .overlay {
+                if SignupBrowserFixtureTransport.canaryEnabled {
+                    SignupBrowserFixtureCanary()
+                }
+            }
+#endif
             .task(id: scenePhase) {
                 NativeRelayLifecycle.shared.v2FocusScenePhaseChanged(scenePhase)
                 NativeRelayLifecycle.shared.sceneActivityChanged(isActive: scenePhase == .active)
