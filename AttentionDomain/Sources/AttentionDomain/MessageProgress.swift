@@ -36,6 +36,8 @@ public struct ProgressSnapshot: Equatable, Sendable {
     public let blockedReason: String?
     public let plan: [String]
     public let currentStep: String?
+    /// The labels of the steps reported done, or nil when the Server sends no list.
+    public let doneSteps: [String]?
     public let visits: [ProgressVisit]
 
     public let legend: [String]
@@ -58,6 +60,7 @@ public struct ProgressSnapshot: Equatable, Sendable {
         let planned = raw.uniqueValue(named: "plan")
         self.plan = planned?.uniqueValue(named: "steps")?.arrayValues?.compactMap { $0.stringValue?.rawValue } ?? []
         self.currentStep = planned?.uniqueValue(named: "current_step")?.stringValue?.rawValue
+        self.doneSteps = planned?.uniqueValue(named: "done_steps")?.arrayValues?.compactMap { $0.stringValue?.rawValue }
         var seen = Set<ProgressPhase>()
         let phases = visits.compactMap { visit -> ProgressPhase? in
             guard visit.width > 0, let phase = ProgressPhase(rawValue: visit.stage),
