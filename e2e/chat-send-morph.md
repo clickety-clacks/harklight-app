@@ -12,8 +12,11 @@ crossfade (0.16 s).
   field fades back in empty (0.3 s) so the person can write again at once.
 - A long, multi-line draft starts from the lines the composer showed and opens
   out to the full bubble.
-- If the bubble moves while the copy is in flight (the history settling at the
-  bottom, the keyboard), the same spring retargets instead of jumping.
+- When the history has to scroll to make room for the bubble, it glides up
+  (0.25 s) while the field is already travelling, so sending never waits.
+- If the bubble moves while the copy is in flight (the history gliding up, the
+  keyboard), the same spring retargets instead of jumping, and the copy lands
+  only once it has reached the bubble's newest place.
 - If the send is refused before it is queued, nothing morphs: the words stay
   in the composer and no bubble appears. A message refused later keeps the
   existing failed card with Retry and Edit.
@@ -22,10 +25,12 @@ crossfade (0.16 s).
   flight is still going after 2 s, it is dropped: the composer and the bubble
   simply show, without animation.
 
-The motion is `ChatSendMorph`, `.spring(duration: 0.85, bounce: 0)`: the
+The motion is `ChatSendMorph`, `.spring(duration: 0.7, bounce: 0)`: the
 same family as the answer morph (`AnswerMorph`, `.spring(duration: 0.44,
-bounce: 0)`) and a little lazier. With Reduce Motion on, nothing travels:
-the new bubble fades in over 0.2 s.
+bounce: 0)`) and a little lazier. The history's glide is
+`ChatSendMorph.scrollGlide`, `.easeInOut(duration: 0.25)`. Each length is one
+value: `ChatSendMorph.duration` and `ChatSendMorph.scrollGlideDuration`. With
+Reduce Motion on, nothing travels or glides: the new bubble fades in over 0.2 s.
 
 Acceptance tests (offline fixture, `HarklightConversationUITests`):
 - `ConversationSampleUITests/testChatSendMorphsTheFieldIntoTheBubbleWithoutAGhost`.
