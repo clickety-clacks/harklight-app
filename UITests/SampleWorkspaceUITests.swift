@@ -509,18 +509,16 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        let listButtons = app.buttons.matching(NSPredicate(format: "identifier != %@", "request-heading"))
-        let selected = listButtons.matching(NSPredicate(format: "label CONTAINS %@", "Selected thread message"))
+        let list = app.collectionViews.matching(NSPredicate(format: "identifier != %@", "inbox-thread-list"))
             .firstMatch
-        let previousMember = listButtons.matching(NSPredicate(format: "label CONTAINS %@", "Thread message 12"))
-            .firstMatch
+        let selected = list.buttons["request-row-thread-selected"]
+        let previousMember = list.buttons["request-row-thread-12"]
         let sort = app.buttons["inbox-sort"]
         XCTAssertTrue(sort.waitForExistence(timeout: 5))
         XCTAssertFalse(selected.isHittable, "The selected row starts below the visible Priority rows.")
         sort.tap()
         app.buttons["Posted"].tap()
         XCTAssertEqual(sort.label, "Sort: Posted")
-        let list = app.collectionViews.firstMatch
         // The list's bottom bar floats over its last rows; scroll the row clear of it.
         let barTop = workspaceTab("Inbox", in: app).frame.minY
         for _ in 0..<4 where !selected.isHittable || selected.frame.maxY > barTop {

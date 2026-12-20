@@ -39,6 +39,7 @@ struct InboxThreadList: View {
     let thread: InboxThreadID
     let rows: [InboxRequestRow]
     @Binding var selected: InboxSelection?
+    let open: ((RequestKey) -> Void)?
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: HarklightDesignSource.Appearance {
@@ -49,11 +50,7 @@ struct InboxThreadList: View {
         List(selection: $selected) {
             Section {
                 ForEach(rows) { row in
-                    InboxThreadMessageRow(
-                        row: row, isCurrent: selected == .request(row.key),
-                        joinsPrevious: row.id != rows.first?.id,
-                        joinsNext: row.id != rows.last?.id
-                    )
+                    messageRow(row)
                     .tag(InboxSelection.request(row.key))
                     .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
                     .listRowSeparator(.hidden)
@@ -87,6 +84,21 @@ struct InboxThreadList: View {
         .background { palette.background.ignoresSafeArea() }
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("inbox-thread-list")
+    }
+
+    @ViewBuilder
+    private func messageRow(_ row: InboxRequestRow) -> some View {
+        let label = InboxThreadMessageRow(
+            row: row, isCurrent: selected == .request(row.key),
+            joinsPrevious: row.id != rows.first?.id, joinsNext: row.id != rows.last?.id)
+        if let open {
+            Button { open(row.key) } label: { label }
+                .buttonStyle(.plain)
+        } else {
+            NavigationLink(value: InboxSelection.request(row.key)) { label }
+                .buttonStyle(.plain)
+                .navigationLinkIndicatorVisibility(.hidden)
+        }
     }
 }
 

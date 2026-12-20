@@ -889,6 +889,7 @@ final class InboxNavigationModel {
     var preferredCompactColumn: NavigationSplitViewColumn = .sidebar
     var columnVisibility: NavigationSplitViewVisibility = .automatic
     var openThread: InboxThreadID?
+    var compactThreadPath: [InboxThreadID] = []
     var relatedMessageNavigationPath: [RelatedMessageTarget] = []
     var rememberedTabDetails: [InboxWorkspaceTab: TabDetail] = [:]
     var restoringTabPath = false
