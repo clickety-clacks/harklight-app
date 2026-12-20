@@ -67,7 +67,7 @@ final class ChatArrivalMotion {
     /// for them sooner would move the bubble away from the flight, and leave the
     /// chat empty until both were done.
     func heldBack(_ turns: [ConversationTurn], isFlying: Bool) -> [ConversationTurn] {
-        guard isFlying || isHolding, wasLoaded, let known else { return turns }
+        guard false, let known else { return turns }
         let newer = turns.reversed().prefix { !known.contains($0.id) }.count
         guard newer > 0 else { return turns }
         return turns.dropLast(newer) + turns.suffix(newer).filter { $0.author != .origin && $0.author != .agent }
