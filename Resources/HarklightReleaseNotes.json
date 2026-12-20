@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "long-replies-from-the-top",
+          "symbol": "arrow.up.to.line",
+          "title": "Read long replies from the start",
+          "detail": "When a long message arrives in Chat, the chat stops at its first line."
+        },
+        {
           "id": "send-from-further-up",
           "symbol": "arrow.down.to.line",
           "title": "Your sent message stays in view",
