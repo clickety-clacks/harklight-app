@@ -13,7 +13,7 @@ struct AnimatedInboxRows<Row: Identifiable, Content: View>: View {
     /// Changes when rows are added that are not news (the next page of
     /// History): the list takes them as they are, without motion.
     var quietGeneration = 0
-    @ViewBuilder let content: ([Row], Set<Row.ID>) -> Content
+    @ViewBuilder let content: ([Row], Set<Row.ID>, Bool) -> Content
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
@@ -30,7 +30,9 @@ struct AnimatedInboxRows<Row: Identifiable, Content: View>: View {
 
     var body: some View {
         let ids = rows.map(\.id)
-        content(currentRows(ids: ids), reduceMotion ? [] : shrinking)
+        let shown = currentRows(ids: ids)
+        let hasSettled = reduceMotion || (!animating && shown.map(\.id) == ids)
+        content(shown, reduceMotion ? [] : shrinking, hasSettled)
             .transaction { transaction in
                 if reduceMotion {
                     transaction.animation = nil
@@ -195,7 +197,7 @@ struct InboxListMotionTestFixture: View {
                 .disabled(useUpdate)
             Text(observations.joined(separator: ";"))
                 .accessibilityIdentifier("motion-observations")
-            AnimatedInboxRows(rows: rows(), rollbackKeys: [], requestKeys: { [$0.key] }) { shown, shrinking in
+            AnimatedInboxRows(rows: rows(), rollbackKeys: [], requestKeys: { [$0.key] }) { shown, shrinking, _ in
                 let ids = shown.map { $0.key.messageID.rawValue }.joined()
                 let hidden = shrinking.map(\.messageID.rawValue).sorted().joined()
                 let observation = ids + ":" + hidden
@@ -572,7 +574,7 @@ struct InboxRetractedSection: View {
                     case let .current(item):
                         InboxMessageRow(row: item, isSelected: selected == item.id, tab: .inbox,
                                         rowSurface: rowSurface, actions: actions)
-                            .id(InboxNormalListDisplayEntry.ID.message(.row(item.id)))
+                            .id(InboxNormalListDisplayEntry.ID.message(item.id))
                             .inboxRowMotion(shrinking: shrinking.contains(row.id))
                     case let .history(item):
                         InboxRetractionHistoryRow(row: item, tab: .inbox, isSelected: selected == .request(item.key), rowSurface: rowSurface)
@@ -581,68 +583,6 @@ struct InboxRetractedSection: View {
                 }
             }
         }
-    }
-}
-
-/// The list keeps restoration and sort state; this row reports when children appear.
-struct InboxThreadGroupRow: View {
-    let members: [InboxItem]
-    let selected: InboxSelection?
-    let tab: InboxWorkspaceTab
-    let group: InboxListRowScrollTarget
-    let shrinking: Set<InboxSelection>
-    let rowSurface: Color
-    let actions: InboxMessageActions
-    @Binding var isExpanded: Bool
-    let memberVisibilityChanged: (InboxSelection, Bool) -> Void
-    @Environment(\.colorScheme) private var colorScheme
-
-    private var designPalette: HarklightDesignSource.Appearance {
-        HarklightDesignSystem.palette(for: colorScheme)
-    }
-
-    var body: some View {
-        DisclosureGroup(isExpanded: $isExpanded) {
-            ForEach(members.map { InboxThreadListMember(item: $0, tab: tab) }) { member in
-                InboxMessageRow(row: member.item, isSelected: selected == member.item.id, tab: tab,
-                                rowSurface: rowSurface, actions: actions)
-                    .inboxRowMotion(shrinking: shrinking.contains(member.item.id))
-                    .onScrollVisibilityChange(threshold: 0.001) { isVisible in
-                        memberVisibilityChanged(member.item.id, isVisible)
-                    }
-            }
-        } label: {
-            groupLabel
-        }
-        .tint(tab.messageTab == .replied ? designPalette.secondary : designPalette.link)
-        .id(group)
-        .accessibilityIdentifier("inbox-thread-group-\(members[0].accessibilityID)")
-        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
-    }
-
-    private var groupLabel: some View {
-        let sender = members.first.map { item -> String in
-            switch item {
-            case let .request(row): row.senderLabel
-            case let .example(message, _): message.sender
-            }
-        } ?? String(localized: "Sender")
-        return HStack(spacing: 10) {
-            Image(systemName: "square.stack")
-                .foregroundStyle(designPalette.label)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(String(localized: "\(members.count) messages from \(sender)"))
-                    .harklightType(.more)
-                    .foregroundStyle(tab.messageTab == .replied ? designPalette.secondary : designPalette.text)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.vertical, 8)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(String(localized: "\(members.count) messages from \(sender), in one thread"))
     }
 }
 
@@ -749,7 +689,6 @@ struct InboxList: View {
     @State private var requestedInGesture = false
     @State private var isFetchingOlderPage = false
     @State private var sidebarRefreshArmed = false
-    @State private var expandedThreadGroups: Set<InboxListEntryID> = []
     @State private var sortScroll = InboxSortScrollState()
     @State private var isProgressExpanded = false
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -760,7 +699,6 @@ struct InboxList: View {
     /// finish sending (see `LastViewedRestorePlan.Step.waitForAnswer`).
     @State private var restoreWaitedForAnswer = false
     @State private var restoreWaitingForMount = false
-    @State private var visibleThreadGroups: Set<InboxListRowScrollTarget> = []
     /// How many History entries are shown; see `pagedHistory`.
     @State private var shownHistory = InboxNormalListProjection.historyPageSize
     // A plain reference: keeping a result must not invalidate the view.
@@ -769,7 +707,6 @@ struct InboxList: View {
     private enum AnimatedRow: Identifiable {
         case progress(InboxRequestRow)
         case normal(InboxNormalListDisplayEntry)
-        case member(group: InboxListEntryID, item: InboxItem)
         case history(InboxRequestRow)
         case retraction(InboxRetractionRow)
         case digest(FYIInboxRow)
@@ -777,7 +714,6 @@ struct InboxList: View {
         enum ID: Hashable {
             case progress(RequestKey)
             case normal(InboxNormalListDisplayEntry.ID)
-            case member(InboxListEntryID, InboxSelection)
             case history(RequestKey)
             case retraction(InboxSelection)
             case digest
@@ -787,7 +723,6 @@ struct InboxList: View {
             switch self {
             case let .progress(row): .progress(row.id)
             case let .normal(entry): .normal(entry.id)
-            case let .member(group, item): .member(group, item.id)
             case let .history(row): .history(row.id)
             case let .retraction(row): .retraction(row.id)
             case .digest: .digest
@@ -798,8 +733,7 @@ struct InboxList: View {
             switch self {
             case let .progress(row): [row.key]
             case let .normal(.message(entry)):
-                entry.members.compactMap(Self.requestKey)
-            case let .member(_, item): Self.requestKey(item).map { [$0] } ?? []
+                Self.requestKey(entry).map { [$0] } ?? []
             default: []
             }
         }
@@ -844,9 +778,9 @@ struct InboxList: View {
 
     private func filteredRows(in tab: InboxWorkspaceTab) -> [InboxItem] {
         if showsFreeOrder || normalOrder == .posted {
-            return normalListEntries.flatMap { entry -> [InboxItem] in
-                guard case let .message(message) = entry else { return [] }
-                return message.members
+            return normalListEntries.compactMap { entry in
+                guard case let .message(message) = entry else { return nil }
+                return message
             }
         }
         return InboxListProjection.filteredRows(rows, in: tab, search: search)
@@ -1038,12 +972,9 @@ struct InboxList: View {
             search = ""
         case let .scrollToRow(asReplyItem):
             guard let lastViewedSelection else { return }
-            if !asReplyItem {
-                expandThreadContaining(lastViewedSelection, in: tab)
-            }
             if restoreWaitedForAnswer, !asReplyItem {
                 // Desired rows can lead the animated list. Its staged target
-                // task will scroll only after insertion and thread expansion.
+                // task will scroll only after insertion.
                 restoreWaitingForMount = true
                 return
             }
@@ -1062,34 +993,15 @@ struct InboxList: View {
         didRestoreLastViewed()
     }
 
-    private func scrollMountedRestore(_ target: InboxSortScrollTarget,
+    private func scrollMountedRestore(_ target: InboxListRowScrollTarget,
                                       using proxy: ScrollViewProxy, in tab: InboxWorkspaceTab) async {
         // Let the staged List install this data ID, as with scrolling after sort.
         await Task.yield()
         guard !Task.isCancelled, restoreLastViewed, restoreWaitingForMount,
               workspaceTab == tab else { return }
-        switch target {
-        case let .row(row):
-            let displayID: InboxNormalListDisplayEntry.ID
-            if row.placement == .normalReplyItem, case let .request(key) = row.selection {
-                displayID = .reply(key)
-            } else {
-                displayID = .message(.row(row.selection))
-            }
-            proxy.scrollTo(displayID, anchor: .center)
-            lastViewedReplyTarget = nil
-            finishLastViewedRestore()
-        case let .thread(group, member):
-            if visibleThreadGroups.contains(group) {
-                proxy.scrollTo(member, anchor: .center)
-                lastViewedReplyTarget = nil
-                finishLastViewedRestore()
-            } else {
-                // Bring the expanded group into view first. Its first visible
-                // child finishes the scroll once the staged target is present.
-                proxy.scrollTo(group, anchor: .center)
-            }
-        }
+        proxy.scrollTo(target.displayID, anchor: .center)
+        lastViewedReplyTarget = nil
+        finishLastViewedRestore()
     }
 
     /// Whether the last viewed message's answer (or no-comment reply) is still
@@ -1128,34 +1040,14 @@ struct InboxList: View {
                     proxy.scrollTo(InboxListRowScrollTarget(tab: tab,
                         selection: .request(reference.key), placement: .normalReplyItem), anchor: .top)
                 case let .message(message):
-                    let first = message.members[0]
-                    expandThreadContaining(first.id, in: tab)
-                    proxy.scrollTo(InboxListRowScrollTarget(tab: tab, selection: first.id), anchor: .top)
+                    proxy.scrollTo(InboxListRowScrollTarget(tab: tab, selection: message.id), anchor: .top)
                 }
                 return
             }
             return
         }
         guard let first = filteredRows(in: tab).first else { return }
-        expandThreadContaining(first.id, in: tab)
         proxy.scrollTo(InboxListRowScrollTarget(tab: tab, selection: first.id), anchor: .top)
-    }
-
-    private func expandThreadContaining(_ selection: InboxSelection, in tab: InboxWorkspaceTab) {
-        let entries: [InboxListEntry] = if showsFreeOrder || normalOrder == .posted {
-            normalListEntries.compactMap {
-                guard case let .message(message) = $0 else { return nil }
-                return message
-            }
-        } else {
-            InboxListProjection.visibleEntries(rows, in: tab, search: search)
-        }
-        guard let group = entries
-            .first(where: { entry in
-                guard case .thread = entry else { return false }
-                return entry.members.contains { $0.id == selection }
-            }) else { return }
-        expandedThreadGroups.insert(group.id)
     }
 
     private func scrollAfterSort(_ request: InboxSortScrollState.Request,
@@ -1164,20 +1056,9 @@ struct InboxList: View {
         await Task.yield()
         guard !Task.isCancelled, sortScroll.accepts(request, in: sortScrollContext),
               workspaceTab == tab, showsInboxSort else { return }
-        switch request.target {
-        case let .row(row):
-            // Use the data ID so the list can find a row that has not been laid out yet.
-            let displayID: InboxNormalListDisplayEntry.ID
-            if row.placement == .normalReplyItem, case let .request(key) = row.selection {
-                displayID = .reply(key)
-            } else {
-                displayID = .message(.row(row.selection))
-            }
-            proxy.scrollTo(displayID, anchor: .center)
-            sortScroll.cancel()
-        case let .thread(group, _):
-            proxy.scrollTo(group, anchor: .center)
-        }
+        // Use the data ID so the list can find a row that has not been laid out yet.
+        proxy.scrollTo(request.target.displayID, anchor: .center)
+        sortScroll.cancel()
     }
 
     private func openSettings() {
@@ -1275,25 +1156,10 @@ struct InboxList: View {
         return { store.setRowSeen($0, seen: false) }
     }
 
-    private func threadExpansionBinding(for id: InboxListEntryID) -> Binding<Bool> {
-        Binding(
-            get: { expandedThreadGroups.contains(id) },
-            set: { isExpanded in
-                if isExpanded {
-                    expandedThreadGroups.insert(id)
-                } else {
-                    expandedThreadGroups.remove(id)
-                }
-            })
-    }
-
     @ViewBuilder
     private func normalListRow(_ entry: InboxNormalListDisplayEntry,
                                in tab: InboxWorkspaceTab,
-                               localReplies: [RequestKey: ReplyItemEntry],
-                               threadMembers: [InboxListEntryID: [InboxItem]],
-                               shrinking: Set<AnimatedRow.ID>,
-                               using proxy: ScrollViewProxy) -> some View {
+                               localReplies: [RequestKey: ReplyItemEntry]) -> some View {
         switch entry {
         case let .heading(heading):
             VStack(alignment: .leading, spacing: 4) {
@@ -1311,46 +1177,8 @@ struct InboxList: View {
             .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
             .listRowSeparator(.hidden)
             .listRowBackground(rowSurface)
-        case let .message(messageEntry):
-            switch messageEntry {
-            case let .row(row):
-                listRow(for: row, in: tab)
-            case let .thread(_, originalMembers):
-                let members = threadMembers[messageEntry.id] ?? originalMembers
-                let request = sortScroll.pending
-                let group = InboxListRowScrollTarget(tab: tab, selection: members[0].id, placement: .threadGroup)
-                InboxThreadGroupRow(members: members, selected: selected, tab: tab, group: group,
-                    shrinking: Set(shrinking.compactMap { row in
-                        if case let .member(id, selection) = row, id == messageEntry.id { return selection }
-                        return nil
-                    }), rowSurface: rowSurface,
-                    actions: InboxMessageActions(
-                        dismissProgress: { [store = conversationStore] key, revision in
-                            store?.dismissProgressFromUser(key, revision: revision)
-                        }, markSeen: markSeen, markNoComment: markNoComment, markViewed: markViewed,
-                        markUnviewed: markUnviewed, setImportanceMark: setImportanceMark),
-                    isExpanded: threadExpansionBinding(for: messageEntry.id)) { memberSelection, isVisible in
-                    guard memberSelection == members[0].id else { return }
-                    if isVisible { visibleThreadGroups.insert(group) }
-                    else { visibleThreadGroups.remove(group) }
-                    if isVisible, restoreLastViewed, restoreWaitingForMount,
-                       workspaceTab == tab, let lastViewedSelection,
-                       members.contains(where: { $0.id == lastViewedSelection }) {
-                        proxy.scrollTo(InboxListRowScrollTarget(tab: tab, selection: lastViewedSelection),
-                                       anchor: .center)
-                        lastViewedReplyTarget = nil
-                        finishLastViewedRestore()
-                    }
-                    // The children are ready to scroll once the first one is visible.
-                    guard isVisible,
-                          let request, case let .thread(expectedGroup, target) = request.target,
-                          expectedGroup == group, sortScroll.accepts(request, in: sortScrollContext),
-                          members.contains(where: { $0.id == target.selection }),
-                          workspaceTab == tab, showsInboxSort else { return }
-                    proxy.scrollTo(target, anchor: .center)
-                    sortScroll.cancel()
-                }
-            }
+        case let .message(row):
+            listRow(for: row, in: tab)
         case let .reply(reference):
             let selection = InboxSelection.request(reference.key)
             normalReplyItemRow(reference, in: tab,
@@ -1399,13 +1227,8 @@ struct InboxList: View {
             : history.map(AnimatedRow.history)
         let digest = search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? fyiInboxRow.map { [AnimatedRow.digest($0)] } ?? [] : []
-        let normalRows = normalEntries.flatMap { entry -> [AnimatedRow] in
-            guard case let .message(group) = entry, case let .thread(_, members) = group,
-                  expandedThreadGroups.contains(group.id) else { return [.normal(entry)] }
-            return [.normal(entry)] + members.map { .member(group: group.id, item: $0) }
-        }
         let desired = digest + shownProgressRows.map(AnimatedRow.progress)
-            + normalRows + retractionRows
+            + normalEntries.map(AnimatedRow.normal) + retractionRows
         let pending = Set(rows.compactMap { item -> RequestKey? in
             guard case let .request(row) = item,
                   row.hidesDuringInboxSubmission || row.hasFailedResponse || row.seenFlagFailed else { return nil }
@@ -1413,11 +1236,11 @@ struct InboxList: View {
         })
         AnimatedInboxRows(rows: desired, rollbackKeys: pending, requestKeys: \.requestKeys,
                           quietGeneration: shownHistory) {
-            shown, shrinking in
+            shown, shrinking, hasSettled in
             stagedList(for: tab, using: proxy, shown: shown, shrinking: shrinking,
                        progressRowCount: progressRows.count, localReplies: localReplies,
                        desiredNormalEntries: normalEntries, loadsMoreHistoryAfter: paged.loadsMoreAfter,
-                       shownHistoryLimit: paged.shown)
+                       shownHistoryLimit: paged.shown, hasSettled: hasSettled)
         }
         .id(tab)
     }
@@ -1427,7 +1250,7 @@ struct InboxList: View {
                             progressRowCount: Int, localReplies: [ReplyItemEntry],
                             desiredNormalEntries: [InboxNormalListDisplayEntry],
                             loadsMoreHistoryAfter: InboxNormalListDisplayEntry.ID?,
-                            shownHistoryLimit: Int) -> some View {
+                            shownHistoryLimit: Int, hasSettled: Bool) -> some View {
         let repliesByParent = Dictionary(uniqueKeysWithValues: localReplies.map { ($0.parent, $0) })
         let shownProgressRows = shown.compactMap {
             if case let .progress(row) = $0 { return row }
@@ -1436,10 +1259,6 @@ struct InboxList: View {
         let normalEntries = shown.compactMap {
             if case let .normal(entry) = $0 { return entry }
             return nil
-        }
-        var threadMembers: [InboxListEntryID: [InboxItem]] = [:]
-        for case let .member(group, item) in shown {
-            threadMembers[group, default: []].append(item)
         }
         let retractionRows = shown.compactMap {
             if case let .retraction(row) = $0 { return row }
@@ -1455,9 +1274,11 @@ struct InboxList: View {
         }.first
         let pendingRestoreScroll = restoreLastViewed && restoreWaitingForMount
             ? LastViewedRestorePlan.renderedScrollTarget(lastViewedSelection, in: tab,
-                entries: normalEntries, threadMembers: threadMembers, expandedGroups: expandedThreadGroups)
+                entries: normalEntries)
             : nil
-        let pendingSortScroll = sortScroll.pending
+        // A sort request stays pending while the list is still displaying or
+        // animating the previous order.
+        let pendingSortScroll = hasSettled ? sortScroll.pending : nil
         let historyIDs = freeHistoryIDs
         return List(selection: listSelection) {
             if let digest {
@@ -1517,8 +1338,7 @@ struct InboxList: View {
                     .accessibilityIdentifier("inbox-basic-order")
             }
             ForEach(normalEntries) { entry in
-                normalListRow(entry, in: tab, localReplies: repliesByParent,
-                              threadMembers: threadMembers, shrinking: shrinking, using: proxy)
+                normalListRow(entry, in: tab, localReplies: repliesByParent)
                     .opacity(historyIDs.contains(entry.id) ? 0.7 : 1)
                     .inboxRowMotion(shrinking: shrinking.contains(.normal(entry.id)))
                     .onAppear {
@@ -1626,25 +1446,14 @@ struct InboxList: View {
             if case let .request(key) = selected, lastViewedReplyTarget == key,
                desiredNormalEntries.contains(where: { $0.id == .reply(key) }) {
                 placement = .normalReplyItem
-            } else if let message = desiredNormalEntries.compactMap({
-                if case let .message(entry) = $0 { return entry }
-                return nil
-            }).first(where: { $0.members.contains { $0.id == selected } }) {
-                if case let .thread(_, members) = message {
-                    expandedThreadGroups.insert(message.id)
-                    let target = InboxSortScrollTarget.thread(
-                        group: .init(tab: tab, selection: members[0].id, placement: .threadGroup),
-                        member: .init(tab: tab, selection: selected))
-                    sortScroll.start(target, in: sortScrollContext)
-                    return
-                }
+            } else if desiredNormalEntries.contains(where: { $0.id == .message(selected) }) {
                 placement = .normal
             } else if isRetractedExpanded, retractionRows.contains(where: { $0.id == selected }) {
                 placement = .normal
             } else {
                 return
             }
-            sortScroll.start(.row(.init(tab: tab, selection: selected, placement: placement)),
+            sortScroll.start(.init(tab: tab, selection: selected, placement: placement),
                              in: sortScrollContext)
         }
         .task(id: pendingRestoreScroll) {

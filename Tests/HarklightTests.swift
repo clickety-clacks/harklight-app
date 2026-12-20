@@ -1063,71 +1063,13 @@ final class HarklightTests: XCTestCase {
     }
 
     @MainActor
-    func testThreadProjectionFoldsOnlyAdjacentExactSenderAndThreadEntries() {
-        func item(_ id: String, senderID: String = "sender", thread: String? = "thread",
-                  hasEntry: Bool = true, resolved: Bool = false) -> InboxItem {
-            .request(InboxRequestRow(
-                key: RequestKey(accountScope: ExactText("person"), senderID: ExactText(senderID),
-                                messageID: ExactText(id)),
-                title: "Message \(id)", sender: "Same display name", status: "",
-                isResolved: resolved, thread: thread.map(ExactText.init),
-                hasInboxViewEntry: hasEntry))
-        }
-
-        let rows = [
-            item("a1"), item("a2"),
-            item("different-thread", thread: "other"),
-            item("different-sender", senderID: "other-sender"),
-            item("no-view-entry", hasEntry: false),
-            item("after-missing-entry"),
-            item("resolved", resolved: true),
-            item("after-resolved")
-        ]
-        let entries = InboxThreadListProjection.grouped(rows)
-
-        XCTAssertEqual(entries.count, 7)
-        guard case let .thread(thread, members) = entries[0] else {
-            return XCTFail("The first adjacent pair should be folded.")
-        }
-        XCTAssertEqual(thread, ExactText("thread"))
-        XCTAssertEqual(members.map(\.id), [.request(RequestKey(accountScope: ExactText("person"),
-            senderID: ExactText("sender"), messageID: ExactText("a1"))),
-            .request(RequestKey(accountScope: ExactText("person"), senderID: ExactText("sender"),
-                                messageID: ExactText("a2")))])
-        XCTAssertTrue(entries.dropFirst().allSatisfy { if case .row = $0 { return true }; return false },
-                      "A different thread, sender, missing entry, resolved row or singleton is a plain row.")
-    }
-
-    @MainActor
-    func testSearchDoesNotJoinThreadRowsAcrossAFilteredBarrier() {
-        func item(_ id: String, thread: String, title: String) -> InboxItem {
-            .request(InboxRequestRow(
-                key: RequestKey(accountScope: ExactText("person"), senderID: ExactText("sender"),
-                                messageID: ExactText(id)),
-                title: title, sender: "Planning assistant", status: "",
-                thread: ExactText(thread), hasInboxViewEntry: true))
-        }
-        let first = item("first", thread: "t", title: "Match one")
-        let barrier = item("barrier", thread: "other", title: "Gap")
-        let last = item("last", thread: "t", title: "Match two")
-        let rows = [first, barrier, last]
-
-        let entries = InboxListProjection.visibleEntries(rows, in: .inbox, search: "match")
-        XCTAssertEqual(entries.flatMap(\.members).map(\.id),
-                       InboxListProjection.filteredRows(rows, in: .inbox, search: "match").map(\.id))
-        XCTAssertTrue(entries.allSatisfy { if case .row = $0 { return true }; return false },
-                      "Filtering cannot make separated members adjacent for folding.")
-    }
-
-    @MainActor
     func testNormalProjectionKeepsDistinctRowsInServerSequence() {
         func row(_ id: String, resolved: Bool = false) -> InboxRequestRow {
             InboxRequestRow(
                 key: RequestKey(accountScope: ExactText("person"), senderID: ExactText("sender"),
                                 messageID: ExactText(id)),
                 title: "Message \(id)", sender: "Assistant", status: "",
-                isResolved: resolved, hasUserAction: resolved,
-                hasInboxViewEntry: true)
+                isResolved: resolved, hasUserAction: resolved)
         }
         let first = row("first")
         let parent = row("parent")
@@ -1145,7 +1087,7 @@ final class HarklightTests: XCTestCase {
         let normalRows = InboxNormalListProjection.entries(
             rows: rows, serverItems: serverOrder, in: .inbox, search: "")
         XCTAssertEqual(normalRows.map(\.id), [
-            .message(.row(.request(first.key))), .reply(parent.key), .message(.row(.request(last.key)))
+            .message(.request(first.key)), .reply(parent.key), .message(.request(last.key))
         ], "Normal rows follow the mixed server sequence, without sorting by score or parent.")
         guard case let .reply(projectedReply) = normalRows[1] else {
             return XCTFail("The reply group should keep its own list identity.")
@@ -1160,7 +1102,7 @@ final class HarklightTests: XCTestCase {
             InboxRequestRow(key: RequestKey(accountScope: ExactText("person"), senderID: ExactText("sender"),
                                             messageID: ExactText(id)),
                 title: title, sender: "Assistant", status: "", isResolved: replied,
-                hasUserAction: replied, hasInboxViewEntry: true)
+                hasUserAction: replied)
         }
         let first = row("first", title: "Garden plans", replied: true)
         let second = row("second", title: "Studio booking", replied: true)
@@ -1174,7 +1116,7 @@ final class HarklightTests: XCTestCase {
             InboxNormalListProjection.entries(rows: rows, serverItems: serverItems, in: tab, search: search)
                 .flatMap { entry -> [InboxSelection] in
                     guard case let .message(message) = entry else { return [] }
-                    return message.members.map(\.id)
+                    return [message.id]
                 }
         }
 
@@ -1195,7 +1137,7 @@ final class HarklightTests: XCTestCase {
             key: RequestKey(accountScope: ExactText("person"), senderID: ExactText("sender"),
                             messageID: ExactText("parent")),
             title: "Answered parent", sender: "Assistant", status: "Answered",
-            hasUserAction: true, hasInboxViewEntry: true)
+            hasUserAction: true)
         let seen = InboxViewListItem(kind: .reply, key: parent.key,
             conversationSequence: 9, openAtConversationSequence: 9,
             unseenCount: 0, score: 0.8, scoreKind: .historical)

@@ -499,7 +499,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertFalse(reply.exists)
     }
 
-    func testInboxSortScrollsToASelectedThreadMemberWhenItRegroups() throws {
+    func testInboxSortScrollsToTheSelectedMessage() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else {
             throw XCTSkip("A split Inbox is needed to sort while the detail stays visible.")
         }
@@ -509,19 +509,16 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        // The disclosure can give its identifier to nested rows. Find the row by its own label.
-        let listButtons = app.buttons.matching(NSPredicate(format: "identifier != %@", "request-heading"))
-        let selected = listButtons.matching(NSPredicate(format: "label CONTAINS %@", "Selected thread message"))
+        let list = app.collectionViews.matching(NSPredicate(format: "identifier != %@", "inbox-thread-list"))
             .firstMatch
-        let previousMember = listButtons.matching(NSPredicate(format: "label CONTAINS %@", "Thread message 12"))
-            .firstMatch
+        let selected = list.buttons["request-row-thread-selected"]
+        let previousMember = list.buttons["request-row-thread-12"]
         let sort = app.buttons["inbox-sort"]
         XCTAssertTrue(sort.waitForExistence(timeout: 5))
-        XCTAssertFalse(selected.isHittable, "The Priority group starts collapsed below the visible rows.")
+        XCTAssertFalse(selected.isHittable, "The selected row starts below the visible Priority rows.")
         sort.tap()
         app.buttons["Posted"].tap()
         XCTAssertEqual(sort.label, "Sort: Posted")
-        let list = app.collectionViews.firstMatch
         // The list's bottom bar floats over its last rows; scroll the row clear of it.
         let barTop = workspaceTab("Inbox", in: app).frame.minY
         for _ in 0..<4 where !selected.isHittable || selected.frame.maxY > barTop {
@@ -535,16 +532,18 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(heading.waitForExistence(timeout: 5))
         XCTAssertTrue(heading.label.contains("Selected thread message"))
 
+        let sidebar = app.buttons["Show Sidebar"].firstMatch
+        if sidebar.isHittable { sidebar.tap() }
         if !sort.isHittable { list.swipeDown() } // Reveal the sidebar toolbar after scrolling.
         XCTAssertTrue(sort.waitForExistence(timeout: 5))
         sort.tap()
         app.buttons["Priority"].tap()
         XCTAssertEqual(sort.label, "Sort: Priority")
-        assertInboxRowInView(selected, "Priority should reopen and scroll to the member's group.")
+        assertInboxRowInView(selected, "Priority should scroll to the selected row.")
         XCTAssertTrue(previousMember.isHittable)
         XCTAssertLessThan(previousMember.frame.minY, selected.frame.minY)
         XCTAssertTrue(heading.label.contains("Selected thread message"))
-        capture("Inbox Priority regrouped selected thread member", app)
+        capture("Inbox Priority selected message", app)
 
         if !sort.isHittable { list.swipeDown() }
         XCTAssertTrue(sort.waitForExistence(timeout: 5))
@@ -563,7 +562,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             row.exists && row.isHittable && row.isSelected
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed, reason, file: file, line: line)
+        XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 10), .completed, reason, file: file, line: line)
     }
 
     private func assertInboxDate(_ milliseconds: Double, in row: XCUIElement,

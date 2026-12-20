@@ -2552,6 +2552,7 @@ extension NativeAppLaunch {
 
     private enum InboxSortTestScenario: String {
         case thread = "--harklight-test-inbox-sort-thread"
+        case threadNavigation = "--harklight-test-thread-navigation"
         case reply = "--harklight-test-inbox-sort-reply"
         case dates = "--harklight-test-inbox-sort-dates"
         case mixedRetractions = "--harklight-test-inbox-sort-retractions"
@@ -2559,12 +2560,21 @@ extension NativeAppLaunch {
 
     private static func makeInboxSortReviewTestStore(_ scenario: InboxSortTestScenario) throws -> LivePresentationStore {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("fixture.invalid"),
-            personID: ExactText("inbox-sort-review"), deviceID: ExactText("fixture-device"))
+            personID: ExactText(scenario == .threadNavigation ? "thread-navigation" : "inbox-sort-review"),
+            deviceID: ExactText("fixture-device"))
         let context = ProfileContext(identity: identity, transportMode: .relay)
-        let syntheticThread = ExactText("sort-review-thread")
+        let syntheticThread = ExactText(scenario == .threadNavigation ? "Workshop plans" : "sort-review-thread")
         typealias Fixture = (id: String, title: String, time: UInt64, thread: ExactText?)
         var fixtures: [Fixture]
         switch scenario {
+        case .threadNavigation:
+            fixtures = [
+                ("thread-open", "Workshop update", 1_700_000_003_000, syntheticThread),
+                ("thread-next", "Workshop agenda", 1_700_000_002_500, syntheticThread),
+                ("standalone", "Visitor hours", 1_700_000_002_000, nil),
+                ("thread-seen", "Workshop reminder", 1_700_000_001_000, syntheticThread),
+                ("thread-answered", "Workshop confirmation", 1_700_000_000_000, syntheticThread)
+            ]
         case .thread:
             fixtures = (1...18).map { index in
                 let batchTime: UInt64 = index <= 10 ? 1_700_000_003_000 : 1_700_000_000_000
@@ -2593,23 +2603,37 @@ extension NativeAppLaunch {
 
         let model = ServerModelV2Store(fileURL: nil)
         let authored = scenario == .dates ? #","created_at":1700345600000"# : ""
-        let terminal = scenario == .dates
-            ? #","terminal":{"state":"answered","at_ms":1700345600001,"answer":{"kind":"reply","text":"Confirmed"}}"#
-            : ""
         let retractedAt = UInt64(Date.now.timeIntervalSince1970 * 1_000)
         let items = try fixtures.enumerated().map { index, fixture in
-            let state = fixture.id.hasPrefix("withdrawn-")
-                ? #","terminal":{"state":"retracted","at_ms":\#(retractedAt)}"# : terminal
+            let ask: String
+            switch fixture.id {
+            case "thread-open", "thread-next", "thread-answered":
+                ask = #","ask":"Plan the workshop.""#
+            default:
+                ask = ""
+            }
+            let state: String
+            switch fixture.id {
+            case _ where fixture.id.hasPrefix("withdrawn-"):
+                state = #","terminal":{"state":"retracted","at_ms":\#(retractedAt)}"#
+            case "thread-seen":
+                state = #","terminal":{"state":"answered","at_ms":1700000004000,"answer":{"kind":"seen"}}"#
+            case "thread-answered", _ where scenario == .dates:
+                state = #","terminal":{"state":"answered","at_ms":1700345600001,"answer":{"kind":"reply","text":"Confirmed"}}"#
+            default:
+                state = ""
+            }
             return try APIItem(json: JSONValue.parse(Data(#"""
             {"item_id":"\#(fixture.id)","rev":1,"sender":"fixture:sort","request_revision":1,
-             "created_at_ms":\#(fixture.time),"seen":false,"message":{"title":"\#(fixture.title)"\#(authored)},
+             "created_at_ms":\#(fixture.time),"seen":false,"message":{"title":"\#(fixture.title)"\#(authored)\#(ask)},
              "files":[],"chat":{"started":false},"rank":{"key":"\#(100 + index)","section":"current"}\#(state)}
             """#.utf8)))
         }
         try model.rebaseline(items: items, counts: APICounts(unresolved: fixtures.count), position: 1)
 
         let replyID = ExactText("cached-reply")
-        if scenario != .thread {
+        let includesReply = scenario != .thread && scenario != .threadNavigation
+        if includesReply {
             let page = try APIEntriesPage(json: JSONValue.parse(Data(#"""
             {"rev":1,"older":false,"entries":[
                 {"entry_id":"cached-reply","item_id":"reply-parent","rev":1,"position":1,"kind":"reply",
@@ -2627,7 +2651,7 @@ extension NativeAppLaunch {
         let section: InboxFreeSection? = scenario == .dates ? .init(state: .history, group: .common) : nil
         var references = entries.map { InboxViewListItem(kind: .message, key: $0.key, freeSection: section) }
         var conversations = cached.conversations
-        if scenario != .thread, let parent = entries.first?.key {
+        if includesReply, let parent = entries.first?.key {
             conversations[parent]?.facts[replyID] =
                 ConversationTurnFacts(localLiveArrivalAtMilliseconds: 1_700_432_000_000)
             let reply = InboxViewListItem(kind: .reply, key: parent, conversationSequence: 1,

@@ -39,7 +39,7 @@ final class InboxFreeOrderTests: XCTestCase {
         let result = model.projected(rows: rows, key: key, rowForReply: { _ in nil },
                                      locallyReadThrough: { _ in nil }, replyReceiptDate: { _ in nil })
         let history = try XCTUnwrap(view.listItems?.last)
-        XCTAssertEqual(rowIDs(result.entries), [.message(.row(.request(history.key)))])
+        XCTAssertEqual(rowIDs(result.entries), [.message(.request(history.key))])
     }
 
     @MainActor
@@ -174,8 +174,7 @@ final class InboxFreeOrderTests: XCTestCase {
         (view.listItems ?? []).filter { $0.kind == .message }.map { item in
             .request(InboxRequestRow(key: item.key, title: item.key.messageID.rawValue,
                 sender: "Assistant", status: "", isResolved: item.freeSection?.state == .history,
-                hasUserAction: item.freeSection?.state == .history,
-                hasInboxViewEntry: true))
+                hasUserAction: item.freeSection?.state == .history))
         }
     }
 
@@ -223,8 +222,8 @@ final class InboxFreeOrderTests: XCTestCase {
         let refs = try XCTUnwrap(presentation.presentation.inboxViewListItems)
         let priority = InboxNormalListProjection.entries(rows: rows, serverItems: refs, in: .inbox, search: "")
         let posted = InboxNormalListProjection.entries(rows: rows, serverItems: refs, in: .inbox, search: "", order: .posted)
-        XCTAssertEqual(priority.map(\.id), [.message(.row(.request(older))), .message(.row(.request(newer)))])
-        XCTAssertEqual(posted.map(\.id), [.message(.row(.request(newer))), .message(.row(.request(older)))])
+        XCTAssertEqual(priority.map(\.id), [.message(.request(older)), .message(.request(newer))])
+        XCTAssertEqual(posted.map(\.id), [.message(.request(newer)), .message(.request(older))])
     }
 
     @MainActor
@@ -266,9 +265,6 @@ final class InboxFreeOrderTests: XCTestCase {
             row.serverPostedAt = times[row.key.messageID.rawValue].map {
                 Date(timeIntervalSince1970: Double($0))
             }
-            if ["older", "newer"].contains(row.key.messageID.rawValue) {
-                row.thread = ExactText("same-thread")
-            }
             return .request(row)
         }
         let references = try XCTUnwrap(view.listItems).map { item in
@@ -287,10 +283,8 @@ final class InboxFreeOrderTests: XCTestCase {
             entries.flatMap { entry -> [String] in
                 switch entry {
                 case let .message(message):
-                    return message.members.compactMap {
-                        guard case let .request(row) = $0 else { return nil }
-                        return row.key.messageID.rawValue
-                    }
+                    guard case let .request(row) = message else { return [] }
+                    return [row.key.messageID.rawValue]
                 case let .reply(item): return [item.key.messageID.rawValue]
                 case .heading: return []
                 }
@@ -360,15 +354,15 @@ final class InboxFreeOrderTests: XCTestCase {
             senderID: ExactText("agent"), messageID: ExactText("parent"))
         let otherKey = RequestKey(accountScope: context.identity.personID,
             senderID: ExactText("agent"), messageID: ExactText("other"))
-        XCTAssertEqual(try posted(), [.message(.row(.request(otherKey))),
-                                      .reply(parentKey), .message(.row(.request(parentKey)))])
+        XCTAssertEqual(try posted(), [.message(.request(otherKey)),
+                                      .reply(parentKey), .message(.request(parentKey))])
 
         try store.apply([
             .init(rev: 3, kind: "item", data: Data(updated.utf8)),
             .init(rev: 4, kind: "entry", data: Data(second.utf8))
         ], cursor: 4)
-        XCTAssertEqual(try posted(), [.reply(parentKey), .message(.row(.request(otherKey))),
-                                      .message(.row(.request(parentKey)))])
+        XCTAssertEqual(try posted(), [.reply(parentKey), .message(.request(otherKey)),
+                                      .message(.request(parentKey))])
     }
 
     func testCompleteFreeSectionsPreserveExactServerSequenceAndRevision() throws {
@@ -471,7 +465,7 @@ final class InboxFreeOrderTests: XCTestCase {
                 serverItems: presentation.inboxViewListItems,
                 freeOrderVersion: presentation.inboxFreeOrderVersion, in: tab, search: "")
             let expected = InboxListProjection.filteredRows(loadedRows, in: tab, search: "")
-            XCTAssertEqual(rowIDs(visible), expected.map { .message(.row($0.id)) })
+            XCTAssertEqual(rowIDs(visible), expected.map { .message($0.id) })
             XCTAssertEqual(visible.count, tab == .inbox ? 2 : 1)
             XCTAssertFalse(visible.contains { if case .heading = $0 { return true }; return false })
             XCTAssertFalse(visible.contains { if case .reply = $0 { return true }; return false },
@@ -518,7 +512,7 @@ final class InboxFreeOrderTests: XCTestCase {
         let serverItems = try XCTUnwrap(view.listItems)
         let expectedPriority: [InboxNormalListDisplayEntry.ID] = serverItems
             .filter { !$0.key.messageID.rawValue.hasSuffix("-retraction") }
-            .map { $0.kind == .reply ? .reply($0.key) : .message(.row(.request($0.key))) }
+            .map { $0.kind == .reply ? .reply($0.key) : .message(.request($0.key)) }
         let priority = InboxNormalListProjection.inboxSections(InboxNormalListProjection.entries(
             rows: rows, serverItems: serverItems, freeOrderVersion: view.freeOrderVersion, in: .inbox, search: ""))
         XCTAssertEqual(rowIDs(priority.mixed), expectedPriority)
@@ -574,7 +568,7 @@ final class InboxFreeOrderTests: XCTestCase {
         ])
         let entries = projection(view)
         XCTAssertEqual(rowIDs(entries), view.listItems?.filter { $0.kind == .message || ($0.unseenCount ?? 0) > 0 }.map {
-            $0.kind == .reply ? .reply($0.key) : .message(.row(.request($0.key)))
+            $0.kind == .reply ? .reply($0.key) : .message(.request($0.key))
         })
         let headings = entries.compactMap { entry -> InboxFreeHeading? in
             guard case let .heading(heading) = entry else { return nil }
@@ -597,7 +591,7 @@ final class InboxFreeOrderTests: XCTestCase {
         XCTAssertFalse(projection(view).contains { if case .heading = $0 { return true }; return false })
         let history = InboxNormalListProjection.entries(rows: rows(for: view), serverItems: view.listItems,
             freeOrderVersion: view.freeOrderVersion, in: .replied, search: "")
-        XCTAssertEqual(rowIDs(history), [.message(.row(.request(try XCTUnwrap(view.listItems?.last?.key))))])
+        XCTAssertEqual(rowIDs(history), [.message(.request(try XCTUnwrap(view.listItems?.last?.key)))])
     }
 
     @MainActor
@@ -676,16 +670,13 @@ final class InboxFreeOrderTests: XCTestCase {
         let view = try decode([reference("a"), reference("b"),
                                reference("c", state: "history"), reference("d", state: "history")])
         let items = try XCTUnwrap(view.listItems)
-        // Even if loaded parent lifecycle lags this view, its history metadata
-        // must prevent terminal parents from being folded into an active unit.
         let rows: [InboxItem] = items.map { item in
             .request(InboxRequestRow(key: item.key, title: "Thread", sender: "Assistant", status: "",
-                thread: ExactText("thread"), hasInboxViewEntry: true))
+                threadName: ExactText("thread")))
         }
         let entries = InboxNormalListProjection.entries(rows: rows, serverItems: items,
             freeOrderVersion: 1, in: .inbox, search: "")
-        XCTAssertEqual(rowIDs(entries), [.message(.thread(firstMember: .request(items[0].key))),
-            .message(.row(.request(items[2].key))), .message(.row(.request(items[3].key)))])
+        XCTAssertEqual(rowIDs(entries), items.map { .message(.request($0.key)) })
         let resolvedRows = self.rows(for: view)
         let destination = InboxNotificationDestination(
             route: NativeInboxNavigation(serial: 1, request: items[2].key), rows: resolvedRows, usesFreeOrder: true)

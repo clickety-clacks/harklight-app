@@ -653,20 +653,32 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         // the message is off screen. UIKit doesn't report the end of this
         // slide, which takes about half a second.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [self] in
-            if selection == leaving { navigate(to: nil) }
+            if selection == leaving {
+                navigation.compactThreadPath.removeAll()
+                navigation.compactThreadCurrentMessage = nil
+                navigate(to: nil)
+            }
         }
     }
 
     private var navigationSelection: Binding<InboxSelection?> {
         Binding(get: { selection }, set: { next in
             guard next != selection else { return }
-            if next != nil { splitPresentation.dismissOverlay() }
+            if next != nil {
+                splitPresentation.dismissOverlay()
+                if threadID(for: next) != nil { navigation.columnVisibility = .doubleColumn }
+            }
             if case let .request(key)? = next {
                 navigate(to: next, openedFrom: listPlace(of: key))
             } else {
                 navigate(to: next)
             }
         })
+    }
+
+    private func threadID(for selection: InboxSelection?) -> InboxThreadID? {
+        guard let selection, case let .request(row)? = currentItem(for: selection) else { return nil }
+        return row.threadID
     }
 
     /// The list's Inbox | Replied switch. Switching keeps each list's own
@@ -908,105 +920,154 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
     }
 
-    @ViewBuilder
-    private func inboxSplitView(for tab: InboxWorkspaceTab, inlineChat: Bool,
-                                layout: WorkspaceLayout) -> some View {
+    private func inboxSidebar(for tab: InboxWorkspaceTab, layout: WorkspaceLayout) -> some View {
         // iPad places native Search in the top toolbar, which already reads well.
         // Only phones (Duo unfolded) push it against the overlay edge.
         // A phone with a regular width in portrait (unfolded Duo) shows this
         // column only as an overlay. There Search stays a normal system field
         // without placeholder text, beside icon tabs, inside the panel.
         let isPortraitOverlay = layout.usesPortraitOverlayChrome
-        let splitView = NavigationSplitView(preferredCompactColumn: $navigation.preferredCompactColumn) {
-            InboxList(tab: tab, rows: rows,
-                  rowsBuild: showsLocalExamples ? nil : requestsBuild,
-                  warnings: visibleWarnings,
-                  fyiInboxRow: search.isEmpty ? fyiInboxRow(for: tab) : nil,
-                  progressInboxRow: search.isEmpty ? progressInboxRow(for: tab) : nil,
-                  showsProgressPage: showsProgressPage,
-                  activeFYIsOnly: activeFYIsOnly,
-                  inboxOrder: tab == .inbox ? $inboxOrder : nil,
-                  showsBasicOrderMarker: showsBasicOrderMarker, isRefreshing: isRefreshing,
-                  refreshInbox: workspaceRefreshAction,
-                  conversationStore: conversationStore,
-                  replyItemAreaStore: conversationStore?.replyItemAreaStore,
-                  openReplyItem: openReplyItem,
-                  selected: navigationSelection,
-                      workspaceTab: $navigation.workspaceTab,
-                      search: $navigation.search,
-                      lastViewedSelection: lastViewedSelection,
-                      restoreLastViewed: workspaceTab == tab && lastViewedRestore.isActive(in: tab),
-                      didRestoreLastViewed: { lastViewedRestore.cancel() },
-                      showSettings: { dismissPendingNotification(); settings = true },
-                      markSeen: markSeen,
-                      markNoComment: markNoComment,
-                      setImportanceMark: { row, mark in
-                          conversationStore?.setImportanceMark(mark, on: row,
-                              from: listPlace(of: row.key))
-                      },
-                      fetchOlderInboxPage: fetchOlderInboxPage,
-                      notificationNavigation: visibleNotificationNavigation,
-                      notificationPendingPresentation: notificationPendingListPresentation,
-                      triggerNotification: exposesNotificationTestAction
-                          ? { triggerNotificationTestAction() } : nil,
-                      showsNotificationTestActionWithRows: notificationChatTestIsEnabled,
-                      isRegularSidebar: layout.isRegularSidebar)
-            .modifier(InboxSearchChrome(text: searchTextBinding, presented: $navigation.searchPresented,
-                                       usesPortraitOverlayChrome: isPortraitOverlay))
-            .toolbar {
+        return InboxList(tab: tab, rows: rows,
+              rowsBuild: showsLocalExamples ? nil : requestsBuild,
+              warnings: visibleWarnings,
+              fyiInboxRow: search.isEmpty ? fyiInboxRow(for: tab) : nil,
+              progressInboxRow: search.isEmpty ? progressInboxRow(for: tab) : nil,
+              showsProgressPage: showsProgressPage,
+              activeFYIsOnly: activeFYIsOnly,
+              inboxOrder: tab == .inbox ? $inboxOrder : nil,
+              showsBasicOrderMarker: showsBasicOrderMarker, isRefreshing: isRefreshing,
+              refreshInbox: workspaceRefreshAction,
+              conversationStore: conversationStore,
+              replyItemAreaStore: conversationStore?.replyItemAreaStore,
+              openReplyItem: openReplyItem,
+              selected: navigationSelection,
+                  workspaceTab: $navigation.workspaceTab,
+                  search: $navigation.search,
+                  lastViewedSelection: lastViewedSelection,
+                  restoreLastViewed: workspaceTab == tab && lastViewedRestore.isActive(in: tab),
+                  didRestoreLastViewed: { lastViewedRestore.cancel() },
+                  showSettings: { dismissPendingNotification(); settings = true },
+                  markSeen: markSeen,
+                  markNoComment: markNoComment,
+                  setImportanceMark: { row, mark in
+                      conversationStore?.setImportanceMark(mark, on: row,
+                          from: listPlace(of: row.key))
+                  },
+                  fetchOlderInboxPage: fetchOlderInboxPage,
+                  notificationNavigation: visibleNotificationNavigation,
+                  notificationPendingPresentation: notificationPendingListPresentation,
+                  triggerNotification: exposesNotificationTestAction
+                      ? { triggerNotificationTestAction() } : nil,
+                  showsNotificationTestActionWithRows: notificationChatTestIsEnabled,
+                  isRegularSidebar: layout.isRegularSidebar)
+        .modifier(InboxSearchChrome(text: searchTextBinding, presented: $navigation.searchPresented,
+                                   usesPortraitOverlayChrome: isPortraitOverlay))
+        .toolbar {
+            ToolbarItem(placement: .bottomBar) {
+                InboxMailboxPicker(selection: mailboxSelection, iconOnly: isPortraitOverlay)
+            }
+            .sharedBackgroundVisibility(.hidden)
+            // Sort sits beside the mailbox picker, not in the top bar. With
+            // Sort beside Settings, a crowded top bar (for example the iPad
+            // sidebar, where Search is a top-bar button) folded both into one
+            // More menu that hid Settings.
+            if tab == .inbox, search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ToolbarSpacer(.fixed, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) {
-                    InboxMailboxPicker(selection: mailboxSelection, iconOnly: isPortraitOverlay)
-                }
-                .sharedBackgroundVisibility(.hidden)
-                // Sort sits beside the mailbox picker, not in the top bar. With
-                // Sort beside Settings, a crowded top bar (for example the iPad
-                // sidebar, where Search is a top-bar button) folded both into one
-                // More menu that hid Settings.
-                if tab == .inbox, search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    ToolbarSpacer(.fixed, placement: .bottomBar)
-                    ToolbarItem(placement: .bottomBar) {
-                        InboxSortMenu(order: $inboxOrder, title: "Sort Inbox", identifier: "inbox-sort",
-                                      usesStackedLabel: true)
-                    }
-                }
-                if tab == .inbox, conversationStore?.supportsViewedSeen == true {
-                    ToolbarItem(placement: .bottomBar) {
-                        Button {
-                            markRowsSeen(displayedUnseenMessages)
-                        } label: {
-                            Label("Mark All Seen", systemImage: "eye")
-                                .labelStyle(.iconOnly)
-                        }
-                        .disabled(displayedUnseenMessages.isEmpty)
-                        .accessibilityIdentifier("inbox-mark-all-seen")
-                    }
-                }
-                if isPortraitOverlay {
-                    // Keep Search with the leading controls, which stay
-                    // inside the visible overlay panel.
-                    ToolbarSpacer(.fixed, placement: .bottomBar)
-                    DefaultToolbarItem(kind: .search, placement: .bottomBar)
-                    ToolbarSpacer(.flexible, placement: .bottomBar)
-                } else {
-                    ToolbarSpacer(.flexible, placement: .bottomBar)
-                    DefaultToolbarItem(kind: .search, placement: .bottomBar)
+                    InboxSortMenu(order: $inboxOrder, title: "Sort Inbox", identifier: "inbox-sort",
+                                  usesStackedLabel: true)
                 }
             }
-            // Tabs and Search float as Liquid Glass over the list, with no bar
-            // and no frosted scroll-edge effect behind them.
-            .toolbarBackgroundVisibility(.hidden, for: .bottomBar)
-            .scrollEdgeEffectHidden(true, for: .bottom)
-            .background(alignment: .topLeading) {
-                InboxSplitPresentationReader(presentation: splitPresentation)
-                    .frame(width: 1, height: 1)
-                    .allowsHitTesting(false)
+            if tab == .inbox, conversationStore?.supportsViewedSeen == true {
+                ToolbarItem(placement: .bottomBar) {
+                    Button {
+                        markRowsSeen(displayedUnseenMessages)
+                    } label: {
+                        Label("Mark All Seen", systemImage: "eye")
+                            .labelStyle(.iconOnly)
+                    }
+                    .disabled(displayedUnseenMessages.isEmpty)
+                    .accessibilityIdentifier("inbox-mark-all-seen")
+                }
+            }
+            if isPortraitOverlay {
+                // Keep Search with the leading controls, which stay
+                // inside the visible overlay panel.
+                ToolbarSpacer(.fixed, placement: .bottomBar)
+                DefaultToolbarItem(kind: .search, placement: .bottomBar)
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+            } else {
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+                DefaultToolbarItem(kind: .search, placement: .bottomBar)
+            }
+        }
+        // Tabs and Search float as Liquid Glass over the list, with no bar
+        // and no frosted scroll-edge effect behind them.
+        .toolbarBackgroundVisibility(.hidden, for: .bottomBar)
+        .scrollEdgeEffectHidden(true, for: .bottom)
+        .background(alignment: .topLeading) {
+            InboxSplitPresentationReader(presentation: splitPresentation)
+                .frame(width: 1, height: 1)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func inboxDetail(for tab: InboxWorkspaceTab, inlineChat: Bool,
+                             layout: WorkspaceLayout) -> some View {
+        NavigationStack(path: $navigation.relatedMessageNavigationPath) {
+            detailContent(for: selection, tab: tab, inlineChat: inlineChat,
+                          inlineChatWidth: layout.inlineChatWidth)
+        }
+    }
+
+    private func inboxThread(_ thread: InboxThreadID, currentMessage: InboxSelection?) -> some View {
+        InboxThreadList(thread: thread, timeline: conversationStore?.inboxThreadTimeline(for: thread),
+                        selected: currentMessage) { key in
+            if selection != .request(key) { navigate(to: .request(key)) }
+        }
+    }
+
+    @ViewBuilder
+    private func inboxSplitView(for tab: InboxWorkspaceTab, inlineChat: Bool,
+                                layout: WorkspaceLayout) -> some View {
+        Group {
+            if layout.horizontalSizeClass == .compact {
+                // Keep the existing direct sidebar-to-detail route for standalone
+                // messages. A thread lives on the sidebar's own Back stack.
+                NavigationSplitView(preferredCompactColumn: $navigation.preferredCompactColumn) {
+                    NavigationStack(path: $navigation.compactThreadPath) {
+                        inboxSidebar(for: tab, layout: layout)
+                            .navigationDestination(for: InboxThreadID.self) { thread in
+                                inboxThread(thread, currentMessage: navigation.compactThreadCurrentMessage)
+                            }
+                    }
+                } detail: {
+                    inboxDetail(for: tab, inlineChat: inlineChat, layout: layout)
+                }
+            } else {
+                regularInboxSplitView(for: tab, inlineChat: inlineChat, layout: layout)
+            }
+        }
+        .scrollBounceBehavior(.always, axes: .vertical)
+        .background { splitBackground.ignoresSafeArea() }
+    }
+
+    @ViewBuilder
+    private func regularInboxSplitView(for tab: InboxWorkspaceTab, inlineChat: Bool,
+                                       layout: WorkspaceLayout) -> some View {
+        let splitView = NavigationSplitView(columnVisibility: $navigation.columnVisibility,
+                                            preferredCompactColumn: $navigation.preferredCompactColumn) {
+            inboxSidebar(for: tab, layout: layout)
+        } content: {
+            if let thread = navigation.openThread {
+                inboxThread(thread, currentMessage: selection)
+                    .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 400)
+            } else {
+                // SwiftUI drops the empty content pane when given a zero width.
+                Color.clear.navigationSplitViewColumnWidth(0)
             }
         } detail: {
-            NavigationStack(path: $navigation.relatedMessageNavigationPath) {
-                detailContent(for: selection, tab: tab, inlineChat: inlineChat,
-                              inlineChatWidth: layout.inlineChatWidth)
-            }
-
+            inboxDetail(for: tab, inlineChat: inlineChat, layout: layout)
         }
         Group {
             // A real framework overlay fixture, including on iPads whose
@@ -1018,8 +1079,6 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 splitView
             }
         }
-        .scrollBounceBehavior(.always, axes: .vertical)
-        .background { splitBackground.ignoresSafeArea() }
     }
 
     /// On iPad the open message's type tint runs behind the floating list
@@ -1212,8 +1271,30 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 if next == nil, restoreOpenMessage() { return }
             }
             rememberOpenMessage()
-            preferredCompactColumn = next == nil ? .sidebar : .detail
+            if let next {
+                let thread = threadID(for: next)
+                if layout.horizontalSizeClass == .compact {
+                    navigation.compactThreadPath = thread.map { [$0] } ?? []
+                    navigation.compactThreadCurrentMessage = thread == nil ? nil : next
+                }
+                if navigation.openThread != thread {
+                    navigation.openThread = thread
+                    navigation.columnVisibility = thread == nil ? .all : .doubleColumn
+                }
+                preferredCompactColumn = .detail
+            } else {
+                preferredCompactColumn = .sidebar
+                navigation.openThread = nil
+                navigation.columnVisibility = .automatic
+            }
             reportVisibleDetailFocus()
+        }
+        .onChange(of: layout.horizontalSizeClass) { _, sizeClass in
+            if sizeClass == .compact {
+                let thread = threadID(for: selection)
+                navigation.compactThreadPath = thread.map { [$0] } ?? []
+                navigation.compactThreadCurrentMessage = thread == nil ? nil : selection
+            }
         }
         .onChange(of: settings) { _, isPresented in
             if isPresented {

@@ -84,7 +84,7 @@ final class InboxVisualRulesTests: XCTestCase {
         for order: InboxOrder in [.priority, .posted] {
             let entries = InboxNormalListProjection.entries(rows: store.inboxRows.map(InboxItem.request),
                 serverItems: store.presentation.inboxViewListItems, in: .inbox, search: "", order: order)
-            XCTAssertEqual(entries.map(\.id), [.message(.row(.request(key)))])
+            XCTAssertEqual(entries.map(\.id), [.message(.request(key))])
         }
         XCTAssertNotNil(store.replyItemAreaStore)
         XCTAssertEqual(defaults.data(forKey: "harklight.new-message-area.v1"), oldLedger)

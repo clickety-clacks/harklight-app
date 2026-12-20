@@ -333,6 +333,7 @@ public struct PresentedRequest: Equatable, Sendable {
     public let acceptanceOrder: UInt64
     public let title: ExactText?
     public let body: ExactText?
+    public let ask: ExactText?
     /// Sender-authored creation time, if the original message supplied one.
     /// It never changes the server-assigned inbox order.
     public let createdAt: Date?
@@ -436,6 +437,7 @@ public struct PresentedRequest: Equatable, Sendable {
                 acceptanceOrder: UInt64,
                 title: ExactText?,
                 body: ExactText?,
+                ask: ExactText? = nil,
                 createdAt: Date? = nil,
                 originalContentJSON: String,
                 deliveredFiles: [ConversationFile] = [],
@@ -488,6 +490,7 @@ public struct PresentedRequest: Equatable, Sendable {
         self.acceptanceOrder = acceptanceOrder
         self.title = title
         self.body = body
+        self.ask = ask
         self.createdAt = createdAt
         self.originalContentJSON = originalContentJSON
         self.deliveredFiles = deliveredFiles
@@ -1572,6 +1575,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                 acceptanceOrder: acceptanceOrder,
                                 title: request.originalPayload.uniqueValue(named: "title")?.stringValue,
                                 body: request.originalPayload.uniqueValue(named: "body")?.stringValue,
+                                ask: request.originalPayload.uniqueValue(named: "ask")?.stringValue,
                                 createdAt: request.createdAt,
                                 originalContentJSON: contents.canonicalJSON(of: request),
                                 deliveredFiles: deliveredFiles,

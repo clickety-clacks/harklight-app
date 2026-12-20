@@ -1380,6 +1380,12 @@
           "symbol": "doc.richtext",
           "title": "Files within messages",
           "detail": "When enabled by your Server, pictures and document cards can appear between message paragraphs. Insert a saved Chat attachment into your message from the composer. If storage is full, your message and files stay saved for editing or retry."
+        },
+        {
+          "id": "inbox-thread-navigation",
+          "symbol": "list.bullet",
+          "title": "Open messages in their threads",
+          "detail": "On iPad, open a threaded message to see its thread beside it. On iPhone, go back from the message to see its thread. Threads include messages you’ve already answered or acknowledged."
         }
       ]
     }
