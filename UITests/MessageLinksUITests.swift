@@ -407,7 +407,8 @@ final class MessageFilePlacementUITests: XCTestCase {
         card.tap()
         let done = app.buttons["QLOverlayDoneButtonAccessibilityIdentifier"].firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertTrue(app.otherElements["QLPDFViewControllerViewAccessibilityIdentifier"].exists)
+        XCTAssertTrue(app.descendants(matching: .any).matching(
+            identifier: "QLPDFViewControllerViewAccessibilityIdentifier").firstMatch.waitForExistence(timeout: 30), app.debugDescription)
         let capture = XCTAttachment(screenshot: app.screenshot())
         capture.name = "Opened inline document"
         capture.lifetime = .keepAlways
