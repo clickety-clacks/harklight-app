@@ -566,8 +566,7 @@ private struct ConversationHistoryContent: View, Equatable {
     @State private var focusScrollSampling = NativeFocusScrollSampling()
     @State private var scrollPosition = ScrollPosition(idType: ExactText.self)
     @State private var isAwayFromBottom = false
-    /// Changes when the list has to be laid out afresh from its end.
-    @State private var listGeneration = 0
+    @State private var arrivalRest = ArrivalRest()
     @State private var timestampDay = Date.now
     @ScaledMetric(relativeTo: .body) private var jumpLabelSize: CGFloat = 30
     @State private var openingPosition = ConversationOpeningPosition()
@@ -586,6 +585,17 @@ private struct ConversationHistoryContent: View, Equatable {
     private var viewingPosition: ConversationViewingPosition {
         ConversationViewingPosition(authority: store.notificationContext.identity.trustedRelayAuthority,
                                     request: key)
+    }
+
+    /// Where the chat rests after an agent's message arrives.
+    private final class ArrivalRest {
+        /// The first message of the latest arrival, whose top the chat scrolls to
+        /// and no further. Nil once the person scrolls or sends.
+        var top: ExactText?
+        /// Rows with any part showing.
+        var visibleRows: Set<ExactText> = []
+        /// What part of the history is on screen.
+        var geometry: ScrollGeometry?
     }
 
     private enum BottomProximity {
@@ -728,6 +738,14 @@ private struct ConversationHistoryContent: View, Equatable {
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("conversation-card-" + row.id.rawValue)
                             .id(row.id)
+                            .onScrollVisibilityChange(threshold: 0.01) { isVisible in
+                                if isVisible {
+                                    arrivalRest.visibleRows.insert(row.id)
+                                } else {
+                                    arrivalRest.visibleRows.remove(row.id)
+                                }
+                            }
+                            .onDisappear { arrivalRest.visibleRows.remove(row.id) }
                             .background {
                                 if focusScrollSampling.shouldMeasureTurnFrames, row.pending == nil {
                                     GeometryReader { geometry in
@@ -759,7 +777,6 @@ private struct ConversationHistoryContent: View, Equatable {
                     }
                 }
                 .scrollTargetLayout()
-                .id(listGeneration)
             }
             .padding(.horizontal, 16)
             // Keep the top and side gaps equal inside presented Chat, and
@@ -771,6 +788,7 @@ private struct ConversationHistoryContent: View, Equatable {
                 jumpLabelSize: jumpLabelSize,
                 jumpToBottom: {
                     openingPosition.movedByUser()
+                    arrivalRest.top = nil
                     activatePassivePushContent()
                     withAnimation(.easeInOut(duration: 0.35)) {
                         scrollPosition.scrollTo(edge: .bottom)
@@ -788,6 +806,9 @@ private struct ConversationHistoryContent: View, Equatable {
             }
             .scrollDismissesKeyboard(.interactively)
             .scrollPosition($scrollPosition, anchor: .top)
+            .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { _, geometry in
+                arrivalRest.geometry = geometry
+            }
             .onScrollGeometryChange(for: BottomProximity.self) { geometry in
                 BottomProximity(geometry)
             } action: { _, proximity in
@@ -815,7 +836,8 @@ private struct ConversationHistoryContent: View, Equatable {
             } action: { _, isAtNewestTurn in
                 focusTurnTracker.updateIsAtNewestTurn(isAtNewestTurn)
             }
-            .onScrollPhaseChange { _, phase in
+            .onScrollPhaseChange { _, phase, context in
+                if phase == .idle { updateIsAwayFromBottom(context.geometry) }
                 focusScrollSampling.phaseChanged(isIdle: phase == .idle)
                 if canReportItemFocus, phase != .idle {
                     NativeFocusReporter.shared.conversationScrollBegan(
@@ -824,6 +846,7 @@ private struct ConversationHistoryContent: View, Equatable {
                 }
                 if phase == .interacting {
                     openingPosition.movedByUser()
+                    arrivalRest.top = nil
                     activatePassivePushContent()
                 }
                 if phase == .idle { saveViewingPosition(in: turnIDs) }
@@ -874,6 +897,11 @@ private struct ConversationHistoryContent: View, Equatable {
                     if thread.localSubmissions?[entry] != nil { return }
                 default: break
                 }
+                if case .newest = move, previous.loaded, current.loaded, terminalLabel == nil,
+                   let first = firstArrival(after: previous, in: current) {
+                    scrollToArrival(first)
+                    return
+                }
                 applyPosition(move, proxy: proxy)
             }
             .onChange(of: scenePhase) { _, phase in
@@ -887,13 +915,81 @@ private struct ConversationHistoryContent: View, Equatable {
 
     /// Brings the message the person just sent into view.
     private func showOwnMessage() {
-        if isAwayFromBottom, scrollPosition.edge != .bottom {
-            // Sent while reading further up. The rows below have only estimated
-            // heights, so scrolling there can stop past the real end, where nothing
-            // is drawn until the person scrolls. Lay the list out from its end.
-            listGeneration += 1
-            scrollPosition = ScrollPosition(idType: ExactText.self, edge: .bottom)
-        } else {
+        arrivalRest.top = nil
+        guard isAwayFromBottom, scrollPosition.edge != .bottom,
+              let sent = transcript.rows(thread: thread, pending: pendingSubmissions).last?.id else {
+            scrollPosition.scrollTo(edge: .bottom)
+            return
+        }
+        // Sent while reading further up. Aim at the message, whose row is real,
+        // then hold the end.
+        scrollPosition = ScrollPosition(id: sent, anchor: .bottom)
+        Task {
+            let end = ScrollPosition(idType: ExactText.self, edge: .bottom)
+            try? await Task.sleep(for: .milliseconds(50))
+            guard !scrollPosition.isPositionedByUser, arrivalRest.top == nil else { return }
+            scrollPosition = end
+            try? await Task.sleep(for: .milliseconds(150))
+            await settle(on: sent, at: end) { arrivalRest.top == nil }
+        }
+    }
+
+    /// A scroll to a long reply can pass the end and leave it in one update, and
+    /// then only the first of the two is reported. So look again once it is still.
+    private func updateIsAwayFromBottom(_ geometry: ScrollGeometry) {
+        let proximity = BottomProximity(geometry)
+        if proximity != .between { isAwayFromBottom = proximity == .away }
+    }
+
+    /// Makes sure a scroll ended with its row showing. Rows further down have only
+    /// estimated heights, so a scroll can stop screens past the last message, where
+    /// nothing is drawn and no height is ever corrected. Going back up until a row
+    /// shows corrects them, and then the same place is the right one.
+    private func settle(on row: ExactText, at place: ScrollPosition, while isWanted: () -> Bool) async {
+        var back = arrivalRest.geometry?.containerSize.height ?? 0
+        for _ in 0..<20 {
+            guard isWanted(), !scrollPosition.isPositionedByUser else { return }
+            let isHeld = scrollPosition.edge == place.edge
+            if isHeld, arrivalRest.visibleRows.contains(row) { return }
+            if arrivalRest.visibleRows.isEmpty {
+                scrollPosition.scrollTo(y: max(0, (arrivalRest.geometry?.contentOffset.y ?? 0) - back))
+                back *= 2
+            } else if isHeld, place.edge != nil {
+                scrollPosition = ScrollPosition(id: row, anchor: .bottom)
+            } else {
+                scrollPosition = place
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    private func firstArrival(after previous: ConversationOpeningPosition.History,
+                              in current: ConversationOpeningPosition.History) -> ExactText? {
+        let known = Set(previous.turns.map(\.id))
+        return current.turns.reversed().prefix { !known.contains($0.id) }
+            .last { $0.author == .origin || $0.author == .agent }?.id
+    }
+
+    /// Shows an agent's message, but scrolls no further than its top, so a message
+    /// taller than the chat is read from its start. The scroll stops at the end of
+    /// the history by itself for one that fits. Until the end has been shown, later
+    /// arrivals keep the first one's top.
+    private func scrollToArrival(_ first: ExactText) {
+        // The new message has already made the history taller, so a held end counts.
+        let wasAtEnd = arrivalRest.geometry?.showsEnd != false || scrollPosition.edge == .bottom
+        let top = wasAtEnd ? first : arrivalRest.top ?? first
+        arrivalRest.top = top
+        scrollPosition.scrollTo(id: transcript.presentationID(for: top), anchor: .top)
+        Task {
+            // A message that fits leaves the chat at its end, which it then holds.
+            try? await Task.sleep(for: .milliseconds(200))
+            await settle(on: transcript.presentationID(for: top),
+                         at: ScrollPosition(id: transcript.presentationID(for: top), anchor: .top)) {
+                arrivalRest.top == top
+            }
+            guard arrivalRest.top == top, let geometry = arrivalRest.geometry else { return }
+            updateIsAwayFromBottom(geometry)
+            guard geometry.showsEnd else { return }
             scrollPosition.scrollTo(edge: .bottom)
         }
     }
@@ -953,6 +1049,14 @@ private struct ConversationHistoryContent: View, Equatable {
 
     private func activatePassivePushContent() {
         NativePushedViewCoordinator.shared.contentWasTouched(key)
+    }
+}
+
+private extension ScrollGeometry {
+    /// Nothing is left to scroll. The container's height leaves out the top margin.
+    var showsEnd: Bool {
+        contentSize.height + contentInsets.bottom - contentOffset.y - containerSize.height
+            < contentInsets.top + 2
     }
 }
 
