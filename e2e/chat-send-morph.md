@@ -16,8 +16,9 @@ crossfade (0.16 s).
   (0.25 s) while the field is already travelling, so sending never waits.
 - A message sent while reading further up doesn't glide there: the rows between
   have only estimated heights, and a scroll could stop past the end with
-  nothing on screen. The history is laid out again from its end, and the field
-  still travels into its bubble.
+  nothing on screen. The history jumps to the sent message's own row. If no row
+  is showing then, it steps back up until one is and goes to the end again. The
+  field still travels into its bubble.
 - If the bubble moves while the copy is in flight (the history gliding up, the
   keyboard), the same spring retargets instead of jumping, and the copy lands
   only once it has reached the bubble's newest place.
