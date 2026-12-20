@@ -680,13 +680,6 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         return row.threadID
     }
 
-    private var threadSelection: Binding<InboxSelection?> {
-        Binding(get: { selection }, set: { next in
-            guard next != selection else { return }
-            navigate(to: next)
-        })
-    }
-
     /// The list's Inbox | Replied switch. Switching keeps each list's own
     /// remembered detail (switchBrowsingTab) and starts the other list
     /// unfiltered, as switching tabs did.
@@ -1026,10 +1019,11 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
     }
 
-    private func inboxThread(_ thread: InboxThreadID, isCompact: Bool) -> some View {
+    private func inboxThread(_ thread: InboxThreadID) -> some View {
         InboxThreadList(thread: thread, rows: conversationStore?.inboxThreadRows(for: thread) ?? [],
-                        selected: threadSelection,
-                        open: isCompact ? { navigate(to: .request($0)) } : nil)
+                        selected: selection) { key in
+            if selection != .request(key) { navigate(to: .request(key)) }
+        }
     }
 
     @ViewBuilder
@@ -1043,7 +1037,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     NavigationStack(path: $navigation.compactThreadPath) {
                         inboxSidebar(for: tab, layout: layout)
                             .navigationDestination(for: InboxThreadID.self) { thread in
-                                inboxThread(thread, isCompact: true)
+                                inboxThread(thread)
                             }
                     }
                 } detail: {
@@ -1065,7 +1059,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             inboxSidebar(for: tab, layout: layout)
         } content: {
             if let thread = navigation.openThread {
-                inboxThread(thread, isCompact: false)
+                inboxThread(thread)
                     .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 400)
             } else {
                 // SwiftUI drops the empty content pane when given a zero width.

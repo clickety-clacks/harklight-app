@@ -38,8 +38,8 @@ enum InboxThreadProjection {
 struct InboxThreadList: View {
     let thread: InboxThreadID
     let rows: [InboxRequestRow]
-    @Binding var selected: InboxSelection?
-    let open: ((RequestKey) -> Void)?
+    let selected: InboxSelection?
+    let open: (RequestKey) -> Void
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: HarklightDesignSource.Appearance {
@@ -47,11 +47,18 @@ struct InboxThreadList: View {
     }
 
     var body: some View {
-        List(selection: $selected) {
+        List {
             Section {
                 ForEach(rows) { row in
-                    messageRow(row)
-                    .tag(InboxSelection.request(row.key))
+                    Button {
+                        open(row.key)
+                    } label: {
+                        InboxThreadMessageRow(
+                            row: row, isCurrent: selected == .request(row.key),
+                            joinsPrevious: row.id != rows.first?.id,
+                            joinsNext: row.id != rows.last?.id)
+                    }
+                    .buttonStyle(.plain)
                     .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
@@ -84,21 +91,6 @@ struct InboxThreadList: View {
         .background { palette.background.ignoresSafeArea() }
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("inbox-thread-list")
-    }
-
-    @ViewBuilder
-    private func messageRow(_ row: InboxRequestRow) -> some View {
-        let label = InboxThreadMessageRow(
-            row: row, isCurrent: selected == .request(row.key),
-            joinsPrevious: row.id != rows.first?.id, joinsNext: row.id != rows.last?.id)
-        if let open {
-            Button { open(row.key) } label: { label }
-                .buttonStyle(.plain)
-        } else {
-            NavigationLink(value: InboxSelection.request(row.key)) { label }
-                .buttonStyle(.plain)
-                .navigationLinkIndicatorVisibility(.hidden)
-        }
     }
 }
 
