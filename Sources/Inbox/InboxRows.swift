@@ -58,6 +58,9 @@ struct InboxRequestRow: Identifiable {
     var inboxReplyPriorities: [UInt64: InboxMessagePriority] = [:]
     var inboxReplyScores: [UInt64: Double] = [:]
     var thread: ExactText? = nil
+    /// The thread the sender named, kept after the message is answered or
+    /// closed. `thread` groups the Inbox and covers only waiting messages.
+    var threadName: ExactText? = nil
     var hasInboxViewEntry = false
     var duePhrase: InboxDuePhrase.Presentation? = nil
     var orderingReason: String? = nil
