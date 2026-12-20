@@ -337,6 +337,7 @@ final class MessageFilePlacementUITests: XCTestCase {
             XCTAssertTrue(first.waitForExistence(timeout: 15))
             XCTAssertTrue(second.waitForExistence(timeout: 15))
             XCTAssertLessThan(first.frame.minY, second.frame.minY)
+            XCTAssertTrue(app.images.matching(identifier: "inline-image-file-image").firstMatch.waitForExistence(timeout: 15))
             XCTAssertTrue(app.textViews.containing(NSPredicate(format: "value CONTAINS %@", "Missing readable")).firstMatch.exists)
             app.terminate()
         }

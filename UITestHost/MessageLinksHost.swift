@@ -1,4 +1,5 @@
 import AttentionDomain
+import CryptoKit
 import HarklightNativeRelay
 import ObjectiveC
 import SwiftUI
@@ -88,10 +89,30 @@ private final class MessageLinksFixture {
         let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
         var model = ServerModelV2Store(fileURL: nil)
         let fileMode = ProcessInfo.processInfo.environment["MESSAGE_FILES_ENABLED"]
-        let files: [[String: Any]] = fileMode == nil ? [] : [
-            ["file_id": "file-doc", "name": "Guide.pdf", "size": 3, "sha256": "abc", "content_type": "application/pdf"],
-            ["file_id": "file-image", "name": "Photo.png", "size": 3, "sha256": "def", "content_type": "image/png"]
-        ]
+        var files: [[String: Any]] = []
+        if fileMode != nil {
+            let picture = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 80)).image { renderer in
+                UIColor.systemBlue.setFill()
+                renderer.fill(CGRect(x: 0, y: 0, width: 120, height: 80))
+            }.pngData()!
+            let document = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 240, height: 320)).pdfData { renderer in
+                renderer.beginPage()
+                ("File placement guide" as NSString).draw(at: CGPoint(x: 20, y: 20), withAttributes: nil)
+            }
+            let storage = try ConversationFileStorage(identity: context.identity)
+            for (id, name, type, bytes) in [
+                ("file-doc", "Guide.pdf", "application/pdf", document),
+                ("file-image", "Photo.png", "image/png", picture)
+            ] {
+                let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+                files.append(["file_id": id, "name": name, "size": bytes.count,
+                    "sha256": digest, "content_type": type])
+                let file = ConversationFile(id: ExactText(id), name: ExactText(name),
+                    byteCount: UInt64(bytes.count), sha256: ExactText(digest),
+                    content: .v2Download(FileDownloadID(ExactText(id)), contentType: type))
+                try bytes.write(to: storage.previewDestination(for: file))
+            }
+        }
         let messages: [String: [String: Any]] = [
             "request": ["title": "Example request", "body": text, "answer_ui": [
                 "schema": "attention-client.actions/1", "actions": [["id": "reply", "label": "Reply", "kind": "text"]]]],
