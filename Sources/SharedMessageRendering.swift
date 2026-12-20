@@ -1064,6 +1064,11 @@ enum MessageFilePlacement {
     }
     private static let cache = Cache()
 
+    static func unavailableText(_ marker: String) -> String {
+        guard let start = marker.firstIndex(of: "["), let end = marker.lastIndex(of: "]"), start < end else { return marker }
+        return String(marker[marker.index(after: start)..<end]) + " (attachment not available)"
+    }
+
     static func removingFile(at index: Int, from source: String) -> String {
         blocks(source).map { block in
             guard let position = block.index else { return block.text }
@@ -1132,7 +1137,8 @@ struct InlineMessageBody: View {
                     if let index = block.index, index <= files.count {
                         InlineMessageFileCard(file: files[index - 1], loader: loader)
                     } else {
-                        SystemDetectedMessageBody(text: block.text, foregroundColor: foregroundColor)
+                        SystemDetectedMessageBody(text: block.index == nil ? block.text : MessageFilePlacement.unavailableText(block.text),
+                            foregroundColor: foregroundColor)
                     }
                 }
                 if showUnplacedFiles {
@@ -1166,7 +1172,7 @@ struct InlineMessageFileCard: View {
         if case let .v2Download(_, type) = file.content {
             return type?.hasPrefix("image/") == true && type != "image/svg+xml"
         }
-        return ["png", "jpg", "jpeg", "gif", "webp", "heic"].contains((file.name.rawValue as NSString).pathExtension.lowercased())
+        return ["png", "jpg", "jpeg", "gif", "webp", "heic", "avif"].contains((file.name.rawValue as NSString).pathExtension.lowercased())
     }
 
     var body: some View {
@@ -1216,5 +1222,37 @@ struct InlineMessageFileCard: View {
             openRequest = false
         }
         .quickLookPreview($previewURL)
+    }
+}
+
+
+// Body placements use revision.files; Item.files may also include old form resources.
+struct RevisionMessageBody: View {
+    let text: String
+    let key: RequestKey
+    let revision: UInt64
+    let store: LivePresentationStore
+    var foregroundColor: Color = .primary
+    @State private var files: [ConversationFile] = []
+
+    var body: some View {
+        InlineMessageBody(text: text, files: files, enabled: store.messageFilesEnabled,
+            foregroundColor: foregroundColor,
+            loader: { file in try await store.prepareConversationPreview(file, for: key, revision: revision) },
+            showUnplacedFiles: true)
+        .task(id: RevisionLoad(text: text, key: key, revision: revision, enabled: store.messageFilesEnabled)) {
+            files = []
+            guard store.messageFilesEnabled else { return }
+            let loaded = await store.messageBodyFiles(for: key, revision: revision)
+            guard !Task.isCancelled else { return }
+            files = loaded
+        }
+    }
+
+    private struct RevisionLoad: Equatable {
+        let text: String
+        let key: RequestKey
+        let revision: UInt64
+        let enabled: Bool
     }
 }

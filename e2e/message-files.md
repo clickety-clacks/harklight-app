@@ -7,7 +7,7 @@ The Server owns rollout; its default remains off.
 
 A standalone Markdown image or link paragraph whose destination is attachment:N
 selects the one-based position in that exact entry's ordered files. Top-level
-messages use that revision's deliveredFiles; Chat uses that turn's files.
+messages use the exact revision.files from the revision API or its cached revision turn; Chat uses that turn's files.
 Fenced code, indented code, inline markers, zero, invalid indices and missing
 files remain readable text. Documents use open cards, images use the existing
 authenticated file cache and image decoder. Cards open with the existing native
@@ -31,11 +31,10 @@ the Server/Hosted contract and isolated end-to-end stack.
 Quota contract: storage_quota_exceeded is a deliberate retry condition on both
 upload admission and Chat commit. Native retains the operation, text, file bytes
 and already staged handles; it shows the storage-full message and Retry/Edit
-instead of automatically retrying. A billing action requires an explicit
-can_upgrade_storage: true plus billing_url in that quota response. Without that
-payer entitlement the app offers no upgrade action. Hosted and Server must
-supply those fields consistently; the native client does not infer payer status
-from a URL or from an account name.
+instead of automatically retrying. A Manage storage action requires billing_url in the quota response.
+Server supplies that URL only for a Hosted personal owner or team billing admin.
+No URL means no billing action. The client does not infer payer status from an
+account name. Hosted owns which changes are available on that billing page.
 
 Native queue integration coverage in QueuedReplyUploadsTests:
 - testQuotaAtUploadRetainsDraftAndRetriesWithSameUploadKey

@@ -128,18 +128,22 @@ private final class MessageLinksFixture {
         for (index, (id, message)) in messages.enumerated() {
             let rev = UInt64(index + 1)
             let item: [String: Any] = ["item_id": id, "rev": rev, "sender": "example", "request_revision": 1,
-                "message": message, "files": files, "seen": false,
+                "message": message, "files": files + (fileMode == nil ? [] : [
+                    ["file_id": "inherited-form-file", "name": "Old-form.pdf", "size": 1, "sha256": String(repeating: "0", count: 64)]
+                ]), "seen": false,
                 "chat": ["started": id == "request", "available": true],
                 "rank": ["key": id, "section": "current"]]
             try model.apply([.init(rev: rev, kind: "item",
                                    data: JSONSerialization.data(withJSONObject: item))], cursor: rev)
         }
         // An opened message reads its chat as a page.
-        let entries = ["person", "origin"].enumerated().map { position, author -> [String: Any] in
-            ["entry_id": "entry-\(author)", "item_id": "request", "rev": position + 4, "position": position + 1,
+        var entries = ["person", "origin"].enumerated().map { position, author -> [String: Any] in
+            ["entry_id": "entry-\(author)", "item_id": "request", "rev": position + 5, "position": position + 2,
              "kind": "reply", "author": author, "request_revision": 1, "text": text, "files": files.reversed().map { $0 }]
         }
-        try model.apply(APIEntriesPage(json: Self.json(["rev": 5, "entries": entries, "older": false])),
+        entries.insert(["entry_id": "revision-1", "item_id": "request", "rev": 4, "position": 1,
+            "kind": "revision", "author": "origin", "request_revision": 1, "files": files], at: 0)
+        try model.apply(APIEntriesPage(json: Self.json(["rev": 6, "entries": entries, "older": false])),
                         of: ExactText("request"))
         try domain.restoreCachedServerState(
             ServerModelV2Projection.cachedState(model.snapshot, identity: context.identity), context: context)

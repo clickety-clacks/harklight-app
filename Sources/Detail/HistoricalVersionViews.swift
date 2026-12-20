@@ -30,10 +30,7 @@ struct HistoricalAnswerDraftView: View {
             Text(MessageMarkdown.title(request.title?.rawValue ?? "Earlier question"))
                 .harklightMessageFont(.headline, relativeTo: .headline, weight: .semibold)
             if let body = request.body {
-                InlineMessageBody(text: body.rawValue, files: request.deliveredFiles,
-                    enabled: store.messageFilesEnabled,
-                    loader: { file in try await store.prepareConversationPreview(file, for: request.key, revision: request.requestRevision) },
-                    showUnplacedFiles: true)
+                RevisionMessageBody(text: body.rawValue, key: request.key, revision: request.requestRevision, store: store)
                     .harklightType(.messageBody, scalesWithMessageText: true, standardFont: .body)
             }
             Text(retracted ? "Saved answer · request retracted. Its original wording and choices are retained." : "Not delivered · this selection belongs to the earlier question")
@@ -189,8 +186,7 @@ private struct HistoricalMessageVersionView: View {
                 HistoricalMessageOverview(version: request.requestRevision,
                     title: request.title?.rawValue ?? "Message",
                     messageBody: request.body?.rawValue, stake: request.stakeText?.rawValue,
-                    files: request.deliveredFiles, enabled: store.messageFilesEnabled,
-                    loader: { file in try await store.prepareConversationPreview(file, for: request.key, revision: request.requestRevision) })
+                    key: request.key, store: store)
                 HistoricalMessageReadOnlyResponse(request: request, store: store)
             }
             .frame(maxWidth: 680, alignment: .leading)
@@ -206,9 +202,8 @@ private struct HistoricalMessageOverview: View {
     let title: String
     let messageBody: String?
     let stake: String?
-    let files: [ConversationFile]
-    let enabled: Bool
-    let loader: SenderPictureLoader
+    let key: RequestKey
+    let store: LivePresentationStore
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -221,7 +216,7 @@ private struct HistoricalMessageOverview: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("historical-version-title")
             if let messageBody {
-                InlineMessageBody(text: messageBody, files: files, enabled: enabled, loader: loader, showUnplacedFiles: true)
+                RevisionMessageBody(text: messageBody, key: key, revision: version, store: store)
                     .harklightType(.messageBody, scalesWithMessageText: true, standardFont: .body)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)

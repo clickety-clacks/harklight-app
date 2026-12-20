@@ -342,6 +342,20 @@ final class LivePresentationStore {
     private(set) var sendingAnswerIntentIDs: Set<UUID> = []
     private(set) var retryingCleanupRequests: Set<RequestKey> = []
     @ObservationIgnored private let featureFlags: RemoteFeatureFlags
+    func messageBodyFiles(for key: RequestKey, revision: UInt64) async -> [ConversationFile] {
+        guard messageFilesEnabled else { return [] }
+        if let turn = conversationThreads[key]?.turns.first(where: {
+            $0.kind == .revision && $0.binding.revision == revision && $0.author == .origin
+        }) { return turn.files }
+        guard permitsDelivery, !isReadOnly,
+              let document = try? await NativeRelayLifecycle.shared.messageRevision(item: key.messageID,
+                  revision: revision, expected: profileContext) else { return [] }
+        return document.files.map { file in
+            ConversationFile(id: file.fileID.value, name: file.name, byteCount: file.size,
+                sha256: ExactText(file.sha256), content: .v2Download(file.fileID, contentType: file.contentType))
+        }
+    }
+
     func storageBillingURL(for key: RequestKey) -> URL? {
         NativeRelayLifecycle.shared.storageBillingURL(for: key.messageID, expected: profileContext)
     }

@@ -197,9 +197,7 @@ struct ProgressMessageDetail: View {
                 if let bodyText = request.body?.rawValue, !bodyText.isEmpty {
                     Group {
                         if store.messageFilesEnabled {
-                            InlineMessageBody(text: bodyText, files: request.deliveredFiles, enabled: true,
-                                loader: { file in try await store.prepareConversationPreview(file, for: request.key, revision: request.requestRevision) },
-                                showUnplacedFiles: true)
+                            RevisionMessageBody(text: bodyText, key: request.key, revision: request.requestRevision, store: store)
                         } else {
                             Text(MessageTextLinks.attributed(bodyText))
                         }

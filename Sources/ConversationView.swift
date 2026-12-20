@@ -1306,7 +1306,7 @@ private struct ConversationPendingSubmissionView: View {
             }
             if case let .rejected(reason) = submission.disposition, !actions.isClosed {
                 if reason.rawValue == "storage_quota_exceeded", let storageBillingURL {
-                    Link("Upgrade storage", destination: storageBillingURL)
+                    Link("Manage storage", destination: storageBillingURL)
                         .accessibilityIdentifier("conversation-storage-upgrade")
                 }
                 ConversationRejectedActions(
@@ -1361,7 +1361,7 @@ enum ConversationDraftPresentationText {
         case "already_closed": "Chat closed. Your message is saved."
         case "not_found": "This request is no longer available. Your message is saved."
         case "forbidden": "The server did not allow this message. Your message is saved."
-        case "storage_quota_exceeded": "Storage is full. Your message and files are saved. Edit the message or retry after space is available."
+        case "storage_quota_exceeded": "Storage is full. Your message and files are saved. Ask your billing manager for space, edit the message, or retry when space is available."
         case "payload_too_large": "An attachment is too large for this server. Your message and files are saved."
         case "attachment_unavailable": "A saved attachment could not be read. Edit the message to remove or add it again. Your text is saved."
         case "stale_revision": "This request changed before the message was sent. Your message is saved."
@@ -2381,6 +2381,7 @@ private struct ConversationTurnView: View {
     var fileLoader: SenderPictureLoader? = nil
     var storageBillingURL: URL? = nil
     @State private var availablePreviews: Set<ExactText> = []
+    @State private var placedFileIDs: Set<ExactText> = []
     var isUnread = false
     var pendingActions: ConversationPendingActions? = nil
     @Environment(\.chatUsesPresentationCorners) private var usesPresentationCorners
@@ -2466,17 +2467,18 @@ private struct ConversationTurnView: View {
                             InlineMessageBody(text: turn.text.rawValue, files: turn.files, enabled: true, loader: fileLoader)
                         } else {
                             Text(MessageMarkdown.attributed(turn.text.rawValue))
+                                .accessibilityIdentifier("conversation-turn-" + turn.id.rawValue)
                         }
                     }
                         .harklightType(.chatTurn, scalesWithMessageText: true)
                         .foregroundStyle(.hkText)
                         .textSelection(.enabled)
                         .chatSendMorphBubbleText(morphRowID ?? turn.id)
-                        .accessibilityIdentifier("conversation-turn-" + turn.id.rawValue)
                 }
             }
             ForEach(turn.kind == .unrecognized ? [] : attachments) { attachment in
                 let file = attachment.file
+                if !messageFilesEnabled || !placedFileIDs.contains(file.id) {
                 Button { inspect(file, turn.binding.revision) } label: {
                     HStack(spacing: 10) {
                         ConversationAttachmentThumbnail(file: attachment.preview, local: local, storage: thumbnailStorage) { available in
@@ -2493,6 +2495,7 @@ private struct ConversationTurnView: View {
                 .font(.caption).buttonStyle(.plain)
                 .accessibilityIdentifier("conversation-attachment-" + attachment.id.rawValue)
                 .accessibilityValue(availablePreviews.contains(attachment.preview.id) ? "Image preview available" : "")
+                }
                 if let pending {
                     ConversationFileUploadCaption(file: file, state: pending.fileUploadStates?[file.id] ?? .waiting,
                         completed: pending.fileUploadStates?.values.filter { $0 == .uploaded }.count ?? 0,
@@ -2503,6 +2506,12 @@ private struct ConversationTurnView: View {
                 }
             }
             .chatSendMorphInfo(morphRowID ?? turn.id)
+            .task(id: turn) {
+                let positions = MessageFilePlacement.blocks(turn.text.rawValue).compactMap(\.index)
+                placedFileIDs = Set(positions.compactMap { index in
+                    index <= turn.files.count ? turn.files[index - 1].id : nil
+                })
+            }
             if isOwnTurn {
                 ZStack(alignment: .topLeading) {
                     if let pending, let pendingActions {

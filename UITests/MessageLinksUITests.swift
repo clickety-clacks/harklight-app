@@ -325,7 +325,7 @@ final class MessageFilePlacementUITests: XCTestCase {
         app.launchEnvironment["MESSAGE_LINKS_SURFACE"] = surface
         app.launchEnvironment["MESSAGE_FILES_ENABLED"] = enabled ? "true" : "false"
         app.launchEnvironment["MESSAGE_FILES_DRAFT"] = draft ? "true" : "false"
-        app.launchEnvironment["MESSAGE_LINKS_TEXTS"] = #"["Before file\n\n[Open](attachment:1)\n\nAfter file\n\n![Picture](attachment:2)\n\n[Missing readable](attachment:9)"]"#
+        app.launchEnvironment["MESSAGE_LINKS_TEXTS"] = #"["Before file\n\n[Open](attachment:1)\n\nAfter file\n\n![Picture](attachment:2)\n\n[Missing readable](attachment:3)"]"#
         app.launch()
         return app
     }
@@ -337,6 +337,7 @@ final class MessageFilePlacementUITests: XCTestCase {
             let second = app.buttons.matching(identifier: surface == "chat" ? "inline-file-file-doc" : "inline-file-file-image").firstMatch
             XCTAssertTrue(first.waitForExistence(timeout: 15))
             XCTAssertTrue(second.waitForExistence(timeout: 15))
+            XCTAssertFalse(app.buttons["inline-file-inherited-form-file"].exists)
             XCTAssertLessThan(first.frame.minY, second.frame.minY)
             XCTAssertTrue(app.images.matching(identifier: "inline-image-file-image").firstMatch.waitForExistence(timeout: 15))
             XCTAssertTrue(app.descendants(matching: .any).matching(

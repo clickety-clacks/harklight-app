@@ -1309,6 +1309,14 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         return ServerModelV2Projection.key(for: item.itemID, sender: item.sender, identity: context.identity)
     }
 
+    public func messageRevision(itemID: ExactText, revision: UInt64) async throws -> APIRevision {
+        let item = ClientAPIWrites.component(itemID)
+        let response = try await transport.send(.get("/v2/items/\(item)/revisions/\(revision)"))
+        let document = try APIRevision(json: JSONValue.parse(response.body))
+        guard document.requestRevision == revision else { throw ClientAPIModelError.invalid("revision.request_revision") }
+        return document
+    }
+
     public func resolveShowItem(itemID: ExactText) async throws -> APIItem? {
         // A held Show can outlive its item. Check the active account even
         // when a cached copy exists.

@@ -168,7 +168,7 @@ public struct APIError: Error, Equatable, Sendable {
         self.init(status: status, token: token, retryable: retryable,
                   requestID: requestID ?? bodyRequestID, retryAfter: retryAfter,
                   field: object?["field"] as? String, isAccountSearch: isAccountSearch,
-                  storageBillingURL: token == .storageQuotaExceeded && object?["can_upgrade_storage"] as? Bool == true
+                  storageBillingURL: token == .storageQuotaExceeded
                     ? (object?["billing_url"] as? String).flatMap(URL.init(string:)) : nil)
     }
 

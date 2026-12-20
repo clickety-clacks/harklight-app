@@ -2146,6 +2146,13 @@ final class NativeRelayLifecycle {
         await v2Connection?.sendSavedConversationReads()
     }
 
+    func messageRevision(item: ExactText, revision: UInt64, expected: ProfileContext) async throws -> APIRevision {
+        guard context == expected, let connection = v2Connection else { throw ClientConnectionError.inactive }
+        let document = try await connection.messageRevision(itemID: item, revision: revision)
+        guard context == expected, v2Connection === connection else { throw ClientConnectionError.inactive }
+        return document
+    }
+
     func fetchConversationFile(_ file: ConversationFile, to destination: URL, expected: ProfileContext) async throws {
         guard context == expected, let connection = v2Connection else { throw ClientConnectionError.inactive }
         guard case let .v2Download(id, contentType) = file.content else { throw CocoaError(.fileReadUnsupportedScheme) }
