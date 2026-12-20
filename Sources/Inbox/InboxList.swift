@@ -13,7 +13,7 @@ struct AnimatedInboxRows<Row: Identifiable, Content: View>: View {
     /// Changes when rows are added that are not news (the next page of
     /// History): the list takes them as they are, without motion.
     var quietGeneration = 0
-    @ViewBuilder let content: ([Row], Set<Row.ID>) -> Content
+    @ViewBuilder let content: ([Row], Set<Row.ID>, Bool) -> Content
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
@@ -30,7 +30,9 @@ struct AnimatedInboxRows<Row: Identifiable, Content: View>: View {
 
     var body: some View {
         let ids = rows.map(\.id)
-        content(currentRows(ids: ids), reduceMotion ? [] : shrinking)
+        let shown = currentRows(ids: ids)
+        let hasSettled = reduceMotion || (!animating && shown.map(\.id) == ids)
+        content(shown, reduceMotion ? [] : shrinking, hasSettled)
             .transaction { transaction in
                 if reduceMotion {
                     transaction.animation = nil
@@ -195,7 +197,7 @@ struct InboxListMotionTestFixture: View {
                 .disabled(useUpdate)
             Text(observations.joined(separator: ";"))
                 .accessibilityIdentifier("motion-observations")
-            AnimatedInboxRows(rows: rows(), rollbackKeys: [], requestKeys: { [$0.key] }) { shown, shrinking in
+            AnimatedInboxRows(rows: rows(), rollbackKeys: [], requestKeys: { [$0.key] }) { shown, shrinking, _ in
                 let ids = shown.map { $0.key.messageID.rawValue }.joined()
                 let hidden = shrinking.map(\.messageID.rawValue).sorted().joined()
                 let observation = ids + ":" + hidden
@@ -1234,11 +1236,11 @@ struct InboxList: View {
         })
         AnimatedInboxRows(rows: desired, rollbackKeys: pending, requestKeys: \.requestKeys,
                           quietGeneration: shownHistory) {
-            shown, shrinking in
+            shown, shrinking, hasSettled in
             stagedList(for: tab, using: proxy, shown: shown, shrinking: shrinking,
                        progressRowCount: progressRows.count, localReplies: localReplies,
                        desiredNormalEntries: normalEntries, loadsMoreHistoryAfter: paged.loadsMoreAfter,
-                       shownHistoryLimit: paged.shown)
+                       shownHistoryLimit: paged.shown, hasSettled: hasSettled)
         }
         .id(tab)
     }
@@ -1248,7 +1250,7 @@ struct InboxList: View {
                             progressRowCount: Int, localReplies: [ReplyItemEntry],
                             desiredNormalEntries: [InboxNormalListDisplayEntry],
                             loadsMoreHistoryAfter: InboxNormalListDisplayEntry.ID?,
-                            shownHistoryLimit: Int) -> some View {
+                            shownHistoryLimit: Int, hasSettled: Bool) -> some View {
         let repliesByParent = Dictionary(uniqueKeysWithValues: localReplies.map { ($0.parent, $0) })
         let shownProgressRows = shown.compactMap {
             if case let .progress(row) = $0 { return row }
@@ -1274,7 +1276,9 @@ struct InboxList: View {
             ? LastViewedRestorePlan.renderedScrollTarget(lastViewedSelection, in: tab,
                 entries: normalEntries)
             : nil
-        let pendingSortScroll = sortScroll.pending
+        // A sort request stays pending while the list is still displaying or
+        // animating the previous order.
+        let pendingSortScroll = hasSettled ? sortScroll.pending : nil
         let historyIDs = freeHistoryIDs
         return List(selection: listSelection) {
             if let digest {

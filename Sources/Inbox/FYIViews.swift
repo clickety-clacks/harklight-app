@@ -447,7 +447,7 @@ struct FYIList: View {
         let palette = HarklightDesignSystem.palette(for: colorScheme)
         let disabledReason = acknowledges ? nil : markAllDisabledReason
         AnimatedInboxRows(rows: projection.sorted(order), rollbackKeys: projection.rollbackKeys,
-                          requestKeys: { [$0.id] }) { shown, shrinking in
+                          requestKeys: { [$0.id] }) { shown, shrinking, _ in
             List(shown) { item in
                 fyiRow(item, foregroundColor: isReplied ? palette.secondary : palette.text)
                     .inboxRowMotion(shrinking: shrinking.contains(item.id))
