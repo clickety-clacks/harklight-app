@@ -1350,6 +1350,12 @@
           "symbol": "checkmark",
           "title": "No question mark while a response sends",
           "detail": "Tapping Seen, Acknowledge or an answer no longer briefly shows a question mark. The question mark now appears only when a response could not be confirmed."
+        },
+        {
+          "id": "inline-message-files",
+          "symbol": "doc.richtext",
+          "title": "Files within messages",
+          "detail": "When enabled by your Server, pictures and document cards can appear between message paragraphs. Insert a saved Chat attachment into your message from the composer. If storage is full, your message and files stay saved for editing or retry."
         }
       ]
     }

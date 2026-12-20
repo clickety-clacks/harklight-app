@@ -3245,7 +3245,7 @@ public final class ClientRepository: @unchecked Sendable {
     /// files go back into the composer (ahead of anything already typed
     /// there, so nothing is lost) and it leaves the queue.
     public func editQueuedChatMessage(_ operation: UUID, in request: RequestKey,
-                                      allowUnsentAttachment: Bool = false,
+                                      allowUnsentAttachment: Bool = false, messageFilesEnabled: Bool = false,
                                       context suppliedContext: ProfileContext) throws {
         writerLock.lock()
         defer { writerLock.unlock() }
@@ -3268,10 +3268,15 @@ public final class ClientRepository: @unchecked Sendable {
         let binding = ConversationBinding(request: request, revision: thread.currentRevision)
         var composer = thread.drafts[binding.revision] ?? ConversationDraft(binding: binding)
         let typed = composer.text.rawValue
-        composer.text = typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? message.text : ExactText(message.text.rawValue + "\n\n" + typed)
         let held = Set(composer.files.map(\.id))
-        composer.files = message.files.filter { !held.contains($0.id) } + composer.files
+        let merged = message.files.filter { !held.contains($0.id) } + composer.files
+        let restoredText = messageFilesEnabled
+            ? MessageFilePlacement.remapping(message.text.rawValue, from: message.files, to: merged) : message.text.rawValue
+        let currentText = messageFilesEnabled
+            ? MessageFilePlacement.remapping(typed, from: composer.files, to: merged) : typed
+        composer.text = typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? ExactText(restoredText) : ExactText(restoredText + "\n\n" + currentText)
+        composer.files = merged
         thread.drafts[binding.revision] = composer
         thread.queuedMessages = queue.isEmpty ? nil : queue
         conversation.threads[request] = thread

@@ -442,7 +442,7 @@ public actor ActionOutbox {
             unauthorized = true
             report(entry, phase: "send", error: error, initiator: .deviceRevoked, retryable: false)
             return (false, .failure(error))
-        } catch let error as APIError where error.isPermanent || (error.isOutsideContractClientError &&
+        } catch let error as APIError where error.token == .storageQuotaExceeded || error.isPermanent || (error.isOutsideContractClientError &&
                     noteOutsideContractFailure(entry.idempotencyKey) >= Self.outsideContractAttempts) {
             // A contract refusal is definitive at once. A 4xx outside the
             // contract (no contract body) is retried a few times, then given

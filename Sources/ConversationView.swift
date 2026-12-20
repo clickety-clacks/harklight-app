@@ -719,6 +719,9 @@ private struct ConversationHistoryContent: View, Equatable {
                             morphRowID: row.id,
                             attachments: row.attachments,
                             thumbnailStorage: store.conversationThumbnailStorage,
+                            messageFilesEnabled: store.messageFilesEnabled,
+                            fileLoader: { file in try await store.prepareConversationPreview(file, for: key, revision: row.turn.binding.revision) },
+                            storageBillingURL: store.storageBillingURL(for: key),
                             isUnread: row.turn.isIncomingReply && (row.turn.conversationSequence.map {
                                 $0 > (thread.accountReadThroughConversationSequence ?? 0)
                             } ?? false),
@@ -1249,6 +1252,7 @@ private struct ConversationPendingActions {
 private struct ConversationPendingSubmissionView: View {
     let submission: ConversationPendingSubmission
     let actions: ConversationPendingActions
+    var storageBillingURL: URL? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1301,6 +1305,10 @@ private struct ConversationPendingSubmissionView: View {
                     .accessibilityIdentifier("conversation-pending-retry")
             }
             if case let .rejected(reason) = submission.disposition, !actions.isClosed {
+                if reason.rawValue == "storage_quota_exceeded", let storageBillingURL {
+                    Link("Manage storage", destination: storageBillingURL)
+                        .accessibilityIdentifier("conversation-storage-upgrade")
+                }
                 ConversationRejectedActions(
                     retryLabel: submission.fileUploadStates?.values.contains(.failed) == true ? "Retry upload" : "Retry",
                     retryEnabled: actions.retryEnabled && !["closed", "already_closed", "not_found", "unknown_message"].contains(reason.rawValue),
@@ -1353,6 +1361,7 @@ enum ConversationDraftPresentationText {
         case "already_closed": "Chat closed. Your message is saved."
         case "not_found": "This request is no longer available. Your message is saved."
         case "forbidden": "The server did not allow this message. Your message is saved."
+        case "storage_quota_exceeded": "Storage is full. Your message and files are saved. Ask your billing manager for space, edit the message, or retry when space is available."
         case "payload_too_large": "An attachment is too large for this server. Your message and files are saved."
         case "attachment_unavailable": "A saved attachment could not be read. Edit the message to remove or add it again. Your text is saved."
         case "stale_revision": "This request changed before the message was sent. Your message is saved."
@@ -1682,14 +1691,32 @@ private struct ConversationComposer: View {
                             .overlay(alignment: .topTrailing) {
                                 Button("Remove", systemImage: "xmark.circle.fill") {
                                     guard persistStagedText() else { return }
-                                    store.updateConversation(for: key, revision: revision,
-                                        files: draft.files.filter { $0.id != file.id })
+                                    let remaining = draft.files.filter { $0.id != file.id }
+                                    if store.messageFilesEnabled, let index = draft.files.firstIndex(where: { $0.id == file.id }) {
+                                        let updated = MessageFilePlacement.removingFile(at: index + 1, from: textSession.stagedText)
+                                        if store.updateConversation(for: key, revision: revision, text: updated, files: remaining) {
+                                            textSession.stagedText = updated
+                                            textSession.savedText = updated
+                                        }
+                                    } else {
+                                        store.updateConversation(for: key, revision: revision, files: remaining)
+                                    }
                                 }
                                 .labelStyle(.iconOnly)
                                 .font(.title3)
                                 .foregroundStyle(.hkSecondary, .hkPanel)
                                 .offset(x: 8, y: -8)
                                 .disabled(frozen)
+                            }
+                            if store.messageFilesEnabled {
+                                Button("Insert in message") {
+                                    guard let index = draft.files.firstIndex(where: { $0.id == file.id }) else { return }
+                                    let name = file.name.rawValue.replacingOccurrences(of: "[", with: "").replacingOccurrences(of: "]", with: "")
+                                    textSession.stagedText += (textSession.stagedText.isEmpty ? "" : "\n\n") + "[\(name)](attachment:\(index + 1))\n\n"
+                                    _ = persistStagedText()
+                                }
+                                .font(.caption)
+                                .accessibilityIdentifier("insert-attachment-" + file.id.rawValue)
                             }
                         }
                     }
@@ -2354,7 +2381,11 @@ private struct ConversationTurnView: View {
     var morphRowID: ExactText? = nil
     var attachments: [ConversationTranscriptAttachment] = []
     var thumbnailStorage: ConversationFileStorage? = nil
+    var messageFilesEnabled = false
+    var fileLoader: SenderPictureLoader? = nil
+    var storageBillingURL: URL? = nil
     @State private var availablePreviews: Set<ExactText> = []
+    @State private var placedFileIDs: Set<ExactText> = []
     var isUnread = false
     var pendingActions: ConversationPendingActions? = nil
     @Environment(\.chatUsesPresentationCorners) private var usesPresentationCorners
@@ -2435,16 +2466,23 @@ private struct ConversationTurnView: View {
                     Text("Original answer result: " + status.rawValue).font(.caption.weight(.semibold))
                 }
                 if !turn.text.rawValue.isEmpty, turn.kind != .unrecognized {
-                    Text(MessageMarkdown.attributed(turn.text.rawValue))
+                    Group {
+                        if messageFilesEnabled {
+                            InlineMessageBody(text: turn.text.rawValue, files: turn.files, enabled: true, loader: fileLoader, chatStyle: true)
+                        } else {
+                            Text(MessageMarkdown.attributed(turn.text.rawValue))
+                                .accessibilityIdentifier("conversation-turn-" + turn.id.rawValue)
+                        }
+                    }
                         .harklightType(.chatTurn, scalesWithMessageText: true)
                         .foregroundStyle(.hkText)
                         .textSelection(.enabled)
                         .chatSendMorphBubbleText(morphRowID ?? turn.id)
-                        .accessibilityIdentifier("conversation-turn-" + turn.id.rawValue)
                 }
             }
             ForEach(turn.kind == .unrecognized ? [] : attachments) { attachment in
                 let file = attachment.file
+                if !messageFilesEnabled || !placedFileIDs.contains(file.id) {
                 Button { inspect(file, turn.binding.revision) } label: {
                     HStack(spacing: 10) {
                         ConversationAttachmentThumbnail(file: attachment.preview, local: local, storage: thumbnailStorage) { available in
@@ -2461,6 +2499,7 @@ private struct ConversationTurnView: View {
                 .font(.caption).buttonStyle(.plain)
                 .accessibilityIdentifier("conversation-attachment-" + attachment.id.rawValue)
                 .accessibilityValue(availablePreviews.contains(attachment.preview.id) ? "Image preview available" : "")
+                }
                 if let pending {
                     ConversationFileUploadCaption(file: file, state: pending.fileUploadStates?[file.id] ?? .waiting,
                         completed: pending.fileUploadStates?.values.filter { $0 == .uploaded }.count ?? 0,
@@ -2471,10 +2510,16 @@ private struct ConversationTurnView: View {
                 }
             }
             .chatSendMorphInfo(morphRowID ?? turn.id)
+            .task(id: turn) {
+                let positions = MessageFilePlacement.blocks(turn.text.rawValue).compactMap(\.index)
+                placedFileIDs = Set(positions.compactMap { index in
+                    index <= turn.files.count ? turn.files[index - 1].id : nil
+                })
+            }
             if isOwnTurn {
                 ZStack(alignment: .topLeading) {
                     if let pending, let pendingActions {
-                        ConversationPendingSubmissionView(submission: pending, actions: pendingActions)
+                        ConversationPendingSubmissionView(submission: pending, actions: pendingActions, storageBillingURL: storageBillingURL)
                     } else {
                         ConversationSentChatStatus(turn: turn, facts: facts, availability: availability,
                             hasReply: hasReply, conversationAgentName: sender, local: local, personFeed: personFeed, handoffCaptions: handoffCaptions)

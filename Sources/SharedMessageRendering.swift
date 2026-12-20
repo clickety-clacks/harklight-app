@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import AttentionDomain
 import ImageIO
+import QuickLook
 import Foundation
 
 enum MessageTextLinks {
@@ -1044,4 +1045,206 @@ struct FlowLayout: Layout {
 private struct FlowPlacement {
     let origin: CGPoint
     let size: CGSize
+}
+
+// A reference is local to the supplied entry, never a message-wide filename lookup.
+
+struct InlineMessageBody: View {
+    let text: String
+    let files: [ConversationFile]
+    let enabled: Bool
+    var foregroundColor: Color = .primary
+    var loader: SenderPictureLoader? = nil
+    var showUnplacedFiles = false
+    var chatStyle = false
+    @State private var blocks: [MessageFilePlacement.Block] = []
+    @State private var parsedText: String?
+    @State private var unplacedFiles: [ConversationFile] = []
+    @State private var unplacedInput: [ConversationFile]?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !enabled {
+                SystemDetectedMessageBody(text: text, foregroundColor: foregroundColor)
+            } else if parsedText == text {
+                ForEach(blocks) { block in
+                    if let index = block.index, index <= files.count {
+                        InlineMessageFileCard(file: files[index - 1], loader: loader)
+                    } else {
+                        if chatStyle {
+                            Text(MessageMarkdown.attributed(block.index == nil ? block.text : MessageFilePlacement.unavailableText(block.text)))
+                        } else {
+                            SystemDetectedMessageBody(text: block.index == nil ? block.text : MessageFilePlacement.unavailableText(block.text),
+                                foregroundColor: foregroundColor)
+                        }
+                    }
+                }
+                if showUnplacedFiles, unplacedInput == files {
+                    ForEach(unplacedFiles) { file in
+                        InlineMessageFileCard(file: file, loader: loader)
+                    }
+                }
+            } else {
+                if chatStyle { Text(MessageMarkdown.attributed(text)) }
+                else { SystemDetectedMessageBody(text: text, foregroundColor: foregroundColor) }
+            }
+        }
+        .task(id: text) {
+            blocks = MessageFilePlacement.blocks(text)
+            parsedText = text
+            let placed = Set(blocks.compactMap(\.index))
+            unplacedFiles = files.enumerated().filter { !placed.contains($0.offset + 1) }.map(\.element)
+            unplacedInput = files
+        }
+        .task(id: files) {
+            let placed = Set(MessageFilePlacement.blocks(text).compactMap(\.index))
+            unplacedFiles = files.enumerated().filter { !placed.contains($0.offset + 1) }.map(\.element)
+            unplacedInput = files
+        }
+    }
+}
+
+struct InlineMessageFileCard: View {
+    let file: ConversationFile
+    var loader: SenderPictureLoader?
+    @State private var image: UIImage?
+    @State private var decodedFile: ConversationFile?
+    @State private var previewURL: URL?
+    @State private var openRequest = false
+    @State private var error: String?
+
+    private var isImage: Bool {
+        if case let .v2Download(_, type) = file.content {
+            return type?.hasPrefix("image/") == true && type != "image/svg+xml"
+        }
+        return ["png", "jpg", "jpeg", "gif", "webp", "heic", "avif"].contains((file.name.rawValue as NSString).pathExtension.lowercased())
+    }
+
+    var body: some View {
+        Button {
+            openRequest = true
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                if decodedFile == file, let image {
+                    Image(uiImage: image).resizable().scaledToFit()
+                        .frame(maxHeight: 400)
+                        .accessibilityLabel(file.name.rawValue)
+                        .accessibilityIdentifier("inline-image-" + file.id.rawValue)
+                }
+                Label(file.name.rawValue, systemImage: isImage ? "photo" : "doc")
+                Text(error ?? (openRequest ? "Opening…" : "Open file"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(.hkField, in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("inline-file-" + file.id.rawValue)
+        .task(id: file) {
+            image = nil
+            guard isImage, let loader else { return }
+            do {
+                let url = try await loader(file)
+                let source = file
+                let picture = await Task.detached(priority: .utility) {
+                    SenderPictureCache.shared.picture(for: source, at: url, maxPixelSize: 1600)
+                }.value
+                guard !Task.isCancelled else { return }
+                image = picture.map { UIImage(cgImage: $0.image) }
+                decodedFile = file
+            } catch { /* The open card remains available to retry. */ }
+        }
+        .task(id: openRequest) {
+            guard openRequest, let loader else { return }
+            do {
+                let url = try await loader(file)
+                guard !Task.isCancelled else { return }
+                previewURL = url
+                error = nil
+            } catch {
+                self.error = "Could not open file. Tap to retry."
+            }
+            openRequest = false
+        }
+        .quickLookPreview($previewURL)
+    }
+}
+
+
+// Body placements use revision.files; Item.files may also include old form resources.
+struct RevisionMessageBody: View {
+    let text: String
+    let key: RequestKey
+    let revision: UInt64
+    let enabled: Bool
+    let loadFiles: @MainActor () async throws -> [ConversationFile]
+    let previewFile: SenderPictureLoader
+    var foregroundColor: Color = .primary
+    var legacyFiles: [ConversationFile] = []
+    @State private var files: [ConversationFile]?
+    @State private var loadedIdentity: RevisionIdentity?
+    @State private var failed = false
+    @State private var attempt = 0
+
+    private var identity: RevisionIdentity { RevisionIdentity(text: text, key: key, revision: revision) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if enabled, loadedIdentity == identity, let files {
+                InlineMessageBody(text: text, files: files, enabled: true,
+                    foregroundColor: foregroundColor,
+                    loader: previewFile,
+                    showUnplacedFiles: true)
+            } else {
+                SystemDetectedMessageBody(text: text, foregroundColor: foregroundColor)
+                if enabled {
+                    if loadedIdentity == identity, failed {
+                        Text("Attachments could not be loaded.").font(.caption)
+                            .accessibilityIdentifier("revision-files-failed")
+                        Button("Retry attachments") { attempt += 1 }
+                            .accessibilityIdentifier("revision-files-retry")
+                        ForEach(legacyFiles) { file in
+                            InlineMessageFileCard(file: file,
+                                loader: previewFile)
+                        }
+                    } else {
+                        ProgressView("Loading attachments…")
+                            .accessibilityIdentifier("revision-files-loading")
+                    }
+                }
+            }
+        }
+        .task(id: RevisionLoad(text: text, key: key, revision: revision, enabled: enabled, attempt: attempt)) {
+            let requestedIdentity = identity
+            loadedIdentity = nil
+            files = nil
+            failed = false
+            guard enabled else { return }
+            do {
+                let loaded = try await loadFiles()
+                guard !Task.isCancelled else { return }
+                loadedIdentity = requestedIdentity
+                files = loaded
+            } catch {
+                guard !Task.isCancelled else { return }
+                loadedIdentity = requestedIdentity
+                failed = true
+            }
+        }
+    }
+
+    private struct RevisionIdentity: Equatable {
+        let text: String
+        let key: RequestKey
+        let revision: UInt64
+    }
+
+    private struct RevisionLoad: Equatable {
+        let text: String
+        let key: RequestKey
+        let revision: UInt64
+        let enabled: Bool
+        let attempt: Int
+    }
 }
