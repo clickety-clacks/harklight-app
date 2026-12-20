@@ -87,6 +87,11 @@ private final class MessageLinksFixture {
             transportMode: .relay)
         let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
         var model = ServerModelV2Store(fileURL: nil)
+        let fileMode = ProcessInfo.processInfo.environment["MESSAGE_FILES_ENABLED"]
+        let files: [[String: Any]] = fileMode == nil ? [] : [
+            ["file_id": "file-doc", "name": "Guide.pdf", "size": 3, "sha256": "abc", "content_type": "application/pdf"],
+            ["file_id": "file-image", "name": "Photo.png", "size": 3, "sha256": "def", "content_type": "image/png"]
+        ]
         let messages: [String: [String: Any]] = [
             "request": ["title": "Example request", "body": text, "answer_ui": [
                 "schema": "attention-client.actions/1", "actions": [["id": "reply", "label": "Reply", "kind": "text"]]]],
@@ -98,7 +103,7 @@ private final class MessageLinksFixture {
         for (index, (id, message)) in messages.enumerated() {
             let rev = UInt64(index + 1)
             let item: [String: Any] = ["item_id": id, "rev": rev, "sender": "example", "request_revision": 1,
-                "message": message, "files": [], "seen": false,
+                "message": message, "files": files, "seen": false,
                 "chat": ["started": id == "request", "available": true],
                 "rank": ["key": id, "section": "current"]]
             try model.apply([.init(rev: rev, kind: "item",
@@ -107,13 +112,21 @@ private final class MessageLinksFixture {
         // An opened message reads its chat as a page.
         let entries = ["person", "origin"].enumerated().map { position, author -> [String: Any] in
             ["entry_id": "entry-\(author)", "item_id": "request", "rev": position + 4, "position": position + 1,
-             "kind": "reply", "author": author, "request_revision": 1, "text": text]
+             "kind": "reply", "author": author, "request_revision": 1, "text": text, "files": files.reversed().map { $0 }]
         }
         try model.apply(APIEntriesPage(json: Self.json(["rev": 5, "entries": entries, "older": false])),
                         of: ExactText("request"))
         try domain.restoreCachedServerState(
             ServerModelV2Projection.cachedState(model.snapshot, identity: context.identity), context: context)
-        store = try LivePresentationStore(store: domain, context: context)
+        let flags = RemoteFeatureFlags()
+        let connectionID = UUID()
+        flags.connect(context: context, connectionID: connectionID)
+        if let fileMode {
+            flags.replace(RemoteFeatureFlagSnapshot(field: .object([
+                JSONMember("message_files", .bool(fileMode == "true"))
+            ])), connectionID: connectionID)
+        }
+        store = try LivePresentationStore(store: domain, context: context, featureFlags: flags)
     }
 
     func key(_ id: String) -> RequestKey {

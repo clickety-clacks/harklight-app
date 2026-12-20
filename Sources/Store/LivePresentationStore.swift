@@ -342,6 +342,11 @@ final class LivePresentationStore {
     private(set) var sendingAnswerIntentIDs: Set<UUID> = []
     private(set) var retryingCleanupRequests: Set<RequestKey> = []
     @ObservationIgnored private let featureFlags: RemoteFeatureFlags
+    func storageBillingURL(for key: RequestKey) -> URL? {
+        NativeRelayLifecycle.shared.storageBillingURL(for: key.messageID, expected: profileContext)
+    }
+
+    var messageFilesEnabled: Bool { featureFlags.isEnabled(.messageFiles) }
     var progressInboxEnabled: Bool { featureFlags.isEnabled(.progressInbox) }
     var progressPageEnabled: Bool { featureFlags.isEnabled(.progressPage) }
     private(set) var presentation: PresentationSnapshot

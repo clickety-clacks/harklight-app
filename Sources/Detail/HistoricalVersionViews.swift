@@ -30,7 +30,10 @@ struct HistoricalAnswerDraftView: View {
             Text(MessageMarkdown.title(request.title?.rawValue ?? "Earlier question"))
                 .harklightMessageFont(.headline, relativeTo: .headline, weight: .semibold)
             if let body = request.body {
-                Text(MessageMarkdown.attributed(body.rawValue))
+                InlineMessageBody(text: body.rawValue, files: request.deliveredFiles,
+                    enabled: store.messageFilesEnabled,
+                    loader: { file in try await store.prepareConversationPreview(file, for: request.key, revision: request.requestRevision) },
+                    showUnplacedFiles: true)
                     .harklightType(.messageBody, scalesWithMessageText: true, standardFont: .body)
             }
             Text(retracted ? "Saved answer · request retracted. Its original wording and choices are retained." : "Not delivered · this selection belongs to the earlier question")
@@ -185,7 +188,9 @@ private struct HistoricalMessageVersionView: View {
             VStack(alignment: .leading, spacing: 16) {
                 HistoricalMessageOverview(version: request.requestRevision,
                     title: request.title?.rawValue ?? "Message",
-                    messageBody: request.body?.rawValue, stake: request.stakeText?.rawValue)
+                    messageBody: request.body?.rawValue, stake: request.stakeText?.rawValue,
+                    files: request.deliveredFiles, enabled: store.messageFilesEnabled,
+                    loader: { file in try await store.prepareConversationPreview(file, for: request.key, revision: request.requestRevision) })
                 HistoricalMessageReadOnlyResponse(request: request, store: store)
             }
             .frame(maxWidth: 680, alignment: .leading)
@@ -201,6 +206,9 @@ private struct HistoricalMessageOverview: View {
     let title: String
     let messageBody: String?
     let stake: String?
+    let files: [ConversationFile]
+    let enabled: Bool
+    let loader: SenderPictureLoader
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -213,7 +221,7 @@ private struct HistoricalMessageOverview: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("historical-version-title")
             if let messageBody {
-                Text(MessageMarkdown.attributed(messageBody))
+                InlineMessageBody(text: messageBody, files: files, enabled: enabled, loader: loader, showUnplacedFiles: true)
                     .harklightType(.messageBody, scalesWithMessageText: true, standardFont: .body)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)

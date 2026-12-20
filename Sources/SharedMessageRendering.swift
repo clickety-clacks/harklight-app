@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import AttentionDomain
 import ImageIO
+import QuickLook
 import Foundation
 
 enum MessageTextLinks {
@@ -1044,4 +1045,176 @@ struct FlowLayout: Layout {
 private struct FlowPlacement {
     let origin: CGPoint
     let size: CGSize
+}
+
+// A reference is local to the supplied entry, never a message-wide filename lookup.
+enum MessageFilePlacement {
+    struct Block: Identifiable {
+        let id: Int
+        let text: String
+        let index: Int?
+    }
+
+    private final class Cached: NSObject {
+        let blocks: [Block]
+        init(_ blocks: [Block]) { self.blocks = blocks }
+    }
+    private final class Cache: @unchecked Sendable {
+        let values = NSCache<NSString, Cached>()
+    }
+    private static let cache = Cache()
+
+    static func removingFile(at index: Int, from source: String) -> String {
+        blocks(source).map { block in
+            guard let position = block.index else { return block.text }
+            let destination = "(attachment:\(position))"
+            if position == index { return block.text.replacingOccurrences(of: destination, with: "") }
+            if position > index {
+                return block.text.replacingOccurrences(of: destination, with: "(attachment:\(position - 1))")
+            }
+            return block.text
+        }.joined(separator: "\n")
+    }
+
+    static func blocks(_ source: String) -> [Block] {
+        if let cached = cache.values.object(forKey: source as NSString) { return cached.blocks }
+        let lines = source.components(separatedBy: "\n")
+        var result: [Block] = []
+        var text: [String] = []
+        var start = 0
+        var fence: Character?
+        var fenceLength = 0
+        for (position, line) in lines.enumerated() {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let first = trimmed.first
+            let run = trimmed.prefix(while: { $0 == first }).count
+            let wasFenced = fence != nil
+            if let first, (first == "`" || first == "~"), run >= 3 {
+                if fence == nil { fence = first; fenceLength = run }
+                else if first == fence, run >= fenceLength { fence = nil }
+            }
+            let isolated = (position == 0 || lines[position - 1].trimmingCharacters(in: .whitespaces).isEmpty)
+                && (position + 1 == lines.count || lines[position + 1].trimmingCharacters(in: .whitespaces).isEmpty)
+            // Four-space indentation is a code block. Escaped/embedded references stay text.
+            let match = line.wholeMatch(of: /[ ]{0,3}!?\[[^\]\n]*\]\(attachment:([1-9][0-9]*)\)[ ]*/)
+            if !wasFenced, fence == nil, isolated, let match, let index = Int(match.1) {
+                if !text.isEmpty { result.append(Block(id: start, text: text.joined(separator: "\n"), index: nil)) }
+                result.append(Block(id: position, text: line, index: index))
+                text = []
+                start = position + 1
+            } else {
+                if text.isEmpty { start = position }
+                text.append(line)
+            }
+        }
+        if !text.isEmpty { result.append(Block(id: start, text: text.joined(separator: "\n"), index: nil)) }
+        cache.values.setObject(Cached(result), forKey: source as NSString, cost: source.utf8.count)
+        return result
+    }
+}
+
+struct InlineMessageBody: View {
+    let text: String
+    let files: [ConversationFile]
+    let enabled: Bool
+    var foregroundColor: Color = .primary
+    var loader: SenderPictureLoader? = nil
+    var showUnplacedFiles = false
+    @State private var blocks: [MessageFilePlacement.Block] = []
+    @State private var unplacedFiles: [ConversationFile] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !enabled {
+                SystemDetectedMessageBody(text: text, foregroundColor: foregroundColor)
+            } else {
+                ForEach(blocks) { block in
+                    if let index = block.index, index <= files.count {
+                        InlineMessageFileCard(file: files[index - 1], loader: loader)
+                    } else {
+                        SystemDetectedMessageBody(text: block.text, foregroundColor: foregroundColor)
+                    }
+                }
+                if showUnplacedFiles {
+                    ForEach(unplacedFiles) { file in
+                        InlineMessageFileCard(file: file, loader: loader)
+                    }
+                }
+            }
+        }
+        .task(id: text) {
+            blocks = MessageFilePlacement.blocks(text)
+            let placed = Set(blocks.compactMap(\.index))
+            unplacedFiles = files.enumerated().filter { !placed.contains($0.offset + 1) }.map(\.element)
+        }
+        .task(id: files) {
+            let placed = Set(MessageFilePlacement.blocks(text).compactMap(\.index))
+            unplacedFiles = files.enumerated().filter { !placed.contains($0.offset + 1) }.map(\.element)
+        }
+    }
+}
+
+struct InlineMessageFileCard: View {
+    let file: ConversationFile
+    var loader: SenderPictureLoader?
+    @State private var image: UIImage?
+    @State private var previewURL: URL?
+    @State private var openRequest = false
+    @State private var error: String?
+
+    private var isImage: Bool {
+        if case let .v2Download(_, type) = file.content {
+            return type?.hasPrefix("image/") == true && type != "image/svg+xml"
+        }
+        return ["png", "jpg", "jpeg", "gif", "webp", "heic"].contains((file.name.rawValue as NSString).pathExtension.lowercased())
+    }
+
+    var body: some View {
+        Button {
+            openRequest = true
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFit()
+                        .frame(maxHeight: 400)
+                        .accessibilityLabel(file.name.rawValue)
+                        .accessibilityIdentifier("inline-image-" + file.id.rawValue)
+                }
+                Label(file.name.rawValue, systemImage: isImage ? "photo" : "doc")
+                Text(error ?? (openRequest ? "Opening…" : "Open file"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(.hkField, in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("inline-file-" + file.id.rawValue)
+        .task(id: file) {
+            image = nil
+            guard isImage, let loader else { return }
+            do {
+                let url = try await loader(file)
+                let source = file
+                let picture = await Task.detached(priority: .utility) {
+                    SenderPictureCache.shared.picture(for: source, at: url, maxPixelSize: 1600)
+                }.value
+                guard !Task.isCancelled else { return }
+                image = picture.map { UIImage(cgImage: $0.image) }
+            } catch { /* The open card remains available to retry. */ }
+        }
+        .task(id: openRequest) {
+            guard openRequest, let loader else { return }
+            do {
+                let url = try await loader(file)
+                guard !Task.isCancelled else { return }
+                previewURL = url
+                error = nil
+            } catch {
+                self.error = "Could not open file. Tap to retry."
+            }
+            openRequest = false
+        }
+        .quickLookPreview($previewURL)
+    }
 }

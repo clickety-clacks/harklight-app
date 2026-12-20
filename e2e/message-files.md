@@ -1,0 +1,38 @@
+# Inline message files
+
+Server capability: GET /v2/me features.message_files. Missing or false keeps the
+previous message and Chat rendering and composer. This build adds no local
+override and performs no inline image downloads while the capability is off.
+The Server owns rollout; its default remains off.
+
+A standalone Markdown image or link paragraph whose destination is attachment:N
+selects the one-based position in that exact entry's ordered files. Top-level
+messages use that revision's deliveredFiles; Chat uses that turn's files.
+Fenced code, indented code, inline markers, zero, invalid indices and missing
+files remain readable text. Documents use open cards, images use the existing
+authenticated file cache and image decoder. Cards open with the existing native
+file preview mechanism; HTML has no inline renderer.
+
+The Photos/Files composer retains files through its existing draft path. With
+the capability on, each retained file offers Insert in message. It appends a
+standalone reference at the end of the editable body; the person can move it by
+editing the text. Removing a file removes its standalone destination and adjusts
+later standalone destinations to keep referring to the same retained files.
+No upload is duplicated by inserting another placement.
+
+Focused UI coverage: MessageFilePlacementUITests in MessageLinksUITests.swift
+uses the real request and Chat surfaces, with opposite manifest order in Chat.
+Run on iPhone and iPad with Scripts/verify.sh test and
+HARKLIGHT_ONLY_TESTING=HarklightUITests/MessageFilePlacementUITests.
+This fixture establishes native presentation, not Server upload or quota
+admission. Integrated uploads, quota rejection and Hosted payer routing require
+the Server/Hosted contract and isolated end-to-end stack.
+
+Quota contract: storage_quota_exceeded is a deliberate retry condition on both
+upload admission and Chat commit. Native retains the operation, text, file bytes
+and already staged handles; it shows the storage-full message and Retry/Edit
+instead of automatically retrying. A billing action requires an explicit
+can_upgrade_storage: true plus billing_url in that quota response. Without that
+payer entitlement the app offers no upgrade action. Hosted and Server must
+supply those fields consistently; the native client does not infer payer status
+from a URL or from an account name.

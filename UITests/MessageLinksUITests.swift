@@ -315,3 +315,43 @@ private final class PageServer: @unchecked Sendable {
 
     deinit { listener.cancel() }
 }
+
+
+@MainActor
+final class MessageFilePlacementUITests: XCTestCase {
+    private func launch(surface: String, enabled: Bool) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--message-links"]
+        app.launchEnvironment["MESSAGE_LINKS_SURFACE"] = surface
+        app.launchEnvironment["MESSAGE_FILES_ENABLED"] = enabled ? "true" : "false"
+        app.launchEnvironment["MESSAGE_LINKS_TEXTS"] = #"["Before file\n\n[Open](attachment:1)\n\nAfter file\n\n![Picture](attachment:2)\n\n[Missing readable](attachment:9)"]"#
+        app.launch()
+        return app
+    }
+
+    func testMessageAndChatResolveTheirOwnOrderedFiles() {
+        for surface in ["request", "chat"] {
+            let app = launch(surface: surface, enabled: true)
+            let first = app.buttons.matching(identifier: surface == "chat" ? "inline-file-file-image" : "inline-file-file-doc").firstMatch
+            let second = app.buttons.matching(identifier: surface == "chat" ? "inline-file-file-doc" : "inline-file-file-image").firstMatch
+            XCTAssertTrue(first.waitForExistence(timeout: 15))
+            XCTAssertTrue(second.waitForExistence(timeout: 15))
+            XCTAssertLessThan(first.frame.minY, second.frame.minY)
+            XCTAssertTrue(app.textViews.containing(NSPredicate(format: "value CONTAINS %@", "Missing readable")).firstMatch.exists)
+            app.terminate()
+        }
+    }
+
+    func testAbsentCapabilityKeepsLegacyMessageAndChat() {
+        for surface in ["request", "chat"] {
+            let app = launch(surface: surface, enabled: false)
+            XCTAssertTrue(app.staticTexts["Example request"].firstMatch.waitForExistence(timeout: 15))
+            XCTAssertFalse(app.buttons.matching(identifier: "inline-file-file-doc").firstMatch.exists)
+            XCTAssertFalse(app.buttons.matching(identifier: "inline-file-file-image").firstMatch.exists)
+            if surface == "chat" {
+                XCTAssertTrue(app.buttons.matching(identifier: "conversation-attachment-file-doc").firstMatch.exists)
+            }
+            app.terminate()
+        }
+    }
+}

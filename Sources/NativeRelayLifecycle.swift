@@ -645,8 +645,21 @@ private final class NativeRelaySnapshotState {
 /// authenticated installation material and the SAME C store used by live UI.
 /// Fixture launch deliberately leaves this unconfigured.
 @MainActor
+@Observable
+private final class NativeStorageQuotaState {
+    var billingURLs: [ExactText: URL] = [:]
+    var context: ProfileContext?
+}
+
+@MainActor
 final class NativeRelayLifecycle {
     static let shared = NativeRelayLifecycle()
+    private let storageQuotaState = NativeStorageQuotaState()
+
+    func storageBillingURL(for item: ExactText, expected: ProfileContext) -> URL? {
+        guard context == expected, storageQuotaState.context == expected else { return nil }
+        return storageQuotaState.billingURLs[item]
+    }
 
     private struct PriorityLevelsObserver {
         let context: ProfileContext
@@ -883,10 +896,20 @@ final class NativeRelayLifecycle {
             }, onMe: { [weak self] me in
                 Task { @MainActor [weak self] in
                     guard let self, self.context == context, self.activeTransportAttemptID == attempt else { return }
-                    let feature = RemoteFeatureFlag.priorityLevelEditing.name
-                    let fields = me.features[feature].map { [JSONMember(feature, .bool($0))] } ?? []
+                    let fields = [RemoteFeatureFlag.priorityLevelEditing.name, RemoteFeatureFlag.messageFiles.name].compactMap { feature in
+                        me.features[feature].map { JSONMember(feature, .bool($0)) }
+                    }
                     self.featureFlags.replace(RemoteFeatureFlagSnapshot(field: .object(fields)), connectionID: attempt)
                     self.requestV2PushRegistration()
+                }
+            }, onStorageQuota: { [weak self] item, billingURL in
+                Task { @MainActor [weak self] in
+                    guard let self, self.context == context, self.activeTransportAttemptID == attempt else { return }
+                    if self.storageQuotaState.context != context {
+                        self.storageQuotaState.billingURLs = [:]
+                        self.storageQuotaState.context = context
+                    }
+                    self.storageQuotaState.billingURLs[item] = billingURL
                 }
             }, onPriorityLevelsChanged: { [weak self] in
                 Task { @MainActor [weak self] in
