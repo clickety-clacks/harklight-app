@@ -31,6 +31,8 @@ Both run on the sent chat's motion, `.spring(duration: 0.7, bounce: 0)`
   away from the flight and leave the chat empty. The send morph is unchanged.
 - Someone reading further up is not moved. The message fades in where it is
   (0.2 s), or is simply there when they scroll down.
+- The motion ends when the spring has come to rest, not when it only looks
+  done, so the message never steps the last point or two into place.
 - With Reduce Motion on, the message fades in over 0.2 s and nothing travels or
   glides.
 

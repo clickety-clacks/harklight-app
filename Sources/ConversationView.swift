@@ -2669,6 +2669,7 @@ private struct ConversationTurnView: View {
                 }
                 // "Sending" gives way to the sent status with a fade.
                 .animation(ChatSendMorph.infoFade, value: pending == nil)
+                .conversationSettlingHeight()
                 .chatSendMorphInfo(morphRowID ?? turn.id)
             }
         }
@@ -2727,6 +2728,45 @@ private struct ConversationTurnView: View {
         case .server: return String(localized: "Harklight", locale: timestamps.locale)
         }
     }
+}
+
+/// A sent card's status can change while the card is still moving, or just after
+/// it lands. The space it takes then follows over the same fade, so the card and
+/// the history around it never jump.
+private struct ConversationSettlingHeight: ViewModifier {
+    @State private var height: CGFloat?
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
+                let settles = height != nil && !(reduceMotionOverride ?? systemReduceMotion)
+                withAnimation(settles ? ChatSendMorph.infoFade : nil) { height = newHeight }
+            }
+            .modifier(ConversationStatusLayoutHeight(height: height))
+    }
+}
+
+/// Give the transcript the interpolated height on each frame, so the bottom
+/// anchor follows the status as it resizes.
+private struct ConversationStatusLayoutHeight: ViewModifier, Animatable {
+    nonisolated var height: CGFloat?
+
+    nonisolated var animatableData: CGFloat {
+        get { height ?? 0 }
+        set { height = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.frame(height: height, alignment: .top)
+    }
+}
+
+private extension View {
+    func conversationSettlingHeight() -> some View { modifier(ConversationSettlingHeight()) }
 }
 
 private struct ConversationFileReceipt: View {
