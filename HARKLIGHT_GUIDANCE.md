@@ -4,6 +4,12 @@ Scope: Harklight server, clients and hosted SaaS work. Historical Attention name
 in these components do not exclude them. This file does not govern unrelated
 products.
 
+## Design
+
+Information architecture and visual decisions should be Tuftian. Follow the
+[Harklight design system](docs/design-system.md#tuftian-design-in-harklight)
+when organizing content and showing how items relate.
+
 ## Tests and gates
 
 Controlling product instruction, 2026-10-13:
