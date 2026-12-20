@@ -103,6 +103,55 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
         XCTAssertNil(store.conversationError(for: request, revision: 1))
     }
 
+    func testQuotaEditIncludesDirtyComposerAndFencesDebounceBeforeReservation() async throws {
+        let (domain, _, context, request) = try makeChatDomain(person: "quota-edit-dirty")
+        let binding = ConversationBinding(request: request, revision: 1)
+        let bytes = Data("file".utf8)
+        let digest = ExactText(SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined())
+        let first = ConversationFile(id: ExactText("guide"), name: ExactText("Guide.txt"),
+            byteCount: UInt64(bytes.count), sha256: digest, content: .inline(bytes))
+        let second = ConversationFile(id: ExactText("photo"), name: ExactText("Photo.txt"),
+            byteCount: UInt64(bytes.count), sha256: digest, content: .inline(bytes))
+        try domain.saveConversationDraft(ConversationDraft(binding: binding,
+            text: ExactText("[Guide](attachment:1)"), files: [first]), context: context)
+        let queued = try domain.queueChatMessage(binding, context: context)
+        let operation = try XCTUnwrap(queued.operationID)
+        try domain.recordQueuedChatMessage(operation, in: request,
+            disposition: .rejected(ExactText("storage_quota_exceeded")), context: context)
+        try domain.saveConversationDraft(ConversationDraft(binding: binding,
+            text: ExactText("Saved before typing"), files: [second]), context: context)
+        let flags = RemoteFeatureFlags()
+        let connection = UUID()
+        flags.connect(context: context, connectionID: connection)
+        flags.replace(RemoteFeatureFlagSnapshot(field: .object([JSONMember("message_files", .bool(true))])),
+            connectionID: connection)
+        let store = try LivePresentationStore(store: domain, context: context, featureFlags: flags)
+        let session = ConversationComposerTextSession()
+        session.stagedBinding = binding
+        session.stagedIdentity = context.identity
+        session.savedText = "Saved before typing"
+        session.stagedText = "[Current dirty](attachment:1)"
+        let pause = ComposerTypingPauseGate()
+        let delayed = Task {
+            await pause.wait()
+            await session.persistAfterTypingPause(in: store)
+        }
+        session.textSaveTask = delayed
+        await waitUntil { pause.isWaiting }
+        XCTAssertTrue(session.editQueuedMessage(operation, in: store, for: request))
+        let expected = "[Guide](attachment:1)\n\n[Current dirty](attachment:2)"
+        XCTAssertEqual(session.stagedText, expected)
+        XCTAssertEqual(session.savedText, expected)
+        pause.release()
+        await delayed.value
+        let draft = try XCTUnwrap(domain.conversationSnapshot(context: context).threads[request]?.drafts[1])
+        XCTAssertEqual(draft.text.rawValue, expected)
+        XCTAssertEqual(draft.files.map(\.id), [first.id, second.id])
+        XCTAssertTrue(try domain.queuedChatMessages(context: context).isEmpty)
+        XCTAssertEqual(session.stagedText, expected)
+        XCTAssertNil(session.textSaveTask)
+    }
+
     // Saved "A", a pause save of "AB" still writing, undo back to "A", Send:
     // the immediate save must write "A" and the pause save must not land.
     func testImmediateSaveAfterUndoWinsOverPauseSaveInFlight() async throws {
@@ -282,4 +331,13 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
         }
         XCTFail("Timed out waiting for the background persistence result.")
     }
+}
+
+
+@MainActor
+private final class ComposerTypingPauseGate {
+    private var continuation: CheckedContinuation<Void, Never>?
+    var isWaiting: Bool { continuation != nil }
+    func wait() async { await withCheckedContinuation { continuation = $0 } }
+    func release() { continuation?.resume(); continuation = nil }
 }

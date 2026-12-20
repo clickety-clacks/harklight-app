@@ -56,3 +56,11 @@ not shift a placement to another file. Failed revision reads keep ordinary file
 access and offer Retry; only a successful manifest can establish a missing
 placement. Chat text keeps chatTurn typography and legacy history remains Text
 when the capability is off.
+
+The composer and history actions share the same text session. Refused Edit
+cancels a scheduled typing-pause save, persists the current buffer before the
+merge, and adopts the merged text afterward. Cancel-to-composer uses the same
+handoff and pauses editor changes while cancellation is in progress. The
+regression testQuotaEditIncludesDirtyComposerAndFencesDebounceBeforeReservation
+holds a typing save before it can reserve a write and releases it after Edit;
+both bodies and their remapped file identities must remain intact.

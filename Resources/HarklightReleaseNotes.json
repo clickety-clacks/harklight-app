@@ -863,7 +863,7 @@
           "id": "more-room-above-acknowledge",
           "symbol": "arrow.up.and.down",
           "title": "More room above Acknowledge",
-          "detail": "There is more space between a message\u2019s text and the Seen, Acknowledge or choice buttons below it."
+          "detail": "There is more space between a message’s text and the Seen, Acknowledge or choice buttons below it."
         },
         {
           "id": "links-in-messages",
@@ -1355,7 +1355,7 @@
           "id": "inline-message-files",
           "symbol": "doc.richtext",
           "title": "Files within messages",
-          "detail": "When enabled by your Server, pictures and document cards can appear between message paragraphs. Insert a saved Chat attachment into your message from the composer. If storage is full, your message and files stay saved for editing or retry."
+          "detail": "When enabled by your Server, pictures and document cards can appear between message paragraphs. Insert a saved Chat attachment into your message from the composer. If storage is full, your message and files stay saved for editing or retry. Editing a message that could not be sent also keeps the text you are currently typing."
         }
       ]
     }
