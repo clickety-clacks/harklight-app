@@ -839,7 +839,7 @@
           "id": "long-replies-from-the-top",
           "symbol": "arrow.up.to.line",
           "title": "Read long replies from the start",
-          "detail": "When a long message arrives in Chat, the chat stops at its first line."
+          "detail": "When a long message arrives in Chat, the chat stops at its first line and keeps it in view when you turn your iPad."
         },
         {
           "id": "send-from-further-up",
