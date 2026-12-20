@@ -2570,6 +2570,7 @@ extension NativeAppLaunch {
         case .threadNavigation:
             fixtures = [
                 ("thread-open", "Workshop update", 1_700_000_003_000, syntheticThread),
+                ("thread-next", "Workshop agenda", 1_700_000_002_500, syntheticThread),
                 ("standalone", "Visitor hours", 1_700_000_002_000, nil),
                 ("thread-seen", "Workshop reminder", 1_700_000_001_000, syntheticThread),
                 ("thread-answered", "Workshop confirmation", 1_700_000_000_000, syntheticThread)
