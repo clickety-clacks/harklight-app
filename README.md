@@ -25,3 +25,7 @@ HARKLIGHT_SIMULATOR_ID=<booted-iPhone-Duo-UUID> \
 ```
 
 This capture path currently produces portrait screenshots only. It does not capture landscape or fold states.
+
+## License
+
+This project is licensed under the MIT license (see `LICENSE`). The bundled Fraunces font is not covered by it; it keeps its own SIL Open Font License (see `Resources/Fraunces-OFL.txt`).
