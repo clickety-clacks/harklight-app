@@ -230,9 +230,16 @@ struct SubmissionStatusMark: View {
     var body: some View {
         Group {
             if state == .sending && !reduceMotion {
-                ProgressView()
-                    .controlSize(.small)
-                    .tint(tint)
+                // The spinner takes the check's place without its own layout
+                // box: it centres where the check sits on the text line, and
+                // the row keeps its height.
+                Image(systemName: sentSymbol)
+                    .hidden()
+                    .overlay {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(tint)
+                    }
             } else {
                 Image(systemName: symbolName)
                 .foregroundStyle(state == .failed

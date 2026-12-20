@@ -253,6 +253,12 @@ enum MessageMarkdown {
             rendered += content
         }
 
+        // A closing code block ends in a line break that would draw as an
+        // empty line under the message.
+        while endsInLineBreak(rendered) {
+            rendered.characters.removeLast()
+        }
+
         MessageTextLinks.link(in: &rendered)
         return CachedValue(attributed: rendered)
     }
