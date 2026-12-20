@@ -14,6 +14,10 @@ crossfade (0.16 s).
   out to the full bubble.
 - When the history has to scroll to make room for the bubble, it glides up
   (0.25 s) while the field is already travelling, so sending never waits.
+- A message sent while reading further up doesn't glide there: the rows between
+  have only estimated heights, and a scroll could stop past the end with
+  nothing on screen. The history is laid out again from its end, and the field
+  still travels into its bubble.
 - If the bubble moves while the copy is in flight (the history gliding up, the
   keyboard), the same spring retargets instead of jumping, and the copy lands
   only once it has reached the bubble's newest place.
@@ -44,6 +48,11 @@ Acceptance tests (offline fixture, `HarklightConversationUITests`):
 - `.../testChatSendMorphEndsWhenItsBubbleNeverReports`: a debug launch
   argument points the morph at a bubble that never exists; the morph is
   abandoned and the composer field and the sent bubble are both visible.
+
+With a real Server (`e2e/run`, suites `ios-iphone` and `ios-ipad`, area `chat`),
+`IOS03ChatTests/testSendingWhileReadingFurtherUpEndsAtTheSentMessage` sends
+twelve times from further up in a long chat; each sent message must come to
+rest just above the composer.
 
 Run them through `Scripts/verify.sh test`, with `HARKLIGHT_ONLY_TESTING` set to
 the tests, on isolated iPhone and iPad simulators. A test can't judge the

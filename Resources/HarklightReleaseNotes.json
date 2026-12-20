@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "send-from-further-up",
+          "symbol": "arrow.down.to.line",
+          "title": "Your sent message stays in view",
+          "detail": "Sending while you read further up in a long chat no longer leaves an empty screen. The chat goes straight to the message you sent."
+        },
+        {
           "id": "links-in-messages",
           "symbol": "link",
           "title": "Web addresses are links everywhere",
