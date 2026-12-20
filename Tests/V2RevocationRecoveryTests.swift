@@ -942,9 +942,9 @@ final class V2RevocationRecoveryTests: XCTestCase {
             trustedRootDER: Data(), identityLabel: "", deviceID: namespace + "-deleted",
             approvalCode: "", statusSecret: "", expiresAt: nil, statusExpiresAt: nil, personID: "deleted")
         deleted.sessionMigration = .active(origin: origin, proof: proof)
-        var kept = deleted
-        kept.personID = "kept"
-        kept.deviceID = namespace + "-kept"
+        var kept = NativeEnrollmentRecord(host: "fixture.example", enrollmentPort: 443, relayPort: 443,
+            trustedRootDER: Data(), identityLabel: "", deviceID: namespace + "-kept",
+            approvalCode: "", statusSecret: "", expiresAt: nil, statusExpiresAt: nil, personID: "kept")
         kept.sessionMigration = .active(origin: origin, proof: try NativeSessionProof())
         let deletedID = try XCTUnwrap(deleted.accountIdentity)
         let keptID = try XCTUnwrap(kept.accountIdentity)
