@@ -1266,6 +1266,24 @@ final class ConversationSampleUITests: XCTestCase {
         capture("friendly-chat-dates-\(layout)-\(appearance.lowercased())", app)
     }
 
+    func testSeenButtonSitsTwoPageStepsBelowTheMessageText() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--reset-attention-fixture", "--harklight-samples",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+
+        let row = app.descendants(matching: .any)["sample-information-2"].firstMatch
+        if !row.waitForExistence(timeout: 10) || !row.isHittable { enterSearch("Thursday", in: app) }
+        XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+        row.tap()
+        let text = app.textViews["request-message-body"].firstMatch
+        let seen = app.buttons["request-seen-action"]
+        XCTAssertTrue(seen.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(seen.frame.minY - text.frame.maxY, 24, accuracy: 1)
+    }
+
     func testAnsweredStatusScrollsInsideTheConversation() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait

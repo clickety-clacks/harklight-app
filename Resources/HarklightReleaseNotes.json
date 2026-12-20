@@ -860,6 +860,12 @@
           "detail": "While an answer or acknowledgment sends, the spinner now sits level with the words beside it."
         },
         {
+          "id": "more-room-above-acknowledge",
+          "symbol": "arrow.up.and.down",
+          "title": "More room above Acknowledge",
+          "detail": "There is more space between a message\u2019s text and the Seen, Acknowledge or choice buttons below it."
+        },
+        {
           "id": "links-in-messages",
           "symbol": "link",
           "title": "Web addresses are links everywhere",
