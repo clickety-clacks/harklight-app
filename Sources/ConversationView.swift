@@ -2473,9 +2473,6 @@ private struct ConversationTurnView: View {
             .chatSendMorphInfo(morphRowID ?? turn.id)
             if isOwnTurn {
                 ZStack(alignment: .topLeading) {
-                    if submittedAt != nil, !local {
-                        ConversationReceiptFootprint(agent: sender)
-                    }
                     if let pending, let pendingActions {
                         ConversationPendingSubmissionView(submission: pending, actions: pendingActions)
                     } else {
@@ -2542,31 +2539,6 @@ private struct ConversationTurnView: View {
         case .agent: return String(localized: "Agent", locale: timestamps.locale)
         case .server: return String(localized: "Harklight", locale: timestamps.locale)
         }
-    }
-}
-
-/// Measure the normal receipt alternatives from the first local presentation.
-/// Their captions may wrap, but replacing Sending with a named receipt must
-/// not resize the card and pull its text upward in a bottom-anchored history.
-/// Errors and recovery controls remain free to grow; no text is clipped.
-private struct ConversationReceiptFootprint: View {
-    let agent: String
-
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            Label("Saved on Harklight · Waiting for \(agent)", systemImage: "hourglass")
-            Label("Saved on Harklight. \(agent) couldn’t receive it.", systemImage: "xmark.octagon")
-            Label("Received on \(agent)’s device", systemImage: "checkmark")
-            Label("Picked up by \(agent)", systemImage: "checkmark")
-            Label("\(agent) acted on this", systemImage: "checkmark")
-            Label("Saved on Harklight · Awaiting pickup", systemImage: "hourglass")
-            Label("Waiting for connection", systemImage: "hourglass")
-        }
-        .harklightType(.delivered)
-        .fixedSize(horizontal: false, vertical: true)
-        .hidden()
-        .accessibilityHidden(true)
-        .allowsHitTesting(false)
     }
 }
 
