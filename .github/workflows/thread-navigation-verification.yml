@@ -50,7 +50,9 @@ jobs:
       - run: Scripts/verify.sh build
       - name: Test thread navigation
         env:
-          HARKLIGHT_ONLY_TESTING: HarklightUITests/InboxThreadNavigationUITests
+          HARKLIGHT_ONLY_TESTING: >-
+            HarklightUITests/InboxThreadNavigationUITests
+            ${{ matrix.device == 'iPad' && 'HarklightUITests/SampleWorkspaceUITests/testInboxSortScrollsToTheSelectedMessage HarklightTests/InboxFreeOrderTests HarklightTests/InboxVisualRulesTests HarklightTests/ProgressInboxTests HarklightTests/SupersedesPresentationTests' || 'HarklightUITests/OpenMessagePersistenceUITests' }}
           HARKLIGHT_TEST_TIME_ALLOWANCE: "180"
         run: Scripts/verify.sh test
       - name: Export test screenshots
