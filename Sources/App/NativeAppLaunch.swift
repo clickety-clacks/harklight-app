@@ -1652,8 +1652,8 @@ final class NativeAppLaunch {
         try await switchToSelectedAccount(selected, lifecycle: lifecycle)
     }
 
-    /// Removes an explicitly selected local row and the archives shown on that row.
-    /// No Server sign-out, device revocation, or remote account action is involved.
+    /// Stops push for a signed-in account before discarding its local credentials,
+    /// then removes the selected row and its local archives.
     func deleteLocalAccount(_ account: NativeEnrollmentRecord?, archives: [NativeAccountDeparture]) async throws {
         guard !deletingLocalAccount, !signingOutSession, !isOpeningAccount, !guidedJoin.busy,
               disconnectRemovalBusyIDs.isEmpty else { throw NativeJoinError.superseded }
@@ -1701,6 +1701,16 @@ final class NativeAppLaunch {
 
         deletingLocalAccount = true
         defer { deletingLocalAccount = false }
+        if let connected, case let .active(origin, proof) = connected.sessionMigration,
+           let removal = try enrollment.updateV2PushRegistration(for: connected, { $0.prepareRemoval() }) {
+            await departureLifecycle.drainPushRegistrationForLocalRemoval(connected)
+            let transport = try signInTransport(origin, proof.bearer)
+            defer { transport.close() }
+            let result = try await ClientAPIPush(transport: transport).remove(idempotencyKey: removal)
+            try enrollment.updateV2PushRegistration(for: connected) {
+                $0.confirmRemoval(removal, serverRevision: result.revision)
+            }
+        }
         if deletingActive {
             activationGeneration = UUID()
             cancelPendingNotification()

@@ -99,6 +99,69 @@ final class V2PushPermissionTests: XCTestCase {
     }
 
     @MainActor
+    func testOpeningAppRepairsCanceledPushForSelectedAccount() async throws {
+        let (enrollment, record, cleanup) = try saveEnrollment()
+        defer { cleanup() }
+        try enrollment.storeV2APNsToken(Data(repeating: 0x2a, count: 32))
+        let identity = try XCTUnwrap(record.accountIdentity)
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let transport = V2PermissionTransport()
+        let connection = try ClientAPIv2Connection(transport: transport, repository: repository, context: context,
+                                                    directory: nil, errors: NoopErrorLog(), foregroundOnlyWrites: true)
+        try connection.model.rebaseline(items: [], counts: APICounts(unresolved: 0), position: 0)
+        let lifecycle = NativeRelayLifecycle(
+            v2NotificationPermission: NativeNotificationPermission(status: { .authorized }, request: { false }, register: {}),
+            enrollment: enrollment)
+        lifecycle.installV2Connection(connection, context: context)
+        lifecycle.sceneActivityChanged(isActive: true)
+        _ = await lifecycle.refreshAfterPushAddressStored()
+        let accepted = try XCTUnwrap(enrollment.load()?.v2PushRegistration?.registration)
+        XCTAssertTrue(accepted.accepted)
+        await transport.displaceBinding(revision: 4)
+
+        lifecycle.sceneActivityChanged(isActive: true)
+        _ = await lifecycle.refreshAfterPushAddressStored()
+        let repaired = try XCTUnwrap(enrollment.load()?.v2PushRegistration?.registration)
+        XCTAssertTrue(repaired.accepted)
+        XCTAssertEqual(repaired.revision, 5)
+        XCTAssertEqual(repaired.token, accepted.token)
+        XCTAssertNotEqual(repaired.operationID, accepted.operationID)
+        XCTAssertEqual(connection.model.snapshot.routablePushBindingID, ExactText("binding-5"))
+        let writes = await transport.writes
+        XCTAssertEqual(writes.map(\.method), [.put, .put])
+        await lifecycle.deactivate()
+    }
+
+    @MainActor
+    func testRepairsCanceledPushForAccountThatIsNotSelected() async throws {
+        let (enrollment, inactive, cleanup) = try saveEnrollment()
+        defer { cleanup() }
+        var selected = inactive
+        selected.personID = "selected-person"
+        try enrollment.retainAccount(selected)
+        try enrollment.storeV2APNsToken(Data(repeating: 0x2a, count: 32))
+        let transport = V2PermissionTransport()
+        let lifecycle = NativeRelayLifecycle(
+            v2NotificationPermission: NativeNotificationPermission(status: { .authorized }, request: { false }, register: {}),
+            enrollment: enrollment)
+        let model = ServerModelV2Store(fileURL: nil)
+        try await lifecycle.reconcileInactivePush(inactive, model: model, allowed: true) { transport }
+        let registered = try XCTUnwrap(enrollment.accounts().first)
+        XCTAssertTrue(registered.v2PushRegistration?.registration?.accepted == true)
+        await transport.displaceBinding(revision: 4)
+
+        try await lifecycle.reconcileInactivePush(registered, model: model, allowed: true) { transport }
+        let repaired = try XCTUnwrap(enrollment.accounts().first?.v2PushRegistration?.registration)
+        XCTAssertEqual(repaired.revision, 5)
+        XCTAssertTrue(repaired.accepted)
+        XCTAssertEqual(model.snapshot.routablePushBindingID, ExactText("binding-5"))
+        XCTAssertEqual(try enrollment.load(), selected)
+        let writes = await transport.writes
+        XCTAssertEqual(writes.map(\.method), [.put, .put])
+    }
+
+    @MainActor
     func testFirstDeniedForegroundLooksUpAndRemovesAnUncachedBinding() async throws {
         let (enrollment, record, cleanup) = try saveEnrollment()
         defer { cleanup() }
@@ -336,6 +399,11 @@ private actor V2PermissionTransport: ClientAPITransport {
         revision = hasServerBinding ? 7 : 0
         self.holdFirstDelete = holdFirstDelete
         environment = hasServerBinding ? "sandbox" : nil
+    }
+
+    func displaceBinding(revision: Int) {
+        self.revision = revision
+        environment = nil
     }
 
     func send(_ request: APIRequest) async throws -> APIResponse {

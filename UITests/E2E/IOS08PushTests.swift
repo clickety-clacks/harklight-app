@@ -72,6 +72,73 @@ final class IOS08PushTests: XCTestCase {
         phone.attachScreen("opened-from-notification")
     }
 
+    func testOneInstallationReceivesPushForBothAccountsAndOpensTheInactiveAccount() throws {
+        let driver = try E2EDriver.connect(enrollPerson: false)
+        let server = try driver.pushServer("multi-push-" + driver.run.suffix(6))
+        let first = "first-" + driver.run
+        let second = "second-" + driver.run
+        try driver.verb(["enroll", "person", first, "--server", server])
+        try driver.verb(["enroll", "person", second, "--server", server])
+        let stack = try driver.stack()
+        let servers = try XCTUnwrap(stack["servers"] as? [String: [String: Any]])
+        let people = try XCTUnwrap(servers[server]?["people"] as? [String: [String: Any]])
+        let firstPerson = try XCTUnwrap(people[first]?["person_id"] as? String)
+        let secondPerson = try XCTUnwrap(people[second]?["person_id"] as? String)
+        XCTAssertTrue(firstPerson != secondPerson, "the fixture has two distinct accounts")
+        let firstAgent = try driver.enrollAgent("first-push", person: first, server: server)
+        let secondAgent = try driver.enrollAgent("second-push", person: second, server: server)
+        let token = (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "").lowercased()
+        let phone = E2EApp(ownSignInStore: false)
+        phone.launch(arguments: ["--harklight-test-apns-token", token])
+        defer { phone.app.terminate() }
+        try phone.join(driver: driver, invitation: driver.invitation(person: first, server: server),
+                       deviceName: "First account phone", person: first, server: server, allowNotifications: true)
+
+        XCUIDevice.shared.press(.home)
+        let original = try firstAgent.send("request", title: "Before adding the second account", extra: ["--choice", "Proceed"])
+        _ = try pushForItem(original.itemID, person: firstPerson, token: token, server: server, driver: driver)
+        phone.app.activate()
+        phone.tapScrolling(phone.app.buttons["inbox-settings"])
+        phone.tapScrolling(phone.app.buttons["Sign in to another account"])
+        phone.submitInvitation(try driver.invitation(person: second, server: server))
+        phone.tapScrolling(phone.app.buttons["Add account"])
+        try phone.approveJoin(driver: driver, deviceName: "Second account phone",
+                              person: second, server: server, allowNotifications: true)
+        let secondInboxMessage = try secondAgent.send("fyi", title: "Inbox of the second account")
+        XCTAssertNotNil(phone.row(titled: secondInboxMessage.title), "the second account is open before the tap")
+
+        XCUIDevice.shared.press(.home)
+        let secondMessage = try secondAgent.send("request", title: "Second account notification", extra: ["--choice", "Proceed"])
+        _ = try pushForItem(secondMessage.itemID, person: secondPerson, token: token, server: server, driver: driver)
+        let firstMessage = try firstAgent.send("request", title: "Inactive first account notification", extra: ["--choice", "Proceed"])
+        let firstPush = try pushForItem(firstMessage.itemID, person: firstPerson, token: token, server: server, driver: driver)
+        try driver.deliverToSimulator(firstPush)
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let banner = springboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", firstAgent.senderID)).firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 30))
+        banner.tap()
+        let opened = phone.app.scrollViews["message-card-scroll"]
+        XCTAssertTrue(opened.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", firstMessage.title))
+            .firstMatch.waitForExistence(timeout: E2EApp.timeout))
+    }
+
+    private func pushForItem(_ itemID: String, person: String, token: String, server: String,
+                             driver: E2EDriver) throws -> [String: Any] {
+        var result: [String: Any]?
+        try eventually("Server dispatches a push for the expected account's message", timeout: 420) {
+            result = try driver.pushCaptures(server).filter { ($0["path"] as? String ?? "").contains(token) }
+                .compactMap { $0["body"] as? [String: Any] }
+                .last { body in
+                    let attention = body["attention"] as? [String: Any]
+                    let locator = attention?["locator"] as? [String: Any]
+                    return locator?["item_id"] as? String == itemID && locator?["person_id"] as? String == person
+                }
+            return result != nil
+        }
+        return try XCTUnwrap(result)
+    }
+
     private static func json(_ object: Any) -> String {
         (try? JSONSerialization.data(withJSONObject: object)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
     }

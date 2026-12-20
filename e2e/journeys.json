@@ -263,6 +263,13 @@
         "test": "HarklightE2EUITests/IOS08PushTests/testANotificationOpensTheRightMessage"
       },
       {
+        "name": "IOS-08 two accounts on one installation receive push and a tap opens the inactive account",
+        "areas": [
+          "push"
+        ],
+        "test": "HarklightE2EUITests/IOS08PushTests/testOneInstallationReceivesPushForBothAccountsAndOpensTheInactiveAccount"
+      },
+      {
         "name": "IOS-01 (b) an invited device reopens its account after an unreadable store",
         "areas": [
           "enroll"
