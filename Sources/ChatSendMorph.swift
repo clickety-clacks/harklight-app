@@ -69,7 +69,7 @@ final class ChatSendMorph {
     private var info: Info?
 
     var diagnosticSummary: String {
-        "begun=\(begun) finished=\(finished) active=\(flight != nil) last=\(lastLanding) info=\(lastInfo)"
+        "begun=\(begun) finished=\(finished) active=\(flight != nil) last=\(lastLanding) info=\(lastInfo) flying=\(isFlying)"
     }
 
     func begin(text: String, source: CGRect, targetRowIDs: Set<ExactText>, reduceMotion: Bool) {

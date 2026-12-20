@@ -857,7 +857,7 @@
           "id": "send-from-further-up",
           "symbol": "arrow.down.to.line",
           "title": "Your sent message stays in view",
-          "detail": "Sending while you read further up in a long chat no longer leaves an empty screen. The chat goes straight to the message you sent."
+          "detail": "Sending while you read further up in a long chat brings your message into view. If a reply comes right away, your sent message lands first."
         },
         {
           "id": "sent-chat-even-padding",

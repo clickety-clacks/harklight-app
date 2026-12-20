@@ -930,7 +930,7 @@ private struct ConversationHistoryContent: View, Equatable {
                 if let sent = ids.last, !previous.contains(sent) {
                     // Your own queued message always comes into view.
                     openingPosition.ownMessageSent(operation: sent)
-                    showOwnMessage()
+                    showOwnMessage(ConversationTranscriptRow.operationID(sent), in: rows)
                     return
                 }
                 // Removing a pending entry is a receipt update, not an arrival.
@@ -958,7 +958,7 @@ private struct ConversationHistoryContent: View, Equatable {
                 // A message that joins the open chat makes the history glide up;
                 // what a chat shows as it opens or loads is simply there.
                 switch move {
-                case .ownSend: showOwnMessage()
+                case .ownSend(let entry): showOwnMessage(transcript.presentationID(for: entry), in: rows)
                 case .newest where previous.loaded && current.loaded:
                     glideToArrival(firstArrival(after: previous, in: current))
                 default: applyPosition(move, proxy: proxy)
@@ -974,19 +974,15 @@ private struct ConversationHistoryContent: View, Equatable {
     }
 
     /// Brings the message the person just sent into view.
-    private func showOwnMessage() {
+    private func showOwnMessage(_ sent: ExactText, in rows: [ConversationTranscriptRow]) {
         arrivalMotion.sentRow = nil
         arrivalMotion.stopFollowing()
-        guard isAwayFromBottom, scrollPosition.edge != .bottom else {
+        guard isAwayFromBottom, scrollPosition.edge != .bottom,
+              rows.contains(where: { $0.id == sent }) else {
             glideToBottom()
             return
         }
-        // Sent while reading further up. Aim at the message, whose row is real,
-        // then hold the end.
-        guard let sent = transcript.rows(thread: thread, pending: pendingSubmissions).last?.id else {
-            glideToBottom()
-            return
-        }
+        // Aim at the rendered send, then hold the end while its height settles.
         arrivalMotion.sentRow = sent
         scrollPosition = ScrollPosition(id: sent, anchor: .bottom)
         Task {

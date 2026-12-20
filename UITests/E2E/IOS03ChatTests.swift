@@ -713,16 +713,27 @@ final class IOS03ChatTests: XCTestCase {
         let composer = app.textViews["sample-chat-composer"].firstMatch
         let history = app.scrollViews["conversation-history-scroll"].firstMatch
         let morph = app.descendants(matching: .any)["chat-send-morph-diagnostics"].firstMatch
+        let toEnd = app.buttons["Scroll to bottom"].firstMatch
         for round in 1...4 {
             composer.tap()
             composer.typeText("Start with bed \(round)")
+            if round == 1 {
+                history.swipeDown(velocity: .fast)
+                XCTAssertTrue(toEnd.waitForExistence(timeout: 5), "the first send starts while reading further up")
+            }
             app.buttons["sample-chat-send"].firstMatch.tap()
             try agent.run(["reply", "--item-id", item, "--body", Self.paragraphs(30, "Answer \(round)")])
-            try eventually("round \(round): the send ends", timeout: 10) { morph.label.contains("finished=\(round) active=false") }
+            let reply = card("Answer \(round), part 1.", in: app)
+            try eventually("round \(round): the send ends", timeout: 10) {
+                let replyIsRendered = reply.exists
+                let send = morph.label
+                XCTAssertFalse(replyIsRendered && send.contains("flying=true"),
+                               "round \(round): the reply waits for the sent message to land")
+                return send.contains("finished=\(round) active=false")
+            }
             // On a slow simulator the last, invisible part of the spring can outlast the flight's limit.
             XCTAssertTrue(["on-bubble", "overdue"].contains { morph.label.contains("last=\($0)") },
                           "round \(round): \(morph.label)")
-            let reply = card("Answer \(round), part 1.", in: app)
             XCTAssertTrue(reply.waitForExistence(timeout: 10), "round \(round): the reply shows")
             Thread.sleep(forTimeInterval: 2)
             let offset = reply.frame.minY - history.frame.minY
