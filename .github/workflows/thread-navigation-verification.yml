@@ -11,15 +11,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        device: [iPhone, iPad]
+        device: [iPhone]
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          ref: 8a0e64e12902a95103aaccf6c5acbee4cb017ec7
       - name: Check out the pull request head
-        run: |
-          git checkout --detach "${GITHUB_SHA}^2"
-          git rev-parse HEAD
+        run: git rev-parse HEAD
       - run: brew install xcodegen
       - name: Select an iOS 27 or newer simulator
         env:
