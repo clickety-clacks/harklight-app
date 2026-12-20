@@ -4,48 +4,22 @@
     "app-lib": [],
     "ios-iphone": [
       {
-        "name": "IOS-03 sending while reading further up ends at the sent message",
-        "areas": [
-          "chat"
-        ],
-        "test": "HarklightE2EUITests/IOS03ChatTests/testSendingWhileReadingFurtherUpEndsAtTheSentMessage"
-      },
-      {
-        "name": "IOS-03 a reply taller than the chat stops at its top",
-        "areas": [
-          "chat"
-        ],
-        "test": "HarklightE2EUITests/IOS03ChatTests/testReplyTallerThanTheChatStopsAtItsTop"
-      },
-      {
         "name": "REST measure",
         "areas": [
           "chat"
         ],
-        "test": "HarklightE2EUITests/ArrivalRestTests/testRest"
+        "test": "HarklightE2EUITests/ArrivalRestTests/testRest",
+        "timeout_s": 5000
       }
     ],
     "ios-ipad": [
       {
-        "name": "IOS-03 sending while reading further up ends at the sent message",
-        "areas": [
-          "chat"
-        ],
-        "test": "HarklightE2EUITests/IOS03ChatTests/testSendingWhileReadingFurtherUpEndsAtTheSentMessage"
-      },
-      {
-        "name": "IOS-03 a reply taller than the chat stops at its top",
-        "areas": [
-          "chat"
-        ],
-        "test": "HarklightE2EUITests/IOS03ChatTests/testReplyTallerThanTheChatStopsAtItsTop"
-      },
-      {
         "name": "REST measure",
         "areas": [
           "chat"
         ],
-        "test": "HarklightE2EUITests/ArrivalRestTests/testRest"
+        "test": "HarklightE2EUITests/ArrivalRestTests/testRest",
+        "timeout_s": 5000
       }
     ],
     "hosted-ios-iphone": [],

@@ -594,6 +594,8 @@ private struct ConversationHistoryContent: View, Equatable {
         var top: ExactText?
         /// Rows with any part showing.
         var visibleRows: Set<ExactText> = []
+        /// The person's latest message, if it was sent from further up.
+        var sentRow: ExactText?
         /// What part of the history is on screen.
         var geometry: ScrollGeometry?
     }
@@ -808,6 +810,7 @@ private struct ConversationHistoryContent: View, Equatable {
             .scrollPosition($scrollPosition, anchor: .top)
             .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { _, geometry in
                 arrivalRest.geometry = geometry
+                LabGeo.log("geo off=\(Int(geometry.contentOffset.y)) size=\(Int(geometry.contentSize.height)) box=\(Int(geometry.containerSize.height)) in=\(Int(geometry.contentInsets.bottom)) rows=\(arrivalRest.visibleRows.count)")
             }
             .onScrollGeometryChange(for: BottomProximity.self) { geometry in
                 BottomProximity(geometry)
@@ -915,6 +918,8 @@ private struct ConversationHistoryContent: View, Equatable {
 
     /// Brings the message the person just sent into view.
     private func showOwnMessage() {
+        arrivalRest.sentRow = nil
+        LabGeo.log("send away=\(isAwayFromBottom) edge=\(scrollPosition.edge != nil)")
         arrivalRest.top = nil
         guard isAwayFromBottom, scrollPosition.edge != .bottom,
               let sent = transcript.rows(thread: thread, pending: pendingSubmissions).last?.id else {
@@ -923,14 +928,15 @@ private struct ConversationHistoryContent: View, Equatable {
         }
         // Sent while reading further up. Aim at the message, whose row is real,
         // then hold the end.
+        arrivalRest.sentRow = sent
         scrollPosition = ScrollPosition(id: sent, anchor: .bottom)
         Task {
             let end = ScrollPosition(idType: ExactText.self, edge: .bottom)
             try? await Task.sleep(for: .milliseconds(50))
             guard !scrollPosition.isPositionedByUser, arrivalRest.top == nil else { return }
             scrollPosition = end
-            try? await Task.sleep(for: .milliseconds(150))
-            await settle(on: sent, at: end) { arrivalRest.top == nil }
+            try? await Task.sleep(for: .milliseconds(100))
+            await keepShowing(sent, at: end) { arrivalRest.sentRow == sent && arrivalRest.top == nil }
         }
     }
 
@@ -941,13 +947,24 @@ private struct ConversationHistoryContent: View, Equatable {
         if proximity != .between { isAwayFromBottom = proximity == .away }
     }
 
+    /// The heights can still be corrected for a while after a scroll ends, and that
+    /// can move the history off its row again. So look for a little longer.
+    private func keepShowing(_ row: ExactText, at place: ScrollPosition, while isWanted: () -> Bool) async {
+        let end = ContinuousClock.now + .seconds(2)
+        while ContinuousClock.now < end, isWanted(), !scrollPosition.isPositionedByUser {
+            await settle(on: row, at: place, while: isWanted)
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
     /// Makes sure a scroll ended with its row showing. Rows further down have only
     /// estimated heights, so a scroll can stop screens past the last message, where
     /// nothing is drawn and no height is ever corrected. Going back up until a row
     /// shows corrects them, and then the same place is the right one.
     private func settle(on row: ExactText, at place: ScrollPosition, while isWanted: () -> Bool) async {
-        var back = arrivalRest.geometry?.containerSize.height ?? 0
-        for _ in 0..<20 {
+        var back = 2 * (arrivalRest.geometry?.containerSize.height ?? 0)
+        for _ in 0..<40 {
+            LabGeo.log("settle \(place.edge == nil ? "top" : "end") wanted=\(isWanted()) user=\(scrollPosition.isPositionedByUser) held=\(scrollPosition.edge == place.edge) shown=\(arrivalRest.visibleRows.contains(row)) rows=\(arrivalRest.visibleRows.count) back=\(Int(back))")
             guard isWanted(), !scrollPosition.isPositionedByUser else { return }
             let isHeld = scrollPosition.edge == place.edge
             if isHeld, arrivalRest.visibleRows.contains(row) { return }
@@ -959,7 +976,7 @@ private struct ConversationHistoryContent: View, Equatable {
             } else {
                 scrollPosition = place
             }
-            try? await Task.sleep(for: .milliseconds(100))
+            try? await Task.sleep(for: .milliseconds(50))
         }
     }
 
@@ -975,6 +992,7 @@ private struct ConversationHistoryContent: View, Equatable {
     /// the history by itself for one that fits. Until the end has been shown, later
     /// arrivals keep the first one's top.
     private func scrollToArrival(_ first: ExactText) {
+        LabGeo.log("arrival")
         // The new message has already made the history taller, so a held end counts.
         let wasAtEnd = arrivalRest.geometry?.showsEnd != false || scrollPosition.edge == .bottom
         let top = wasAtEnd ? first : arrivalRest.top ?? first
@@ -983,14 +1001,16 @@ private struct ConversationHistoryContent: View, Equatable {
         Task {
             // A message that fits leaves the chat at its end, which it then holds.
             try? await Task.sleep(for: .milliseconds(200))
-            await settle(on: transcript.presentationID(for: top),
-                         at: ScrollPosition(id: transcript.presentationID(for: top), anchor: .top)) {
-                arrivalRest.top == top
-            }
+            let row = transcript.presentationID(for: top)
+            var place = ScrollPosition(id: row, anchor: .top)
+            await settle(on: row, at: place) { arrivalRest.top == top }
             guard arrivalRest.top == top, let geometry = arrivalRest.geometry else { return }
             updateIsAwayFromBottom(geometry)
-            guard geometry.showsEnd else { return }
-            scrollPosition.scrollTo(edge: .bottom)
+            if geometry.showsEnd {
+                place = ScrollPosition(idType: ExactText.self, edge: .bottom)
+                scrollPosition = place
+            }
+            await keepShowing(row, at: place) { arrivalRest.top == top }
         }
     }
 
@@ -1009,7 +1029,14 @@ private struct ConversationHistoryContent: View, Equatable {
             proxy.scrollTo(transcript.presentationID(for: turn), anchor: .center)
         case .restore(let turn):
             scrollPosition = ScrollPosition(idType: ExactText.self)
-            proxy.scrollTo(transcript.presentationID(for: turn), anchor: .top)
+            let row = transcript.presentationID(for: turn)
+            proxy.scrollTo(row, anchor: .top)
+            Task {
+                try? await Task.sleep(for: .milliseconds(150))
+                await keepShowing(row, at: ScrollPosition(id: row, anchor: .top)) {
+                    scrollPosition.edge == nil && arrivalRest.top == nil
+                }
+            }
         case .ownSend: showOwnMessage()
         case .initialNewest:
             // A bound edge survives the lazy layout (including a rotation rebuild);
@@ -2708,5 +2735,14 @@ private struct ConversationAttachmentThumbnail: View {
         .background(.hkField, in: shape)
         .clipShape(shape)
         .overlay(shape.strokeBorder(.hkLine, lineWidth: HarklightDesignSystem.shape(.lineWidth)))
+    }
+}
+
+enum LabGeo {
+    static func log(_ text: String) {
+        let line = String(format: "%.3f ", Date().timeIntervalSince1970) + text + "\n"
+        let url = URL(fileURLWithPath: "/tmp/harklight-lab-gh.log")
+        if let file = try? FileHandle(forWritingTo: url) { _ = try? file.seekToEnd(); try? file.write(contentsOf: Data(line.utf8)); try? file.close() }
+        else { try? Data(line.utf8).write(to: url) }
     }
 }
