@@ -1021,18 +1021,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             if let thread = navigation.openThread {
                 InboxThreadList(thread: thread,
                                 rows: conversationStore?.inboxThreadRows(for: thread) ?? [],
-                                selected: threadSelection,
-                                actions: InboxMessageActions(
-                                    dismissProgress: { key, revision in
-                                        conversationStore?.dismissProgressFromUser(key, revision: revision)
-                                    }, markSeen: markSeen, markNoComment: markNoComment,
-                                    markViewed: { conversationStore?.setRowSeen($0, seen: true) },
-                                    markUnviewed: conversationStore?.supportsMarkUnseen == true
-                                        ? { conversationStore?.setRowSeen($0, seen: false) } : nil,
-                                    setImportanceMark: { row, mark in
-                                        conversationStore?.setImportanceMark(mark, on: row,
-                                            from: listPlace(of: row.key))
-                                    }))
+                                selected: threadSelection)
                     .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 400)
             } else {
                 // SwiftUI drops the empty content pane when given a zero width.
