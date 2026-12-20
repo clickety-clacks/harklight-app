@@ -1510,40 +1510,54 @@ public enum MessageFilePlacement {
         return String(marker[marker.index(after: start)..<end]) + " (attachment not available)"
     }
 
+    private static func replacingDestination(in text: String, index: Int, with replacement: String) -> String {
+        guard let range = text.range(of: "(attachment:\(index))", options: .backwards) else { return text }
+        var result = text
+        result.replaceSubrange(range, with: replacement)
+        return result
+    }
+
     public static func remapping(_ source: String, from original: [ConversationFile], to merged: [ConversationFile]) -> String {
         blocks(source).map { block in
             guard let index = block.index else { return block.text }
-            let destination = "(attachment:\(index))"
             guard index <= original.count,
                   let replacement = merged.firstIndex(where: { $0.id == original[index - 1].id }) else {
-                return block.text.replacingOccurrences(of: destination, with: "(attachment:unavailable)")
+                return replacingDestination(in: block.text, index: index, with: "(attachment:unavailable)")
             }
-            return block.text.replacingOccurrences(of: destination, with: "(attachment:\(replacement + 1))")
-        }.joined(separator: "\n")
+            return replacingDestination(in: block.text, index: index, with: "(attachment:\(replacement + 1))")
+        }.joined()
     }
 
     public static func removingFile(at index: Int, from source: String) -> String {
         blocks(source).map { block in
             guard let position = block.index else { return block.text }
-            let destination = "(attachment:\(position))"
-            if position == index { return block.text.replacingOccurrences(of: destination, with: "") }
+            if position == index { return replacingDestination(in: block.text, index: position, with: "") }
             if position > index {
-                return block.text.replacingOccurrences(of: destination, with: "(attachment:\(position - 1))")
+                return replacingDestination(in: block.text, index: position, with: "(attachment:\(position - 1))")
             }
             return block.text
-        }.joined(separator: "\n")
+        }.joined()
     }
 
     public static func blocks(_ source: String) -> [Block] {
         if let cached = cache.values.object(forKey: source as NSString) { return cached.blocks }
-        let lines = source.components(separatedBy: "\n")
+        // A CRLF pair is one Swift Character. Keep every original line ending
+        // with its line so merge/removal can preserve the author's exact text.
+        var lines: [(text: String, raw: String)] = []
+        var lineStart = source.startIndex
+        for index in source.indices where source[index].isNewline {
+            let next = source.index(after: index)
+            lines.append((String(source[lineStart..<index]), String(source[lineStart..<next])))
+            lineStart = next
+        }
+        lines.append((String(source[lineStart...]), String(source[lineStart...])))
         var result: [Block] = []
         var text: [String] = []
         var start = 0
         var fence: Character?
         var fenceLength = 0
         for (position, line) in lines.enumerated() {
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
             let first = trimmed.first
             let run = trimmed.prefix(while: { $0 == first }).count
             let wasFenced = fence != nil
@@ -1551,21 +1565,20 @@ public enum MessageFilePlacement {
                 if fence == nil { fence = first; fenceLength = run }
                 else if first == fence, run >= fenceLength { fence = nil }
             }
-            let isolated = (position == 0 || lines[position - 1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                && (position + 1 == lines.count || lines[position + 1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            // Four-space indentation is a code block. Escaped/embedded references stay text.
-            let match = line.wholeMatch(of: /[ ]{0,3}!?\[[^\]\n]*\]\(attachment:([1-9][0-9]*)\)[ \t\r]*/)
+            let isolated = (position == 0 || lines[position - 1].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                && (position + 1 == lines.count || lines[position + 1].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            let match = line.text.wholeMatch(of: /[ ]{0,3}!?\[[^\]\n]*\]\(attachment:([1-9][0-9]*)\)[ \t]*/)
             if !wasFenced, fence == nil, isolated, let match, let index = Int(match.1) {
-                if !text.isEmpty { result.append(Block(id: start, text: text.joined(separator: "\n"), index: nil)) }
-                result.append(Block(id: position, text: line, index: index))
+                if !text.isEmpty { result.append(Block(id: start, text: text.joined(), index: nil)) }
+                result.append(Block(id: position, text: line.raw, index: index))
                 text = []
                 start = position + 1
             } else {
                 if text.isEmpty { start = position }
-                text.append(line)
+                text.append(line.raw)
             }
         }
-        if !text.isEmpty { result.append(Block(id: start, text: text.joined(separator: "\n"), index: nil)) }
+        if !text.isEmpty { result.append(Block(id: start, text: text.joined(), index: nil)) }
         cache.values.setObject(Cached(result), forKey: source as NSString, cost: source.utf8.count)
         return result
     }

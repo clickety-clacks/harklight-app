@@ -247,25 +247,34 @@ private struct RevisionFileReadHost: View {
     let store: LivePresentationStore
     @State private var reads = 0
     @State private var gate = RevisionReadGate()
+    @State private var nextGate = RevisionReadGate()
+    @State private var nextRevision = false
     var body: some View {
         ScrollView {
             Button("Complete failed revision read") { gate.release() }
                 .accessibilityIdentifier("complete-revision-read")
+            Button("Show another revision") { nextRevision = true }
+                .accessibilityIdentifier("switch-revision")
+            Button("Complete next revision read") { nextGate.release() }
+                .accessibilityIdentifier("complete-next-revision-read")
             RevisionMessageBody(text: request.body!.rawValue, key: request.key,
-                revision: request.requestRevision, enabled: true,
+                revision: nextRevision ? request.requestRevision + 1 : request.requestRevision, enabled: true,
                 loadFiles: {
+                    let loadingNext = nextRevision
+                    if loadingNext { await nextGate.wait() }
                     reads += 1
                     if reads == 1 {
                         await gate.wait()
                         throw URLError(.networkConnectionLost)
                     }
-                    return try await store.messageBodyFiles(for: request.key, revision: request.requestRevision)
+                    let files = try await store.messageBodyFiles(for: request.key, revision: request.requestRevision)
+                    return loadingNext ? Array(files.reversed()) : files
                 },
                 previewFile: { file in try await store.prepareConversationPreview(file, for: request.key, revision: request.requestRevision) },
                 legacyFiles: request.deliveredFiles)
                 .padding()
         }
-        .onDisappear { gate.release() }
+        .onDisappear { gate.release(); nextGate.release() }
     }
 }
 

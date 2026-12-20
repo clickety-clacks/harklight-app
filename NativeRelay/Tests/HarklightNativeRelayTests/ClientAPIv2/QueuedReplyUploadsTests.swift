@@ -50,6 +50,21 @@ final class QueuedReplyUploadsTests: XCTestCase {
         }
     }
 
+    func testCRLFPlacementEditsPreserveLabelsAndOriginalLineEndings() throws {
+        let (directory, _, draft) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let a = draft.files[0]
+        let b = ConversationFile(id: ExactText("b"), name: ExactText("b.txt"), byteCount: a.byteCount, sha256: a.sha256, content: a.content)
+        for newline in ["\n", "\r\n"] {
+            let source = "[A](attachment:1)" + newline + newline + "[Guide (attachment:2)](attachment:2)" + newline
+            XCTAssertEqual(MessageFilePlacement.blocks(source).compactMap(\.index), [1, 2])
+            let remapped = MessageFilePlacement.remapping(source, from: [a, b], to: [b, a])
+            XCTAssertEqual(remapped, "[A](attachment:2)" + newline + newline + "[Guide (attachment:2)](attachment:1)" + newline)
+            XCTAssertEqual(MessageFilePlacement.removingFile(at: 1, from: source),
+                "[A]" + newline + newline + "[Guide (attachment:2)](attachment:1)" + newline)
+        }
+    }
+
     func testRevisionFileReadCanBeRetriedAndReturnsOnlyThatManifest() async throws {
         let server = RevisionReadTransport()
         let (repository, context) = try seededRepository(server.base)

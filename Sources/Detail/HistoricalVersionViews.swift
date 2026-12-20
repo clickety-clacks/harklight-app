@@ -194,7 +194,7 @@ private struct HistoricalMessageVersionView: View {
                 HistoricalMessageOverview(version: request.requestRevision,
                     title: request.title?.rawValue ?? "Message",
                     messageBody: request.body?.rawValue, stake: request.stakeText?.rawValue,
-                    key: request.key, store: store)
+                    key: request.key, store: store, legacyFiles: request.deliveredFiles)
                 HistoricalMessageReadOnlyResponse(request: request, store: store)
             }
             .frame(maxWidth: 680, alignment: .leading)
@@ -212,6 +212,7 @@ private struct HistoricalMessageOverview: View {
     let stake: String?
     let key: RequestKey
     let store: LivePresentationStore
+    var legacyFiles: [ConversationFile] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -228,7 +229,7 @@ private struct HistoricalMessageOverview: View {
                     if store.messageFilesEnabled {
                         RevisionMessageBody(text: messageBody, key: key, revision: version, enabled: store.messageFilesEnabled,
                             loadFiles: { try await store.messageBodyFiles(for: key, revision: version) },
-                            previewFile: { file in try await store.prepareConversationPreview(file, for: key, revision: version) })
+                            previewFile: { file in try await store.prepareConversationPreview(file, for: key, revision: version) }, legacyFiles: legacyFiles)
                     } else {
                         Text(MessageMarkdown.attributed(messageBody))
                     }

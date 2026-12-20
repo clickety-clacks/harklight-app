@@ -375,6 +375,12 @@ final class MessageFilePlacementUITests: XCTestCase {
         retry.tap()
         XCTAssertTrue(app.images["inline-image-file-image"].waitForExistence(timeout: 15))
         XCTAssertFalse(retry.exists)
+        app.buttons["switch-revision"].tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "revision-files-loading").firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["inline-file-file-doc"].exists)
+        XCTAssertFalse(app.buttons["inline-file-file-image"].exists)
+        app.buttons["complete-next-revision-read"].tap()
+        XCTAssertTrue(app.buttons["inline-file-file-doc"].waitForExistence(timeout: 15))
         app.terminate()
     }
 
