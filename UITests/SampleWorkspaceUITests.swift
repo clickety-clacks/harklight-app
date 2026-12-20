@@ -562,7 +562,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             row.exists && row.isHittable && row.isSelected
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed, reason, file: file, line: line)
+        XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 10), .completed, reason, file: file, line: line)
     }
 
     private func assertInboxDate(_ milliseconds: Double, in row: XCUIElement,

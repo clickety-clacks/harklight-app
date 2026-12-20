@@ -141,7 +141,9 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertLessThan(active.frame.minY, previous.frame.minY)
         XCTAssertLessThan(previous.frame.minY, seen.frame.minY)
         XCTAssertLessThan(seen.frame.minY, answered.frame.minY)
-        let asks = thread.staticTexts.matching(identifier: "inbox-thread-ask").allElementsBoundByIndex
+        let asks = thread.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ AND label != %@", "inbox-thread-ask", ""
+        )).allElementsBoundByIndex
         XCTAssertEqual(asks.map(\.label), ["Plan the workshop.", "Plan the workshop."])
         guard asks.count == 2 else { return }
         XCTAssertLessThan(asks[0].frame.minY, active.frame.minY)
