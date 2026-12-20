@@ -1464,18 +1464,7 @@ final class NativeRelayLifecycle {
                 let directory = try Self.v2Directory(for: identity)
                 let model = ServerModelV2Store(fileURL: directory.appendingPathComponent("server-model-v2.json"))
                 try await reconcileInactivePush(record, model: model, allowed: allowed) {
-                    switch record.sessionMigration {
-                    case let .active(origin, proof):
-                        return try HTTPSClientAPITransport(origin: origin, bearer: proof.bearer)
-                    case .activating:
-                        // Resolve the credential cutover only when this account is opened.
-                        return nil
-                    default:
-                        let material = try self.enrollment.material(from: record)
-                        return try HTTPSClientAPITransport(baseURL: material.deviceURL,
-                            clientIdentity: TrustedKeychainIdentity(material.keychainIdentity),
-                            trustedRootDER: material.trustedRootDER)
-                    }
+                    try self.inactiveTransport(for: record)
                 }
             } catch is CancellationError {
                 return
@@ -1485,6 +1474,35 @@ final class NativeRelayLifecycle {
                 recordPushRegistrationFailure(error)
             }
         }
+    }
+
+    /// A connection for a saved account that isn't open, with its own credential.
+    private func inactiveTransport(for record: NativeEnrollmentRecord) throws -> (any ClientAPITransport)? {
+        switch record.sessionMigration {
+        case let .active(origin, proof):
+            return try HTTPSClientAPITransport(origin: origin, bearer: proof.bearer)
+        case .activating:
+            // Resolve the credential cutover only when this account is opened.
+            return nil
+        default:
+            let material = try enrollment.material(from: record)
+            return try HTTPSClientAPITransport(baseURL: material.deviceURL,
+                clientIdentity: TrustedKeychainIdentity(material.keychainIdentity),
+                trustedRootDER: material.trustedRootDER)
+        }
+    }
+
+    /// How many messages wait in a saved account that isn't open. Nil when the
+    /// Server can't be asked or doesn't count them.
+    func waitingCount(for record: NativeEnrollmentRecord) async -> Int? {
+        guard record.v2Revoked != true, let transport = try? inactiveTransport(for: record) else { return nil }
+        defer { transport.close() }
+        // Ask as that account does when open, so shared messages are counted.
+        let shared = record.accountIdentity.flatMap(Self.cachedNotificationSnapshot)?.sharedServerID != nil
+        let request = APIRequest.get("/v2/inbox", query: ["limit": "1"]).includingSharedMessages(shared)
+        guard let response = try? await transport.send(request),
+              let page = try? APIInboxPage(json: JSONValue.parse(response.body)) else { return nil }
+        return page.counts.unseen
     }
 
     func reconcileInactivePush(_ record: NativeEnrollmentRecord, model: ServerModelV2Store, allowed: Bool,

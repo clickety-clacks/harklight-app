@@ -25,6 +25,7 @@ struct LiveInboxSettings: View {
     @State private var showingDevices = false
     @State private var switchingAccount = false
     @State private var accountSwitchFailed = false
+    @State private var waitingCounts: [ProfileIdentity: Int] = [:]
 
     private struct AccountDeletion {
         let title: String
@@ -367,6 +368,7 @@ struct LiveInboxSettings: View {
         let server = account.serverDisplayName ?? account.host
         let isCurrent = account.accountIdentity == launch.activeEnrollmentRecord?.accountIdentity
         let status = isCurrent ? "Current" : "Connected"
+        let waiting = isCurrent ? 0 : account.accountIdentity.flatMap { waitingCounts[$0] } ?? 0
         let target = AccountDeletion(title: title, server: server, connected: account, archives: saved)
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -392,6 +394,17 @@ struct LiveInboxSettings: View {
                 .accessibilityAddTraits(isCurrent ? .isSelected : [])
                 .disabled(switchingAccount || isDeletingAccount || isCurrent)
                 Spacer(minLength: 8)
+                if waiting > 0 {
+                    HStack(spacing: 4) {
+                        Image(systemName: "circle").imageScale(.small).accessibilityHidden(true)
+                        Text("\(waiting) waiting").accessibilityIdentifier("account-waiting-count")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.hkSecondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.hkSecondary.opacity(0.3)))
+                }
                 accountMenu(target, account: account)
             }
 
@@ -400,6 +413,11 @@ struct LiveInboxSettings: View {
             }
         }
         .swipeActions(allowsFullSwipe: false) { accountDeleteButton(target) }
+        // Each row reads its own count, so a slow Server delays only its row.
+        .task(id: isCurrent) {
+            guard !isCurrent, let identity = account.accountIdentity else { return }
+            waitingCounts[identity] = await NativeRelayLifecycle.shared.waitingCount(for: account)
+        }
     }
 
     private func accountMenu(_ target: AccountDeletion, account: NativeEnrollmentRecord) -> some View {
