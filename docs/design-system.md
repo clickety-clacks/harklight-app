@@ -1,5 +1,32 @@
 # Harklight app design system
 
+## Tuftian design in Harklight
+
+**Information architecture and visual decisions should be Tuftian.** In the spirit
+of Edward Tufte, start with what the reader needs to understand or decide.
+Make the relationships in the content easy to see.
+
+- **Organize for the question.** Keep the evidence for a decision beside the
+  choice. Put things people compare in a consistent order and align like
+  details so readers can spot what changed without switching views.
+- **Give each mark a job.** Use type, spacing and alignment to show hierarchy.
+  Keep lines, labels and color that explain sequence, state or grouping. If
+  removing a border, fill or repeated heading loses no information or cue to
+  action, leave it out.
+
+Consider a thread. A fine line can show the order of requests. Indenting each
+reply beneath its request shows which question it answers. An accent can
+identify the selected reply. A box around every turn would repeat the grouping
+without helping the reader follow the conversation.
+
+Apply this principle across Harklight within the existing design system. Keep
+meaningful type tints, accessible labels, readable contrast and native controls.
+An approved reply card still groups a decision and its actions. If a proposal
+conflicts with an approved design, name the conflict and propose the change
+explicitly. The example above prescribes no change to a shipped screen.
+
+## iPhone and iPad build contract
+
 Status: implemented in the app from the revision 7 build contract (draft `art_809c8f37`, revised as `art_566f0250`); its sequencing rule R7 is excluded by the work item.
 Scope: the Harklight iPhone and iPad app only, light and dark.
 Work item: `wi_773084da-3133-4d10-b91e-d54b770c06a9`.

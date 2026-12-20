@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "short-supersedes-links",
+          "symbol": "link",
+          "title": "Short Supersedes links",
+          "detail": "Tap the short message ID next to Supersedes to open the earlier version."
+        },
+        {
           "id": "push-for-signed-in-accounts",
           "symbol": "bell",
           "title": "Push notifications for your signed-in accounts",

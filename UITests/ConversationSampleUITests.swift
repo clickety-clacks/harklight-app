@@ -518,6 +518,16 @@ final class ConversationSampleUITests: XCTestCase {
         after.name = "superseding-message"
         after.lifetime = .keepAlways
         add(after)
+
+        if !multiple {
+            let predecessor = app.buttons["request-supersedes-original-original"]
+            XCTAssertTrue(predecessor.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertEqual(predecessor.label, "original-ori…")
+            predecessor.tap()
+            let earlier = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "label CONTAINS %@", "Earlier message"), object: heading)
+            XCTAssertEqual(XCTWaiter.wait(for: [earlier], timeout: 10), .completed, app.debugDescription)
+        }
     }
 
     func testSenderRevisionPreservesEarlierAnswerAboveTheRevisedForm() {

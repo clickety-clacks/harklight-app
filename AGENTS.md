@@ -2,6 +2,8 @@
 
 Read [HARKLIGHT_GUIDANCE.md](HARKLIGHT_GUIDANCE.md) before adding, changing, or reviewing tests and gates in this repository. Apply its Harklight-scoped criterion to active checks; retain historical test reports as evidence of the source that produced them.
 
+For UI design, implementation and review, follow the [Harklight design system](docs/design-system.md#tuftian-design-in-harklight). Information architecture and visual decisions should be Tuftian.
+
 Follow [docs/swiftui-standards.md](docs/swiftui-standards.md) when writing or reviewing SwiftUI code.
 
 ## Main-based development
