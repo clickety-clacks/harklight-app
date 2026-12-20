@@ -574,6 +574,8 @@ private struct ConversationHistoryContent: View, Equatable {
     @State private var focusScrollSampling = NativeFocusScrollSampling()
     @State private var scrollPosition = ScrollPosition(idType: ExactText.self)
     @State private var isAwayFromBottom = false
+    /// Changes when the list has to be laid out afresh from its end.
+    @State private var listGeneration = 0
     @State private var timestampDay = Date.now
     @ScaledMetric(relativeTo: .body) private var jumpLabelSize: CGFloat = 30
     @State private var openingPosition = ConversationOpeningPosition()
@@ -780,6 +782,7 @@ private struct ConversationHistoryContent: View, Equatable {
                     }
                 }
                 .scrollTargetLayout()
+                .id(listGeneration)
                 // Part of the content, not a margin: a bottom margin is counted
                 // twice when the history is held at its end, and the next message
                 // would then start its glide with a jump back.
@@ -903,7 +906,7 @@ private struct ConversationHistoryContent: View, Equatable {
                 if let sent = ids.last, !previous.contains(sent) {
                     // Your own queued message always comes into view.
                     openingPosition.ownMessageSent(operation: sent)
-                    glideToBottom()
+                    showOwnMessage()
                     return
                 }
                 // Removing a pending entry is a receipt update, not an arrival.
@@ -931,7 +934,8 @@ private struct ConversationHistoryContent: View, Equatable {
                 // A message that joins the open chat makes the history glide up;
                 // what a chat shows as it opens or loads is simply there.
                 switch move {
-                case .ownSend, .newest where previous.loaded && current.loaded: glideToBottom()
+                case .ownSend: showOwnMessage()
+                case .newest where previous.loaded && current.loaded: glideToBottom()
                 default: applyPosition(move, proxy: proxy)
                 }
             }
@@ -942,6 +946,19 @@ private struct ConversationHistoryContent: View, Equatable {
                 saveViewingPosition(in: turnIDs)
             }
         }
+    }
+
+    /// Brings the message the person just sent into view.
+    private func showOwnMessage() {
+        guard isAwayFromBottom, scrollPosition.edge != .bottom else {
+            glideToBottom()
+            return
+        }
+        // Sent while reading further up. The rows below have only estimated
+        // heights, so scrolling there can stop past the real end, where nothing
+        // is drawn until the person scrolls. Lay the list out from its end.
+        listGeneration += 1
+        scrollPosition = ScrollPosition(idType: ExactText.self, edge: .bottom)
     }
 
     /// Scrolls the history up to make room for a message that just joined it.

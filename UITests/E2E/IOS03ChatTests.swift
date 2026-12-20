@@ -539,6 +539,59 @@ final class IOS03ChatTests: XCTestCase {
         XCTAssertEqual(finalEntries.filter { $0["text"] as? String == text }.count, messageCount)
     }
 
+    /// Sending while reading further up in a long chat shows the sent message
+    /// just above the composer, never an empty screen past the end. The empty
+    /// screen was intermittent, so this sends several times.
+    func testSendingWhileReadingFurtherUpEndsAtTheSentMessage() throws {
+        let driver = try E2EDriver.connect()
+        let agent = try driver.enrollAgent("send-end")
+        // A long name would make the notice above the composer tall, and the
+        // history so short that a swipe in it opens Notification Center.
+        let request = try agent.send("request", title: "Garden plan", body: "Which beds first?",
+                                     extra: ["--reply", "--display-name", "Atlas"])
+        let long = (1...14).map {
+            "Paragraph \($0). The north bed gets sun until four, and the south bed drains better after rain, so either one can take the beans."
+        }.joined(separator: "\n\n")
+        func reply(_ body: String) throws { try agent.run(["reply", "--item-id", request.itemID, "--body", body]) }
+        for index in 0..<16 { try reply(index % 4 == 3 ? "Update \(index): the bed is ready." : long) }
+
+        let phone = E2EApp()
+        phone.launch()
+        try phone.join(driver: driver, invitation: try driver.invitation(), deviceName: "Send end \(driver.run)")
+        let app = phone.app
+        try phone.open(titled: request.title)
+        let composer = app.textViews["sample-chat-composer"].firstMatch
+        if !composer.waitForExistence(timeout: 2) { phone.tapScrolling(app.buttons["Chat"].firstMatch) }
+        XCTAssertTrue(composer.waitForExistence(timeout: 15))
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        let field = app.descendants(matching: .any)["sample-chat-input-surface"].firstMatch
+        let cards = app.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH %@", "conversation-card-"))
+        let toEnd = app.buttons["Scroll to bottom"].firstMatch
+
+        for round in 0..<12 {
+            let text = "Start with bed \(round)"
+            composer.tap()
+            composer.typeText(text)
+            for _ in 0...(round % 3 == 2 ? 2 : 0) { history.swipeDown(velocity: .fast) }
+            XCTAssertTrue(toEnd.waitForExistence(timeout: 5), "round \(round): the reader is further up")
+            app.buttons["sample-chat-send"].firstMatch.tap()
+            var gap = CGFloat.infinity
+            let settled = Date().addingTimeInterval(8)
+            while !(0..<90).contains(gap), Date() < settled {
+                let card = cards.containing(NSPredicate(format: "label == %@", text)).firstMatch
+                gap = card.exists ? field.frame.minY - card.frame.maxY : .infinity
+            }
+            XCTAssertTrue((0..<90).contains(gap),
+                          "round \(round): the sent message rests just above the composer, not \(gap) pt away")
+            // Two long replies while the reader is at the end, so the next
+            // round again has rows below that were laid out only once.
+            try reply(long)
+            try reply(long)
+            Thread.sleep(forTimeInterval: 1.5)
+            if toEnd.exists { toEnd.tap(); Thread.sleep(forTimeInterval: 1) }
+        }
+    }
+
     /// Import two real PNGs, let the first upload commit, then interrupt the
     /// second transport operation. Retry must reuse the first staged handle.
     func testTwoImagesSurviveOneUploadFailureAndRetry() throws {
