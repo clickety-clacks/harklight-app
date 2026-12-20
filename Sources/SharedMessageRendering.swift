@@ -1060,6 +1060,7 @@ struct InlineMessageBody: View {
     @State private var blocks: [MessageFilePlacement.Block] = []
     @State private var parsedText: String?
     @State private var unplacedFiles: [ConversationFile] = []
+    @State private var unplacedInput: [ConversationFile]?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1078,7 +1079,7 @@ struct InlineMessageBody: View {
                         }
                     }
                 }
-                if showUnplacedFiles {
+                if showUnplacedFiles, unplacedInput == files {
                     ForEach(unplacedFiles) { file in
                         InlineMessageFileCard(file: file, loader: loader)
                     }
@@ -1093,10 +1094,12 @@ struct InlineMessageBody: View {
             parsedText = text
             let placed = Set(blocks.compactMap(\.index))
             unplacedFiles = files.enumerated().filter { !placed.contains($0.offset + 1) }.map(\.element)
+            unplacedInput = files
         }
         .task(id: files) {
             let placed = Set(MessageFilePlacement.blocks(text).compactMap(\.index))
             unplacedFiles = files.enumerated().filter { !placed.contains($0.offset + 1) }.map(\.element)
+            unplacedInput = files
         }
     }
 }
