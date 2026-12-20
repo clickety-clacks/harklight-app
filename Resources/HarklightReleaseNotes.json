@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "other-accounts-waiting",
+          "symbol": "person.2",
+          "title": "See what’s waiting in your other accounts",
+          "detail": "If you use more than one account, the Accounts list in Settings now shows how many messages are waiting in each of the others."
+        },
+        {
           "id": "send-from-further-up",
           "symbol": "arrow.down.to.line",
           "title": "Your sent message stays in view",
