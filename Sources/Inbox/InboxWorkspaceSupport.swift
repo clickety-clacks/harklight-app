@@ -181,7 +181,12 @@ final class WindowMeasurementView: UIView {
     private func measure() {
         guard let size = window?.bounds.size, size != lastSize else { return }
         lastSize = size
-        Task { @MainActor [weak self] in self?.changed?(size) }
+        Task { @MainActor [weak self] in
+            self?.changed?(size)
+            #if DEBUG
+            if let window = self?.window { WorkspaceFoldFixture.windowDidMeasure(window) }
+            #endif
+        }
     }
 }
 

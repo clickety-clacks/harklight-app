@@ -527,6 +527,73 @@ final class DetailChatButtonUITests: XCTestCase {
         attachScreenshot("chat-round-trip-reopened-draft")
     }
 
+    /// Folding or rotating an iPhone Duo with Chat open converts it between a
+    /// popover and a full-height sheet. The app must survive with Chat open.
+    func testChatSurvivesRotationThatChangesWindowWidth() throws {
+        let (app, composer) = try openChatInFoldingWindow("rotation", orientation: .portrait)
+        defer {
+            XCUIDevice.shared.orientation = .portrait
+            app.terminate()
+        }
+        XCTAssertTrue(app.popovers.firstMatch.exists, "A wide window starts with a popover. \(app.debugDescription)")
+        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait, .landscapeRight, .portrait] {
+            XCUIDevice.shared.orientation = orientation
+            let width = orientation.isLandscape ? "sizeClass=compact" : "sizeClass=regular"
+            waitForWindow(width, landscape: orientation.isLandscape, in: app)
+            XCTAssertTrue(composer.waitForExistence(timeout: 5), "Chat stays open after rotating.")
+        }
+        XCTAssertTrue(app.popovers.firstMatch.exists, "Chat returns to a popover in the wide window.")
+    }
+
+    /// After the app leaves the screen, the system resizes it to picture it for
+    /// the app switcher. With Chat open, that must not end the app.
+    func testChatSurvivesLeavingAppWhileWindowWidthChanges() throws {
+        let (app, composer) = try openChatInFoldingWindow("background", orientation: .landscapeLeft)
+        defer {
+            XCUIDevice.shared.orientation = .portrait
+            app.terminate()
+        }
+        XCTAssertFalse(app.popovers.firstMatch.exists, "A narrow, short window starts with the sheet.")
+        for _ in 0..<3 {
+            XCUIDevice.shared.press(.home)
+            XCTAssertFalse(app.wait(for: .notRunning, timeout: 5), "The app keeps running after it leaves the screen.")
+            app.activate()
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+            XCTAssertTrue(composer.waitForExistence(timeout: 5), "Chat is still open on return.")
+        }
+    }
+
+    private func openChatInFoldingWindow(_ mode: String,
+                                         orientation: UIDeviceOrientation) throws -> (XCUIApplication, XCUIElement) {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Needs an iPhone window.") }
+        XCUIDevice.shared.orientation = orientation
+        let app = XCUIApplication()
+        app.launchArguments = ["--reset-attention-fixture", "--harklight-samples", "--harklight-ui-diagnostics",
+                               "--harklight-test-fold=\(mode)"]
+        app.launch()
+        let sidebar = app.buttons["Show Sidebar"].firstMatch
+        if sidebar.waitForExistence(timeout: 3), sidebar.isHittable { sidebar.tap() }
+        openConversationSample(in: app)
+        let chat = app.buttons["Chat"].firstMatch
+        XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
+        chat.tap()
+        let composer = app.textViews["sample-chat-composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
+        return (app, composer)
+    }
+
+    private func waitForWindow(_ width: String, landscape: Bool, in app: XCUIApplication) {
+        let window = app.windows.firstMatch
+        let probe = app.descendants(matching: .any)["chat-layout-diagnostics"].firstMatch
+        let changed = NSPredicate { _, _ in
+            app.state == .notRunning ||
+                ((window.frame.width > window.frame.height) == landscape && probe.exists && probe.label.contains(width))
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: changed, evaluatedWith: nil)], timeout: 10), .completed,
+                       "The window changes to \(width).")
+        XCTAssertNotEqual(app.state, .notRunning, "The app survives the change to \(width).")
+    }
+
     /// Mike's folded-Duo report: a multi-line draft with the keyboard up squeezed
     /// the history to one line. Runs on every size: the composer caps its height
     /// and scrolls inside, and history keeps most of the space.
