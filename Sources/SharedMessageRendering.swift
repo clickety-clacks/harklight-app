@@ -1101,7 +1101,7 @@ enum MessageFilePlacement {
             let isolated = (position == 0 || lines[position - 1].trimmingCharacters(in: .whitespaces).isEmpty)
                 && (position + 1 == lines.count || lines[position + 1].trimmingCharacters(in: .whitespaces).isEmpty)
             // Four-space indentation is a code block. Escaped/embedded references stay text.
-            let match = line.wholeMatch(of: /[ ]{0,3}!?\[[^\]\n]*\]\(attachment:([1-9][0-9]*)\)[ ]*/)
+            let match = line.wholeMatch(of: /[ ]{0,3}!?\[[^\]\n]*\]\(attachment:([1-9][0-9]*)\)[ \t\r]*/)
             if !wasFenced, fence == nil, isolated, let match, let index = Int(match.1) {
                 if !text.isEmpty { result.append(Block(id: start, text: text.joined(separator: "\n"), index: nil)) }
                 result.append(Block(id: position, text: line, index: index))

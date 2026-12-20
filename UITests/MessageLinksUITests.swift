@@ -350,6 +350,22 @@ final class MessageFilePlacementUITests: XCTestCase {
         }
     }
 
+    func testDocumentCardOpensSavedPDF() {
+        let app = launch(surface: "request", enabled: true)
+        let card = app.buttons["inline-file-file-doc"]
+        XCTAssertTrue(card.waitForExistence(timeout: 15))
+        card.tap()
+        let done = app.buttons["Done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 15), app.debugDescription)
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "Opened inline document"
+        capture.lifetime = .keepAlways
+        add(capture)
+        done.tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        app.terminate()
+    }
+
     func testComposerPlacesRetainedFilesAndKeepsReferencesWhenRemoving() {
         let app = launch(surface: "chat", enabled: true, draft: true)
         let document = app.buttons["insert-attachment-file-doc"]
