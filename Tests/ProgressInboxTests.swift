@@ -67,7 +67,7 @@ final class ProgressInboxTests: XCTestCase {
                 serverItems: serverItems, in: .inbox, search: "")
             let selections = entries.flatMap { entry -> [InboxSelection] in
                 guard case let .message(message) = entry else { return [] }
-                return message.members.map(\.id)
+                return [message.id]
             }
             XCTAssertEqual(selections, [.request(key)], "OFF restores both old-server and server-ranked lists")
         }
@@ -202,7 +202,7 @@ final class ProgressInboxTests: XCTestCase {
             let entries = InboxNormalListProjection.entries(rows: items, serverItems: server, in: tab, search: "")
             let keys = entries.flatMap { entry -> [InboxSelection] in
                 guard case let .message(message) = entry else { return [] }
-                return message.members.map(\.id)
+                return [message.id]
             }
             for progress in [complete, malformed, runningSeen, sharedProgress] {
                 XCTAssertFalse(keys.contains(.request(progress.key)))

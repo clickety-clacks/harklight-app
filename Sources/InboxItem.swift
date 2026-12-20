@@ -176,72 +176,6 @@ enum InboxItem: Identifiable {
     }
 }
 
-enum InboxListEntryID: Hashable {
-    case row(InboxSelection)
-    case thread(firstMember: InboxSelection)
-}
-
-enum InboxListEntry: Identifiable {
-    case row(InboxItem)
-    case thread(thread: ExactText, members: [InboxItem])
-
-    var id: InboxListEntryID {
-        switch self {
-        case let .row(item): .row(item.id)
-        case let .thread(_, members): .thread(firstMember: members[0].id)
-        }
-    }
-
-    var members: [InboxItem] {
-        switch self {
-        case let .row(item): [item]
-        case let .thread(_, members): members
-        }
-    }
-}
-
-@MainActor
-enum InboxThreadListProjection {
-    private struct ThreadKey: Equatable {
-        let senderID: ExactText
-        let thread: ExactText
-    }
-
-    static func grouped(_ rows: [InboxItem]) -> [InboxListEntry] {
-        var result: [InboxListEntry] = []
-        var index = 0
-        while index < rows.count {
-            guard let key = threadKey(for: rows[index]) else {
-                result.append(.row(rows[index]))
-                index += 1
-                continue
-            }
-            var members = [rows[index]]
-            var next = index + 1
-            while next < rows.count, threadKey(for: rows[next]) == key {
-                members.append(rows[next])
-                next += 1
-            }
-            if members.count > 1 {
-                result.append(.thread(thread: key.thread, members: members))
-            } else {
-                result.append(.row(rows[index]))
-            }
-            index = next
-        }
-        return result
-    }
-
-    private static func threadKey(for item: InboxItem) -> ThreadKey? {
-        guard case let .request(row) = item,
-              !row.isResolved,
-              !row.belongsToReplied,
-              row.hasInboxViewEntry,
-              let thread = row.thread else { return nil }
-        return ThreadKey(senderID: row.key.senderID, thread: thread)
-    }
-}
-
 struct InboxFreeHeading: Hashable {
     enum Kind: Hashable {
         case history, earlierActivity, earlierMessages, earlierChatReplies, unknownOrder
@@ -272,12 +206,12 @@ struct InboxFreeHeading: Hashable {
 }
 
 enum InboxNormalListDisplayEntry: Identifiable {
-    case message(InboxListEntry)
+    case message(InboxItem)
     case reply(InboxViewListItem)
     case heading(InboxFreeHeading)
 
     enum ID: Hashable {
-        case message(InboxListEntryID)
+        case message(InboxSelection)
         case reply(RequestKey)
         case heading(InboxFreeHeading)
     }
@@ -293,7 +227,7 @@ enum InboxNormalListDisplayEntry: Identifiable {
     /// Whether this entry shows `selection`.
     func shows(_ selection: InboxSelection) -> Bool {
         switch self {
-        case let .message(entry): entry.members.contains { $0.id == selection }
+        case let .message(entry): entry.id == selection
         case let .reply(item): selection == .request(item.key)
         case .heading: false
         }
@@ -350,7 +284,7 @@ enum InboxNormalListProjection {
         let unreadLocalReplies = localReplies.filter(includesUnreadReply)
         guard let serverItems else {
             let visibleMessages = InboxListProjection.filteredRows(rows, in: tab, search: search)
-            let entries = InboxThreadListProjection.grouped(visibleMessages).map(InboxNormalListDisplayEntry.message)
+            let entries = visibleMessages.map(InboxNormalListDisplayEntry.message)
                 + unreadLocalReplies.map(InboxNormalListDisplayEntry.reply)
             return sortsByPosted ? postedEntries(entries, replyReceiptDate: replyReceiptDate) : entries
         }
@@ -367,24 +301,11 @@ enum InboxNormalListProjection {
         let isFree = tab == .inbox && InboxFreeOrder.isSupported(
             version: freeOrderVersion, items: serverItems)
         var result: [InboxNormalListDisplayEntry] = []
-        var pendingMessages: [InboxItem] = []
         var currentSection: InboxFreeSection?
         var headings = Set<InboxFreeHeading>()
 
-        func flushMessages() {
-            guard !pendingMessages.isEmpty else { return }
-            let entries = isFree && currentSection?.state == .history
-                ? pendingMessages.map { InboxListEntry.row($0) }
-                : InboxThreadListProjection.grouped(pendingMessages)
-            result.append(contentsOf: entries.map {
-                .message($0)
-            })
-            pendingMessages.removeAll(keepingCapacity: true)
-        }
-
         func enterSection(_ section: InboxFreeSection?) {
             guard isFree, let section, section != currentSection else { return }
-            flushMessages()
             currentSection = section
             func heading(_ kind: InboxFreeHeading.Kind) {
                 let heading = InboxFreeHeading(state: section.state, kind: kind)
@@ -409,14 +330,10 @@ enum InboxNormalListProjection {
                       (isFree && !row.isSharedAnswerSettled &&
                         !(row.isFYI && row.fyiGroupingEnabled)) ||
                         InboxItem.request(row).belongsToMessageTab(tab.messageTab),
-                      query.isEmpty || InboxItem.request(row).matchesSearch(query) else {
-                    flushMessages()
-                    continue
-                }
+                      query.isEmpty || InboxItem.request(row).matchesSearch(query) else { continue }
                 enterSection(item.freeSection)
-                pendingMessages.append(.request(row))
+                result.append(.message(.request(row)))
             case .reply:
-                flushMessages()
                 guard rowsByKey[item.key]?.progress == nil else { continue }
                 guard includesUnreadReply(item),
                       matchesReplySearch(item, query: query, rowsByKey: rowsByKey) else { continue }
@@ -424,12 +341,11 @@ enum InboxNormalListProjection {
                 result.append(.reply(item))
             }
         }
-        flushMessages()
 
         // Local sample rows have no server identity or rank, so keep them after
         // the account projection in sample/demo mode.
         if !localExamples.isEmpty {
-            let examples = InboxListProjection.visibleEntries(localExamples, in: tab, search: search)
+            let examples = InboxListProjection.filteredRows(localExamples, in: tab, search: search)
             result.append(contentsOf: examples.map { .message($0) })
         }
         let serverReplyKeys = Set(serverItems.filter { $0.kind == .reply }.map(\.key))
@@ -507,17 +423,11 @@ enum InboxNormalListProjection {
                 if heading.kind == .history { historyHeading = heading }
             case .reply:
                 append(entry)
-            case let .message(message):
-                let visible = message.members.filter { item in
-                    guard item.isRetracted else { return true }
+            case let .message(item):
+                if item.isRetracted {
                     retracted.append(item)
-                    return false
-                }
-                guard let first = visible.first else { continue }
-                if case let .thread(thread, _) = message, visible.count > 1 {
-                    append(.message(.thread(thread: thread, members: visible)))
                 } else {
-                    append(.message(.row(first)))
+                    append(entry)
                 }
             }
         }
@@ -548,17 +458,17 @@ enum InboxNormalListProjection {
 
     private static func postedEntries(_ entries: [InboxNormalListDisplayEntry],
                                       replyReceiptDate: (InboxViewListItem) -> Date?) -> [InboxNormalListDisplayEntry] {
-        // Section headings and thread groups express the Server's order. Give
+        // Section headings express the Server's order. Give
         // each message its own chronological position while retaining the
         // Priority sequence for equal times and for all undated rows.
-        let dated = entries.flatMap { entry -> [(date: Date?, entry: InboxNormalListDisplayEntry)] in
+        let dated = entries.compactMap { entry -> (date: Date?, entry: InboxNormalListDisplayEntry)? in
             switch entry {
             case let .message(message):
-                return message.members.map { ($0.postedAt, .message(.row($0))) }
+                return (message.postedAt, entry)
             case let .reply(reference):
-                return [(reference.postedAt(fallingBackTo: replyReceiptDate(reference)), entry)]
+                return (reference.postedAt(fallingBackTo: replyReceiptDate(reference)), entry)
             case .heading:
-                return []
+                return nil
             }
         }
         return dated.sorted { postedBefore($0.date, $1.date) }.map(\.entry)

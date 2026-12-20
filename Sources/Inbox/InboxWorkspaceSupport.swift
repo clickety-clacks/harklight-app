@@ -323,23 +323,6 @@ enum InboxListProjection {
         guard !query.isEmpty else { return inTab }
         return inTab.filter { $0.matchesSearch(query) }
     }
-
-    static func visibleEntries(_ rows: [InboxItem], in tab: InboxWorkspaceTab,
-                               search: String) -> [InboxListEntry] {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return InboxThreadListProjection.grouped(rows).compactMap { entry in
-            let matches = entry.members.filter { item in
-                item.usesNormalMessageList &&
-                    item.belongsToMessageTab(tab.messageTab) &&
-                    (query.isEmpty || item.matchesSearch(query))
-            }
-            guard !matches.isEmpty else { return nil }
-            guard case let .thread(thread, _) = entry, matches.count > 1 else {
-                return .row(matches[0])
-            }
-            return .thread(thread: thread, members: matches)
-        }
-    }
 }
 
 @MainActor
@@ -637,11 +620,13 @@ struct InboxListRowScrollTarget: Hashable {
     let tab: InboxWorkspaceTab
     let selection: InboxSelection
     var placement: InboxListRowPlacement = .normal
-}
 
-enum InboxSortScrollTarget: Equatable {
-    case row(InboxListRowScrollTarget)
-    case thread(group: InboxListRowScrollTarget, member: InboxListRowScrollTarget)
+    var displayID: InboxNormalListDisplayEntry.ID {
+        if placement == .normalReplyItem, case let .request(key) = selection {
+            return .reply(key)
+        }
+        return .message(selection)
+    }
 }
 
 struct InboxSortScrollState {
@@ -653,11 +638,11 @@ struct InboxSortScrollState {
     }
 
     struct Request: Equatable {
-        let target: InboxSortScrollTarget
+        let target: InboxListRowScrollTarget
         let context: Context
         private let identity = UUID()
 
-        init(target: InboxSortScrollTarget, context: Context) {
+        init(target: InboxListRowScrollTarget, context: Context) {
             self.target = target
             self.context = context
         }
@@ -665,7 +650,7 @@ struct InboxSortScrollState {
 
     private(set) var pending: Request?
 
-    mutating func start(_ target: InboxSortScrollTarget, in context: Context) {
+    mutating func start(_ target: InboxListRowScrollTarget, in context: Context) {
         pending = Request(target: target, context: context)
     }
 
@@ -684,16 +669,8 @@ struct InboxSortScrollState {
     }
 }
 
-struct InboxThreadListMember: Identifiable {
-    let item: InboxItem
-    let tab: InboxWorkspaceTab
-
-    var id: InboxListRowScrollTarget { .init(tab: tab, selection: item.id) }
-}
-
 enum InboxListRowPlacement: Hashable {
     case normal
-    case threadGroup
     case normalReplyItem
 }
 
@@ -744,41 +721,29 @@ enum InboxRowAction: Hashable {
 /// list calls again whenever its rows or search change until the plan
 /// finishes.
 enum LastViewedRestorePlan {
-    /// A returning member can leave a thread's outer ID unchanged. Observe
-    /// whether the actual target is rendered, including collapsed members.
     @MainActor
     static func targetIsListed(_ target: InboxSelection?,
                                in entries: [InboxNormalListDisplayEntry]) -> Bool {
         guard let target else { return false }
         return entries.contains { entry in
             switch entry {
-            case let .message(message): message.members.contains { $0.id == target }
+            case let .message(message): message.id == target
             case let .reply(reply): target == .request(reply.key)
             case .heading: false
             }
         }
     }
 
-    /// Use staged membership, not a thread header's newer desired members.
-    /// A collapsed thread must first expand before its member is a target.
     @MainActor
     static func renderedScrollTarget(_ target: InboxSelection?, in tab: InboxWorkspaceTab,
-                                     entries: [InboxNormalListDisplayEntry],
-                                     threadMembers: [InboxListEntryID: [InboxItem]],
-                                     expandedGroups: Set<InboxListEntryID>) -> InboxSortScrollTarget? {
+                                     entries: [InboxNormalListDisplayEntry]) -> InboxListRowScrollTarget? {
         guard let target else { return nil }
         for entry in entries {
             switch entry {
-            case let .message(.row(item)) where item.id == target:
-                return .row(.init(tab: tab, selection: target))
-            case let .message(message):
-                guard case .thread = message, expandedGroups.contains(message.id),
-                      let members = threadMembers[message.id],
-                      let first = members.first, members.contains(where: { $0.id == target }) else { continue }
-                return .thread(group: .init(tab: tab, selection: first.id, placement: .threadGroup),
-                               member: .init(tab: tab, selection: target))
+            case let .message(item) where item.id == target:
+                return .init(tab: tab, selection: target)
             case let .reply(reply) where target == .request(reply.key):
-                return .row(.init(tab: tab, selection: target, placement: .normalReplyItem))
+                return .init(tab: tab, selection: target, placement: .normalReplyItem)
             default: continue
             }
         }
@@ -800,8 +765,7 @@ enum LastViewedRestorePlan {
         /// the restore armed: if the send fails the row returns and the next
         /// list change scrolls to it.
         case waitForAnswer
-        /// Scroll to the target row (as a reply item, or as a message row
-        /// after expanding its thread).
+        /// Scroll to the target message or reply row.
         case scrollToRow(asReplyItem: Bool)
     }
 

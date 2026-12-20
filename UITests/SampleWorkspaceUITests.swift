@@ -499,7 +499,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertFalse(reply.exists)
     }
 
-    func testInboxSortScrollsToASelectedThreadMemberWhenItRegroups() throws {
+    func testInboxSortScrollsToTheSelectedMessage() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else {
             throw XCTSkip("A split Inbox is needed to sort while the detail stays visible.")
         }
@@ -509,7 +509,6 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        // The disclosure can give its identifier to nested rows. Find the row by its own label.
         let listButtons = app.buttons.matching(NSPredicate(format: "identifier != %@", "request-heading"))
         let selected = listButtons.matching(NSPredicate(format: "label CONTAINS %@", "Selected thread message"))
             .firstMatch
@@ -517,7 +516,7 @@ final class SampleWorkspaceUITests: XCTestCase {
             .firstMatch
         let sort = app.buttons["inbox-sort"]
         XCTAssertTrue(sort.waitForExistence(timeout: 5))
-        XCTAssertFalse(selected.isHittable, "The Priority group starts collapsed below the visible rows.")
+        XCTAssertFalse(selected.isHittable, "The selected row starts below the visible Priority rows.")
         sort.tap()
         app.buttons["Posted"].tap()
         XCTAssertEqual(sort.label, "Sort: Posted")
@@ -542,11 +541,11 @@ final class SampleWorkspaceUITests: XCTestCase {
         sort.tap()
         app.buttons["Priority"].tap()
         XCTAssertEqual(sort.label, "Sort: Priority")
-        assertInboxRowInView(selected, "Priority should reopen and scroll to the member's group.")
+        assertInboxRowInView(selected, "Priority should scroll to the selected row.")
         XCTAssertTrue(previousMember.isHittable)
         XCTAssertLessThan(previousMember.frame.minY, selected.frame.minY)
         XCTAssertTrue(heading.label.contains("Selected thread message"))
-        capture("Inbox Priority regrouped selected thread member", app)
+        capture("Inbox Priority selected message", app)
 
         if !sort.isHittable { list.swipeDown() }
         XCTAssertTrue(sort.waitForExistence(timeout: 5))
