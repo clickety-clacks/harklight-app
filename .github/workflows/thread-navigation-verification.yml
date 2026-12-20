@@ -37,6 +37,16 @@ jobs:
           with open(os.environ["GITHUB_ENV"], "a") as env:
               print("HARKLIGHT_SIMULATOR_ID=" + max(devices)[-1], file=env)
           '
+      - name: Prepare the project
+        run: |
+          Scripts/prepare-test-tls.sh
+          xcodegen generate
+          git diff -- Harklight.xcodeproj > generated-project.patch
+      - uses: actions/upload-artifact@v4
+        if: matrix.device == 'iPhone'
+        with:
+          name: generated-project
+          path: generated-project.patch
       - run: Scripts/verify.sh build
       - name: Test thread navigation
         env:
@@ -47,7 +57,6 @@ jobs:
         if: always()
         run: |
           mkdir -p evidence
-          git diff -- Harklight.xcodeproj > evidence/generated-project.patch
           for result in DerivedData/Logs/Test/*.xcresult; do
             if [ -d "$result" ]; then
               xcrun xcresulttool export attachments --path "$result" --output-path evidence
