@@ -655,6 +655,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [self] in
             if selection == leaving {
                 navigation.compactThreadPath.removeAll()
+                navigation.compactThreadCurrentMessage = nil
                 navigate(to: nil)
             }
         }
@@ -1019,9 +1020,9 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
     }
 
-    private func inboxThread(_ thread: InboxThreadID) -> some View {
+    private func inboxThread(_ thread: InboxThreadID, currentMessage: InboxSelection?) -> some View {
         InboxThreadList(thread: thread, rows: conversationStore?.inboxThreadRows(for: thread) ?? [],
-                        selected: selection) { key in
+                        selected: currentMessage) { key in
             if selection != .request(key) { navigate(to: .request(key)) }
         }
     }
@@ -1037,7 +1038,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     NavigationStack(path: $navigation.compactThreadPath) {
                         inboxSidebar(for: tab, layout: layout)
                             .navigationDestination(for: InboxThreadID.self) { thread in
-                                inboxThread(thread)
+                                inboxThread(thread, currentMessage: navigation.compactThreadCurrentMessage)
                             }
                     }
                 } detail: {
@@ -1059,7 +1060,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             inboxSidebar(for: tab, layout: layout)
         } content: {
             if let thread = navigation.openThread {
-                inboxThread(thread)
+                inboxThread(thread, currentMessage: selection)
                     .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 400)
             } else {
                 // SwiftUI drops the empty content pane when given a zero width.
@@ -1274,6 +1275,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 let thread = threadID(for: next)
                 if layout.horizontalSizeClass == .compact {
                     navigation.compactThreadPath = thread.map { [$0] } ?? []
+                    navigation.compactThreadCurrentMessage = thread == nil ? nil : next
                 }
                 if navigation.openThread != thread {
                     navigation.openThread = thread
@@ -1289,7 +1291,9 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
         .onChange(of: layout.horizontalSizeClass) { _, sizeClass in
             if sizeClass == .compact {
-                navigation.compactThreadPath = threadID(for: selection).map { [$0] } ?? []
+                let thread = threadID(for: selection)
+                navigation.compactThreadPath = thread.map { [$0] } ?? []
+                navigation.compactThreadCurrentMessage = thread == nil ? nil : selection
             }
         }
         .onChange(of: settings) { _, isPresented in

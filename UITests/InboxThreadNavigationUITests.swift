@@ -64,11 +64,15 @@ final class InboxThreadNavigationUITests: XCTestCase {
         let thread = threadList(in: app)
         XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
         assertThreadOrder(in: thread)
-        capture("iphone-thread")
+        assertCurrent("thread-open", in: thread)
+        capture("iphone-thread-current-message")
         row("thread-answered", in: thread).tap()
         assertMessage("Workshop confirmation", in: app)
         goBack(in: app)
         XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        assertCurrent("thread-answered", in: thread)
+        XCTAssertFalse(row("thread-open", in: thread).isSelected)
+        capture("iphone-thread-current-answered-message")
         goBack(in: app)
 
         let standalone = row("standalone", in: app)
@@ -122,6 +126,13 @@ final class InboxThreadNavigationUITests: XCTestCase {
         let heading = app.buttons["request-heading"]
         XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(heading.label.contains(title), heading.label)
+    }
+
+    private func assertCurrent(_ id: String, in thread: XCUIElement) {
+        let item = row(id, in: thread)
+        XCTAssertTrue(item.exists)
+        XCTAssertTrue(item.isSelected)
+        XCTAssertTrue(item.label.contains("Current"), item.label)
     }
 
     private func goBack(in app: XCUIApplication) {
