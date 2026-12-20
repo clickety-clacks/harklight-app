@@ -926,7 +926,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         // column only as an overlay. There Search stays a normal system field
         // without placeholder text, beside icon tabs, inside the panel.
         let isPortraitOverlay = layout.usesPortraitOverlayChrome
-        InboxList(tab: tab, rows: rows,
+        return InboxList(tab: tab, rows: rows,
               rowsBuild: showsLocalExamples ? nil : requestsBuild,
               warnings: visibleWarnings,
               fyiInboxRow: search.isEmpty ? fyiInboxRow(for: tab) : nil,
