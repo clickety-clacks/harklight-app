@@ -125,22 +125,27 @@ struct RequestDetailMetadata: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             if !supersedesMessageIDs.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("Supersedes")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(secondaryTextColor)
-                    ForEach(supersedesMessageIDs, id: \.self) { messageID in
-                        if let target = supersedesTarget(messageID) {
-                            NavigationLink(value: target) {
-                                Text(messageID.rawValue)
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(supersedesMessageIDs, id: \.self) { messageID in
+                            let id = messageID.rawValue
+                            let label = id.count > 12 ? String(id.prefix(12)) + "…" : id
+                            if let target = supersedesTarget(messageID) {
+                                NavigationLink(value: target) {
+                                    Text(verbatim: label)
+                                        .font(.subheadline)
+                                        .foregroundStyle(.tint)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("request-supersedes-" + id)
+                            } else {
+                                Text(verbatim: label)
                                     .font(.subheadline)
                                     .textSelection(.enabled)
                             }
-                            .accessibilityIdentifier("request-supersedes-" + messageID.rawValue)
-                        } else {
-                            Text(messageID.rawValue)
-                                .font(.subheadline)
-                                .textSelection(.enabled)
                         }
                     }
                 }
