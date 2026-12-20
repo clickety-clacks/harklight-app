@@ -1,0 +1,126 @@
+import XCTest
+
+@MainActor
+final class InboxThreadNavigationUITests: XCTestCase {
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+    }
+
+    func testIPadThreadAndStandaloneMessage() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Requires iPad.") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch()
+        defer { app.terminate() }
+
+        open("thread-open", in: app)
+        assertMessage("Workshop update", in: app)
+        let thread = threadList(in: app)
+        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        assertThreadOrder(in: thread)
+        let standalone = row("standalone", in: app)
+        XCTAssertFalse(standalone.isHittable, "Opening a thread should slide the inbox away.")
+        capture("ipad-thread-and-message")
+
+        row("thread-answered", in: thread).tap()
+        assertMessage("Workshop confirmation", in: app)
+        capture("ipad-answered-message")
+
+        let sidebar = app.buttons["Show Sidebar"].firstMatch
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 5), app.debugDescription)
+        sidebar.tap()
+        XCTAssertTrue(standalone.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(standalone.isHittable)
+        capture("ipad-inbox-revealed")
+
+        standalone.tap()
+        assertMessage("Visitor hours", in: app)
+        XCTAssertTrue(standalone.isHittable, "The inbox should remain beside a standalone message.")
+        XCTAssertFalse(thread.isHittable)
+        capture("ipad-inbox-and-standalone")
+    }
+
+    func testIPhoneBackThroughThreadAndInbox() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Requires iPhone.") }
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch()
+        defer { app.terminate() }
+
+        open("thread-open", in: app)
+        assertMessage("Workshop update", in: app)
+        capture("iphone-threaded-message")
+        goBack(in: app)
+
+        let thread = threadList(in: app)
+        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        assertThreadOrder(in: thread)
+        capture("iphone-thread")
+        row("thread-answered", in: thread).tap()
+        assertMessage("Workshop confirmation", in: app)
+        goBack(in: app)
+        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        goBack(in: app)
+
+        let standalone = row("standalone", in: app)
+        XCTAssertTrue(standalone.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(standalone.isHittable)
+        capture("iphone-inbox")
+        standalone.tap()
+        assertMessage("Visitor hours", in: app)
+        capture("iphone-standalone-message")
+        goBack(in: app)
+        XCTAssertTrue(standalone.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(standalone.isHittable)
+        XCTAssertFalse(thread.isHittable)
+    }
+
+    private func launch() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-thread-navigation"]
+        app.launch()
+        return app
+    }
+
+    private func row(_ id: String, in container: XCUIElement) -> XCUIElement {
+        container.descendants(matching: .any)["request-row-" + id].firstMatch
+    }
+
+    private func open(_ id: String, in app: XCUIApplication) {
+        let item = row(id, in: app)
+        XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
+        item.tap()
+    }
+
+    private func threadList(in app: XCUIApplication) -> XCUIElement {
+        app.collectionViews["inbox-thread-list"].firstMatch
+    }
+
+    private func assertThreadOrder(in thread: XCUIElement) {
+        let answered = row("thread-answered", in: thread)
+        let seen = row("thread-seen", in: thread)
+        let active = row("thread-open", in: thread)
+        XCTAssertTrue(answered.waitForExistence(timeout: 5), thread.debugDescription)
+        XCTAssertTrue(seen.exists)
+        XCTAssertTrue(active.exists)
+        XCTAssertLessThan(answered.frame.minY, seen.frame.minY)
+        XCTAssertLessThan(seen.frame.minY, active.frame.minY)
+    }
+
+    private func assertMessage(_ title: String, in app: XCUIApplication) {
+        let heading = app.buttons["request-heading"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(heading.label.contains(title), heading.label)
+    }
+
+    private func goBack(in app: XCUIApplication) {
+        let back = workspaceBackButton(in: app)
+        XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
+        back.tap()
+    }
+
+    private func capture(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

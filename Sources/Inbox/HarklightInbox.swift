@@ -660,12 +660,27 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     private var navigationSelection: Binding<InboxSelection?> {
         Binding(get: { selection }, set: { next in
             guard next != selection else { return }
-            if next != nil { splitPresentation.dismissOverlay() }
+            if next != nil {
+                splitPresentation.dismissOverlay()
+                if threadID(for: next) != nil { navigation.columnVisibility = .doubleColumn }
+            }
             if case let .request(key)? = next {
                 navigate(to: next, openedFrom: listPlace(of: key))
             } else {
                 navigate(to: next)
             }
+        })
+    }
+
+    private func threadID(for selection: InboxSelection?) -> InboxThreadID? {
+        guard let selection, case let .request(row)? = currentItem(for: selection) else { return nil }
+        return row.threadID
+    }
+
+    private var threadSelection: Binding<InboxSelection?> {
+        Binding(get: { selection }, set: { next in
+            guard next != selection else { return }
+            navigate(to: next)
         })
     }
 
@@ -917,7 +932,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         // column only as an overlay. There Search stays a normal system field
         // without placeholder text, beside icon tabs, inside the panel.
         let isPortraitOverlay = layout.usesPortraitOverlayChrome
-        let splitView = NavigationSplitView(preferredCompactColumn: $navigation.preferredCompactColumn) {
+        let splitView = NavigationSplitView(columnVisibility: $navigation.columnVisibility,
+                                            preferredCompactColumn: $navigation.preferredCompactColumn) {
             InboxList(tab: tab, rows: rows,
                   rowsBuild: showsLocalExamples ? nil : requestsBuild,
                   warnings: visibleWarnings,
@@ -1000,6 +1016,27 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 InboxSplitPresentationReader(presentation: splitPresentation)
                     .frame(width: 1, height: 1)
                     .allowsHitTesting(false)
+            }
+        } content: {
+            if let thread = navigation.openThread {
+                InboxThreadList(thread: thread,
+                                rows: conversationStore?.inboxThreadRows(for: thread) ?? [],
+                                selected: threadSelection,
+                                actions: InboxMessageActions(
+                                    dismissProgress: { key, revision in
+                                        conversationStore?.dismissProgressFromUser(key, revision: revision)
+                                    }, markSeen: markSeen, markNoComment: markNoComment,
+                                    markViewed: { conversationStore?.setRowSeen($0, seen: true) },
+                                    markUnviewed: conversationStore?.supportsMarkUnseen == true
+                                        ? { conversationStore?.setRowSeen($0, seen: false) } : nil,
+                                    setImportanceMark: { row, mark in
+                                        conversationStore?.setImportanceMark(mark, on: row,
+                                            from: listPlace(of: row.key))
+                                    }))
+                    .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 400)
+            } else {
+                // SwiftUI drops the empty content pane when given a zero width.
+                Color.clear.navigationSplitViewColumnWidth(0)
             }
         } detail: {
             NavigationStack(path: $navigation.relatedMessageNavigationPath) {
@@ -1212,8 +1249,26 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 if next == nil, restoreOpenMessage() { return }
             }
             rememberOpenMessage()
-            preferredCompactColumn = next == nil ? .sidebar : .detail
+            if let next {
+                let thread = threadID(for: next)
+                if navigation.openThread != thread {
+                    navigation.openThread = thread
+                    navigation.columnVisibility = thread == nil ? .all : .doubleColumn
+                }
+                preferredCompactColumn = .detail
+            } else if navigation.openThread == nil {
+                preferredCompactColumn = .sidebar
+            } else if !splitPresentation.isCollapsed || preferredCompactColumn == .sidebar {
+                navigation.openThread = nil
+                navigation.columnVisibility = .automatic
+            }
             reportVisibleDetailFocus()
+        }
+        .onChange(of: preferredCompactColumn) { _, column in
+            if column == .sidebar, selection == nil {
+                navigation.openThread = nil
+                navigation.columnVisibility = .automatic
+            }
         }
         .onChange(of: settings) { _, isPresented in
             if isPresented {

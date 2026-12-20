@@ -535,6 +535,8 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(heading.waitForExistence(timeout: 5))
         XCTAssertTrue(heading.label.contains("Selected thread message"))
 
+        let sidebar = app.buttons["Show Sidebar"].firstMatch
+        if sidebar.isHittable { sidebar.tap() }
         if !sort.isHittable { list.swipeDown() } // Reveal the sidebar toolbar after scrolling.
         XCTAssertTrue(sort.waitForExistence(timeout: 5))
         sort.tap()
