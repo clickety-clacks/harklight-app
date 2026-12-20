@@ -1052,6 +1052,8 @@ private struct ConversationHistoryContent: View, Equatable {
             arrivalMotion.isMakingRoom = first != nil
         }
         guard let top = arrivalMotion.arrivalTop else { return glideToBottom() }
+        // A width change can rebuild Chat. Restore the top of the reply if it reopens.
+        viewingPosition.save(top)
         arrivalMotion.readerIsAtBottom = false
         let reduceMotion = reduceMotionOverride ?? systemReduceMotion
         withAnimation(reduceMotion ? nil : ChatSendMorph.scrollGlide) {

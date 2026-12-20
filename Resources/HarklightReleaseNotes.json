@@ -845,7 +845,7 @@
           "id": "long-replies-from-the-top",
           "symbol": "arrow.up.to.line",
           "title": "Read long replies from the start",
-          "detail": "When a long message arrives in Chat, the chat stops at its first line and keeps it in view when you turn your iPad. A reply that comes right after you send no longer leaves the chat empty for a moment."
+          "detail": "When a long message arrives in Chat, the chat stops at its first line and remembers where it starts when you turn your iPad. A reply that comes right after you send no longer leaves the chat empty for a moment."
         },
         {
           "id": "send-from-further-up",
