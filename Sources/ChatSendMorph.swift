@@ -58,6 +58,8 @@ final class ChatSendMorph {
     private(set) var finished = 0
     private(set) var lastLanding = "none"
     private(set) var lastInfo = "none"
+    /// How far above the composer field the bubble was when last reported in flight.
+    @ObservationIgnored private var lastGap = 0
 
     /// The rows whose extra info is hidden or still fading in. It outlives the
     /// flight, because the fade is longer than the handoff.
@@ -69,7 +71,7 @@ final class ChatSendMorph {
     private var info: Info?
 
     var diagnosticSummary: String {
-        "begun=\(begun) finished=\(finished) active=\(flight != nil) last=\(lastLanding) info=\(lastInfo)"
+        "begun=\(begun) finished=\(finished) active=\(flight != nil) last=\(lastLanding) info=\(lastInfo) gap=\(lastGap)"
     }
 
     func begin(text: String, source: CGRect, targetRowIDs: Set<ExactText>, reduceMotion: Bool) {
@@ -145,6 +147,7 @@ final class ChatSendMorph {
     func target(_ frame: CGRect) {
         guard let current = flight, !current.landed else { return }
         latestTarget = frame
+        lastGap = Int(current.source.minY - frame.maxY)
         guard current.frame != frame || !current.hasTarget else { return }
         let id = current.id
         if current.reduceMotion {

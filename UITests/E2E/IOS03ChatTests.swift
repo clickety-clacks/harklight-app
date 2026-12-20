@@ -705,6 +705,10 @@ final class IOS03ChatTests: XCTestCase {
             // On a slow simulator the last, invisible part of the spring can outlast the flight's limit.
             XCTAssertTrue(["on-bubble", "overdue"].contains { morph.label.contains("last=\($0)") },
                           "round \(round): \(morph.label)")
+            // Had the chat scrolled for the reply, the message would have landed far up.
+            let gap = try XCTUnwrap(morph.label.components(separatedBy: "gap=").last.flatMap { Int($0) })
+            print("SENT GAP \(gap) \(morph.label)")
+            XCTAssertLessThan(gap, 120, "round \(round): the sent message landed just above the composer")
             let reply = card("Answer \(round), part 1.", in: app)
             XCTAssertTrue(reply.waitForExistence(timeout: 10), "round \(round): the reply shows")
             Thread.sleep(forTimeInterval: 2)
