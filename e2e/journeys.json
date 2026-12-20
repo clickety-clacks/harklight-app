@@ -192,6 +192,20 @@
         "test": "HarklightE2EUITests/IOS03ChatTests/testSendingWhileReadingFurtherUpEndsAtTheSentMessage"
       },
       {
+        "name": "IOS-03 a reply taller than the chat stops at its top",
+        "areas": [
+          "chat"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testReplyTallerThanTheChatStopsAtItsTop"
+      },
+      {
+        "name": "IOS-03 a reply right after a send lets the sent message land",
+        "areas": [
+          "chat"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testReplyRightAfterASendLetsTheSentMessageLand"
+      },
+      {
         "name": "IOS-03 an unsent Chat prompt survives a message revision",
         "areas": [
           "chat"
@@ -419,6 +433,20 @@
           "chat"
         ],
         "test": "HarklightE2EUITests/IOS03ChatTests/testSendingWhileReadingFurtherUpEndsAtTheSentMessage"
+      },
+      {
+        "name": "IOS-03 a reply taller than the chat stops at its top",
+        "areas": [
+          "chat"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testReplyTallerThanTheChatStopsAtItsTop"
+      },
+      {
+        "name": "IOS-03 a reply right after a send lets the sent message land",
+        "areas": [
+          "chat"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testReplyRightAfterASendLetsTheSentMessageLand"
       },
       {
         "name": "IOS-03 an unsent Chat prompt survives a message revision",

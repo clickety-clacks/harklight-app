@@ -31,8 +31,21 @@ final class ChatArrivalMotion {
     @ObservationIgnored private var wasLoaded = false
     /// False while the person reads further up, where an arrival must not move them.
     @ObservationIgnored var readerIsAtBottom = true
+    /// The first message of the latest arrival, whose top the chat scrolls to and
+    /// no further. Nil once the person scrolls or sends.
+    @ObservationIgnored var arrivalTop: ExactText?
+    /// The history is gliding up for an arrival. Its end is not "further down" yet.
+    var isMakingRoom = false
+    /// The person's own message is flying, or only just landed, so arrivals wait.
+    var isHolding = false
     /// The person's finger is on the history; nothing may scroll it under them.
     @ObservationIgnored var readerIsScrolling = false
+    /// Rows of the history with any part showing.
+    @ObservationIgnored var visibleRows: Set<ExactText> = []
+    /// The person's latest message, if it was sent from further up.
+    @ObservationIgnored var sentRow: ExactText?
+    /// What part of the history is on screen.
+    @ObservationIgnored var geometry: ScrollGeometry?
     /// The history is taller than its viewport, so a new message needs a scroll.
     @ObservationIgnored var historyOverflows = false
     private var started: Set<ExactText> = []
@@ -42,6 +55,23 @@ final class ChatArrivalMotion {
     private var finished = 0
     private var last = "none"
     var diagnosticSummary: String { "begun=\(begun) finished=\(finished) last=\(last)" }
+
+    /// The person scrolled or sent: the chat no longer stays at an arrival's top.
+    func stopFollowing() {
+        arrivalTop = nil
+        isMakingRoom = false
+    }
+
+    /// The history without agent messages that arrived while the person's own
+    /// message is flying to its bubble. They join once it has landed: making room
+    /// for them sooner would move the bubble away from the flight, and leave the
+    /// chat empty until both were done.
+    func heldBack(_ turns: [ConversationTurn], isFlying: Bool) -> [ConversationTurn] {
+        guard isFlying || isHolding, wasLoaded, let known else { return turns }
+        let newer = turns.reversed().prefix { !known.contains($0.id) }.count
+        guard newer > 0 else { return turns }
+        return turns.dropLast(newer) + turns.suffix(newer).filter { $0.author != .origin && $0.author != .agent }
+    }
 
     /// Compares the history with what the open chat last showed. Only agent
     /// messages after the newest known turn are arrivals; older pages are not.
@@ -55,7 +85,7 @@ final class ChatArrivalMotion {
         let arrivals = Set(newer.filter { $0.author == .origin || $0.author == .agent }.map(\.id))
         let opens = ContinuousClock.now + .seconds(ChatSendMorph.scrollGlideDuration)
         for id in arrivals {
-            let rises = !reduceMotion && readerIsAtBottom && !readerIsScrolling
+            let rises = !reduceMotion && (readerIsAtBottom || arrivalTop != nil) && !readerIsScrolling
             groups[id] = rises ? arrivals : []
             roomOpens[id] = rises ? opens : nil
         }
@@ -159,7 +189,17 @@ private struct ChatArrivalStarts: ViewModifier {
                 $0.frame(in: .named(ChatSendMorph.coordinateSpace)).maxY
             } action: { motion.composerTop = $0 }
             .uiDiagnostics("chat-arrival-diagnostics", motion.diagnosticSummary)
-            .onChange(of: sendMorph?.isFlying) { motion.start(after: sendMorph) }
+            .onChange(of: sendMorph?.isFlying) { _, isFlying in
+                motion.start(after: sendMorph)
+                if isFlying == true {
+                    motion.isHolding = true
+                } else {
+                    // In an update of its own: inside the landing's animation the
+                    // history would still be growing, and the scroll to the
+                    // arrival would stop at its old end.
+                    Task { motion.isHolding = sendMorph?.isFlying == true }
+                }
+            }
             .onChange(of: newest) {
                 Task {
                     try? await Task.sleep(for: .milliseconds(100))
