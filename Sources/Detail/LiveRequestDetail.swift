@@ -885,18 +885,6 @@ struct LiveRequestDetail: View {
                                         senderID: request.key.senderID.rawValue)
     }
 
-    /// The header's sender label followed by the connection it came through.
-    private var senderLine: String {
-        if localExample != nil { return senderLabel }
-        return SenderLine.text(label: senderLabel, via: request.via)
-    }
-
-    private var senderInitials: String {
-        if let localExample { return localExample.message.initials }
-        return String(senderLabel.split(whereSeparator: { !$0.isLetter })
-            .prefix(2).compactMap(\.first)).uppercased()
-    }
-
     /// The latest answer, No comment or Seen sent from this message, for the
     /// control that sent it.
     var submissionPhase: SubmissionControlPhase? {
@@ -1009,7 +997,7 @@ struct LiveRequestDetail: View {
                                focusedReplyActionID = nil
                            }) {
             VStack(alignment: .leading, spacing: 12) {
-                MessageHeading(sender: senderLine, initials: senderInitials,
+                MessageHeading(sender: senderLabel,
                     title: request.title?.rawValue ?? "Message", createdAt: request.createdAt,
                     messageType: context.messageType,
                     metadata: MessageMetadataPresentation(declaredType: request.messageType, kind: request.messageKind,

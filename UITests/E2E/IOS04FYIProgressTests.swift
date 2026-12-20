@@ -8,6 +8,31 @@ final class IOS04FYIProgressTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testMessageBylineUsesTheSendingAgentName() throws {
+        let driver = try E2EDriver.connect()
+        let agent = try driver.enrollAgent("shared-byline")
+        let names: [String?] = ["Garden Planner", "Budget Reviewer", nil]
+        let messages = try names.enumerated().map { index, name in
+            try agent.send("request", title: "Sender byline \(index + 1)",
+                           extra: ["--choice", "Proceed"] + (name.map { ["--display-name", $0] } ?? []))
+        }
+
+        let phone = E2EApp()
+        phone.launch()
+        try phone.join(driver: driver, invitation: try driver.invitation(), deviceName: "Byline \(driver.run)")
+        let card = phone.app.scrollViews["message-card-scroll"]
+        for (message, name) in zip(messages, names) {
+            try phone.open(titled: message.title)
+            let byline = card.staticTexts["message-sender-byline"].firstMatch
+            XCTAssertTrue(byline.waitForExistence(timeout: E2EApp.timeout))
+            let parts = byline.label.components(separatedBy: " · ")
+            XCTAssertEqual(parts.first, name ?? agent.senderID)
+            XCTAssertEqual(parts.count, 2, "The byline shows the sender and timestamp")
+            XCTAssertTrue(card.buttons["copy-message-id"].exists)
+            phone.goBack()
+        }
+    }
+
     func testProgressSupersedeAndRetract() throws {
         let driver = try E2EDriver.connect()
         let agent = try driver.enrollAgent("ios04-bot")

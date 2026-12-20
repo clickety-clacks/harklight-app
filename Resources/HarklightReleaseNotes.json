@@ -842,6 +842,12 @@
           "detail": "Tap the short message ID next to Supersedes to open the earlier version."
         },
         {
+          "id": "agent-name-message-byline",
+          "symbol": "person",
+          "title": "See which agent sent a message",
+          "detail": "Message headers show the sending agent’s name when available, along with the time."
+        },
+        {
           "id": "push-for-signed-in-accounts",
           "symbol": "bell",
           "title": "Push notifications for your signed-in accounts",
