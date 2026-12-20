@@ -199,6 +199,13 @@
         "test": "HarklightE2EUITests/IOS03ChatTests/testUnsentPromptSurvivesMessageRevision"
       },
       {
+        "name": "IOS-04 message byline identifies the sending agent",
+        "areas": [
+          "fyi-progress"
+        ],
+        "test": "HarklightE2EUITests/IOS04FYIProgressTests/testMessageBylineUsesTheSendingAgentName"
+      },
+      {
         "name": "IOS-04 progress to dismissal; supersede and retract",
         "areas": [
           "fyi-progress"
@@ -426,6 +433,13 @@
           "chat"
         ],
         "test": "HarklightE2EUITests/IOS03ChatTests/testUnsentPromptSurvivesMessageRevision"
+      },
+      {
+        "name": "IOS-04 message byline identifies the sending agent",
+        "areas": [
+          "fyi-progress"
+        ],
+        "test": "HarklightE2EUITests/IOS04FYIProgressTests/testMessageBylineUsesTheSendingAgentName"
       },
       {
         "name": "IOS-04 progress to dismissal; supersede and retract",

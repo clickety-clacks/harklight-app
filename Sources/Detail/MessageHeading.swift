@@ -12,7 +12,7 @@ struct MessageHeading: View {
     }
 
     let sender: String?
-    let initials: String
+    var initials = ""
     let title: String
     var createdAt: Date? = nil
     var messageType: HarklightMessageType = .request
@@ -49,6 +49,7 @@ struct MessageHeading: View {
                 Text(verbatim: senderLine)
                     .harklightType(inFYIList ? .rowByline : .messageSender)
                     .foregroundStyle(palette.secondary)
+                    .accessibilityIdentifier("message-sender-byline")
             }
         }
     }
