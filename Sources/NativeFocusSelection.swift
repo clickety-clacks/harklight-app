@@ -12,7 +12,7 @@ enum NativeFocusSelection {
             return messageReport(for: key)
         case let .supersedesLookup(replacement, _)?:
             return messageReport(for: replacement)
-        case .threadMessage?, nil:
+        case nil:
             switch selection {
             case let .request(key)?: return messageReport(for: key)
             case .fyis?: return .fyi
