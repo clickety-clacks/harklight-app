@@ -106,6 +106,8 @@ final class InboxThreadNavigationUITests: XCTestCase {
     }
 
     private func assertThreadOrder(in thread: XCUIElement) {
+        XCTAssertTrue(thread.staticTexts["Workshop plans"].exists)
+        XCTAssertTrue(thread.descendants(matching: .any)["inbox-thread-summary"].firstMatch.exists)
         let answered = row("thread-answered", in: thread)
         let seen = row("thread-seen", in: thread)
         let active = row("thread-open", in: thread)
