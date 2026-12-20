@@ -1116,7 +1116,9 @@ struct LiveRequestDetail: View {
                         .font(.caption).foregroundStyle(detailColors.secondary)
                 }
                 if let body = request.body, !request.needsNewerApp {
-                    RevisionMessageBody(text: body.rawValue, key: request.key, revision: request.requestRevision, store: store, foregroundColor: detailColors.text)
+                    RevisionMessageBody(text: body.rawValue, key: request.key, revision: request.requestRevision, enabled: store.messageFilesEnabled,
+                            loadFiles: { try await store.messageBodyFiles(for: request.key, revision: request.requestRevision) },
+                            previewFile: { file in try await store.prepareConversationPreview(file, for: request.key, revision: request.requestRevision) }, foregroundColor: detailColors.text, legacyFiles: request.deliveredFiles)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if localExample?.message.kind == .review {

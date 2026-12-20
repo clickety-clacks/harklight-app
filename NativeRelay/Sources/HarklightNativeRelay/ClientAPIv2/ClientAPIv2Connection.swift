@@ -732,12 +732,12 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         signalQueuedReplies()
     }
 
-    public func cancelQueuedAttachmentReply(_ operation: UUID, request: RequestKey) async throws {
+    public func cancelQueuedAttachmentReply(_ operation: UUID, request: RequestKey, messageFilesEnabled: Bool = false) async throws {
         guard let replyUploads, request.accountScope == context.identity.personID else {
             throw ConversationError.missingRequest
         }
         try await replyUploads.cancelBeforeHandOff(operation) { [repository, context] in
-            try repository.editQueuedChatMessage(operation, in: request, allowUnsentAttachment: true, context: context)
+            try repository.editQueuedChatMessage(operation, in: request, allowUnsentAttachment: true, messageFilesEnabled: messageFilesEnabled, context: context)
         }
         signalQueuedReplies()
     }

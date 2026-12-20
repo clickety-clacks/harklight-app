@@ -1048,75 +1048,6 @@ private struct FlowPlacement {
 }
 
 // A reference is local to the supplied entry, never a message-wide filename lookup.
-enum MessageFilePlacement {
-    struct Block: Identifiable {
-        let id: Int
-        let text: String
-        let index: Int?
-    }
-
-    private final class Cached: NSObject {
-        let blocks: [Block]
-        init(_ blocks: [Block]) { self.blocks = blocks }
-    }
-    private final class Cache: @unchecked Sendable {
-        let values = NSCache<NSString, Cached>()
-    }
-    private static let cache = Cache()
-
-    static func unavailableText(_ marker: String) -> String {
-        guard let start = marker.firstIndex(of: "["), let end = marker.lastIndex(of: "]"), start < end else { return marker }
-        return String(marker[marker.index(after: start)..<end]) + " (attachment not available)"
-    }
-
-    static func removingFile(at index: Int, from source: String) -> String {
-        blocks(source).map { block in
-            guard let position = block.index else { return block.text }
-            let destination = "(attachment:\(position))"
-            if position == index { return block.text.replacingOccurrences(of: destination, with: "") }
-            if position > index {
-                return block.text.replacingOccurrences(of: destination, with: "(attachment:\(position - 1))")
-            }
-            return block.text
-        }.joined(separator: "\n")
-    }
-
-    static func blocks(_ source: String) -> [Block] {
-        if let cached = cache.values.object(forKey: source as NSString) { return cached.blocks }
-        let lines = source.components(separatedBy: "\n")
-        var result: [Block] = []
-        var text: [String] = []
-        var start = 0
-        var fence: Character?
-        var fenceLength = 0
-        for (position, line) in lines.enumerated() {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            let first = trimmed.first
-            let run = trimmed.prefix(while: { $0 == first }).count
-            let wasFenced = fence != nil
-            if let first, (first == "`" || first == "~"), run >= 3 {
-                if fence == nil { fence = first; fenceLength = run }
-                else if first == fence, run >= fenceLength { fence = nil }
-            }
-            let isolated = (position == 0 || lines[position - 1].trimmingCharacters(in: .whitespaces).isEmpty)
-                && (position + 1 == lines.count || lines[position + 1].trimmingCharacters(in: .whitespaces).isEmpty)
-            // Four-space indentation is a code block. Escaped/embedded references stay text.
-            let match = line.wholeMatch(of: /[ ]{0,3}!?\[[^\]\n]*\]\(attachment:([1-9][0-9]*)\)[ \t\r]*/)
-            if !wasFenced, fence == nil, isolated, let match, let index = Int(match.1) {
-                if !text.isEmpty { result.append(Block(id: start, text: text.joined(separator: "\n"), index: nil)) }
-                result.append(Block(id: position, text: line, index: index))
-                text = []
-                start = position + 1
-            } else {
-                if text.isEmpty { start = position }
-                text.append(line)
-            }
-        }
-        if !text.isEmpty { result.append(Block(id: start, text: text.joined(separator: "\n"), index: nil)) }
-        cache.values.setObject(Cached(result), forKey: source as NSString, cost: source.utf8.count)
-        return result
-    }
-}
 
 struct InlineMessageBody: View {
     let text: String
@@ -1125,6 +1056,7 @@ struct InlineMessageBody: View {
     var foregroundColor: Color = .primary
     var loader: SenderPictureLoader? = nil
     var showUnplacedFiles = false
+    var chatStyle = false
     @State private var blocks: [MessageFilePlacement.Block] = []
     @State private var unplacedFiles: [ConversationFile] = []
 
@@ -1137,8 +1069,12 @@ struct InlineMessageBody: View {
                     if let index = block.index, index <= files.count {
                         InlineMessageFileCard(file: files[index - 1], loader: loader)
                     } else {
-                        SystemDetectedMessageBody(text: block.index == nil ? block.text : MessageFilePlacement.unavailableText(block.text),
-                            foregroundColor: foregroundColor)
+                        if chatStyle {
+                            Text(MessageMarkdown.attributed(block.index == nil ? block.text : MessageFilePlacement.unavailableText(block.text)))
+                        } else {
+                            SystemDetectedMessageBody(text: block.index == nil ? block.text : MessageFilePlacement.unavailableText(block.text),
+                                foregroundColor: foregroundColor)
+                        }
                     }
                 }
                 if showUnplacedFiles {
@@ -1231,21 +1167,53 @@ struct RevisionMessageBody: View {
     let text: String
     let key: RequestKey
     let revision: UInt64
-    let store: LivePresentationStore
+    let enabled: Bool
+    let loadFiles: @MainActor () async throws -> [ConversationFile]
+    let previewFile: SenderPictureLoader
     var foregroundColor: Color = .primary
-    @State private var files: [ConversationFile] = []
+    var legacyFiles: [ConversationFile] = []
+    @State private var files: [ConversationFile]?
+    @State private var failed = false
+    @State private var attempt = 0
 
     var body: some View {
-        InlineMessageBody(text: text, files: files, enabled: store.messageFilesEnabled,
-            foregroundColor: foregroundColor,
-            loader: { file in try await store.prepareConversationPreview(file, for: key, revision: revision) },
-            showUnplacedFiles: true)
-        .task(id: RevisionLoad(text: text, key: key, revision: revision, enabled: store.messageFilesEnabled)) {
-            files = []
-            guard store.messageFilesEnabled else { return }
-            let loaded = await store.messageBodyFiles(for: key, revision: revision)
-            guard !Task.isCancelled else { return }
-            files = loaded
+        VStack(alignment: .leading, spacing: 12) {
+            if enabled, let files {
+                InlineMessageBody(text: text, files: files, enabled: true,
+                    foregroundColor: foregroundColor,
+                    loader: previewFile,
+                    showUnplacedFiles: true)
+            } else {
+                SystemDetectedMessageBody(text: text, foregroundColor: foregroundColor)
+                if enabled {
+                    if failed {
+                        Text("Attachments could not be loaded.").font(.caption)
+                            .accessibilityIdentifier("revision-files-failed")
+                        Button("Retry attachments") { attempt += 1 }
+                            .accessibilityIdentifier("revision-files-retry")
+                        ForEach(legacyFiles) { file in
+                            InlineMessageFileCard(file: file,
+                                loader: previewFile)
+                        }
+                    } else {
+                        ProgressView("Loading attachments…")
+                            .accessibilityIdentifier("revision-files-loading")
+                    }
+                }
+            }
+        }
+        .task(id: RevisionLoad(text: text, key: key, revision: revision, enabled: enabled, attempt: attempt)) {
+            files = nil
+            failed = false
+            guard enabled else { return }
+            do {
+                let loaded = try await loadFiles()
+                guard !Task.isCancelled else { return }
+                files = loaded
+            } catch {
+                guard !Task.isCancelled else { return }
+                failed = true
+            }
         }
     }
 
@@ -1254,5 +1222,6 @@ struct RevisionMessageBody: View {
         let key: RequestKey
         let revision: UInt64
         let enabled: Bool
+        let attempt: Int
     }
 }

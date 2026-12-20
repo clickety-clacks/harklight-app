@@ -61,6 +61,12 @@ struct MessageLinksHost: View {
         case "chat":
             ConversationPanel(store: store, key: fixture.key("request"), sender: "Example agent",
                               title: "Example request")
+        case "revision":
+            RevisionFileReadHost(request: store.request(for: fixture.key("request"))!, store: store)
+        case "history":
+            NavigationStack {
+                HistoricalAnswerDraftView(request: store.request(for: fixture.key("request"))!, store: store)
+            }
         case "inbox":
             LiveContentView(store: store, samples: samples)
         case "progress":
@@ -145,6 +151,12 @@ private final class MessageLinksFixture {
             "kind": "revision", "author": "origin", "request_revision": 1, "files": files], at: 0)
         try model.apply(APIEntriesPage(json: Self.json(["rev": 6, "entries": entries, "older": false])),
                         of: ExactText("request"))
+        for itemID in ["progress", "fyi"] {
+            let entry: [String: Any] = ["entry_id": itemID + "-revision", "item_id": itemID,
+                "rev": 4, "position": 1, "kind": "revision", "author": "origin", "request_revision": 1, "files": files]
+            try model.apply(APIEntriesPage(json: Self.json(["rev": 6, "entries": [entry], "older": false])),
+                of: ExactText(itemID))
+        }
         try domain.restoreCachedServerState(
             ServerModelV2Projection.cachedState(model.snapshot, identity: context.identity), context: context)
         if ProcessInfo.processInfo.environment["MESSAGE_FILES_DRAFT"] == "true" {
@@ -153,6 +165,18 @@ private final class MessageLinksFixture {
             try domain.saveConversationDraft(ConversationDraft(
                 binding: ConversationBinding(request: requestKey, revision: 1),
                 text: ExactText("Draft kept"), files: retainedDraftFiles), context: context)
+        }
+        if ProcessInfo.processInfo.environment["MESSAGE_FILES_REFUSED"] == "true" {
+            let requestKey = RequestKey(accountScope: context.identity.personID, senderID: ExactText("example"),
+                                        messageID: ExactText("request"))
+            let binding = ConversationBinding(request: requestKey, revision: 1)
+            try domain.saveConversationDraft(ConversationDraft(binding: binding,
+                text: ExactText("[Guide](attachment:1)"), files: [retainedDraftFiles[0]]), context: context)
+            let queued = try domain.queueChatMessage(binding, context: context)
+            try domain.recordQueuedChatMessage(queued.operationID!, in: requestKey,
+                disposition: .rejected(ExactText("storage_quota_exceeded")), context: context)
+            try domain.saveConversationDraft(ConversationDraft(binding: binding,
+                text: ExactText("[Photo](attachment:1)"), files: [retainedDraftFiles[1]]), context: context)
         }
         let flags = RemoteFeatureFlags()
         let connectionID = UUID()
@@ -214,4 +238,41 @@ private final class OpenedAddresses: NSObject, UITextViewDelegate {
         guard case let .link(url) = textItem.content else { return defaultAction }
         return UIAction { _ in self.values.append(url.absoluteString) }
     }
+}
+
+
+@MainActor
+private struct RevisionFileReadHost: View {
+    let request: PresentedRequest
+    let store: LivePresentationStore
+    @State private var reads = 0
+    @State private var gate = RevisionReadGate()
+    var body: some View {
+        ScrollView {
+            Button("Complete failed revision read") { gate.release() }
+                .accessibilityIdentifier("complete-revision-read")
+            RevisionMessageBody(text: request.body!.rawValue, key: request.key,
+                revision: request.requestRevision, enabled: true,
+                loadFiles: {
+                    reads += 1
+                    if reads == 1 {
+                        await gate.wait()
+                        throw URLError(.networkConnectionLost)
+                    }
+                    return try await store.messageBodyFiles(for: request.key, revision: request.requestRevision)
+                },
+                previewFile: { file in try await store.prepareConversationPreview(file, for: request.key, revision: request.requestRevision) },
+                legacyFiles: request.deliveredFiles)
+                .padding()
+        }
+        .onDisappear { gate.release() }
+    }
+}
+
+
+@MainActor
+private final class RevisionReadGate {
+    private var continuation: CheckedContinuation<Void, Never>?
+    func wait() async { await withCheckedContinuation { continuation = $0 } }
+    func release() { continuation?.resume(); continuation = nil }
 }

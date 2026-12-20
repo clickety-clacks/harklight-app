@@ -2468,7 +2468,7 @@ private struct ConversationTurnView: View {
                 if !turn.text.rawValue.isEmpty, turn.kind != .unrecognized {
                     Group {
                         if messageFilesEnabled {
-                            InlineMessageBody(text: turn.text.rawValue, files: turn.files, enabled: true, loader: fileLoader)
+                            InlineMessageBody(text: turn.text.rawValue, files: turn.files, enabled: true, loader: fileLoader, chatStyle: true)
                         } else {
                             Text(MessageMarkdown.attributed(turn.text.rawValue))
                                 .accessibilityIdentifier("conversation-turn-" + turn.id.rawValue)

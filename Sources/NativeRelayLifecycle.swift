@@ -1125,9 +1125,9 @@ final class NativeRelayLifecycle {
     }
 
     func cancelV2QueuedAttachmentReply(_ operation: UUID, for key: RequestKey,
-                                       expected: ProfileContext) async throws {
+                                       messageFilesEnabled: Bool = false, expected: ProfileContext) async throws {
         guard let connection = v2Connection, context == expected else { throw ClientConnectionError.inactive }
-        try await connection.cancelQueuedAttachmentReply(operation, request: key)
+        try await connection.cancelQueuedAttachmentReply(operation, request: key, messageFilesEnabled: messageFilesEnabled)
     }
 
     func resolveSupersedesTarget(_ originalID: ExactText, relativeTo replacement: RequestKey,

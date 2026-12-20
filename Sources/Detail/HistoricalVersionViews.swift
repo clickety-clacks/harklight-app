@@ -30,7 +30,15 @@ struct HistoricalAnswerDraftView: View {
             Text(MessageMarkdown.title(request.title?.rawValue ?? "Earlier question"))
                 .harklightMessageFont(.headline, relativeTo: .headline, weight: .semibold)
             if let body = request.body {
-                RevisionMessageBody(text: body.rawValue, key: request.key, revision: request.requestRevision, store: store)
+                Group {
+                    if store.messageFilesEnabled {
+                        RevisionMessageBody(text: body.rawValue, key: request.key, revision: request.requestRevision, enabled: store.messageFilesEnabled,
+                            loadFiles: { try await store.messageBodyFiles(for: request.key, revision: request.requestRevision) },
+                            previewFile: { file in try await store.prepareConversationPreview(file, for: request.key, revision: request.requestRevision) }, legacyFiles: request.deliveredFiles)
+                    } else {
+                        Text(MessageMarkdown.attributed(body.rawValue))
+                    }
+                }
                     .harklightType(.messageBody, scalesWithMessageText: true, standardFont: .body)
             }
             Text(retracted ? "Saved answer · request retracted. Its original wording and choices are retained." : "Not delivered · this selection belongs to the earlier question")
@@ -216,7 +224,15 @@ private struct HistoricalMessageOverview: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("historical-version-title")
             if let messageBody {
-                RevisionMessageBody(text: messageBody, key: key, revision: version, store: store)
+                Group {
+                    if store.messageFilesEnabled {
+                        RevisionMessageBody(text: messageBody, key: key, revision: version, enabled: store.messageFilesEnabled,
+                            loadFiles: { try await store.messageBodyFiles(for: key, revision: version) },
+                            previewFile: { file in try await store.prepareConversationPreview(file, for: key, revision: version) })
+                    } else {
+                        Text(MessageMarkdown.attributed(messageBody))
+                    }
+                }
                     .harklightType(.messageBody, scalesWithMessageText: true, standardFont: .body)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)

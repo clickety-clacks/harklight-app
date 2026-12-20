@@ -45,3 +45,14 @@ synthetic quota transport. They establish native recovery and concurrent text
 behavior, independently of Hosted quota arithmetic or Stripe. Native UI
 coverage also exercises retained composer insertion/removal and cached PNG
 decoding. Neither fixture is a claim of integrated Server/Hosted acceptance.
+
+Review regression coverage includes refused Edit into a nonempty composer
+(including shared retained files), loading/failure/retry of a revision manifest,
+the exact revision read route, CRLF bodies, and both history and Progress in
+capability-on/off states. The same domain placement parser is used by rendering,
+removal and refused-message merge. Each source body's file identities are mapped
+onto the merged manifest before text is combined; duplicate retained files do
+not shift a placement to another file. Failed revision reads keep ordinary file
+access and offer Retry; only a successful manifest can establish a missing
+placement. Chat text keeps chatTurn typography and legacy history remains Text
+when the capability is off.

@@ -1488,3 +1488,85 @@ public struct ConversationFileLimits: Equatable, Sendable {
         }
     }
 }
+
+public enum MessageFilePlacement {
+    public struct Block: Identifiable {
+        public let id: Int
+        public let text: String
+        public let index: Int?
+    }
+
+    private final class Cached: NSObject {
+        let blocks: [Block]
+        init(_ blocks: [Block]) { self.blocks = blocks }
+    }
+    private final class Cache: @unchecked Sendable {
+        let values = NSCache<NSString, Cached>()
+    }
+    private static let cache = Cache()
+
+    public static func unavailableText(_ marker: String) -> String {
+        guard let start = marker.firstIndex(of: "["), let end = marker.lastIndex(of: "]"), start < end else { return marker }
+        return String(marker[marker.index(after: start)..<end]) + " (attachment not available)"
+    }
+
+    public static func remapping(_ source: String, from original: [ConversationFile], to merged: [ConversationFile]) -> String {
+        blocks(source).map { block in
+            guard let index = block.index else { return block.text }
+            let destination = "(attachment:\(index))"
+            guard index <= original.count,
+                  let replacement = merged.firstIndex(where: { $0.id == original[index - 1].id }) else {
+                return block.text.replacingOccurrences(of: destination, with: "(attachment:unavailable)")
+            }
+            return block.text.replacingOccurrences(of: destination, with: "(attachment:\(replacement + 1))")
+        }.joined(separator: "\n")
+    }
+
+    public static func removingFile(at index: Int, from source: String) -> String {
+        blocks(source).map { block in
+            guard let position = block.index else { return block.text }
+            let destination = "(attachment:\(position))"
+            if position == index { return block.text.replacingOccurrences(of: destination, with: "") }
+            if position > index {
+                return block.text.replacingOccurrences(of: destination, with: "(attachment:\(position - 1))")
+            }
+            return block.text
+        }.joined(separator: "\n")
+    }
+
+    public static func blocks(_ source: String) -> [Block] {
+        if let cached = cache.values.object(forKey: source as NSString) { return cached.blocks }
+        let lines = source.components(separatedBy: "\n")
+        var result: [Block] = []
+        var text: [String] = []
+        var start = 0
+        var fence: Character?
+        var fenceLength = 0
+        for (position, line) in lines.enumerated() {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            let first = trimmed.first
+            let run = trimmed.prefix(while: { $0 == first }).count
+            let wasFenced = fence != nil
+            if let first, (first == "`" || first == "~"), run >= 3 {
+                if fence == nil { fence = first; fenceLength = run }
+                else if first == fence, run >= fenceLength { fence = nil }
+            }
+            let isolated = (position == 0 || lines[position - 1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                && (position + 1 == lines.count || lines[position + 1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            // Four-space indentation is a code block. Escaped/embedded references stay text.
+            let match = line.wholeMatch(of: /[ ]{0,3}!?\[[^\]\n]*\]\(attachment:([1-9][0-9]*)\)[ \t\r]*/)
+            if !wasFenced, fence == nil, isolated, let match, let index = Int(match.1) {
+                if !text.isEmpty { result.append(Block(id: start, text: text.joined(separator: "\n"), index: nil)) }
+                result.append(Block(id: position, text: line, index: index))
+                text = []
+                start = position + 1
+            } else {
+                if text.isEmpty { start = position }
+                text.append(line)
+            }
+        }
+        if !text.isEmpty { result.append(Block(id: start, text: text.joined(separator: "\n"), index: nil)) }
+        cache.values.setObject(Cached(result), forKey: source as NSString, cost: source.utf8.count)
+        return result
+    }
+}
