@@ -845,7 +845,13 @@
           "id": "sent-chat-even-padding",
           "symbol": "text.alignleft",
           "title": "Even padding in sent chats",
-          "detail": "A chat message you send now has the same space above its first line as below its last, whatever its delivery status says."
+          "detail": "A chat message you send now has the same space above its first line as below its last, whatever its delivery status says, and a closing code block no longer leaves an empty line."
+        },
+        {
+          "id": "acknowledge-spinner-aligned",
+          "symbol": "checkmark.circle",
+          "title": "The sending spinner lines up",
+          "detail": "While an answer or acknowledgment sends, the spinner now sits level with the words beside it."
         },
         {
           "id": "links-in-messages",
