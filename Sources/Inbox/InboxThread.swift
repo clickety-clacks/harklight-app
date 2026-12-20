@@ -17,7 +17,7 @@ extension InboxRequestRow {
 
 enum InboxThreadProjection {
     /// Every known message of the thread, answered and acknowledged ones
-    /// included, oldest first by when it was originally sent.
+    /// included, newest first by when it was originally sent.
     static func threads(in rows: [InboxRequestRow]) -> [InboxThreadID: [InboxRequestRow]] {
         var threads: [InboxThreadID: [InboxRequestRow]] = [:]
         for row in rows {
@@ -28,7 +28,7 @@ enum InboxThreadProjection {
             rows.sorted { left, right in
                 let leftDate = left.postedAt ?? .distantPast
                 let rightDate = right.postedAt ?? .distantPast
-                if leftDate != rightDate { return leftDate < rightDate }
+                if leftDate != rightDate { return leftDate > rightDate }
                 return left.key.messageID.rawValue < right.key.messageID.rawValue
             }
         }
