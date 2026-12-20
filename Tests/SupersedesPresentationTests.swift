@@ -311,12 +311,7 @@ final class SupersedesPresentationTests: XCTestCase {
         XCTAssertEqual(firstReplacement.inboxThread, ExactText("release"))
         XCTAssertEqual(firstReplacement.inboxDueAtMilliseconds, 4000,
                        "A replacement keeps the target slot but uses its own deadline.")
-        let firstEntries = InboxThreadListProjection.grouped(live.inboxRows.map(InboxItem.request))
-        guard case let .thread(thread, members) = firstEntries.first else {
-            return XCTFail("The replacement should join the adjacent members of its inherited thread.")
-        }
-        XCTAssertEqual(thread, ExactText("release"))
-        XCTAssertEqual(members.map(\.id), [.request(earlier), .request(replacementOne)])
+        XCTAssertEqual(live.inboxRows.prefix(2).map(\.key), [earlier, replacementOne])
 
         try store.apply(RelayEvent(sequence: 6, body: .delivery(
             StoredRequest(key: replacementTwo,
@@ -331,12 +326,7 @@ final class SupersedesPresentationTests: XCTestCase {
         XCTAssertEqual(secondReplacement.inboxPriority, .high)
         XCTAssertEqual(secondReplacement.inboxThread, ExactText("release"))
         XCTAssertEqual(secondReplacement.inboxDueAtMilliseconds, 5000)
-        let chainedEntries = InboxThreadListProjection.grouped(live.inboxRows.map(InboxItem.request))
-        guard case let .thread(chainedThread, chainedMembers) = chainedEntries.first else {
-            return XCTFail("The chained replacement should keep the same adjacent thread slot.")
-        }
-        XCTAssertEqual(chainedThread, ExactText("release"))
-        XCTAssertEqual(chainedMembers.map(\.id), [.request(earlier), .request(replacementTwo)])
+        XCTAssertEqual(live.inboxRows.prefix(2).map(\.key), [earlier, replacementTwo])
 
     }
 

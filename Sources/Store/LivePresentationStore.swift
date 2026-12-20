@@ -2255,8 +2255,6 @@ final class LivePresentationStore {
             inboxScore: request.inboxScore,
             inboxReplyPriorities: request.inboxReplyPriorities,
             inboxReplyScores: request.inboxReplyScores,
-            thread: request.inboxThread,
-            hasInboxViewEntry: request.hasInboxViewEntry,
             duePhrase: request.inboxDueAtMilliseconds.map { InboxDuePhrase.presentation(for: $0) },
             orderingReason: request.inboxReason?.rawValue,
             defaultAnswerStatus: request.defaultAnswerStatusText)
