@@ -355,11 +355,18 @@ def run_simulator(a, journeys, report, env):
                     if env.get(key):
                         test_env[f"TEST_RUNNER_{key}"] = env[key]
             start = time.monotonic()
+            rec = subprocess.Popen(["xcrun", "simctl", "io", device, "recordVideo", *filter(None, [os.environ.get("MOTION_DISPLAY")]), "--codec=h264", "--force",
+                                    str(evidence / "screen.mp4")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             code = run_logged(common + ["-only-testing:" + j["test"], "-collect-test-diagnostics", "never",
                                         "-resultBundlePath", str(evidence / "result.xcresult"),
                                         "test-without-building"],
                               evidence / "xcodebuild.log", env=test_env, cwd=str(REPO),
                               timeout=j.get("timeout_s", 1800))
+            rec.send_signal(2)
+            try:
+                rec.wait(60)
+            except subprocess.TimeoutExpired:
+                rec.kill()
             ms = int((time.monotonic() - start) * 1000)
             text = log_tail(evidence / "xcodebuild.log", 600)
             passed = re.search(r"Test [Cc]ase .* passed", text)
