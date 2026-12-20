@@ -74,7 +74,8 @@ local driver (`lib/driver.py`) does what a test on the simulator cannot: it
 starts Agents and sends, answers and enrolls second devices for them, takes
 every address, port and certificate from `stack.json`, and delivers the
 Server's push to the simulator as Apple would (`xcrun simctl push`), from a
-local stand-in for Apple (`lib/apns_sink.mjs`) the Server sends to. They need
+local stand-in for Apple (`lib/apns_sink.mjs`) the Server sends to. Where a journey needs known scores, a
+local stand-in for the ranking provider (`lib/ranker.mjs`) gives them. They need
 `xcodegen` and `node` on `PATH`.
 
 | Journey | Areas |
@@ -87,6 +88,7 @@ local stand-in for Apple (`lib/apns_sink.mjs`) the Server sends to. They need
 | IOS-06 a second device stays in step; Seen from either swipe and the toolbar; a replacement keeps the earlier chat read-only | `feed` |
 | IOS-07 disconnect, sign out, the owner revokes this device | `enroll` |
 | IOS-08 a notification opens the right message | `push` |
+| IOS-09 an administrator marks messages Not pressing or Buried and undoes it; Buried follows how the message was opened; an ordinary account sees and sends nothing | `inbox`, `focus-priority` |
 | UP-03 a Server upgrade keeps messages, answers and chat; an app update keeps the account and messages | `upgrade` |
 
 `upgrade` belongs to version cell C and is never part of `all`. A cell C leg

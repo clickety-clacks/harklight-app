@@ -189,6 +189,7 @@ struct InboxRowContent: View {
     let row: InboxRequestRow
     var selected = false
     var messageTab: InboxMessageTab? = nil
+    var setImportanceMark: ((ImportanceMark?) -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .caption) private var accessoryScale: CGFloat = 1
     @Environment(\.colorScheme) private var colorScheme
@@ -203,12 +204,8 @@ struct InboxRowContent: View {
     private var messageType: HarklightMessageType { row.resolvedMessageType }
     private var iconRole: MessageIconRole { row.messageMetadata.iconRole(for: messageType) }
 
-    private var priorityMarkerLevel: InboxPriorityDisplay? {
-        guard let level = InboxPriorityDisplay.forEntry(
-            score: row.inboxScore, priority: row.inboxPriority, isAlarm: row.isAlarm),
-              level == .high || level == .urgent || level == .alarm else { return nil }
-        return level
-    }
+    private var priorityMarkerLevel: InboxPriorityDisplay? { row.prominentPriority }
+    private var importanceControl: ImportanceControl? { setImportanceMark == nil ? nil : row.importanceControl }
 
     /// The title's own column starts after the type symbol, so lines under
     /// the title line up with the title text.
@@ -267,25 +264,35 @@ struct InboxRowContent: View {
 
     @ViewBuilder
     private var priorityAndDueLine: some View {
-        if priorityMarkerLevel != nil || row.duePhrase != nil {
+        if priorityMarkerLevel != nil || importanceControl != nil || row.duePhrase != nil {
             let layout = dynamicTypeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: HarklightDesignSystem.shape(.rowPriorityDueGap)))
                 : AnyLayout(HStackLayout(alignment: .top, spacing: HarklightDesignSystem.shape(.rowPriorityDueGap)))
             layout {
-                if let level = priorityMarkerLevel {
-                    HStack(alignment: .firstTextBaseline, spacing: HarklightDesignSystem.shape(.rowPriorityFlagGap)) {
-                        Image(systemName: "flag.fill")
-                            .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowPriorityFlagSize), weight: .semibold, relativeTo: .caption)
-                            .accessibilityHidden(true)
-                        Text(level.title)
-                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                            .fixedSize(horizontal: false, vertical: true)
+                if priorityMarkerLevel != nil || importanceControl != nil {
+                    HStack(alignment: .firstTextBaseline, spacing: 0) {
+                        if let level = priorityMarkerLevel {
+                            HStack(alignment: .firstTextBaseline, spacing: HarklightDesignSystem.shape(.rowPriorityFlagGap)) {
+                                Image(systemName: "flag.fill")
+                                    .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowPriorityFlagSize), weight: .semibold, relativeTo: .caption)
+                                    .accessibilityHidden(true)
+                                Text(level.title)
+                                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .harklightType(.priorityLine)
+                            .foregroundStyle(titleColor)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(Text(level.title))
+                            .accessibilityIdentifier("inbox-priority-\(level.rawValue)")
+                        }
+                        if let importanceControl, let setImportanceMark {
+                            if priorityMarkerLevel != nil { Text(verbatim: " · ").foregroundStyle(palette.label) }
+                            ImportanceControlText(control: importanceControl, set: setImportanceMark)
+                                .foregroundStyle(palette.label)
+                        }
                     }
                     .harklightType(.priorityLine)
-                    .foregroundStyle(titleColor)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(level.title))
-                    .accessibilityIdentifier("inbox-priority-\(level.rawValue)")
                     .layoutPriority(1)
                 }
                 if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }

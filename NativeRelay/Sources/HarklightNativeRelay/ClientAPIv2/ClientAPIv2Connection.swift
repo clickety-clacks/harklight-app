@@ -1360,6 +1360,37 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         return seen ? .seen : .unseen
     }
 
+    public var supportsImportanceFeedback: Bool { presentation.importanceFeedbackEnabled }
+
+    /// Marks or unmarks an exact revision and applies the returned item, which
+    /// carries its new place. False when the message moved on to a newer
+    /// revision: the row is refreshed and the tap is not replayed against it.
+    public func setImportanceMark(_ mark: ImportanceMark?, itemID: ExactText, requestRevision: UInt64,
+                                  context: MessageOpenContext) async throws -> Bool {
+        guard supportsImportanceFeedback, access.state == .available else { return false }
+        let generation = model.syncPosition.generation
+        let response: APIResponse
+        do {
+            response = try await transport.send(ClientAPIWrites.importanceMark(
+                itemID: itemID, requestRevision: requestRevision, mark: mark, context: context))
+        } catch let error as APIError where error.token == .staleRequest {
+            _ = try? await fetchCurrentItem(itemID)
+            return false
+        }
+        let result = try APIWriteResult(json: JSONValue.parse(response.body))
+        guard result.item?.itemID == itemID else { throw FeedDecodingError.invalidBatch }
+        try model.apply(result, generation: generation)
+        publishModel()
+        return true
+    }
+
+    /// Records that the person opened the message. Changes nothing here.
+    public func reportOpened(itemID: ExactText, requestRevision: UInt64, context: MessageOpenContext) async throws {
+        guard supportsImportanceFeedback, access.state == .available else { return }
+        _ = try await transport.send(ClientAPIWrites.opened(itemID: itemID, requestRevision: requestRevision,
+                                                            context: context))
+    }
+
     /// Seen (viewed) for a displayed snapshot in one request, with one
     /// result per row sent, in order. Shared items are left out. The items
     /// themselves arrive through the feed.

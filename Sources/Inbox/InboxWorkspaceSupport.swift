@@ -886,6 +886,8 @@ struct InboxNavigationContext {
     var navigateMessage: (RequestKey?, RequestKey?) -> Void
     var selectedSampleID: () -> String?
     var selectRequest: (RequestKey) -> Void
+    /// The person, a notification or an agent opened a message's own view.
+    var messageOpened: (RequestKey, MessageOpenContext) -> Void
     var selectSample: (String?, String?) -> Void
     var currentItem: (InboxSelection) -> InboxItem?
 }
@@ -947,6 +949,7 @@ final class InboxNavigationModel {
     }
 
     func navigate(from previous: InboxSelection?, to next: InboxSelection?,
+                  openedFrom openContext: MessageOpenContext = .other,
                   context: InboxNavigationContext) {
         pendingRestoredPath = []
         let nextRequest: RequestKey? = if case let .request(key)? = next { key } else { nil }
@@ -962,6 +965,7 @@ final class InboxNavigationModel {
         guard previous != next else { return }
         if case .notificationPending = previous { context.cancelPendingNotification() }
         retainedCardNavigationIDs = nil
+        if let nextRequest { context.messageOpened(nextRequest, openContext) }
         if nextRequest != nil, !openedPassivePush { context.userOpenedMessage() }
         if let serial = InboxNotificationNavigationPolicy.dismissalSerial(
             from: previous, to: next, route: context.visibleNotificationNavigation()) {
@@ -1148,6 +1152,7 @@ final class InboxNavigationModel {
         if let key = route.request {
             lastViewedSelection = .request(key)
             context.navigation.selectRequest(key)
+            context.navigation.messageOpened(key, route.openedFrom)
         }
         context.routeDidApply(route.serial)
     }
@@ -1197,6 +1202,12 @@ final class InboxNavigationModel {
         if case .supersedesLookup? = newPath.last { return }
         if newPath.count > oldPath.count {
             context.recordOwnOpen()
+            switch newPath.last {
+            case let .supersedes(key)?, let .replacement(key)?: context.messageOpened(key, .other)
+            // The FYI list and the Progress page report their own places, and
+            // a lookup reports once it finds the message.
+            case .fyi?, .progressBar?, .supersedesLookup?, nil: break
+            }
         }
         reportFocus()
     }

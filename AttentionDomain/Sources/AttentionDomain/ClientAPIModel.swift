@@ -175,6 +175,12 @@ public struct APIRank: Equatable, Codable, Sendable {
     public var level: String? = nil
 }
 
+/// What the person said about where a waiting message was placed.
+public enum ImportanceMark: String, Codable, Sendable {
+    case notPressing = "not_pressing"
+    case buried
+}
+
 public struct APIItem: Equatable, Codable, Sendable {
     public let itemID: ExactText
     public let rev: UInt64
@@ -217,6 +223,8 @@ public struct APIItem: Equatable, Codable, Sendable {
     /// accepted the latest one. Absent from Servers without progress_reminders.
     public var nextUpdateDueAtMs: UInt64? = nil
     public var progressUpdatedAtMs: UInt64? = nil
+    /// The person's own mark on the message's importance. Absent when unmarked.
+    public var importanceMark: ImportanceMark? = nil
 
     /// Saved models keep the checkmark under `seen`, the name it had before
     /// Seen was split, so caches of either age decode, and so does a model
@@ -226,7 +234,7 @@ public struct APIItem: Equatable, Codable, Sendable {
         case acknowledged = "seen"
         case viewed
         case progressDismissed, recipientAs, chat, availability, terminal, result, rank, createdAtMs, arrival,
-             thread, shared, via, nextUpdateDueAtMs, progressUpdatedAtMs
+             thread, shared, via, nextUpdateDueAtMs, progressUpdatedAtMs, importanceMark
     }
 }
 
@@ -572,6 +580,8 @@ extension APIItem {
         progressDismissed = try reader.optionalBool("progress_dismissed")
         nextUpdateDueAtMs = try reader.optionalUnsigned("next_update_due_at_ms")
         progressUpdatedAtMs = try reader.optionalUnsigned("progress_updated_at_ms")
+        importanceMark = try reader.optionalString("importance_mark")
+            .flatMap { ImportanceMark(rawValue: $0.rawValue) }
         recipientAs = try reader.optionalString("as")?.rawValue
         let chat = try reader.object("chat")
         self.chat = APIChat(available: try chat.optionalBool("available"), started: try chat.bool("started"),

@@ -70,18 +70,40 @@ struct RequestDetailMetadata: View {
     let supersedesMessageIDs: [ExactText]
     let supersedesTarget: (ExactText) -> RelatedMessageTarget?
     let secondaryTextColor: Color
+    /// Whether the message asks for an answer, named beside Buried when no priority is.
+    var needsAnswer = false
+    var importanceControl: ImportanceControl? = nil
+    var setImportanceMark: (ImportanceMark?) -> Void = { _ in }
 
     var body: some View {
+        let priorityLabel = InboxPriorityDisplay.forEntry(score: inboxScore, priority: inboxPriority, isAlarm: isAlarm)
         Group {
-            if let priorityLabel = InboxPriorityDisplay.forEntry(score: inboxScore, priority: inboxPriority, isAlarm: isAlarm) {
-                Label {
-                    Text(priorityLabel.title)
-                } icon: {
-                    Image(systemName: "flag.fill")
+            if priorityLabel != nil || importanceControl != nil {
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    if let priorityLabel {
+                        Label {
+                            Text(priorityLabel.title)
+                        } icon: {
+                            Image(systemName: "flag.fill")
+                        }
+                            .accessibilityLabel(Text(priorityLabel.title))
+                            .accessibilityIdentifier("request-priority")
+                    } else if needsAnswer, case .offer? = importanceControl {
+                        Text("Needs an answer")
+                            .fontWeight(.regular)
+                            .foregroundStyle(secondaryTextColor)
+                    }
+                    if let importanceControl {
+                        Group {
+                            if priorityLabel != nil || (needsAnswer && importanceControl == .offer(.buried)) {
+                                Text(verbatim: " · ").accessibilityHidden(true)
+                            }
+                            ImportanceControlText(control: importanceControl, set: setImportanceMark)
+                        }
+                        .foregroundStyle(secondaryTextColor)
+                    }
                 }
-                    .font(.caption.weight(.semibold))
-                    .accessibilityLabel(Text(priorityLabel.title))
-                    .accessibilityIdentifier("request-priority")
+                .font(.caption.weight(.semibold))
             }
             if let deadline {
                 Label("Deadline · \(deadline.formatted(date: .omitted, time: .shortened))",

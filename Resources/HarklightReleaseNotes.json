@@ -854,6 +854,12 @@
           "detail": "Messages and chats now start a new line where the writer did."
         },
         {
+          "id": "importance-feedback",
+          "symbol": "flag",
+          "title": "Administrators can correct a message’s place",
+          "detail": "If you administer Harklight on the hosted service, you can tap Not pressing on a message marked High or Urgent, or Buried inside a message you found low in your Inbox. It moves right away, and Undo puts it back. Nothing changes for other accounts."
+        },
+        {
           "id": "chat-arrival-motion",
           "symbol": "arrow.up.message",
           "title": "Replies glide into place",

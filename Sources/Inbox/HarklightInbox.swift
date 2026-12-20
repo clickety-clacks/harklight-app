@@ -76,6 +76,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             navigateMessage: { conversationStore?.navigateMessage(from: $0, to: $1) },
             selectedSampleID: { samples.selectedID },
             selectRequest: selectRequest,
+            messageOpened: { conversationStore?.messageOpened($0, from: $1) },
             selectSample: { samples.select($0, departingFrom: $1) },
             currentItem: { currentItem(for: $0) })
     }
@@ -150,8 +151,9 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             routeDidApply: notificationRouteDidApply)
     }
 
-    private func navigate(from previous: InboxSelection?, to next: InboxSelection?) {
-        navigation.navigate(from: previous, to: next, context: navigationContext)
+    private func navigate(from previous: InboxSelection?, to next: InboxSelection?,
+                          openedFrom openContext: MessageOpenContext = .other) {
+        navigation.navigate(from: previous, to: next, openedFrom: openContext, context: navigationContext)
     }
 
     // Forward the state read by the view; synchronous transitions belong to the model.
@@ -283,10 +285,25 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     }
 
     private var cardNavigationIDs: [InboxSelection] {
-        let query = activeSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        let order: InboxOrder = workspaceTab == .inbox && query.isEmpty
-            ? inboxOrder : .priority
-        return cardNavigationIDs(for: workspaceTab, query: query, order: order)
+        cardNavigationIDs(for: workspaceTab, query: cardQuery, order: cardOrder)
+    }
+
+    private var cardQuery: String { activeSearch.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var cardOrder: InboxOrder { workspaceTab == .inbox && cardQuery.isEmpty ? inboxOrder : .priority }
+
+    /// A message's place among the list's messages, or among the cards that
+    /// next and previous step through. Reads the store's current rows: the
+    /// list can call its selection binding from an earlier body, whose own
+    /// `requests` lack messages that arrived since.
+    private func listPlace(of key: RequestKey, in cards: [InboxSelection]? = nil) -> MessageOpenContext {
+        let current = conversationStore?.inboxRows ?? requests
+        let ids = cards ?? cardNavigationIDs(for: workspaceTab, query: cardQuery, order: cardOrder,
+            rows: conversationStore.map { _ in current.map(InboxItem.request) } ?? rows,
+            rowsBuild: conversationStore?.inboxRowsBuild ?? requestsBuild)
+        let rowsByKey = Dictionary(current.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        return .inList(key, ids.compactMap { id in
+            if case let .request(key) = id { rowsByKey[key] } else { nil }
+        }, order: cardOrder)
     }
 
     /// Card order for next/previous. It is derived from every row, and the
@@ -294,11 +311,16 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     /// until the rows or the list settings change.
     private func cardNavigationIDs(for tab: InboxWorkspaceTab, query: String,
                                    order: InboxOrder = .priority) -> [InboxSelection] {
-        let key = InboxListModel.CardKey(rowsBuild: showsLocalExamples ? nil : requestsBuild,
+        cardNavigationIDs(for: tab, query: query, order: order, rows: rows, rowsBuild: requestsBuild)
+    }
+
+    private func cardNavigationIDs(for tab: InboxWorkspaceTab, query: String, order: InboxOrder,
+                                   rows: @autoclosure () -> [InboxItem], rowsBuild: UInt64?) -> [InboxSelection] {
+        let key = InboxListModel.CardKey(rowsBuild: showsLocalExamples ? nil : rowsBuild,
             activeFYIsOnly: activeFYIsOnly, tab: tab, query: query, order: order,
             serverItems: conversationStore?.presentation.inboxViewListItems,
             freeOrderVersion: conversationStore?.presentation.inboxFreeOrderVersion)
-        return listModel.cardNavigationIDs(rows: rows, key: key)
+        return listModel.cardNavigationIDs(rows: rows(), key: key)
     }
 
     private var activeNotificationNavigation: NativeInboxNavigation? {
@@ -370,8 +392,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         return rows.first { $0.id == selection }
     }
 
-    private func navigate(to next: InboxSelection?) {
-        navigate(from: selection, to: next)
+    private func navigate(to next: InboxSelection?, openedFrom openContext: MessageOpenContext = .other) {
+        navigate(from: selection, to: next, openedFrom: openContext)
     }
 
     private func dismissInlineChat(for key: RequestKey) {
@@ -639,7 +661,11 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         Binding(get: { selection }, set: { next in
             guard next != selection else { return }
             if next != nil { splitPresentation.dismissOverlay() }
-            navigate(to: next)
+            if case let .request(key)? = next {
+                navigate(to: next, openedFrom: listPlace(of: key))
+            } else {
+                navigate(to: next)
+            }
         })
     }
 
@@ -670,8 +696,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                        markItemUnviewed: conversationStore?.supportsMarkUnseen == true ? { row in
                            conversationStore?.setRowSeen(row, seen: false)
                        } : nil,
-                       acknowledges: conversationStore?.usesAcknowledgement == true) { key in
+                       acknowledges: conversationStore?.usesAcknowledgement == true,
+                       setImportanceMark: { conversationStore?.setImportanceMark($1, on: $0, from: $2) }) { key, place in
             guard fyis(for: tab).contains(where: { $0.key == key && !$0.isRetracted }) else { return }
+            conversationStore?.messageOpened(key, from: place)
             relatedMessageNavigationPath.append(.fyi(key))
         }
         // Switching lists starts the other digest at its own scroll position.
@@ -684,6 +712,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         return ProgressPage(bars: progressPageBars, clear: { row in
             conversationStore?.dismissProgressFromUser(row.key, revision: row.requestRevision)
         }, open: { key in
+            conversationStore?.messageOpened(key, from: .inList(key, progressPageBars, order: .priority))
             relatedMessageNavigationPath.append(.progressBar(key))
         }, markAllSeen: markViewed)
     }
@@ -805,7 +834,9 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 case let .supersedesLookup(replacement, originalID):
                     if let store = conversationStore {
                         SupersedesLookupView(load: {
-                            try await store.resolveSupersedesTarget(originalID, relativeTo: replacement)
+                            let key = try await store.resolveSupersedesTarget(originalID, relativeTo: replacement)
+                            if let key { store.messageOpened(key, from: .other) }
+                            return key
                         }) { key in
                             if store.request(for: key) != nil {
                                 requestDetail(key, .supersedesTarget)
@@ -909,6 +940,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                       showSettings: { dismissPendingNotification(); settings = true },
                       markSeen: markSeen,
                       markNoComment: markNoComment,
+                      setImportanceMark: { row, mark in
+                          conversationStore?.setImportanceMark(mark, on: row,
+                              from: listPlace(of: row.key))
+                      },
                       fetchOlderInboxPage: fetchOlderInboxPage,
                       notificationNavigation: visibleNotificationNavigation,
                       notificationPendingPresentation: notificationPendingListPresentation,
@@ -1082,7 +1117,11 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                       currentIDs.indices.contains(current + direction) else { return }
                 let next = currentIDs[current + direction]
                 navigatedBetweenMessages = true
-                navigate(to: next)
+                if case let .request(key) = next {
+                    navigate(to: next, openedFrom: listPlace(of: key, in: currentIDs))
+                } else {
+                    navigate(to: next)
+                }
             }
     }
 

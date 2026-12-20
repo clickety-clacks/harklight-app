@@ -257,6 +257,8 @@ public final class ServerModelV2Presentation: @unchecked Sendable {
 
     public var answerScreenRules: AnswerScreenRules? { lock.withLock { me.map(AnswerScreenRules.v2) } }
     public var progressDismissalEnabled: Bool { lock.withLock { me?.features["progress_dismissal"] == true } }
+    /// The Server offers this account Not pressing, Buried and the open report.
+    public var importanceFeedbackEnabled: Bool { lock.withLock { me?.features["importance_feedback"] == true } }
     /// True when this client and the Server speak a version with Seen split
     /// from Acknowledged. Before the first `GET /v2/me`, the baseline.
     public var seenAcknowledgedSplit: Bool {

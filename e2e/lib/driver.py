@@ -12,7 +12,9 @@ e2e/run. Every request and its outcome are written to the leg's evidence.
   GET  /stack              stack.json as it is now
   POST /verb   {"args": ["owner", "invite"]}            fixture verb (--root added)
   POST /agent  {"identity": "bot", "args": ["send", ...]}  that identity's Agent
-  POST /app-capabilities {"person": "owner"}   Seen features read by the enrolled app
+  POST /app-capabilities {"person": "owner"}   features read by the enrolled app
+  POST /importance-trace {"person": "owner"}   that person's importance trace, read by
+       the package's operator command; returns {"rows": [...]}
   POST /tool   {"argv": ["harklight-agent", "--version"]}  only the Agent under test
   POST /invite {"person": "owner", "server": "main"}   a one-use invitation; returns its JSON
   POST /server {"name": "s", "env": ["K=V"], "trust": true}   another Server in
@@ -22,6 +24,9 @@ e2e/run. Every request and its outcome are written to the leg's evidence.
   POST /push-server {"name": "push"}   another Server in the same root whose
        pushes to Apple go to a local stand-in (e2e/lib/apns_sink.mjs); returns
        {"server": name, "captures": path}
+  POST /ranking-server {"name": "r", "person": "p", "scores": {"Title": 0.9}}   another
+       Server in the same root, with that person, ranked by a local stand-in
+       (e2e/lib/ranker.mjs)
   POST /push-captures {"server": "push"}   what that Server sent to "Apple", one JSON per line
   POST /install-app {"which": "previous" | "candidate"}   installs that app build over
        the installed one (cell C app upgrade; built by e2e/run)
@@ -44,6 +49,7 @@ class Driver:
     def __init__(self, stack_file, tool, agent, log, device):
         self.stack_file = stack_file
         self.push_sinks = {}
+        self.stand_ins = []
         self.servers = {}
         self.tool = tool
         self.agent = agent
@@ -90,8 +96,11 @@ class Driver:
             os.unlink(path)
         return out
 
+    def server_with(self, person):
+        return next(s for s in self.stack()["servers"].values() if person in s["people"])
+
     def app_capabilities(self, person):
-        person_id = self.stack()["servers"]["main"]["people"][person]["person_id"]
+        person_id = self.server_with(person)["people"][person]["person_id"]
         container = subprocess.run(
             ["xcrun", "simctl", "get_app_container", self.device, "co.clicketyclacks.Harklight", "data"],
             capture_output=True, text=True, check=True, timeout=15,
@@ -106,10 +115,20 @@ class Driver:
             features = me["features"]
             if not isinstance(api, str) or not api or not isinstance(features, dict):
                 raise ValueError("invalid API version or features in the app's saved /v2/me")
-            if any(type(features[name]) is not bool for name in ("seen", "unseen") if name in features):
-                raise ValueError("invalid Seen capability in the app's saved /v2/me")
-            return {"api": api, "seen": features.get("seen", False), "unseen": features.get("unseen", False)}
+            if any(type(features[name]) is not bool for name in ("seen", "unseen", "importance_feedback") if name in features):
+                raise ValueError("invalid capability in the app's saved /v2/me")
+            return {"api": api, "seen": features.get("seen", False), "unseen": features.get("unseen", False),
+                    "importance_feedback": features.get("importance_feedback", False)}
         raise ValueError("no saved /v2/me for the enrolled test person")
+
+    def importance_trace(self, person):
+        server = self.server_with(person)
+        out = self.run([server["package_dir"] + "/bin/harklight", "operator", "importance-trace",
+                        "--store", server["state_dir"] + "/relay.sqlite3",
+                        "--person", server["people"][person]["person_id"]])
+        if out["status"] == 0:
+            out["rows"] = [json.loads(line) for line in out["stdout"].splitlines() if line.startswith("{")]
+        return out
 
     def app_chat_state(self, person, item_id):
         """Read this fixture person's actual app model and feed cursor together.
@@ -147,7 +166,7 @@ class Driver:
                              "position": entry["position"]}
                             for entry in sorted(entries.values(), key=lambda entry: entry["position"])]}
 
-    def add_server(self, name, env=(), trust=False):
+    def add_server(self, name, env=(), trust=False, people=None):
         """Another Server named `name` in this stack, started with `env`
         start-up settings. With `trust`, this simulator trusts its CA, as a
         person adds a self-hosted Server's certificate to their phone."""
@@ -155,6 +174,8 @@ class Driver:
             return self.servers[name]
         package = os.environ.get("HARKLIGHT_E2E_SERVER_PACKAGE", "")
         args = ["up", "--server", name, "--server-package", package]
+        if people:
+            args += ["--people", people]
         for setting in env:
             args += ["--env", setting]
         out = self.verb(args)
@@ -168,18 +189,17 @@ class Driver:
         self.servers[name] = {"server": name}
         return self.servers[name]
 
-    def push_server(self, name):
-        """Starts the Apple stand-in and a Server named `name` that pushes to it."""
-        import tempfile
-        if name in self.push_sinks:
-            return self.push_sinks[name]["result"]
-        folder = tempfile.mkdtemp(prefix=f"apns-{name}-")
-        cert, key, apns_key = (os.path.join(folder, f) for f in ("cert.pem", "key.pem", "apns.p8"))
-        ca, ca_key, csr, ext = (os.path.join(folder, f) for f in ("ca.pem", "ca-key.pem", "req.csr", "leaf.ext"))
-        openssl = next((p for p in ("/opt/homebrew/opt/openssl@3/bin/openssl", "/usr/local/opt/openssl@3/bin/openssl")
-                        if os.path.exists(p)), "openssl")
-        # A test authority and a localhost certificate it signs: the Server's TLS
-        # client rejects a self-signed certificate presented as the peer itself.
+    @staticmethod
+    def openssl():
+        return next((p for p in ("/opt/homebrew/opt/openssl@3/bin/openssl", "/usr/local/opt/openssl@3/bin/openssl")
+                     if os.path.exists(p)), "openssl")
+
+    def test_certificate(self, folder):
+        """A test authority and a localhost certificate it signs: the Server's TLS
+        client rejects a self-signed certificate presented as the peer itself."""
+        openssl = self.openssl()
+        cert, key, ca, ca_key, csr, ext = (os.path.join(folder, f) for f in (
+            "cert.pem", "key.pem", "ca.pem", "ca-key.pem", "req.csr", "leaf.ext"))
         with open(ext, "w") as f:
             f.write("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n"
                     "extendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n")
@@ -189,20 +209,69 @@ class Driver:
                       "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign"],
                      [openssl, "req", "-new", *ec, "-keyout", key, "-out", csr, "-subj", "/CN=localhost"],
                      [openssl, "x509", "-req", "-in", csr, "-CA", ca, "-CAkey", ca_key, "-CAcreateserial",
-                      "-out", cert, "-days", "2", "-extfile", ext],
-                     [openssl, "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", apns_key]):
+                      "-out", cert, "-days", "2", "-extfile", ext]):
             out = self.run(argv)
             if out["status"] != 0:
-                return {"error": f"{argv[1]} failed: {out['stderr'][-300:]}"}
-        captures, ready = os.path.join(folder, "captures.jsonl"), os.path.join(folder, "ready")
-        sink = subprocess.Popen(["node", os.path.join(os.path.dirname(__file__), "apns_sink.mjs"), cert, key, captures, ready],
-                                stdout=subprocess.DEVNULL, stderr=open(os.path.join(folder, "sink.log"), "w"))
+                raise OSError(f"{argv[1]} failed: {out['stderr'][-300:]}")
+        return ca, cert, key
+
+    def stand_in(self, script, folder, cert, key, argument, log):
+        """Starts a Node stand-in from this folder; returns its process and address."""
+        ready = os.path.join(folder, "ready")
+        process = subprocess.Popen(["node", os.path.join(os.path.dirname(__file__), script), cert, key, argument, ready],
+                                   stdout=subprocess.DEVNULL, stderr=open(os.path.join(folder, log), "w"))
+        self.stand_ins.append(process)
         deadline = time.monotonic() + 30
-        while not os.path.exists(ready) and sink.poll() is None and time.monotonic() < deadline:
+        while not os.path.exists(ready) and process.poll() is None and time.monotonic() < deadline:
             time.sleep(0.2)
         if not os.path.exists(ready):
-            return {"error": "the Apple stand-in did not start"}
-        url = open(ready).read().strip()
+            raise OSError(f"{script} did not start")
+        with open(ready) as f:
+            return process, f.read().strip()
+
+    def ranking_server(self, name, person, scores):
+        """A Server named `name`, with `person` on it, whose ranking provider is
+        a stand-in that gives each message the score `scores` names for its title."""
+        import tempfile
+        folder = tempfile.mkdtemp(prefix=f"ranker-{name}-")
+        ca, cert, key = self.test_certificate(folder)
+        _, url = self.stand_in("ranker.mjs", folder, cert, key, json.dumps(scores), log="ranker.log")
+        key_file, link, jar = (os.path.join(folder, f) for f in ("provider.key", "link", "jar"))
+        with open(key_file, "w") as f:
+            f.write("synthetic\n")
+        started = self.add_server(name, [f"ATTENTION_SERVER_JEV_KEY_PATH={key_file}",
+                                         f"ERL_FLAGS=-public_key cacerts_path '\"{ca}\"'"], people=person)
+        if "error" in started:
+            return started
+        # The person's own Prioritization page, signed in as a browser.
+        out = self.verb(["owner", "--server", name, "--person", person, "browser-sign-in", "--output", link])
+        if out["status"] != 0:
+            return {"error": f"browser-sign-in failed: {out['stderr'][-300:]}"}
+        with open(link) as f:
+            address, secret = f.read().strip().split("#", 1)
+        origin = address.removesuffix("/sign-in")
+        curl = ["curl", "--silent", "--show-error", "--fail", "--output", os.devnull, "-H", f"Origin: {origin}",
+                "--cacert", self.stack()["servers"][name]["ca_file"], "--cookie", jar, "--cookie-jar", jar]
+        for argv in ([*curl, "-H", "Content-Type: text/plain", "--data-raw", secret, address],
+                     [*curl, "--data-urlencode", "algorithm_id=jev-set", "--data-urlencode", "model=synthetic",
+                      "--data-urlencode", f"endpoint={url}/v1/systemone", f"{origin}/prioritization"]):
+            out = self.run(argv)
+            if out["status"] != 0:
+                return {"error": f"setting the ranking provider failed: {out['stderr'][-300:]}"}
+        return started
+
+    def push_server(self, name):
+        """Starts the Apple stand-in and a Server named `name` that pushes to it."""
+        import tempfile
+        if name in self.push_sinks:
+            return self.push_sinks[name]["result"]
+        folder = tempfile.mkdtemp(prefix=f"apns-{name}-")
+        ca, cert, key = self.test_certificate(folder)
+        apns_key, captures = os.path.join(folder, "apns.p8"), os.path.join(folder, "captures.jsonl")
+        out = self.run([self.openssl(), "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", apns_key])
+        if out["status"] != 0:
+            return {"error": f"genpkey failed: {out['stderr'][-300:]}"}
+        sink, url = self.stand_in("apns_sink.mjs", folder, cert, key, captures, log="sink.log")
         started = self.add_server(name, [f"ATTENTION_SERVER_TEST_APNS_URL={url}",
                                          f"ATTENTION_SERVER_TEST_APNS_CA_FILE={ca}",
                                          f"ATTENTION_SERVER_APNS_KEY_PATH={apns_key}",
@@ -284,6 +353,8 @@ def serve(driver, ready_file):
                     return self.reply(200, driver.agent_run(body["identity"], [str(a) for a in body["args"]]))
                 if self.path == "/app-capabilities":
                     return self.reply(200, driver.app_capabilities(body["person"]))
+                if self.path == "/importance-trace":
+                    return self.reply(200, driver.importance_trace(body["person"]))
                 if self.path == "/app-chat-state":
                     return self.reply(200, driver.app_chat_state(body["person"], body["item_id"]))
                 if self.path == "/invite":
@@ -295,6 +366,8 @@ def serve(driver, ready_file):
                     return self.reply(200, driver.sign_in_code(body.get("server"), body.get("person")))
                 if self.path == "/push-server":
                     return self.reply(200, driver.push_server(str(body.get("name", "push"))))
+                if self.path == "/ranking-server":
+                    return self.reply(200, driver.ranking_server(str(body["name"]), str(body["person"]), body["scores"]))
                 if self.path == "/push-captures":
                     sink = driver.push_sinks.get(str(body.get("server", "push")))
                     lines = []
@@ -351,9 +424,9 @@ if __name__ == "__main__":
     driver = Driver(stack_file, tool, agent, log, device)
 
     def stop(*_):
-        # Servers a journey added stop with the stack; the Apple stand-ins stop with the driver.
-        for sink in driver.push_sinks.values():
-            sink["process"].terminate()
+        # Servers a journey added stop with the stack; the stand-ins stop with the driver.
+        for process in driver.stand_ins:
+            process.terminate()
         sys.exit(0)
 
     signal.signal(signal.SIGTERM, stop)
