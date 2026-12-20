@@ -15,11 +15,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          ref: ac777775888529bda73c8b9118c3db3e6472005e
       - name: Check out the pull request head
-        run: |
-          git checkout --detach "${GITHUB_SHA}^2"
-          git rev-parse HEAD
+        run: git rev-parse HEAD
       - run: brew install xcodegen
       - name: Select an iOS 27 or newer simulator
         env:
