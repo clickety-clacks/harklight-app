@@ -74,7 +74,6 @@ public struct APIResponse: Equatable, Sendable {
     public let etag: String?
     public let contentType: String?
     public let isAccountSearch: Bool
-    public let storageBillingURL: URL?
     /// The server returned the stored response of an earlier identical
     /// request. It counts as the original outcome.
     public let replayed: Bool
@@ -88,7 +87,6 @@ public struct APIResponse: Equatable, Sendable {
         self.replayed = replayed
         self.contentType = contentType
         self.isAccountSearch = isAccountSearch
-        self.storageBillingURL = storageBillingURL
     }
 
     /// The `rev` member of a JSON response body.
