@@ -325,8 +325,14 @@ public struct APIEntry: Equatable, Codable, Sendable {
 
 public struct APICounts: Equatable, Codable, Sendable {
     public let unresolved: Int
+    /// Open items not yet viewed, the Server's icon badge number. Nil from a
+    /// Server that does not count it.
+    public let unseen: Int?
 
-    public init(unresolved: Int) { self.unresolved = unresolved }
+    public init(unresolved: Int, unseen: Int? = nil) {
+        self.unresolved = unresolved
+        self.unseen = unseen
+    }
 }
 
 public enum APIAlerts: String, Sendable {
@@ -679,6 +685,7 @@ extension APICounts {
         let reader = try Reader(json, "counts")
         let unresolved = try reader.unsigned("unresolved")
         self.unresolved = Int(unresolved)
+        unseen = try? Int(reader.unsigned("unseen"))
     }
 }
 
