@@ -18,26 +18,62 @@ extension InboxRequestRow {
 enum InboxThreadProjection {
     /// Every known message of the thread, answered and acknowledged ones
     /// included, newest first by when it was originally sent.
-    static func threads(in rows: [InboxRequestRow]) -> [InboxThreadID: [InboxRequestRow]] {
+    static func threads(in rows: [InboxRequestRow]) -> [InboxThreadID: InboxThreadTimeline] {
         var threads: [InboxThreadID: [InboxRequestRow]] = [:]
         for row in rows {
             guard let thread = row.threadID else { continue }
             threads[thread, default: []].append(row)
         }
         return threads.mapValues { rows in
-            rows.sorted { left, right in
+            InboxThreadTimeline(rows: rows.sorted { left, right in
                 let leftDate = left.postedAt ?? .distantPast
                 let rightDate = right.postedAt ?? .distantPast
                 if leftDate != rightDate { return leftDate > rightDate }
                 return left.key.messageID.rawValue < right.key.messageID.rawValue
+            })
+        }
+    }
+}
+
+struct InboxThreadTimeline {
+    enum Entry: Identifiable {
+        case ask(ExactText, firstMessage: RequestKey)
+        case message(InboxRequestRow)
+
+        enum ID: Hashable {
+            case ask(RequestKey)
+            case message(RequestKey)
+        }
+
+        var id: ID {
+            switch self {
+            case let .ask(_, firstMessage): .ask(firstMessage)
+            case let .message(row): .message(row.key)
             }
         }
+    }
+
+    let entries: [Entry]
+    let messageCount: Int
+
+    init(rows: [InboxRequestRow]) {
+        messageCount = rows.count
+        var entries: [Entry] = []
+        var previousAsk: ExactText?
+        for row in rows {
+            if let ask = row.threadAsk, ask != previousAsk {
+                entries.append(.ask(ask, firstMessage: row.key))
+            }
+            entries.append(.message(row))
+            previousAsk = row.threadAsk
+        }
+        self.entries = entries
     }
 }
 
 struct InboxThreadList: View {
     let thread: InboxThreadID
-    let rows: [InboxRequestRow]
+    let timeline: InboxThreadTimeline?
     let selected: InboxSelection?
     let open: (RequestKey) -> Void
     @Environment(\.colorScheme) private var colorScheme
@@ -47,38 +83,37 @@ struct InboxThreadList: View {
     }
 
     var body: some View {
+        let entries = timeline?.entries ?? []
+        let count = timeline?.messageCount ?? 0
         List {
             Section {
-                ForEach(rows) { row in
-                    Button {
-                        open(row.key)
-                    } label: {
-                        InboxThreadMessageRow(
-                            row: row, isCurrent: selected == .request(row.key),
-                            joinsPrevious: row.id != rows.first?.id,
-                            joinsNext: row.id != rows.last?.id)
-                    }
-                    .buttonStyle(.plain)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
+                ForEach(entries) { entry in
+                    entryContent(entry)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 16)
+                        .background(alignment: .leading) {
+                            SequenceLine(first: entry.id == entries.first?.id,
+                                         last: entry.id == entries.last?.id,
+                                         color: palette.label.opacity(0.46))
+                        }
+                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 12))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
                 }
             } header: {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: thread.name.rawValue)
-                        .font(.title3.weight(.semibold))
+                        .harklightType(.sectionHeading)
                         .foregroundStyle(palette.text)
                         .accessibilityAddTraits(.isHeader)
-                    Label {
-                        if rows.count == 1 {
+                    Group {
+                        if count == 1 {
                             Text("Thread · 1 message")
                         } else {
-                            Text("Thread · \(rows.count) messages")
+                            Text("Thread · \(count) messages")
                         }
-                    } icon: {
-                        Image(systemName: "list.bullet")
                     }
-                    .font(.subheadline)
+                    .harklightType(.newStatus)
                     .foregroundStyle(palette.label)
                     .accessibilityIdentifier("inbox-thread-summary")
                 }
@@ -92,159 +127,117 @@ struct InboxThreadList: View {
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("inbox-thread-list")
     }
+
+    @ViewBuilder
+    private func entryContent(_ entry: InboxThreadTimeline.Entry) -> some View {
+        switch entry {
+        case let .ask(ask, _):
+            Text(verbatim: ask.rawValue)
+                .harklightType(.sectionHeading)
+                .foregroundStyle(palette.text)
+                .padding(.top, 12)
+                .padding(.bottom, 4)
+                .overlay(alignment: .topLeading) {
+                    Circle().fill(palette.text)
+                        .frame(width: 6, height: 6)
+                        .offset(x: -18.5, y: 15)
+                        .accessibilityHidden(true)
+                }
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("inbox-thread-ask")
+        case let .message(row):
+            InboxThreadMessageRow(row: row, isCurrent: selected == .request(row.key)) {
+                open(row.key)
+            }
+        }
+    }
+
+    private struct SequenceLine: View {
+        let first: Bool
+        let last: Bool
+        let color: Color
+
+        var body: some View {
+            VStack(spacing: 0) {
+                Rectangle().fill(first ? .clear : color).frame(height: 18)
+                Rectangle().fill(last ? .clear : color)
+            }
+            .frame(width: 1)
+            .accessibilityHidden(true)
+        }
+    }
 }
 
 private struct InboxThreadMessageRow: View {
     let row: InboxRequestRow
     let isCurrent: Bool
-    let joinsPrevious: Bool
-    let joinsNext: Bool
+    let open: () -> Void
     @Environment(\.colorScheme) private var colorScheme
-    @ScaledMetric(relativeTo: .body) private var markSize = 34.0
 
     private var palette: HarklightDesignSource.Appearance {
         HarklightDesignSystem.palette(for: colorScheme)
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            mark.accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: row.title)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(palette.text)
-                Text(verbatim: statusLine)
-                    .font(.subheadline)
-                    .foregroundStyle(palette.label)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .trailing, spacing: 4) {
+        Button(action: open) {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: row.title)
+                        .harklightType(.rowBody)
+                        .foregroundStyle(isCurrent ? palette.onAccent : palette.text)
+                    Text(verbatim: statusLine)
+                        .harklightType(.newStatus)
+                        .foregroundStyle(isCurrent ? palette.onAccent : palette.label)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if let postedAt = row.postedAt {
                     Text(postedAt, format: .dateTime.hour().minute())
-                        .foregroundStyle(palette.label)
-                }
-                if isCurrent {
-                    Text("Current")
-                        .fontWeight(.semibold)
-                        .foregroundStyle(palette.link)
-                } else {
-                    Image(systemName: "chevron.right")
-                        .foregroundStyle(palette.label)
-                        .accessibilityHidden(true)
+                        .harklightType(.rowTime)
+                        .foregroundStyle(isCurrent ? palette.onAccent : palette.label)
+                        .monospacedDigit()
                 }
             }
-            .font(.caption)
-            .monospacedDigit()
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
+            .background {
+                if isCurrent { RoundedRectangle(cornerRadius: 7).fill(palette.accentFill) }
+            }
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 12)
-        .background(alignment: .leading) { connector.padding(.leading, 10 + markSize / 2 - 1) }
-        .background {
-            if isCurrent { RoundedRectangle(cornerRadius: 14).fill(palette.link.opacity(0.1)) }
+        .buttonStyle(.plain)
+        .padding(.leading, row.threadAsk == nil ? 0 : 16)
+        .overlay(alignment: .topLeading) {
+            if row.threadAsk != nil {
+                Rectangle()
+                    .fill(isCurrent ? palette.accentFill : palette.label.opacity(0.46))
+                    .frame(width: 23, height: isCurrent ? 2 : 1)
+                    .offset(x: -16, y: 18)
+                    .accessibilityHidden(true)
+            }
         }
-        .overlay {
-            if isCurrent { RoundedRectangle(cornerRadius: 14).strokeBorder(palette.link, lineWidth: 1.5) }
-        }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
         .accessibilityIdentifier("request-row-" + row.key.messageID.rawValue)
     }
 
-    private var connector: some View {
-        VStack(spacing: 0) {
-            Rectangle().fill(joinsPrevious ? palette.label.opacity(0.26) : .clear)
-            Rectangle().fill(joinsNext ? palette.label.opacity(0.26) : .clear)
-        }
-        .frame(width: 2)
-        .accessibilityHidden(true)
-    }
-
-    private var mark: some View {
-        ZStack {
-            if let percent = row.progress?.snapshot?.percent, state == .progress {
-                Circle().stroke(palette.sky.opacity(0.2), lineWidth: 3)
-                Circle().trim(from: 0, to: CGFloat(percent) / 100)
-                    .stroke(palette.sky, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-            } else {
-                RoundedRectangle(cornerRadius: state == .fyi || state == .waiting ? 10 : markSize / 2)
-                    .fill(markColor)
-            }
-            Image(systemName: state.symbol)
-                .font(.headline.weight(.semibold))
-                .foregroundStyle(state == .progress ? palette.sky : palette.background)
-        }
-        .frame(width: markSize, height: markSize)
-        .background { Circle().fill(palette.background).padding(-3) }
-        .overlay(alignment: .topTrailing) {
-            if showsNew {
-                Circle().fill(palette.violet)
-                    .overlay { Circle().strokeBorder(palette.background, lineWidth: 2) }
-                    .frame(width: 12, height: 12)
-                    .offset(x: 2, y: -2)
-            }
-        }
-    }
-
-    private enum State: Equatable {
-        case request, fyi, progress, complete, sending, waiting, failed
-
-        var symbol: String {
-            switch self {
-            case .request: "questionmark"
-            case .fyi: "info"
-            case .progress: "chart.bar.fill"
-            case .complete: "checkmark"
-            case .sending: "paperplane"
-            case .waiting: "hourglass"
-            case .failed: "exclamationmark"
-            }
-        }
-    }
-
-    private var state: State {
-        if row.hasFailedResponse || row.seenFlagFailed { return .failed }
-        if row.isSeenPending || row.localStatus != nil { return .sending }
-        if row.isRepliedFYI || row.hasUserAction || row.isSharedAnswerSettled { return .complete }
-        if row.isProgress { return .progress }
-        if row.isResolved { return .waiting }
-        if row.isFYI { return .fyi }
-        return .request
-    }
-
-    private var markColor: Color {
-        switch state {
-        case .request: palette.violet
-        case .fyi, .sending, .progress: palette.sky
-        case .complete: palette.teal
-        case .waiting: palette.amber
-        case .failed: palette.coral
-        }
-    }
-
-    private var showsNew: Bool { state == .fyi && row.viewed == false }
-
     private var statusLine: String {
         if let status = row.localStatus { return status }
-        if state == .failed { return String(localized: "Failed") }
+        if row.hasFailedResponse || row.seenFlagFailed { return String(localized: "Failed") }
         if row.isRepliedFYI {
             return row.usesAcknowledgement ? String(localized: "Acknowledged") : String(localized: "Seen")
         }
         if !row.visibleStatus.isEmpty { return row.visibleStatus }
-        switch state {
-        case .request: return String(localized: "Needs an answer")
-        case .fyi: return showsNew ? String(localized: "New · FYI") : String(localized: "FYI")
-        case .progress:
+        if row.isSeenPending { return String(localized: "Sending") }
+        if row.isProgress {
             if let percent = row.progress?.snapshot?.percent {
                 let amount = (percent / 100).formatted(.percent.precision(.fractionLength(0)))
                 return String(localized: "In progress · \(amount)")
             }
             return String(localized: "In progress")
-        case .complete: return String(localized: "Answered")
-        case .sending: return String(localized: "Sending")
-        case .waiting: return String(localized: "Waiting")
-        case .failed: return String(localized: "Failed")
         }
+        if row.hasUserAction || row.isSharedAnswerSettled { return String(localized: "Answered") }
+        if row.isFYI {
+            return row.viewed == false ? String(localized: "New · FYI") : String(localized: "FYI")
+        }
+        return row.isResolved ? String(localized: "Waiting") : String(localized: "Needs an answer")
     }
 }

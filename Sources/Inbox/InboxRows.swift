@@ -59,6 +59,7 @@ struct InboxRequestRow: Identifiable {
     var inboxReplyScores: [UInt64: Double] = [:]
     /// The explicit thread name supplied by the server.
     var threadName: ExactText? = nil
+    var threadAsk: ExactText? = nil
     var duePhrase: InboxDuePhrase.Presentation? = nil
     var orderingReason: String? = nil
     var defaultAnswerStatus: String? = nil

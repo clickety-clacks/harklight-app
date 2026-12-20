@@ -2605,6 +2605,13 @@ extension NativeAppLaunch {
         let authored = scenario == .dates ? #","created_at":1700345600000"# : ""
         let retractedAt = UInt64(Date.now.timeIntervalSince1970 * 1_000)
         let items = try fixtures.enumerated().map { index, fixture in
+            let ask: String
+            switch fixture.id {
+            case "thread-open", "thread-next", "thread-answered":
+                ask = #","ask":"Plan the workshop.""#
+            default:
+                ask = ""
+            }
             let state: String
             switch fixture.id {
             case _ where fixture.id.hasPrefix("withdrawn-"):
@@ -2618,7 +2625,7 @@ extension NativeAppLaunch {
             }
             return try APIItem(json: JSONValue.parse(Data(#"""
             {"item_id":"\#(fixture.id)","rev":1,"sender":"fixture:sort","request_revision":1,
-             "created_at_ms":\#(fixture.time),"seen":false,"message":{"title":"\#(fixture.title)"\#(authored)},
+             "created_at_ms":\#(fixture.time),"seen":false,"message":{"title":"\#(fixture.title)"\#(authored)\#(ask)},
              "files":[],"chat":{"started":false},"rank":{"key":"\#(100 + index)","section":"current"}\#(state)}
             """#.utf8)))
         }

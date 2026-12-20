@@ -1021,7 +1021,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     }
 
     private func inboxThread(_ thread: InboxThreadID, currentMessage: InboxSelection?) -> some View {
-        InboxThreadList(thread: thread, rows: conversationStore?.inboxThreadRows(for: thread) ?? [],
+        InboxThreadList(thread: thread, timeline: conversationStore?.inboxThreadTimeline(for: thread),
                         selected: currentMessage) { key in
             if selection != .request(key) { navigate(to: .request(key)) }
         }

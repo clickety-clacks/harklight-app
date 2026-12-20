@@ -534,7 +534,7 @@ final class LivePresentationStore {
         let rows: [InboxRequestRow]
         /// Each row's position in `rows`, the first when a key repeats.
         let rowIndices: [RequestKey: Int]
-        let threads: [InboxThreadID: [InboxRequestRow]]
+        let threads: [InboxThreadID: InboxThreadTimeline]
         let canDismissProgress: Bool
         let importanceFeedback: Bool
         let validUntil: Date
@@ -1965,9 +1965,9 @@ final class LivePresentationStore {
     /// without comparing them.
     var inboxRowsBuild: UInt64 { inboxRowsCacheGeneration }
 
-    func inboxThreadRows(for thread: InboxThreadID) -> [InboxRequestRow] {
+    func inboxThreadTimeline(for thread: InboxThreadID) -> InboxThreadTimeline? {
         _ = inboxRows
-        return inboxRowsCache?.threads[thread] ?? []
+        return inboxRowsCache?.threads[thread]
     }
 
     private func currentInboxRowsCache(canDismissProgress: Bool, now: Date,
@@ -2281,6 +2281,7 @@ final class LivePresentationStore {
         row.hidesDuringInboxSubmission = request.intentReceipt != nil && receiptStatus == .pendingOrAccepted
         let inboxEntry = request.fyiInboxEntry
         row.threadName = inboxEntry?.thread
+        row.threadAsk = request.ask
         row.serverPostedAt = inboxEntry?.itemCreatedAtMilliseconds.map {
             Date(timeIntervalSince1970: Double($0) / 1_000)
         }

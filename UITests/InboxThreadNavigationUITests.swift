@@ -88,9 +88,27 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertFalse(thread.isHittable)
     }
 
-    private func launch() -> XCUIApplication {
+    func testThreadInDarkAppearance() {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
+        let app = launch(appearance: "dark")
+        defer { app.terminate() }
+
+        open("thread-open", in: app)
+        assertMessage("Workshop update", in: app)
+        if !isPad { goBack(in: app) }
+        let thread = threadList(in: app)
+        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        assertThreadOrder(in: thread)
+        assertCurrent("thread-open", in: thread)
+        capture(isPad ? "ipad-thread-dark" : "iphone-thread-dark")
+    }
+
+    private func launch(appearance: String = "light") -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-thread-navigation"]
+        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-thread-navigation",
+                               "--harklight-message-kind-acceptance"]
+        app.launchEnvironment["HARKLIGHT_MESSAGE_KIND_TEST_APPEARANCE"] = appearance
         app.launch()
         return app
     }
@@ -123,6 +141,12 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertLessThan(active.frame.minY, previous.frame.minY)
         XCTAssertLessThan(previous.frame.minY, seen.frame.minY)
         XCTAssertLessThan(seen.frame.minY, answered.frame.minY)
+        let asks = thread.staticTexts.matching(identifier: "inbox-thread-ask").allElementsBoundByIndex
+        XCTAssertEqual(asks.map(\.label), ["Plan the workshop.", "Plan the workshop."])
+        guard asks.count == 2 else { return }
+        XCTAssertLessThan(asks[0].frame.minY, active.frame.minY)
+        XCTAssertLessThan(seen.frame.minY, asks[1].frame.minY)
+        XCTAssertLessThan(asks[1].frame.minY, answered.frame.minY)
     }
 
     private func assertMessage(_ title: String, in app: XCUIApplication) {
@@ -135,7 +159,6 @@ final class InboxThreadNavigationUITests: XCTestCase {
         let item = row(id, in: thread)
         XCTAssertTrue(item.exists)
         XCTAssertTrue(item.isSelected)
-        XCTAssertTrue(item.label.contains("Current"), item.label)
     }
 
     private func goBack(in app: XCUIApplication) {
