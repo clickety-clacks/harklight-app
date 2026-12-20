@@ -628,17 +628,22 @@ final class IOS03ChatTests: XCTestCase {
             Thread.sleep(forTimeInterval: 1)
         }
 
-        // Turning an iPad can rebuild the chat, which must reopen at the same place.
         if UIDevice.current.userInterfaceIdiom == .pad {
             defer { XCUIDevice.shared.orientation = .portrait }
             try reply(Self.paragraphs(40, "Last plan"))
-            let top = card("Last plan, part 1.", in: app)
-            func isAtTop() -> Bool { top.exists && (-2..<40).contains(top.frame.minY - history.frame.minY) }
+            func isAtTop() -> Bool {
+                let top = card("Last plan, part 1.", in: app)
+                return top.exists && history.exists && (-2..<40).contains(top.frame.minY - history.frame.minY)
+            }
             try eventually("the last reply stops at its top", timeout: 20) { isAtTop() }
             XCUIDevice.shared.orientation = .landscapeLeft
-            Thread.sleep(forTimeInterval: 3)
+            // Some iPad layouts dismiss the Chat sheet when its presentation changes.
+            if !composer.waitForExistence(timeout: 3) {
+                phone.tapScrolling(app.buttons["Chat"].firstMatch)
+                XCTAssertTrue(composer.waitForExistence(timeout: 10), "Chat reopens after rotation")
+            }
             phone.attachScreen("arrival-tall-rotated")
-            XCTAssertTrue(isAtTop(), "after the iPad turned, the reply's top is still at the top of the chat")
+            try eventually("the reply stays at its top after the iPad turns", timeout: 10) { isAtTop() }
         }
     }
 

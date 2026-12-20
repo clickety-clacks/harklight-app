@@ -996,6 +996,8 @@ private struct ConversationHistoryContent: View, Equatable {
         let wasAtEnd = arrivalRest.geometry?.showsEnd != false || scrollPosition.edge == .bottom
         let top = wasAtEnd ? first : arrivalRest.top ?? first
         arrivalRest.top = top
+        // A width change can rebuild Chat. Restore the top of the reply if it reopens.
+        viewingPosition.save(top)
         scrollPosition.scrollTo(id: transcript.presentationID(for: top), anchor: .top)
         Task {
             // A message that fits leaves the chat at its end, which it then holds.
