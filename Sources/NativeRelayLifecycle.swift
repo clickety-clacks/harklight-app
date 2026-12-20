@@ -1399,16 +1399,14 @@ final class NativeRelayLifecycle {
                 v2NotificationPermission.register()
                 return false
             }
-            let environment: APIPushEnvironment = PushRegistrationProfile.current == .sandbox ? .sandbox : .production
-            let saved = try enrollment.updateV2PushRegistration(for: record) {
-                try $0.prepareRegistration(token: ExactText(address), environment: environment,
-                                           sharedMessages: connection.model.snapshot.sharedServerID != nil)
-            }
+            let saved = try await preparePushRegistration(
+                for: record, token: ExactText(address), sharedMessages: connection.model.snapshot.sharedServerID != nil,
+                push: connection.push, isCurrent: { self.v2Connection === connection })
+            guard !Task.isCancelled, v2Connection === connection else { return false }
             guard let saved else {
-                if connection.model.snapshot.settings?.push == nil {
-                    _ = try await connection.push.status()
-                }
-                try connection.model.setPushRoutingEnabled(true)
+                let permission = await v2NotificationPermission.status()
+                guard !Task.isCancelled, v2Connection === connection else { return false }
+                try connection.model.setPushRoutingEnabled(NativeNotificationPermission.allowed(permission))
                 return false
             }
             let accepted = try await connection.push.reconcileRegistration(saved) { revision in
@@ -1533,17 +1531,7 @@ final class NativeRelayLifecycle {
         guard let identity = record.accountIdentity else { return }
         let journal = record.v2PushRegistration
         let address = try enrollment.v2APNsAddress().map { ExactText($0) }
-        let environment: APIPushEnvironment = PushRegistrationProfile.current == .sandbox ? .sandbox : .production
-        if allowed, journal?.permissionRemovalID == nil {
-            guard let address else { return }
-            // Without the cached Server ID, read /v2/me again so pushes can be
-            // told apart from another Server's.
-            let principal = model.snapshot.pushPrincipal
-            if let registration = journal?.registration, registration.accepted,
-               registration.token == address, registration.environment == environment,
-               model.snapshot.routablePushBindingID != nil,
-               principal?.personID == identity.personID, principal?.deviceID == identity.deviceID { return }
-        }
+        if allowed, journal?.permissionRemovalID == nil, address == nil { return }
         if !allowed {
             try model.setPushRoutingEnabled(false)
         }
@@ -1571,10 +1559,8 @@ final class NativeRelayLifecycle {
             }
         }
         guard allowed, let address else { return }
-        let saved = try enrollment.updateV2PushRegistration(for: record) {
-            try $0.prepareRegistration(token: address, environment: environment,
-                                       sharedMessages: me.sharedMessagesServerID != nil)
-        }
+        let saved = try await preparePushRegistration(for: record, token: address,
+            sharedMessages: me.sharedMessagesServerID != nil, push: push, isCurrent: { true })
         if let saved {
             let accepted = try await push.reconcileRegistration(saved) { revision in
                 try self.enrollment.updateV2PushRegistration(for: record) {
@@ -1585,11 +1571,45 @@ final class NativeRelayLifecycle {
             if let accepted {
                 try enrollment.updateV2PushRegistration(for: record) { $0.confirmRegistration(accepted) }
             }
-        } else {
-            _ = try await push.status()
         }
         try Task.checkCancellation()
         try model.setPushRoutingEnabled(true)
+    }
+
+    private func preparePushRegistration(
+        for record: NativeEnrollmentRecord, token: ExactText, sharedMessages: Bool,
+        push: ClientAPIPush, isCurrent: () -> Bool
+    ) async throws -> ClientAPIPushRegistrationState.Registration? {
+        let environment: APIPushEnvironment = PushRegistrationProfile.current == .sandbox ? .sandbox : .production
+        let prepared = try enrollment.updateV2PushRegistration(for: record) {
+            try $0.prepareRegistration(token: token, environment: environment, sharedMessages: sharedMessages)
+        }
+        if let prepared { return prepared }
+
+        // A successful local receipt can survive cancellation of its Server binding.
+        let status = try await push.status()
+        guard status.state == "canceled" else { return nil }
+        let permission = await v2NotificationPermission.status()
+        try Task.checkCancellation()
+        guard isCurrent(), NativeNotificationPermission.allowed(permission) else { return nil }
+        return try enrollment.updateV2PushRegistration(for: record) {
+            try $0.prepareRegistration(token: token, environment: environment, sharedMessages: sharedMessages,
+                                       canceledServerRevision: status.revision)
+        }
+    }
+
+    func drainPushRegistrationForLocalRemoval(_ record: NativeEnrollmentRecord) async {
+        if let context, record.matchesNotificationIdentity(context.identity) {
+            let task = v2PushRegistrationTask
+            v2PushRegistrationRequested = false
+            task?.cancel()
+            _ = await task?.value
+        } else {
+            let task = inactivePushRegistrationTask
+            inactivePushRegistrationRequested = false
+            task?.cancel()
+            await task?.value
+        }
     }
 
     private func cancelV2PushRetry() {

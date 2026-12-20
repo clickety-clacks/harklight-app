@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "push-for-signed-in-accounts",
+          "symbol": "bell",
+          "title": "Push notifications for your signed-in accounts",
+          "detail": "Opening Harklight can restore canceled notifications. Removing a signed-in account from this iPhone stops notifications for that account."
+        },
+        {
           "id": "other-accounts-waiting",
           "symbol": "person.2",
           "title": "See what’s waiting in your other accounts",

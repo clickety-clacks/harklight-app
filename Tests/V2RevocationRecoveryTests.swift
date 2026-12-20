@@ -926,6 +926,63 @@ final class V2RevocationRecoveryTests: XCTestCase {
     }
 
     @MainActor
+    func testDeletingSignedInAccountRetriesOnlyItsPushRemovalBeforeDiscardingLocalData() async throws {
+        let namespace = "local-push-delete-" + UUID().uuidString
+        let enrollment = NativeEnrollmentStore(service: namespace)
+        let join = NativeGuidedJoinStore(namespace: namespace)
+        let persistence = MemoryPendingActionPersistence()
+        defer {
+            SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                           kSecAttrService as String: namespace] as CFDictionary)
+        }
+
+        let origin = try XCTUnwrap(URL(string: "https://fixture.example"))
+        let proof = try NativeSessionProof()
+        var deleted = NativeEnrollmentRecord(host: "fixture.example", enrollmentPort: 443, relayPort: 443,
+            trustedRootDER: Data(), identityLabel: "", deviceID: namespace + "-deleted",
+            approvalCode: "", statusSecret: "", expiresAt: nil, statusExpiresAt: nil, personID: "deleted")
+        deleted.sessionMigration = .active(origin: origin, proof: proof)
+        var kept = deleted
+        kept.personID = "kept"
+        kept.deviceID = namespace + "-kept"
+        kept.sessionMigration = .active(origin: origin, proof: try NativeSessionProof())
+        let deletedID = try XCTUnwrap(deleted.accountIdentity)
+        let keptID = try XCTUnwrap(kept.accountIdentity)
+        let saved = Data("test storage".utf8)
+        try persistence.commit(saved, identity: deletedID)
+        try persistence.commit(saved, identity: keptID)
+        try enrollment.retainAccount(deleted)
+        try enrollment.retainAccount(kept)
+
+        let push = LocalAccountPushRemovalTransport()
+        let launch = NativeAppLaunch(arguments: [], enrollmentStore: enrollment, joinStore: join,
+            archivedPersistence: { persistence }, signInTransport: { requestedOrigin, bearer in
+                XCTAssertEqual(requestedOrigin, origin)
+                XCTAssertEqual(bearer, proof.bearer)
+                return push
+            })
+        do {
+            try await launch.deleteLocalAccount(deleted, archives: [])
+            XCTFail("An unconfirmed push removal must preserve the signed-in account.")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .notConnectedToInternet)
+        }
+        let pending = try XCTUnwrap(enrollment.accounts().first(where: { $0.accountIdentity == deletedID }))
+        let removal = try XCTUnwrap(pending.v2PushRegistration?.removalID)
+        XCTAssertEqual(try persistence.load(identity: deletedID), saved)
+        XCTAssertEqual(try enrollment.load()?.accountIdentity, keptID)
+
+        try await launch.deleteLocalAccount(deleted, archives: [])
+        let requests = await push.requests
+        XCTAssertEqual(requests.map(\.method), [.delete, .delete])
+        XCTAssertEqual(requests.map(\.path), ["/v2/devices/me/push", "/v2/devices/me/push"])
+        XCTAssertEqual(requests.map(\.idempotencyKey), [removal, removal])
+        XCTAssertEqual(try enrollment.accounts().map(\.accountIdentity), [keptID])
+        XCTAssertNil(try persistence.load(identity: deletedID))
+        XCTAssertEqual(try persistence.load(identity: keptID), saved)
+    }
+
+    @MainActor
     func testUnsentPromptsUsePersistedRecencyAndStayInTheirAccount() throws {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("first.example"),
                                        personID: ExactText("person"), deviceID: ExactText("phone"))
@@ -1035,6 +1092,23 @@ final class V2RevocationRecoveryTests: XCTestCase {
         let replacementStore = try ClientRepository(context: replacementContext, persistence: persistence)
         XCTAssertEqual(try replacementStore.unsentText(context: replacementContext), [])
     }
+}
+
+private actor LocalAccountPushRemovalTransport: ClientAPITransport {
+    private(set) var requests: [APIRequest] = []
+
+    func send(_ request: APIRequest) async throws -> APIResponse {
+        requests.append(request)
+        if requests.count == 1 { throw URLError(.notConnectedToInternet) }
+        return APIResponse(status: 200, requestID: "test",
+            body: Data(#"{"rev":2,"settings":{"rev":2,"priority_levels":[],"push":{"state":"canceled","revision":2}}}"#.utf8))
+    }
+
+    nonisolated func changeFeed(after: Rev) -> AsyncThrowingStream<FeedEvent, any Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+
+    func changeBatch(after: Rev) async throws -> FeedBatch { throw URLError(.unsupportedURL) }
 }
 
 private struct HostedRecoveryExchange: ClientAPITransport {

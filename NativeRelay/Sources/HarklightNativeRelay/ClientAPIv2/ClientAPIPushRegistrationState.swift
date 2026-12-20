@@ -28,14 +28,20 @@ public struct ClientAPIPushRegistrationState: Codable, Equatable, Sendable {
     public init() {}
 
     public mutating func prepareRegistration(token: ExactText, environment: APIPushEnvironment,
-                                             sharedMessages: Bool = false) throws -> Registration? {
+                                             sharedMessages: Bool = false,
+                                             canceledServerRevision: UInt64? = nil) throws -> Registration? {
         guard removalID == nil, permissionRemovalID == nil else { return nil }
         if let registration, registration.token == token, registration.environment == environment,
            (registration.sharedMessages == true) == sharedMessages,
            registration.registeredAPIVersion == HarklightAPIVersion.pin {
+            if registration.accepted, let canceledServerRevision {
+                return try replaceRegistration(token: token, environment: environment,
+                                               sharedMessages: sharedMessages, after: canceledServerRevision)
+            }
             return registration.accepted ? nil : registration
         }
-        return try replaceRegistration(token: token, environment: environment, sharedMessages: sharedMessages, after: 0)
+        return try replaceRegistration(token: token, environment: environment, sharedMessages: sharedMessages,
+                                       after: canceledServerRevision ?? 0)
     }
 
     /// Only a definitive 412 followed by authenticated settings permits
