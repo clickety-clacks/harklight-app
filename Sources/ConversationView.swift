@@ -1691,12 +1691,16 @@ private struct ConversationComposer: View {
                             .overlay(alignment: .topTrailing) {
                                 Button("Remove", systemImage: "xmark.circle.fill") {
                                     guard persistStagedText() else { return }
+                                    let remaining = draft.files.filter { $0.id != file.id }
                                     if store.messageFilesEnabled, let index = draft.files.firstIndex(where: { $0.id == file.id }) {
-                                        textSession.stagedText = MessageFilePlacement.removingFile(at: index + 1, from: textSession.stagedText)
-                                        _ = persistStagedText()
+                                        let updated = MessageFilePlacement.removingFile(at: index + 1, from: textSession.stagedText)
+                                        if store.updateConversation(for: key, revision: revision, text: updated, files: remaining) {
+                                            textSession.stagedText = updated
+                                            textSession.savedText = updated
+                                        }
+                                    } else {
+                                        store.updateConversation(for: key, revision: revision, files: remaining)
                                     }
-                                    store.updateConversation(for: key, revision: revision,
-                                        files: draft.files.filter { $0.id != file.id })
                                 }
                                 .labelStyle(.iconOnly)
                                 .font(.title3)
