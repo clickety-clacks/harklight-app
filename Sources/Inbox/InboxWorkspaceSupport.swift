@@ -218,7 +218,6 @@ enum InboxSelection: Hashable, Codable {
 }
 
 enum RelatedMessageTarget: Hashable, Codable {
-    case threadMessage
     case fyi(RequestKey)
     case progressBar(RequestKey)
     case supersedes(RequestKey)
@@ -890,6 +889,7 @@ final class InboxNavigationModel {
     var preferredCompactColumn: NavigationSplitViewColumn = .sidebar
     var columnVisibility: NavigationSplitViewVisibility = .automatic
     var openThread: InboxThreadID?
+    var compactThreadPath: [InboxThreadID] = []
     var relatedMessageNavigationPath: [RelatedMessageTarget] = []
     var rememberedTabDetails: [InboxWorkspaceTab: TabDetail] = [:]
     var restoringTabPath = false
@@ -1173,7 +1173,7 @@ final class InboxNavigationModel {
             case let .supersedes(key)?, let .replacement(key)?: context.messageOpened(key, .other)
             // The FYI list and the Progress page report their own places, and
             // a lookup reports once it finds the message.
-            case .threadMessage?, .fyi?, .progressBar?, .supersedesLookup?, nil: break
+            case .fyi?, .progressBar?, .supersedesLookup?, nil: break
             }
         }
         reportFocus()
