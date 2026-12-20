@@ -195,7 +195,7 @@ struct ProgressMessageDetail: View {
                         .foregroundStyle(.hkSecondary)
                 }
                 if let bodyText = request.body?.rawValue, !bodyText.isEmpty {
-                    Text(bodyText)
+                    Text(MessageTextLinks.attributed(bodyText))
                         .harklightType(.messageBody, scalesWithMessageText: true)
                         .foregroundStyle(.hkText)
                         .textSelection(.enabled)
@@ -531,7 +531,7 @@ private struct ProgressDetailNote: View {
     let style: HarklightTextStyle
 
     var body: some View {
-        Text(note)
+        Text(MessageTextLinks.attributed(note))
             .harklightType(style, scalesWithMessageText: true)
             .foregroundStyle(.hkText)
             .textSelection(.enabled)

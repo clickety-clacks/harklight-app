@@ -10,35 +10,65 @@ enum MessageTextLinks {
     /// else — including email addresses — is interpreted as a link or
     /// other markup.
     static func attributed(_ string: String) -> AttributedString {
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
-            return AttributedString(string)
-        }
-        let matches = detector.matches(in: string,
-                                       range: NSRange(string.startIndex..., in: string))
-        guard !matches.isEmpty else { return AttributedString(string) }
-        var result = AttributedString()
-        var cursor = string.startIndex
-        for match in matches {
-            guard let url = match.url, isWebURL(url),
-                  let range = Range(match.range, in: string),
-                  range.lowerBound >= cursor else { continue }
-            if cursor < range.lowerBound {
-                result += AttributedString(String(string[cursor..<range.lowerBound]))
-            }
-            var link = AttributedString(String(string[range]))
-            link.link = url
-            result += link
-            cursor = range.upperBound
-        }
-        if cursor < string.endIndex {
-            result += AttributedString(String(string[cursor...]))
-        }
+        var result = AttributedString(string)
+        link(in: &result)
         return result
     }
 
-    private static func isWebURL(_ url: URL) -> Bool {
-        let scheme = url.scheme?.lowercased()
-        return scheme == "http" || scheme == "https"
+    /// Links the web addresses in already formatted text. A link the sender
+    /// named, such as `[guide](https://example.com)`, keeps its own target.
+    static func link(in attributed: inout AttributedString) {
+        // The Markdown parser links bare addresses too, with its own idea of
+        // where they end. Only `addresses(in:)` decides that.
+        for run in attributed.runs {
+            guard let link = run.link else { continue }
+            let shown = String(attributed[run.range].characters)
+            if hasWebScheme(shown), URL(string: shown) == link { attributed[run.range].link = nil }
+        }
+        let text = String(attributed.characters)
+        for range in addresses(in: text) {
+            if let url = URL(string: String(text[range])) { set(url, on: range, in: &attributed) }
+        }
+        // Addresses written without a scheme, such as www.example.com.
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return }
+        for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let url = match.url, hasWebScheme(url.absoluteString),
+                  let range = Range(match.range, in: text), !hasWebScheme(String(text[range])) else { continue }
+            set(url, on: range, in: &attributed)
+        }
+    }
+
+    /// The `http` and `https` addresses in the text. The web app ends an
+    /// address by the same rules; e2e/links-in-messages.md has the shared cases.
+    private static func addresses(in text: String) -> [Range<String.Index>] {
+        text.matches(of: /(?i)https?:\/\/[^\s<>]+/).compactMap { match in
+            var address = text[match.range]
+            while let last = address.last {
+                let closesNothing = switch last {
+                case ")": address.count(where: { $0 == ")" }) > address.count(where: { $0 == "(" })
+                case "]": address.count(where: { $0 == "]" }) > address.count(where: { $0 == "[" })
+                default: ".,;:!?'\"”’".contains(last)
+                }
+                guard closesNothing else { break }
+                address.removeLast()
+            }
+            guard let scheme = address.firstRange(of: "://"),
+                  let host = address[scheme.upperBound...].first, !"/?#".contains(host) else { return nil }
+            return address.startIndex..<address.endIndex
+        }
+    }
+
+    private static func set(_ url: URL, on range: Range<String.Index>,
+                            in attributed: inout AttributedString) {
+        guard let lower = AttributedString.Index(range.lowerBound, within: attributed),
+              let upper = AttributedString.Index(range.upperBound, within: attributed),
+              attributed[lower..<upper].runs.allSatisfy({ $0.link == nil }) else { return }
+        attributed[lower..<upper].link = url
+    }
+
+    private static func hasWebScheme(_ string: String) -> Bool {
+        let string = string.lowercased()
+        return string.hasPrefix("http://") || string.hasPrefix("https://")
     }
 }
 
@@ -223,7 +253,7 @@ enum MessageMarkdown {
             rendered += content
         }
 
-        linkifyPlainWebURLs(in: &rendered)
+        MessageTextLinks.link(in: &rendered)
         return CachedValue(attributed: rendered)
     }
 
@@ -252,29 +282,6 @@ enum MessageMarkdown {
     private static func endsInLineBreak(_ string: AttributedString) -> Bool {
         guard let last = string.characters.last else { return false }
         return last == "\n" || last == "\r"
-    }
-
-    private static func linkifyPlainWebURLs(in attributed: inout AttributedString) {
-        let visibleText = String(attributed.characters)
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
-            return
-        }
-
-        let matches = detector.matches(in: visibleText,
-                                      range: NSRange(visibleText.startIndex..., in: visibleText))
-        for match in matches {
-            guard let stringRange = Range(match.range, in: visibleText) else { continue }
-            guard let url = match.url,
-                  let scheme = url.scheme?.lowercased(),
-                  scheme == "http" || scheme == "https",
-                  let lower = AttributedString.Index(stringRange.lowerBound, within: attributed),
-                  let upper = AttributedString.Index(stringRange.upperBound, within: attributed) else {
-                continue
-            }
-            let range = lower..<upper
-            guard attributed[range].link == nil else { continue }
-            attributed[range].link = url
-        }
     }
 }
 

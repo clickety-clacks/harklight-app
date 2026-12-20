@@ -21,7 +21,8 @@ struct HarklightConversationUITestHost: App {
             UserDefaults.standard.removeObject(forKey: "chatAgentHintEncounterCount")
         }
         if arguments.contains("--focus-url-feed") || arguments.contains("--progress-rendered") || arguments.contains("--harklight-test-inbox-list-column")
-            || arguments.contains("--free-rendered") || arguments.contains("--message-icon-comparison") {
+            || arguments.contains("--free-rendered") || arguments.contains("--message-icon-comparison")
+            || arguments.contains("--message-links") {
             _prototypeFixture = State(initialValue: nil)
             _conversationFixture = State(initialValue: nil)
         } else if arguments.contains("--attention-fixture") || arguments.contains("--reset-attention-fixture") {
@@ -74,6 +75,8 @@ struct HarklightConversationUITestHost: App {
                     ProgressRenderedHost()
                 } else if ProcessInfo.processInfo.arguments.contains("--message-icon-comparison") {
                     MessageIconComparisonCaptureHost()
+                } else if ProcessInfo.processInfo.arguments.contains("--message-links") {
+                    MessageLinksHost()
                 } else if ProcessInfo.processInfo.arguments.contains("--free-rendered") {
                     FreeRenderedHost()
                 } else if ProcessInfo.processInfo.arguments.contains("--harklight-test-inbox-list-column") {
