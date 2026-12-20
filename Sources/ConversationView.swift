@@ -954,11 +954,18 @@ private struct ConversationHistoryContent: View, Equatable {
             glideToBottom()
             return
         }
-        // Sent while reading further up. The rows below have only estimated
-        // heights, so scrolling there can stop past the real end, where nothing
-        // is drawn until the person scrolls. Lay the list out from its end.
-        listGeneration += 1
-        scrollPosition = ScrollPosition(idType: ExactText.self, edge: .bottom)
+        let variant = ProcessInfo.processInfo.environment["HARKLIGHT_SCROLL_VARIANT"] ?? "a"
+        if variant != "d" { listGeneration += 1 }
+        guard variant != "a", let sent = transcript.rows(thread: thread, pending: pendingSubmissions).last?.id else {
+            scrollPosition = ScrollPosition(idType: ExactText.self, edge: .bottom)
+            return
+        }
+        scrollPosition = ScrollPosition(id: sent, anchor: .bottom)
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            guard scrollPosition.viewID(type: ExactText.self) == sent else { return }
+            scrollPosition.scrollTo(edge: .bottom)
+        }
     }
 
     /// Scrolls the history up to make room for a message that just joined it.
