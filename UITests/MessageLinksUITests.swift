@@ -315,3 +315,137 @@ private final class PageServer: @unchecked Sendable {
 
     deinit { listener.cancel() }
 }
+
+
+@MainActor
+final class MessageFilePlacementUITests: XCTestCase {
+    private func launch(surface: String, enabled: Bool, draft: Bool = false, refused: Bool = false, crlf: Bool = false) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--message-links", "--harklight-test-chat-status-light"]
+        app.launchEnvironment["MESSAGE_LINKS_SURFACE"] = surface
+        app.launchEnvironment["MESSAGE_FILES_ENABLED"] = enabled ? "true" : "false"
+        app.launchEnvironment["MESSAGE_FILES_DRAFT"] = draft ? "true" : "false"
+        app.launchEnvironment["MESSAGE_FILES_REFUSED"] = refused ? "true" : "false"
+        let source = "Before file\n\n[Open](attachment:1)\n\nAfter file\n\n![Picture](attachment:2)\n\n[Missing readable](attachment:3)"
+        let body = crlf ? source.replacingOccurrences(of: "\n", with: "\r\n") : source
+        app.launchEnvironment["MESSAGE_LINKS_TEXTS"] = String(decoding: try! JSONEncoder().encode([body]), as: UTF8.self)
+        app.launch()
+        return app
+    }
+
+    func testMessageAndChatResolveTheirOwnOrderedFiles() {
+        for surface in ["request", "chat"] {
+            let app = launch(surface: surface, enabled: true)
+            let first = app.buttons.matching(identifier: surface == "chat" ? "inline-file-file-image" : "inline-file-file-doc").firstMatch
+            let second = app.buttons.matching(identifier: surface == "chat" ? "inline-file-file-doc" : "inline-file-file-image").firstMatch
+            XCTAssertTrue(first.waitForExistence(timeout: 15))
+            XCTAssertTrue(second.waitForExistence(timeout: 15))
+            XCTAssertFalse(app.buttons["inline-file-inherited-form-file"].exists)
+            XCTAssertLessThan(first.frame.minY, second.frame.minY)
+            XCTAssertTrue(app.images.matching(identifier: "inline-image-file-image").firstMatch.waitForExistence(timeout: 15))
+            XCTAssertTrue(app.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS %@", "Missing readable")).firstMatch.exists, app.debugDescription)
+            let capture = XCTAttachment(screenshot: app.screenshot())
+            capture.name = "Inline files " + surface
+            capture.lifetime = .keepAlways
+            add(capture)
+            app.terminate()
+        }
+    }
+
+    func testRefusedEditKeepsBothMessagesFilePlacements() {
+        let app = launch(surface: "chat", enabled: true, refused: true)
+        let edit = app.buttons["conversation-pending-edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 15), app.debugDescription)
+        edit.tap()
+        let value = app.textViews["sample-chat-composer"].value as? String ?? ""
+        XCTAssertTrue(value.contains("[Guide](attachment:1)"), value)
+        XCTAssertTrue(value.contains("[Photo](attachment:2)"), value)
+        app.terminate()
+    }
+
+    func testRevisionLoadingFailureAndRetryKeepFileAccess() {
+        let app = launch(surface: "revision", enabled: true)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "revision-files-loading").firstMatch.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.staticTexts["Missing readable (attachment not available)"].exists)
+        app.buttons["complete-revision-read"].tap()
+        let retry = app.buttons["revision-files-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["inline-file-file-doc"].exists)
+        retry.tap()
+        XCTAssertTrue(app.images["inline-image-file-image"].waitForExistence(timeout: 15))
+        XCTAssertFalse(retry.exists)
+        app.buttons["switch-revision"].tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "revision-files-loading").firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["inline-file-file-doc"].exists)
+        XCTAssertFalse(app.buttons["inline-file-file-image"].exists)
+        app.buttons["complete-next-revision-read"].tap()
+        XCTAssertTrue(app.buttons["inline-file-file-doc"].waitForExistence(timeout: 15))
+        app.terminate()
+    }
+
+    func testHistoryAndProgressSupportPlacementsAndLegacyFallback() {
+        for surface in ["history", "progress"] {
+            for enabled in [false, true] {
+                let app = launch(surface: surface, enabled: enabled, crlf: true)
+                if enabled {
+                    XCTAssertTrue(app.buttons["inline-file-file-doc"].waitForExistence(timeout: 15), app.debugDescription)
+                    XCTAssertTrue(app.images["inline-image-file-image"].waitForExistence(timeout: 15))
+                } else {
+                    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Before file")).firstMatch.waitForExistence(timeout: 15), app.debugDescription)
+                    XCTAssertFalse(app.buttons["inline-file-file-doc"].exists)
+                }
+                app.terminate()
+            }
+        }
+    }
+
+    func testDocumentCardOpensSavedPDF() {
+        let app = launch(surface: "request", enabled: true)
+        let card = app.buttons["inline-file-file-doc"]
+        XCTAssertTrue(card.waitForExistence(timeout: 15))
+        card.tap()
+        let done = app.buttons["QLOverlayDoneButtonAccessibilityIdentifier"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any).matching(
+            identifier: "QLPDFViewControllerViewAccessibilityIdentifier").firstMatch.waitForExistence(timeout: 30), app.debugDescription)
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "Opened inline document"
+        capture.lifetime = .keepAlways
+        add(capture)
+        done.tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        app.terminate()
+    }
+
+    func testComposerPlacesRetainedFilesAndKeepsReferencesWhenRemoving() {
+        let app = launch(surface: "chat", enabled: true, draft: true)
+        let document = app.buttons["insert-attachment-file-doc"]
+        XCTAssertTrue(document.waitForExistence(timeout: 15))
+        document.tap()
+        app.buttons["insert-attachment-file-image"].tap()
+        let editor = app.textViews["sample-chat-composer"]
+        XCTAssertTrue((editor.value as? String ?? "").contains("(attachment:2)"))
+        app.buttons["Remove"].firstMatch.tap()
+        let body = editor.value as? String ?? ""
+        XCTAssertTrue(body.contains("Draft kept"))
+        XCTAssertTrue(body.contains("[Photo.png](attachment:1)"))
+        XCTAssertFalse(body.contains("(attachment:2)"))
+        app.terminate()
+    }
+
+    func testAbsentCapabilityKeepsLegacyMessageAndChat() {
+        for surface in ["request", "chat"] {
+            let app = launch(surface: surface, enabled: false)
+            let loaded = surface == "chat" ? app.textViews["sample-chat-composer"].firstMatch
+                : app.descendants(matching: .any).matching(identifier: "request-message-body").firstMatch
+            XCTAssertTrue(loaded.waitForExistence(timeout: 15), app.debugDescription)
+            XCTAssertFalse(app.buttons.matching(identifier: "inline-file-file-doc").firstMatch.exists)
+            XCTAssertFalse(app.buttons.matching(identifier: "inline-file-file-image").firstMatch.exists)
+            if surface == "chat" {
+                XCTAssertTrue(app.buttons.matching(identifier: "conversation-attachment-file-doc").firstMatch.exists)
+            }
+            app.terminate()
+        }
+    }
+}

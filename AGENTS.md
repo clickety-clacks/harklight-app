@@ -2,6 +2,8 @@
 
 Read [HARKLIGHT_GUIDANCE.md](HARKLIGHT_GUIDANCE.md) before adding, changing, or reviewing tests and gates in this repository. Apply its Harklight-scoped criterion to active checks; retain historical test reports as evidence of the source that produced them.
 
+For UI design, implementation and review, follow the [Harklight design system](docs/design-system.md#tuftian-design-in-harklight). Information architecture and visual decisions should be Tuftian.
+
 Follow [docs/swiftui-standards.md](docs/swiftui-standards.md) when writing or reviewing SwiftUI code.
 
 ## Main-based development
@@ -53,6 +55,7 @@ Add a row when you add a flag, update it when the default changes, and delete th
 | Flag | Owner | Default | Remove when |
 | --- | --- | --- | --- |
 | `progress_inbox` | Client PO and the Progress feature owner | **on** (recorded exception: Progress was requested, is reviewed and merged in #293, and the server has no flag support yet, so default-off would hide it with no way to turn it on) | the Progress list and detail behavior is accepted |
+| `message_files` | Native file feature owner | off (absent capability) | inline files and composer are accepted across native, Server, web and Agent |
 | `priority_level_editing` | Client PO and the priority-levels feature owner | off | native read and save of priority levels (#203) are accepted |
 | `progress_page` | Client PO and the Progress page feature owner | on | the Progress page (one Progress entry in the list, the page in the detail pane, Seen for bars) is accepted |
 | `server_matched_push_routing` | Client PO and the account-aware notifications feature owner | **on** as the app's built-in default, which applies only when a server does not report the flag. Hosted production reports it **off**: the Server reports it on only when its operator's flags file sets it, and Hosted sets none | server-matched notification routing and removing the device's push registration on leaving an account are accepted |

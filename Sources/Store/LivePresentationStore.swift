@@ -342,6 +342,25 @@ final class LivePresentationStore {
     private(set) var sendingAnswerIntentIDs: Set<UUID> = []
     private(set) var retryingCleanupRequests: Set<RequestKey> = []
     @ObservationIgnored private let featureFlags: RemoteFeatureFlags
+    func messageBodyFiles(for key: RequestKey, revision: UInt64) async throws -> [ConversationFile] {
+        guard messageFilesEnabled else { return [] }
+        if let turn = conversationThreads[key]?.turns.first(where: {
+            $0.kind == .revision && $0.binding.revision == revision && $0.author == .origin
+        }) { return turn.files }
+        guard permitsDelivery, !isReadOnly else { throw ClientConnectionError.inactive }
+        let document = try await NativeRelayLifecycle.shared.messageRevision(item: key.messageID,
+                  revision: revision, expected: profileContext)
+        return document.files.map { file in
+            ConversationFile(id: file.fileID.value, name: file.name, byteCount: file.size,
+                sha256: ExactText(file.sha256), content: .v2Download(file.fileID, contentType: file.contentType))
+        }
+    }
+
+    func storageBillingURL(for key: RequestKey) -> URL? {
+        NativeRelayLifecycle.shared.storageBillingURL(for: key.messageID, expected: profileContext)
+    }
+
+    var messageFilesEnabled: Bool { featureFlags.isEnabled(.messageFiles) }
     var progressInboxEnabled: Bool { featureFlags.isEnabled(.progressInbox) }
     var progressPageEnabled: Bool { featureFlags.isEnabled(.progressPage) }
     private(set) var presentation: PresentationSnapshot
@@ -1487,7 +1506,7 @@ final class LivePresentationStore {
             clearConversationTextOverrides(for: key)
             let current = ConversationBinding(request: key, revision: conversationThreads[key]?.currentRevision ?? 1)
             try conversationDraftWrites.immediate(current) {
-                try attentionStore.editQueuedChatMessage(operation, in: key, context: profileContext)
+                try attentionStore.editQueuedChatMessage(operation, in: key, messageFilesEnabled: messageFilesEnabled, context: profileContext)
             }
             let context = profileContext
             Task { await NativeRelayLifecycle.shared.v2QueuedReplyWasEdited(operation, expected: context) }
@@ -1505,7 +1524,7 @@ final class LivePresentationStore {
         guard !isReadOnly else { return }
         do {
             try await NativeRelayLifecycle.shared.cancelV2QueuedAttachmentReply(operation, for: key,
-                                                                                expected: profileContext)
+                                                                                messageFilesEnabled: messageFilesEnabled, expected: profileContext)
             setConversationError(nil, for: key)
             try refreshFromDurableStore()
         } catch ConversationError.pendingSubmission {

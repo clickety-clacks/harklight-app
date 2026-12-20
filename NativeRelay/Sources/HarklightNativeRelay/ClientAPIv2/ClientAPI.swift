@@ -125,6 +125,7 @@ public enum APIErrorToken: String, Equatable, Sendable, CaseIterable {
     case appUpdateRequired = "app_update_required"
     case internalError = "internal_error"
     case retryLater = "retry_later"
+    case storageQuotaExceeded = "storage_quota_exceeded"
     case storageUnavailable = "storage_unavailable"
     case payloadTooLarge = "payload_too_large"
     case unsupported
@@ -140,9 +141,10 @@ public struct APIError: Error, Equatable, Sendable {
     public let retryAfter: TimeInterval?
     public let field: String?
     public let isAccountSearch: Bool
+    public let storageBillingURL: URL?
 
     public init(status: Int, token: APIErrorToken, retryable: Bool, requestID: String?,
-                retryAfter: TimeInterval? = nil, field: String? = nil, isAccountSearch: Bool = false) {
+                retryAfter: TimeInterval? = nil, field: String? = nil, isAccountSearch: Bool = false, storageBillingURL: URL? = nil) {
         self.status = status
         self.token = token
         self.retryable = token == .internalError ? false : retryable
@@ -150,6 +152,7 @@ public struct APIError: Error, Equatable, Sendable {
         self.field = field
         self.retryAfter = token == .internalError ? nil : retryAfter
         self.isAccountSearch = isAccountSearch
+        self.storageBillingURL = storageBillingURL
     }
 
     /// Reads `{error, retryable, request_id}`. A body that is missing or
@@ -164,7 +167,9 @@ public struct APIError: Error, Equatable, Sendable {
         let bodyRequestID = object?["request_id"] as? String
         self.init(status: status, token: token, retryable: retryable,
                   requestID: requestID ?? bodyRequestID, retryAfter: retryAfter,
-                  field: object?["field"] as? String, isAccountSearch: isAccountSearch)
+                  field: object?["field"] as? String, isAccountSearch: isAccountSearch,
+                  storageBillingURL: token == .storageQuotaExceeded
+                    ? (object?["billing_url"] as? String).flatMap(URL.init(string:)) : nil)
     }
 
     var requiresAppUpdate: Bool { status == 426 && token == .appUpdateRequired }

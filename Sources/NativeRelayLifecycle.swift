@@ -645,8 +645,21 @@ private final class NativeRelaySnapshotState {
 /// authenticated installation material and the SAME C store used by live UI.
 /// Fixture launch deliberately leaves this unconfigured.
 @MainActor
+@Observable
+private final class NativeStorageQuotaState {
+    var billingURLs: [ExactText: URL] = [:]
+    var context: ProfileContext?
+}
+
+@MainActor
 final class NativeRelayLifecycle {
     static let shared = NativeRelayLifecycle()
+    private let storageQuotaState = NativeStorageQuotaState()
+
+    func storageBillingURL(for item: ExactText, expected: ProfileContext) -> URL? {
+        guard context == expected, storageQuotaState.context == expected else { return nil }
+        return storageQuotaState.billingURLs[item]
+    }
 
     private struct PriorityLevelsObserver {
         let context: ProfileContext
@@ -883,10 +896,20 @@ final class NativeRelayLifecycle {
             }, onMe: { [weak self] me in
                 Task { @MainActor [weak self] in
                     guard let self, self.context == context, self.activeTransportAttemptID == attempt else { return }
-                    let feature = RemoteFeatureFlag.priorityLevelEditing.name
-                    let fields = me.features[feature].map { [JSONMember(feature, .bool($0))] } ?? []
+                    let fields = [RemoteFeatureFlag.priorityLevelEditing.name, RemoteFeatureFlag.messageFiles.name].compactMap { feature in
+                        me.features[feature].map { JSONMember(feature, .bool($0)) }
+                    }
                     self.featureFlags.replace(RemoteFeatureFlagSnapshot(field: .object(fields)), connectionID: attempt)
                     self.requestV2PushRegistration()
+                }
+            }, onStorageQuota: { [weak self] item, billingURL in
+                Task { @MainActor [weak self] in
+                    guard let self, self.context == context, self.activeTransportAttemptID == attempt else { return }
+                    if self.storageQuotaState.context != context {
+                        self.storageQuotaState.billingURLs = [:]
+                        self.storageQuotaState.context = context
+                    }
+                    self.storageQuotaState.billingURLs[item] = billingURL
                 }
             }, onPriorityLevelsChanged: { [weak self] in
                 Task { @MainActor [weak self] in
@@ -1102,9 +1125,9 @@ final class NativeRelayLifecycle {
     }
 
     func cancelV2QueuedAttachmentReply(_ operation: UUID, for key: RequestKey,
-                                       expected: ProfileContext) async throws {
+                                       messageFilesEnabled: Bool = false, expected: ProfileContext) async throws {
         guard let connection = v2Connection, context == expected else { throw ClientConnectionError.inactive }
-        try await connection.cancelQueuedAttachmentReply(operation, request: key)
+        try await connection.cancelQueuedAttachmentReply(operation, request: key, messageFilesEnabled: messageFilesEnabled)
     }
 
     func resolveSupersedesTarget(_ originalID: ExactText, relativeTo replacement: RequestKey,
@@ -2121,6 +2144,13 @@ final class NativeRelayLifecycle {
     func sendPendingConversationReadPositions(expected: ProfileContext) async {
         guard context == expected else { return }
         await v2Connection?.sendSavedConversationReads()
+    }
+
+    func messageRevision(item: ExactText, revision: UInt64, expected: ProfileContext) async throws -> APIRevision {
+        guard context == expected, let connection = v2Connection else { throw ClientConnectionError.inactive }
+        let document = try await connection.messageRevision(itemID: item, revision: revision)
+        guard context == expected, v2Connection === connection else { throw ClientConnectionError.inactive }
+        return document
     }
 
     func fetchConversationFile(_ file: ConversationFile, to destination: URL, expected: ProfileContext) async throws {

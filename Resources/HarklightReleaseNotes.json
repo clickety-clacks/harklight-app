@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "short-supersedes-links",
+          "symbol": "link",
+          "title": "Short Supersedes links",
+          "detail": "Tap the short message ID next to Supersedes to open the earlier version."
+        },
+        {
           "id": "other-accounts-waiting",
           "symbol": "person.2",
           "title": "See what’s waiting in your other accounts",
@@ -864,6 +870,12 @@
           "symbol": "checkmark.circle",
           "title": "The sending spinner lines up",
           "detail": "While an answer or acknowledgment sends, the spinner now sits level with the words beside it."
+        },
+        {
+          "id": "more-room-above-acknowledge",
+          "symbol": "arrow.up.and.down",
+          "title": "More room above Acknowledge",
+          "detail": "There is more space between a message\u2019s text and the Seen, Acknowledge or choice buttons below it."
         },
         {
           "id": "links-in-messages",
@@ -1350,6 +1362,12 @@
           "symbol": "checkmark",
           "title": "No question mark while a response sends",
           "detail": "Tapping Seen, Acknowledge or an answer no longer briefly shows a question mark. The question mark now appears only when a response could not be confirmed."
+        },
+        {
+          "id": "inline-message-files",
+          "symbol": "doc.richtext",
+          "title": "Files within messages",
+          "detail": "When enabled by your Server, pictures and document cards can appear between message paragraphs. Insert a saved Chat attachment into your message from the composer. If storage is full, your message and files stay saved for editing or retry."
         }
       ]
     }

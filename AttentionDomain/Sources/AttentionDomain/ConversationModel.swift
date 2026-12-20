@@ -1488,3 +1488,98 @@ public struct ConversationFileLimits: Equatable, Sendable {
         }
     }
 }
+
+public enum MessageFilePlacement {
+    public struct Block: Identifiable {
+        public let id: Int
+        public let text: String
+        public let index: Int?
+    }
+
+    private final class Cached: NSObject {
+        let blocks: [Block]
+        init(_ blocks: [Block]) { self.blocks = blocks }
+    }
+    private final class Cache: @unchecked Sendable {
+        let values = NSCache<NSString, Cached>()
+    }
+    private static let cache = Cache()
+
+    public static func unavailableText(_ marker: String) -> String {
+        guard let start = marker.firstIndex(of: "["), let end = marker.lastIndex(of: "]"), start < end else { return marker }
+        return String(marker[marker.index(after: start)..<end]) + " (attachment not available)"
+    }
+
+    private static func replacingDestination(in text: String, index: Int, with replacement: String) -> String {
+        guard let range = text.range(of: "(attachment:\(index))", options: .backwards) else { return text }
+        var result = text
+        result.replaceSubrange(range, with: replacement)
+        return result
+    }
+
+    public static func remapping(_ source: String, from original: [ConversationFile], to merged: [ConversationFile]) -> String {
+        blocks(source).map { block in
+            guard let index = block.index else { return block.text }
+            guard index <= original.count,
+                  let replacement = merged.firstIndex(where: { $0.id == original[index - 1].id }) else {
+                return replacingDestination(in: block.text, index: index, with: "(attachment:unavailable)")
+            }
+            return replacingDestination(in: block.text, index: index, with: "(attachment:\(replacement + 1))")
+        }.joined()
+    }
+
+    public static func removingFile(at index: Int, from source: String) -> String {
+        blocks(source).map { block in
+            guard let position = block.index else { return block.text }
+            if position == index { return replacingDestination(in: block.text, index: position, with: "") }
+            if position > index {
+                return replacingDestination(in: block.text, index: position, with: "(attachment:\(position - 1))")
+            }
+            return block.text
+        }.joined()
+    }
+
+    public static func blocks(_ source: String) -> [Block] {
+        if let cached = cache.values.object(forKey: source as NSString) { return cached.blocks }
+        // A CRLF pair is one Swift Character. Keep every original line ending
+        // with its line so merge/removal can preserve the author's exact text.
+        var lines: [(text: String, raw: String)] = []
+        var lineStart = source.startIndex
+        for index in source.indices where source[index].isNewline {
+            let next = source.index(after: index)
+            lines.append((String(source[lineStart..<index]), String(source[lineStart..<next])))
+            lineStart = next
+        }
+        lines.append((String(source[lineStart...]), String(source[lineStart...])))
+        var result: [Block] = []
+        var text: [String] = []
+        var start = 0
+        var fence: Character?
+        var fenceLength = 0
+        for (position, line) in lines.enumerated() {
+            let trimmed = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let first = trimmed.first
+            let run = trimmed.prefix(while: { $0 == first }).count
+            let wasFenced = fence != nil
+            if let first, (first == "`" || first == "~"), run >= 3 {
+                if fence == nil { fence = first; fenceLength = run }
+                else if first == fence, run >= fenceLength { fence = nil }
+            }
+            let isolated = (position == 0 || lines[position - 1].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                && (position + 1 == lines.count || lines[position + 1].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            let match = line.text.wholeMatch(of: /[ ]{0,3}!?\[[^\]\n]*\]\(attachment:([1-9][0-9]*)\)[ \t]*/)
+            if !wasFenced, fence == nil, isolated, let match, let index = Int(match.1) {
+                if !text.isEmpty { result.append(Block(id: start, text: text.joined(), index: nil)) }
+                result.append(Block(id: position, text: line.raw, index: index))
+                text = []
+                start = position + 1
+            } else {
+                if text.isEmpty { start = position }
+                text.append(line.raw)
+            }
+        }
+        if !text.isEmpty { result.append(Block(id: start, text: text.joined(), index: nil)) }
+        cache.values.setObject(Cached(result), forKey: source as NSString, cost: source.utf8.count)
+        return result
+    }
+}

@@ -19,6 +19,119 @@ final class QueuedReplyUploadsTests: XCTestCase {
         return (directory, fileURL, draft)
     }
 
+    func testRefusedEditRemapsBothMessagesAgainstMergedFilesIncludingAlreadyHeldFiles() throws {
+        for alreadyHeld in [false, true] {
+            let server = FakeClientAPIServer()
+            let (repository, context) = try seededRepository(server)
+            let (directory, _, initial) = try fixture()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let a = initial.files[0]
+            let b = ConversationFile(id: ExactText("b"), name: ExactText("b.txt"), byteCount: a.byteCount, sha256: a.sha256, content: a.content)
+            let c = ConversationFile(id: ExactText("c"), name: ExactText("c.txt"), byteCount: a.byteCount, sha256: a.sha256, content: a.content)
+            let refused = try queue(ExactText("[A](attachment:1)\n\n[B](attachment:2)"),
+                files: [a, b], item: "item", in: repository, context: context)
+            let operation = try XCTUnwrap(refused.operationID)
+            try repository.recordQueuedChatMessage(operation, in: refused.binding.request,
+                disposition: .rejected(ExactText("storage_quota_exceeded")), context: context)
+            let currentFiles = alreadyHeld ? [b, a, c] : [b, c]
+            let currentText = alreadyHeld ? "[B again](attachment:1)\n\n[A again](attachment:2)\n\n[C](attachment:3)"
+                : "[B again](attachment:1)\n\n[C](attachment:2)"
+            try repository.saveConversationDraft(ConversationDraft(binding: refused.binding,
+                text: ExactText(currentText), files: currentFiles), context: context)
+            try repository.editQueuedChatMessage(operation, in: refused.binding.request,
+                messageFilesEnabled: true, context: context)
+            let merged = try XCTUnwrap(repository.conversationSnapshot(context: context).threads[refused.binding.request]?.drafts[1])
+            let positions = Dictionary(uniqueKeysWithValues: merged.files.enumerated().map { ($0.element.id, $0.offset + 1) })
+            XCTAssertEqual(merged.files.count, 3)
+            XCTAssertTrue(merged.text.rawValue.contains("[A](attachment:\(positions[a.id]!))"))
+            XCTAssertTrue(merged.text.rawValue.contains("[B](attachment:\(positions[b.id]!))"))
+            XCTAssertTrue(merged.text.rawValue.contains("[B again](attachment:\(positions[b.id]!))"))
+            XCTAssertTrue(merged.text.rawValue.contains("[C](attachment:\(positions[c.id]!))"))
+        }
+    }
+
+    func testCRLFPlacementEditsPreserveLabelsAndOriginalLineEndings() throws {
+        let (directory, _, draft) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let a = draft.files[0]
+        let b = ConversationFile(id: ExactText("b"), name: ExactText("b.txt"), byteCount: a.byteCount, sha256: a.sha256, content: a.content)
+        for newline in ["\n", "\r\n"] {
+            let source = "[A](attachment:1)" + newline + newline + "[Guide (attachment:2)](attachment:2)" + newline
+            XCTAssertEqual(MessageFilePlacement.blocks(source).compactMap(\.index), [1, 2])
+            let remapped = MessageFilePlacement.remapping(source, from: [a, b], to: [b, a])
+            XCTAssertEqual(remapped, "[A](attachment:2)" + newline + newline + "[Guide (attachment:2)](attachment:1)" + newline)
+            XCTAssertEqual(MessageFilePlacement.removingFile(at: 1, from: source),
+                "[A]" + newline + newline + "[Guide (attachment:2)](attachment:1)" + newline)
+        }
+    }
+
+    func testRevisionFileReadCanBeRetriedAndReturnsOnlyThatManifest() async throws {
+        let server = RevisionReadTransport()
+        let (repository, context) = try seededRepository(server.base)
+        let v2 = try ClientAPIv2Connection(transport: server, repository: repository, context: context,
+            directory: nil, errors: NoopErrorLog())
+        do {
+            _ = try await v2.messageRevision(itemID: ExactText("item"), revision: 1)
+            XCTFail("The first revision read fails.")
+        } catch let error as URLError { XCTAssertEqual(error.code, .networkConnectionLost) }
+        let revision = try await v2.messageRevision(itemID: ExactText("item"), revision: 1)
+        XCTAssertEqual(revision.files.map(\.fileID.value), [ExactText("revision-file")])
+        let requests = await server.paths
+        XCTAssertEqual(requests, ["/v2/items/item/revisions/1", "/v2/items/item/revisions/1"])
+    }
+
+    // Native queue integration: both admission stages preserve the same saved
+    // operation and bytes, and unrelated text can leave while storage is full.
+    func testQuotaAtUploadRetainsDraftAndRetriesWithSameUploadKey() async throws {
+        try await assertQuotaRecovery(atCommit: false)
+    }
+
+    func testQuotaAtCommitRetainsStagedHandleAndReplyKey() async throws {
+        try await assertQuotaRecovery(atCommit: true)
+    }
+
+    private func assertQuotaRecovery(atCommit: Bool) async throws {
+        let (directory, fileURL, draft) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = QuotaReplyTransport(atCommit: atCommit)
+        let (repository, context) = try seededRepository(server.base)
+        let message = try queue(draft.text, files: draft.files, item: "item", in: repository, context: context)
+        let operation = try XCTUnwrap(message.operationID)
+        let v2 = try ClientAPIv2Connection(transport: server, repository: repository, context: context,
+            directory: directory, errors: NoopErrorLog(), foregroundOnlyWrites: true,
+            retainedUploadURL: { _ in fileURL })
+        let run = Task { await v2.runForeground() }
+        defer { run.cancel() }
+
+        try await waitFor {
+            try repository.queuedChatMessages(context: context).first {
+                $0.operationID == operation
+            }?.disposition == .rejected(ExactText("storage_quota_exceeded"))
+        }
+        let saved = try XCTUnwrap(repository.queuedChatMessages(context: context).first {
+            $0.operationID == operation
+        })
+        XCTAssertEqual(saved.text, draft.text)
+        XCTAssertEqual(saved.files, draft.files)
+        XCTAssertEqual(try Data(contentsOf: fileURL), Data("abc".utf8))
+        let independent = try queue(ExactText("text continues"), item: "other", in: repository, context: context)
+        try await v2.queuedReplyWasSaved(independent)
+        try await waitFor { server.base.received.contains { $0.idempotencyKey == independent.operationID } }
+        let denied = await server.report
+        XCTAssertEqual(denied.uploadKeys.count, 1)
+        XCTAssertEqual(denied.replyKeys.count, atCommit ? 1 : 0)
+
+        await server.allowStorage()
+        try await v2.submitQueuedReply(saved)
+        try await waitFor { server.base.received.contains { $0.idempotencyKey == operation } }
+        let retried = await server.report
+        XCTAssertEqual(Set(retried.uploadKeys).count, 1)
+        XCTAssertEqual(retried.uploadKeys.count, atCommit ? 1 : 2)
+        if atCommit {
+            XCTAssertEqual(retried.replyKeys, [operation, operation])
+        }
+    }
+
     func testRelaunchReplaysAnUnknownUploadWithTheSavedKeyAndBytesOnlyOnce() async throws {
         let (directory, fileURL, draft) = try fixture()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -317,4 +430,59 @@ private actor UploadReplayTransport: ClientAPITransport {
     func changeBatch(after: Rev) async throws -> FeedBatch {
         FeedBatch(changes: [], rev: after, more: false)
     }
+}
+
+
+private actor QuotaReplyTransport: ClientAPITransport {
+    nonisolated let base = FakeClientAPIServer()
+    private let atCommit: Bool
+    private var full = true
+    private var uploadKeys: [UUID] = []
+    private var replyKeys: [UUID] = []
+    init(atCommit: Bool) { self.atCommit = atCommit }
+
+    var report: (uploadKeys: [UUID], replyKeys: [UUID]) { (uploadKeys, replyKeys) }
+    func allowStorage() { full = false }
+
+    func send(_ request: APIRequest) async throws -> APIResponse {
+        if request.path == "/v2/files", request.method == .post {
+            uploadKeys.append(try XCTUnwrap(request.idempotencyKey))
+            if full && !atCommit { throw quota() }
+            return APIResponse(status: 201, requestID: "upload",
+                body: Data(#"{"file_id":"stage-1","name":"sample.txt","sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","size":3}"#.utf8))
+        }
+        if request.path == "/v2/items/item/replies", request.method == .post {
+            replyKeys.append(try XCTUnwrap(request.idempotencyKey))
+            if full && atCommit { throw quota() }
+        }
+        return try await base.send(request)
+    }
+
+    private func quota() -> APIError {
+        APIError(status: 409,
+            body: Data(#"{"error":"storage_quota_exceeded","retryable":true}"#.utf8),
+            requestID: "quota", retryAfter: nil)
+    }
+
+    nonisolated func changeFeed(after: Rev) -> AsyncThrowingStream<FeedEvent, any Error> {
+        base.changeFeed(after: after)
+    }
+    func changeBatch(after: Rev) async throws -> FeedBatch { try await base.changeBatch(after: after) }
+}
+
+
+private actor RevisionReadTransport: ClientAPITransport {
+    nonisolated let base = FakeClientAPIServer()
+    private(set) var paths: [String] = []
+    func send(_ request: APIRequest) async throws -> APIResponse {
+        if request.path == "/v2/items/item/revisions/1" {
+            paths.append(request.path)
+            if paths.count == 1 { throw URLError(.networkConnectionLost) }
+            return APIResponse(status: 200, requestID: "revision",
+                body: Data(#"{"rev":3,"revision":{"request_revision":1,"message":{"body":"[file](attachment:1)"},"files":[{"file_id":"revision-file","name":"revision.txt","size":3,"sha256":"abc"}]}}"#.utf8))
+        }
+        return try await base.send(request)
+    }
+    nonisolated func changeFeed(after: Rev) -> AsyncThrowingStream<FeedEvent, any Error> { base.changeFeed(after: after) }
+    func changeBatch(after: Rev) async throws -> FeedBatch { try await base.changeBatch(after: after) }
 }

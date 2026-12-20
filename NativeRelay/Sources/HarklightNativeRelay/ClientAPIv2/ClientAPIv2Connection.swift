@@ -27,6 +27,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     private let onAnswerFailureDiagnostic: @MainActor @Sendable (NativeClientDiagnosticEvent) -> Void
     private let onPublished: @Sendable () -> Void
     private let onMe: @Sendable (APIMe) -> Void
+    private let onStorageQuota: @Sendable (ExactText, URL?) -> Void
     private let onPriorityLevelsChanged: @Sendable () -> Void
     private let meWaitBeforeRetry: @Sendable (Int) async throws -> Void
     private let replyWaitBeforeRetry: @Sendable (Int) async throws -> Void
@@ -78,6 +79,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 onRejected: @escaping @Sendable (OutboxEntry, APIError) async -> Void = { _, _ in },
                 onAnswerFailureDiagnostic: @escaping @MainActor @Sendable (NativeClientDiagnosticEvent) -> Void = { _ in },
                 onMe: @escaping @Sendable (APIMe) -> Void = { _ in },
+                onStorageQuota: @escaping @Sendable (ExactText, URL?) -> Void = { _, _ in },
                 onPriorityLevelsChanged: @escaping @Sendable () -> Void = {},
                 onPublished: @escaping @Sendable () -> Void = {},
                 apiPin: String = HarklightAPIVersion.pin,
@@ -110,6 +112,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         self.onPublished = onPublished
         self.onAnswerFailureDiagnostic = onAnswerFailureDiagnostic
         self.onMe = onMe
+        self.onStorageQuota = onStorageQuota
         self.onPriorityLevelsChanged = onPriorityLevelsChanged
         self.meWaitBeforeRetry = meWaitBeforeRetry
         self.replyWaitBeforeRetry = replyWaitBeforeRetry
@@ -124,6 +127,9 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         let writer = PublishingSyncWriter(inner: modelWriter, publish: { relay.connection?.publishModel() })
         let outcomes = PublishingOutcomes(inner: ServerModelOutboxOutcomes(store: model, onRejected: { entry, error in
             relay.connection?.recordReply(entry, disposition: .rejected(ExactText(error.token.rawValue)))
+            if error.token == .storageQuotaExceeded, entry.operation == "reply", let itemID = entry.resourceID {
+                onStorageQuota(ExactText(itemID), error.storageBillingURL)
+            }
             if entry.operation == "priority_levels" {
                 await relay.connection?.rejectPriorityLevels(entry, error: error)
             } else if entry.operation == "alerts", error.status == 412 {
@@ -726,12 +732,12 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         signalQueuedReplies()
     }
 
-    public func cancelQueuedAttachmentReply(_ operation: UUID, request: RequestKey) async throws {
+    public func cancelQueuedAttachmentReply(_ operation: UUID, request: RequestKey, messageFilesEnabled: Bool = false) async throws {
         guard let replyUploads, request.accountScope == context.identity.personID else {
             throw ConversationError.missingRequest
         }
         try await replyUploads.cancelBeforeHandOff(operation) { [repository, context] in
-            try repository.editQueuedChatMessage(operation, in: request, allowUnsentAttachment: true, context: context)
+            try repository.editQueuedChatMessage(operation, in: request, allowUnsentAttachment: true, messageFilesEnabled: messageFilesEnabled, context: context)
         }
         signalQueuedReplies()
     }
@@ -832,7 +838,9 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                         reportUpload(error, operation: "stage_reply_upload", item: item, retryable: false)
                         return false
                     } catch {
-                        let permanent = error is ConversationError || error is QueuedReplyError ||
+                        let quota = (error as? APIError)?.token == .storageQuotaExceeded
+                        if quota { onStorageQuota(item, (error as? APIError)?.storageBillingURL) }
+                        let permanent = quota || error is ConversationError || error is QueuedReplyError ||
                             (error as? APIError)?.isPermanent == true
                         reportUpload(error, operation: "stage_reply_upload", item: item, retryable: !permanent)
                         if permanent {
@@ -1299,6 +1307,14 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         try model.apply(result, generation: generation)
         publishModel()
         return ServerModelV2Projection.key(for: item.itemID, sender: item.sender, identity: context.identity)
+    }
+
+    public func messageRevision(itemID: ExactText, revision: UInt64) async throws -> APIRevision {
+        let item = ClientAPIWrites.component(itemID)
+        let response = try await transport.send(.get("/v2/items/\(item)/revisions/\(revision)"))
+        let document = try APIRevision(json: JSONValue.parse(response.body))
+        guard document.requestRevision == revision else { throw ClientAPIModelError.invalid("revision.request_revision") }
+        return document
     }
 
     public func resolveShowItem(itemID: ExactText) async throws -> APIItem? {

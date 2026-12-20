@@ -518,6 +518,16 @@ final class ConversationSampleUITests: XCTestCase {
         after.name = "superseding-message"
         after.lifetime = .keepAlways
         add(after)
+
+        if !multiple {
+            let predecessor = app.buttons["request-supersedes-original-original"]
+            XCTAssertTrue(predecessor.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertEqual(predecessor.label, "original-ori…")
+            predecessor.tap()
+            let earlier = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "label CONTAINS %@", "Earlier message"), object: heading)
+            XCTAssertEqual(XCTWaiter.wait(for: [earlier], timeout: 10), .completed, app.debugDescription)
+        }
     }
 
     func testSenderRevisionPreservesEarlierAnswerAboveTheRevisedForm() {
@@ -1264,6 +1274,24 @@ final class ConversationSampleUITests: XCTestCase {
         }
         let layout = isPad ? "ipad-popover" : (widePhone ? "wide-phone" : "compact-phone")
         capture("friendly-chat-dates-\(layout)-\(appearance.lowercased())", app)
+    }
+
+    func testSeenButtonSitsTwoPageStepsBelowTheMessageText() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--reset-attention-fixture", "--harklight-samples",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+
+        let row = app.descendants(matching: .any)["sample-information-2"].firstMatch
+        if !row.waitForExistence(timeout: 10) || !row.isHittable { enterSearch("Thursday", in: app) }
+        XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+        row.tap()
+        let text = app.textViews["request-message-body"].firstMatch
+        let seen = app.buttons["request-seen-action"]
+        XCTAssertTrue(seen.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(seen.frame.minY - text.frame.maxY, 24, accuracy: 1)
     }
 
     func testAnsweredStatusScrollsInsideTheConversation() {

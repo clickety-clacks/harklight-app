@@ -195,7 +195,15 @@ struct ProgressMessageDetail: View {
                         .foregroundStyle(.hkSecondary)
                 }
                 if let bodyText = request.body?.rawValue, !bodyText.isEmpty {
-                    Text(MessageTextLinks.attributed(bodyText))
+                    Group {
+                        if store.messageFilesEnabled {
+                            RevisionMessageBody(text: bodyText, key: request.key, revision: request.requestRevision, enabled: store.messageFilesEnabled,
+                            loadFiles: { try await store.messageBodyFiles(for: request.key, revision: request.requestRevision) },
+                            previewFile: { file in try await store.prepareConversationPreview(file, for: request.key, revision: request.requestRevision) }, legacyFiles: request.deliveredFiles)
+                        } else {
+                            Text(MessageTextLinks.attributed(bodyText))
+                        }
+                    }
                         .harklightType(.messageBody, scalesWithMessageText: true)
                         .foregroundStyle(.hkText)
                         .textSelection(.enabled)
