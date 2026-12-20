@@ -1,0 +1,32 @@
+name: Thread column prototype
+on: {push: {branches: [tmp-thread-column-prototype]}}
+concurrency: {group: thread-proto, cancel-in-progress: true}
+jobs:
+  proto:
+    runs-on: xcode-27
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen generate
+      - name: Run on iPad and iPhone
+        run: |
+          xcrun simctl list devices available
+          for kind in iPad iPhone; do
+            id=$(xcrun simctl list devices available --json | python3 -c '
+          import json,sys
+          k=sys.argv[1]; c=[]
+          for r,ds in json.load(sys.stdin)["devices"].items():
+              if "iOS-27" in r:
+                  c+= [(r, "Pro 13" in d["name"] or "Pro Max" not in d["name"] and k=="iPhone", d["name"], d["udid"]) for d in ds if d["name"].startswith(k)]
+          c.sort(reverse=True); print(c[0][3]); print(c[0], file=sys.stderr)' $kind)
+            xcrun simctl boot $id; xcrun simctl bootstatus $id -b
+            xcrun simctl io $id recordVideo --codec h264 --force $kind.mp4 & rec=$!
+            xcodebuild -project Proto.xcodeproj -scheme Proto -destination "id=$id" -derivedDataPath DD-$kind CODE_SIGNING_ALLOWED=NO test || true
+            kill -INT $rec; wait $rec || true
+            mkdir -p shots/$kind; xcrun xcresulttool export attachments --path DD-$kind/Logs/Test/*.xcresult --output-path shots/$kind || true
+            mv $kind.mp4 shots/ || true
+            xcrun simctl shutdown $id
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: proto, path: shots, retention-days: 3}
