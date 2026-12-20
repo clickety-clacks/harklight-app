@@ -482,6 +482,11 @@ private struct DetailChatPresentedPanel<Panel: View>: View {
                         .allowsHitTesting(false)
                 }
             }
+            .background {
+                ChatPopoverFallbackAnchor(replacesButton: keepsSheetControls)
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+            }
             .onChange(of: requestsSheet) { _, requestsSheet in
                 if requestsSheet { hasAdaptedToSheet = true }
             }
@@ -652,6 +657,60 @@ struct DetailSettleProbe: UIViewControllerRepresentable {
                       let window = self.viewIfLoaded?.window else { return }
                 self.settled(window.bounds.size)
             }
+        }
+    }
+}
+
+/// UIKit aborts the app if it presents a popover that has nothing to attach
+/// to. The system replaces the Chat toolbar button when the window changes size
+/// (folding, rotating, or the app switcher picture), so a Chat sheet that turns
+/// back into a popover can find its button gone. Give it a lasting place beside
+/// the button. A popover that still has its button is left alone.
+private struct ChatPopoverFallbackAnchor: UIViewControllerRepresentable {
+    let replacesButton: Bool
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.replacesButton = replacesButton
+        controller.attachIfNeeded()
+    }
+
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) {
+        controller.anchor.removeFromSuperview()
+    }
+
+    final class Controller: UIViewController {
+        var replacesButton = false
+        let anchor = UIView()
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            attachIfNeeded()
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            attachIfNeeded()
+        }
+
+        func attachIfNeeded() {
+            var host = parent
+            while let next = host?.parent { host = next }
+            guard let host, host.modalPresentationStyle == .popover,
+                  let popover = host.popoverPresentationController,
+                  replacesButton || (popover.barButtonItem == nil && popover.sourceView == nil),
+                  let view = popover.presentingViewController.view else { return }
+            if anchor.superview !== view {
+                let area = view.bounds.inset(by: view.safeAreaInsets)
+                anchor.frame = CGRect(x: area.maxX - 60, y: area.maxY - 44, width: 44, height: 44)
+                anchor.autoresizingMask = [.flexibleLeftMargin, .flexibleTopMargin]
+                anchor.isUserInteractionEnabled = false
+                view.addSubview(anchor)
+            }
+            // UIKit prefers the button whenever one is set, even off screen.
+            if popover.barButtonItem != nil { popover.barButtonItem = nil }
+            if popover.sourceView !== anchor { popover.sourceView = anchor }
         }
     }
 }

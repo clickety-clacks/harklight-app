@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "chat-open-fold-rotate",
+          "symbol": "iphone.gen3",
+          "title": "Chat stays open when you fold or rotate",
+          "detail": "Folding, unfolding or rotating iPhone with Chat open, or switching to another app, no longer closes Harklight unexpectedly."
+        },
+        {
           "id": "written-line-breaks",
           "symbol": "return",
           "title": "Line breaks stay as written",

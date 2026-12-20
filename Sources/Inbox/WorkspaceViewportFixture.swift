@@ -74,6 +74,35 @@ final class WorkspaceViewportFixture {
 #endif
 
 #if DEBUG
+/// Gives the real window an iPhone Duo's change of width class, so UIKit itself
+/// converts open presentations, on simulators that cannot fold.
+/// `rotation`: portrait is wide, landscape is narrow and short.
+/// `background`: narrow while in use, wide while the system pictures the app.
+@MainActor
+enum WorkspaceFoldFixture {
+    private static let mode = ProcessInfo.processInfo.arguments
+        .first { $0.hasPrefix("--harklight-test-fold=") }?.split(separator: "=").last
+    private static var observers: [any NSObjectProtocol] = []
+
+    static func windowDidMeasure(_ window: UIWindow) {
+        guard let mode else { return }
+        window.traitOverrides.verticalSizeClass = .regular
+        guard mode == "background" else {
+            window.traitOverrides.horizontalSizeClass =
+                window.bounds.width > window.bounds.height ? .compact : .regular
+            return
+        }
+        guard observers.isEmpty else { return }
+        window.traitOverrides.horizontalSizeClass = .compact
+        for (name, width) in [(UIApplication.didEnterBackgroundNotification, UIUserInterfaceSizeClass.regular),
+                              (UIApplication.willEnterForegroundNotification, .compact)] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak window] _ in
+                MainActor.assumeIsolated { window?.traitOverrides.horizontalSizeClass = width }
+            })
+        }
+    }
+}
+
 /// A logical test window inside the host's normal, interactive window.
 /// Keep its top fixed while the real keyboard reduces the available height.
 struct WorkspaceViewportContainer<Content: View>: View {
