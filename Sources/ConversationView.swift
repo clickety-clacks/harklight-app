@@ -851,6 +851,9 @@ private struct ConversationHistoryContent: View, Equatable {
             .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { _, geometry in
                 arrivalMotion.geometry = geometry
             }
+            .onScrollGeometryChange(for: CGFloat.self, of: \.containerSize.width) { _, _ in
+                holdArrivalTop()
+            }
             .onScrollGeometryChange(for: Bool.self, of: BottomProximity.canScroll) { _, canScroll in
                 arrivalMotion.historyOverflows = canScroll
             }
@@ -1069,6 +1072,23 @@ private struct ConversationHistoryContent: View, Equatable {
             }
             arrivalMotion.isMakingRoom = false
             await keepShowing(row, at: place) { arrivalMotion.arrivalTop == top && !arrivalMotion.isMakingRoom }
+        }
+    }
+
+    /// A new width, as after a rotation, wraps every message again, which moves the
+    /// history away from the top it rests at. Go back there.
+    private func holdArrivalTop() {
+        guard let top = arrivalMotion.arrivalTop, scrollPosition.edge == nil else { return }
+        Task {
+            for delay in [50, 350] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard arrivalMotion.arrivalTop == top, scrollPosition.edge == nil,
+                      !scrollPosition.isPositionedByUser else { return }
+                // Asking for the same place again does nothing, so let go of it first.
+                scrollPosition = ScrollPosition(idType: ExactText.self)
+                await Task.yield()
+                scrollPosition = ScrollPosition(id: transcript.presentationID(for: top), anchor: .top)
+            }
         }
     }
 

@@ -683,6 +683,18 @@ final class IOS03ChatTests: XCTestCase {
             try assertAtEnd("Thanks for plan \(round)", "round \(round): sending goes to the end")
             Thread.sleep(forTimeInterval: 1)
         }
+        // Turning an iPad can rebuild the chat, which must reopen at the same place.
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            defer { XCUIDevice.shared.orientation = .portrait }
+            try reply(Self.paragraphs(40, "Last plan"))
+            let top = card("Last plan, part 1.", in: app)
+            func isAtTop() -> Bool { top.exists && (-2..<40).contains(top.frame.minY - history.frame.minY) }
+            try eventually("the last reply stops at its top", timeout: 20) { isAtTop() }
+            XCUIDevice.shared.orientation = .landscapeLeft
+            Thread.sleep(forTimeInterval: 3)
+            phone.attachScreen("arrival-tall-rotated")
+            XCTAssertTrue(isAtTop(), "after the iPad turned, the reply's top is still at the top of the chat")
+        }
     }
 
     /// A reply can come while the sent message is still travelling to its bubble.
