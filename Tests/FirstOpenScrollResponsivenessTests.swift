@@ -128,6 +128,7 @@ final class FirstOpenScrollResponsivenessTests: XCTestCase {
         let store = try LivePresentationStore(store: domain, context: context, featureFlags: flags)
         let session = ConversationComposerTextSession()
         session.stagedBinding = binding
+        session.stagedIdentity = context.identity
         session.savedText = "Saved before typing"
         session.stagedText = "[Current dirty](attachment:1)"
         let pause = ComposerTypingPauseGate()

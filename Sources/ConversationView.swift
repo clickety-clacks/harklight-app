@@ -1418,12 +1418,13 @@ final class ConversationComposerTextSession {
         guard !handoffInProgress else { return false }
         textSaveTask?.cancel()
         textSaveTask = nil
-        guard stagedBinding?.request == key else { return true }
+        guard stagedBinding?.request == key, stagedIdentity == store.notificationContext.identity else { return true }
         return persist(in: store)
     }
 
     private func adoptHandoff(in store: LivePresentationStore, for key: RequestKey) {
-        guard let binding = stagedBinding, binding.request == key else { return }
+        guard let binding = stagedBinding, binding.request == key,
+              stagedIdentity == store.notificationContext.identity else { return }
         let draft = store.conversationDraft(for: key, revision: binding.revision)
         stagedText = ConversationSubmittedText.composerText(for: draft)
         savedText = stagedText
