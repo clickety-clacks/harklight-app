@@ -1498,8 +1498,9 @@ final class LivePresentationStore {
 
     /// Client API v2: Edit of a refused queued chat message, by its id. Its
     /// text and files return to the composer.
-    func editQueuedChatMessage(_ operation: UUID, for key: RequestKey) {
-        guard !isReadOnly else { return }
+    @discardableResult
+    func editQueuedChatMessage(_ operation: UUID, for key: RequestKey) -> Bool {
+        guard !isReadOnly else { return false }
         do {
             // The message's text returns to the composer: drop pause text and
             // fence pending pause saves for this Chat's current draft.
@@ -1512,26 +1513,32 @@ final class LivePresentationStore {
             Task { await NativeRelayLifecycle.shared.v2QueuedReplyWasEdited(operation, expected: context) }
             setConversationError(nil, for: key)
             try refreshFromDurableStore()
+            return true
         } catch {
             setConversationError("Your message could not be opened for editing. It is still saved.", for: key)
             diagnose(.localStore, .draftSave, .failed, error: error, request: key)
             do { try refreshFromDurableStore() }
             catch { diagnose(.localStore, .projectionRefresh, .failed, error: error, request: key) }
+            return false
         }
     }
 
-    func cancelQueuedAttachmentReply(_ operation: UUID, for key: RequestKey) async {
-        guard !isReadOnly else { return }
+    @discardableResult
+    func cancelQueuedAttachmentReply(_ operation: UUID, for key: RequestKey) async -> Bool {
+        guard !isReadOnly else { return false }
         do {
             try await NativeRelayLifecycle.shared.cancelV2QueuedAttachmentReply(operation, for: key,
                                                                                 messageFilesEnabled: messageFilesEnabled, expected: profileContext)
             setConversationError(nil, for: key)
             try refreshFromDurableStore()
+            return true
         } catch ConversationError.pendingSubmission {
             setConversationError("The attachments have been uploaded and the message is already being sent.", for: key)
+            return false
         } catch {
             setConversationError("Your message could not be moved back into the composer.", for: key)
             diagnose(.conversation, .discussionSubmission, .failed, error: error, operationID: operation, request: key)
+            return false
         }
     }
 

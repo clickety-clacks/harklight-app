@@ -112,6 +112,7 @@ struct ConversationPanel: View {
     var onDismissChat: (() -> Void)? = nil
     var discussionUnavailableReason: LocalizedStringResource? = nil
     var showsSavedHistoryOnly = false
+    @State private var composerTextSession = ConversationComposerTextSession()
     @State private var inspectedFile: ConversationFile?
     /// Chat's current height, which shrinks while the keyboard is up.
     @State private var panelHeight: CGFloat = 0
@@ -209,7 +210,7 @@ struct ConversationPanel: View {
                 let request = store.request(for: key)
                 let hasNotAcceptedCard = hasNotAcceptedCardForRetainedAnswer(thread: thread,
                                                                               request: request)
-                ConversationHistoryContent(store: store, key: key, revision: revision,
+                ConversationHistoryContent(store: store, key: key, textSession: composerTextSession, revision: revision,
                     thread: thread, pendingSubmissions: showsSavedHistoryOnly
                         ? [] : ConversationPendingSubmission.rows(in: thread),
                     request: request, sender: sender,
@@ -253,7 +254,7 @@ struct ConversationPanel: View {
                             .padding(.horizontal)
                             .accessibilityIdentifier("conversation-read-only-reason")
                     } else if !store.isReadOnly {
-                        ConversationComposer(store: store, key: key, revision: revision, agentName: sender,
+                        ConversationComposer(store: store, key: key, revision: revision, agentName: sender, textSession: composerTextSession,
                             inspect: { file, fileRevision in
                                 fileError = nil
                                 inspectedFile = file
@@ -554,6 +555,7 @@ struct ConversationViewingPosition {
 private struct ConversationHistoryContent: View, Equatable {
     let store: LivePresentationStore
     let key: RequestKey
+    let textSession: ConversationComposerTextSession
     @Environment(\.chatUsesPresentationCorners) private var usesPresentationCorners
     let revision: UInt64
     let thread: ConversationThread
@@ -740,12 +742,12 @@ private struct ConversationHistoryContent: View, Equatable {
                                 },
                                 edit: {
                                     guard let pending = row.pending else { return }
-                                    if pending.isQueued { store.editQueuedChatMessage(pending.id, for: key) }
+                                    if pending.isQueued { textSession.editQueuedMessage(pending.id, in: store, for: key) }
                                     else { store.editRejectedDiscussion(for: key, revision: pending.revision) }
                                 },
                                 cancelUpload: {
                                     guard let pending = row.pending else { return }
-                                    await store.cancelQueuedAttachmentReply(pending.id, for: key)
+                                    await textSession.cancelQueuedMessage(pending.id, in: store, for: key)
                                 },
                                 checkAgain: { await store.checkAcceptedDiscussion(for: key) }))
                         }
@@ -1410,6 +1412,42 @@ final class ConversationComposerTextSession {
     // last saved text proves nothing: a different in-flight text could land.
     @ObservationIgnored private var pauseSavesInFlight: [ConversationBinding: Int] = [:]
 
+    var handoffInProgress = false
+
+    private func beginHandoff(in store: LivePresentationStore, for key: RequestKey) -> Bool {
+        guard !handoffInProgress else { return false }
+        textSaveTask?.cancel()
+        textSaveTask = nil
+        guard stagedBinding?.request == key else { return true }
+        return persist(in: store)
+    }
+
+    private func adoptHandoff(in store: LivePresentationStore, for key: RequestKey) {
+        guard let binding = stagedBinding, binding.request == key else { return }
+        let draft = store.conversationDraft(for: key, revision: binding.revision)
+        stagedText = ConversationSubmittedText.composerText(for: draft)
+        savedText = stagedText
+        textEditRevision &+= 1
+    }
+
+    @discardableResult
+    func editQueuedMessage(_ operation: UUID, in store: LivePresentationStore, for key: RequestKey) -> Bool {
+        guard beginHandoff(in: store, for: key),
+              store.editQueuedChatMessage(operation, for: key) else { return false }
+        adoptHandoff(in: store, for: key)
+        return true
+    }
+
+    @discardableResult
+    func cancelQueuedMessage(_ operation: UUID, in store: LivePresentationStore, for key: RequestKey) async -> Bool {
+        guard beginHandoff(in: store, for: key) else { return false }
+        handoffInProgress = true
+        defer { handoffInProgress = false }
+        guard await store.cancelQueuedAttachmentReply(operation, for: key) else { return false }
+        adoptHandoff(in: store, for: key)
+        return true
+    }
+
     /// The immediate save (send, leaving Chat, attachment changes). It always
     /// writes while a pause save is in flight, which makes that save stale.
     @discardableResult
@@ -1425,6 +1463,7 @@ final class ConversationComposerTextSession {
     /// The save after a pause in typing. The write runs off the main actor;
     /// an immediate `persist` during it wins and keeps its own result.
     func persistAfterTypingPause(in store: LivePresentationStore) async {
+        guard !Task.isCancelled else { return }
         guard let binding = stagedBinding else { return }
         let text = stagedText
         let previouslySaved = savedText
@@ -1623,6 +1662,7 @@ private struct ConversationComposer: View {
     let key: RequestKey
     let revision: UInt64
     let agentName: String
+    let textSession: ConversationComposerTextSession
     let inspect: (ConversationFile, UInt64) -> Void
     let onContentTouch: () -> Void
     @State private var pickingFiles = false
@@ -1630,7 +1670,6 @@ private struct ConversationComposer: View {
     @State private var takingPhoto = false
     @State private var pickerImportGeneration: UInt64?
     @State private var photoSelection: [PhotosPickerItem] = []
-    @State private var textSession = ConversationComposerTextSession()
     @State private var retryTask: Task<Void, Never>?
     @State private var retryID: UUID?
     @State private var unsentPrompts: [UnsentConversationPrompt] = []
@@ -1649,6 +1688,7 @@ private struct ConversationComposer: View {
     private var allowsDraftEditing: Bool { store.canEditDiscussionDraft(for: key) }
     private var allowsDiscussion: Bool { !frozen && store.canSendDiscussion(for: key) }
     private var frozen: Bool {
+        if textSession.handoffInProgress { return true }
         switch draft.disposition {
         case .saved: return false
         case .rejected where draft.operationID == nil: return false
