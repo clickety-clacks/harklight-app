@@ -574,12 +574,11 @@ private struct ConversationHistoryContent: View, Equatable {
     @State private var focusScrollSampling = NativeFocusScrollSampling()
     @State private var scrollPosition = ScrollPosition(idType: ExactText.self)
     @State private var isAwayFromBottom = false
-    /// Changes when the list has to be laid out afresh from its end.
-    @State private var listGeneration = 0
     @State private var timestampDay = Date.now
     @ScaledMetric(relativeTo: .body) private var jumpLabelSize: CGFloat = 30
     @State private var openingPosition = ConversationOpeningPosition()
     @State private var arrivalMotion = ChatArrivalMotion()
+    @Environment(\.chatSendMorph) private var sendMorph
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
     @Environment(\.isFYIDetail) private var isFYIDetail
@@ -681,6 +680,12 @@ private struct ConversationHistoryContent: View, Equatable {
     }
 
     private var history: some View {
+        var thread = thread
+        thread.turns = arrivalMotion.heldBack(thread.turns, isFlying: sendMorph?.isFlying == true)
+        return history(of: thread)
+    }
+
+    private func history(of thread: ConversationThread) -> some View {
         let rows = transcript.rows(thread: thread, pending: pendingSubmissions)
         let textByTurnID = Dictionary(
             thread.turns.map { ($0.id, $0.text.rawValue) },
@@ -751,6 +756,14 @@ private struct ConversationHistoryContent: View, Equatable {
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("conversation-card-" + row.id.rawValue)
                             .id(row.id)
+                            .onScrollVisibilityChange(threshold: 0.01) { isVisible in
+                                if isVisible {
+                                    arrivalMotion.visibleRows.insert(row.id)
+                                } else {
+                                    arrivalMotion.visibleRows.remove(row.id)
+                                }
+                            }
+                            .onDisappear { arrivalMotion.visibleRows.remove(row.id) }
                             .background {
                                 if focusScrollSampling.shouldMeasureTurnFrames, row.pending == nil {
                                     GeometryReader { geometry in
@@ -782,7 +795,6 @@ private struct ConversationHistoryContent: View, Equatable {
                     }
                 }
                 .scrollTargetLayout()
-                .id(listGeneration)
                 // Part of the content, not a margin: a bottom margin is counted
                 // twice when the history is held at its end, and the next message
                 // would then start its glide with a jump back.
@@ -794,10 +806,11 @@ private struct ConversationHistoryContent: View, Equatable {
             .contentMargins(.top, usesPresentationCorners ? 16 : 20, for: .scrollContent)
             .modifier(ConversationBottomControls(
                 scrollPosition: $scrollPosition,
-                isAwayFromBottom: isAwayFromBottom,
+                isAwayFromBottom: isAwayFromBottom && !arrivalMotion.isMakingRoom,
                 jumpLabelSize: jumpLabelSize,
                 jumpToBottom: {
                     openingPosition.movedByUser()
+                    arrivalMotion.stopFollowing()
                     activatePassivePushContent()
                     withAnimation(.easeInOut(duration: 0.35)) {
                         scrollPosition.scrollTo(edge: .bottom)
@@ -835,6 +848,9 @@ private struct ConversationHistoryContent: View, Equatable {
                     arrivalMotion.readerIsAtBottom = place.isAtBottom
                 }
             }
+            .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { _, geometry in
+                arrivalMotion.geometry = geometry
+            }
             .onScrollGeometryChange(for: Bool.self, of: BottomProximity.canScroll) { _, canScroll in
                 arrivalMotion.historyOverflows = canScroll
             }
@@ -861,6 +877,7 @@ private struct ConversationHistoryContent: View, Equatable {
                 arrivalMotion.readerIsScrolling = phase == .tracking || phase == .interacting
                 if phase == .idle {
                     arrivalMotion.readerIsAtBottom = BottomProximity(context.geometry) == .near
+                    updateIsAwayFromBottom(context.geometry)
                 }
                 focusScrollSampling.phaseChanged(isIdle: phase == .idle)
                 if canReportItemFocus, phase != .idle {
@@ -870,6 +887,7 @@ private struct ConversationHistoryContent: View, Equatable {
                 }
                 if phase == .interacting {
                     openingPosition.movedByUser()
+                    arrivalMotion.stopFollowing()
                     activatePassivePushContent()
                 }
                 if phase == .idle { saveViewingPosition(in: turnIDs) }
@@ -928,14 +946,15 @@ private struct ConversationHistoryContent: View, Equatable {
                 }
                 // A message that arrives while the person reads further up leaves them there.
                 if case .newest = move, previous.loaded, !arrivalMotion.readerIsAtBottom,
-                   scrollPosition.edge != .bottom { return }
+                   arrivalMotion.arrivalTop == nil, scrollPosition.edge != .bottom { return }
                 // So does one that arrives while their finger is on the history.
                 if case .newest = move, arrivalMotion.readerIsScrolling { return }
                 // A message that joins the open chat makes the history glide up;
                 // what a chat shows as it opens or loads is simply there.
                 switch move {
                 case .ownSend: showOwnMessage()
-                case .newest where previous.loaded && current.loaded: glideToBottom()
+                case .newest where previous.loaded && current.loaded:
+                    glideToArrival(firstArrival(after: previous, in: current))
                 default: applyPosition(move, proxy: proxy)
                 }
             }
@@ -950,15 +969,94 @@ private struct ConversationHistoryContent: View, Equatable {
 
     /// Brings the message the person just sent into view.
     private func showOwnMessage() {
+        arrivalMotion.stopFollowing()
         guard isAwayFromBottom, scrollPosition.edge != .bottom else {
             glideToBottom()
             return
         }
-        // Sent while reading further up. The rows below have only estimated
-        // heights, so scrolling there can stop past the real end, where nothing
-        // is drawn until the person scrolls. Lay the list out from its end.
-        listGeneration += 1
-        scrollPosition = ScrollPosition(idType: ExactText.self, edge: .bottom)
+        // Sent while reading further up. Aim at the message, whose row is real,
+        // then hold the end.
+        guard let sent = transcript.rows(thread: thread, pending: pendingSubmissions).last?.id else {
+            glideToBottom()
+            return
+        }
+        scrollPosition = ScrollPosition(id: sent, anchor: .bottom)
+        Task {
+            let end = ScrollPosition(idType: ExactText.self, edge: .bottom)
+            try? await Task.sleep(for: .milliseconds(50))
+            guard !scrollPosition.isPositionedByUser, arrivalMotion.arrivalTop == nil else { return }
+            scrollPosition = end
+            try? await Task.sleep(for: .milliseconds(150))
+            await settle(on: sent, at: end) { arrivalMotion.arrivalTop == nil }
+        }
+    }
+
+    /// A scroll to a long reply can pass the end and leave it in one update, and
+    /// then only the first of the two is reported. So look again once it is still.
+    private func updateIsAwayFromBottom(_ geometry: ScrollGeometry) {
+        let proximity = BottomProximity(geometry)
+        if proximity != .between { isAwayFromBottom = proximity == .away }
+    }
+
+    /// Makes sure a scroll ended with its row showing. Rows further down have only
+    /// estimated heights, so a scroll can stop screens past the last message, where
+    /// nothing is drawn and no height is ever corrected. Going back up until a row
+    /// shows corrects them, and then the same place is the right one.
+    private func settle(on row: ExactText, at place: ScrollPosition, while isWanted: () -> Bool) async {
+        var back = arrivalMotion.geometry?.containerSize.height ?? 0
+        for _ in 0..<20 {
+            guard isWanted(), !scrollPosition.isPositionedByUser else { return }
+            let isHeld = scrollPosition.edge == place.edge
+            if isHeld, arrivalMotion.visibleRows.contains(row) { return }
+            if arrivalMotion.visibleRows.isEmpty {
+                scrollPosition.scrollTo(y: max(0, (arrivalMotion.geometry?.contentOffset.y ?? 0) - back))
+                back *= 2
+            } else if isHeld, place.edge != nil {
+                scrollPosition = ScrollPosition(id: row, anchor: .bottom)
+            } else {
+                scrollPosition = place
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    private func firstArrival(after previous: ConversationOpeningPosition.History,
+                              in current: ConversationOpeningPosition.History) -> ExactText? {
+        let known = Set(previous.turns.map(\.id))
+        return current.turns.reversed().prefix { !known.contains($0.id) }
+            .last { $0.author == .origin || $0.author == .agent }?.id
+    }
+
+    /// Makes room for an agent's message, but scrolls no further than its top, so
+    /// a message taller than the chat is read from its start. The scroll stops at
+    /// the end of the history by itself for one that fits. Until the end has been
+    /// shown, later arrivals keep the first one's top.
+    private func glideToArrival(_ first: ExactText?) {
+        if arrivalMotion.readerIsAtBottom || arrivalMotion.arrivalTop == nil {
+            arrivalMotion.arrivalTop = first
+            arrivalMotion.isMakingRoom = first != nil
+        }
+        guard let top = arrivalMotion.arrivalTop else { return glideToBottom() }
+        arrivalMotion.readerIsAtBottom = false
+        let reduceMotion = reduceMotionOverride ?? systemReduceMotion
+        withAnimation(reduceMotion ? nil : ChatSendMorph.scrollGlide) {
+            scrollPosition.scrollTo(id: transcript.presentationID(for: top), anchor: .top)
+        }
+        Task {
+            // Once still: a message that fits leaves the chat at its end, which
+            // it then holds. Without a glide no scroll phase reports that.
+            try? await Task.sleep(for: .seconds(ChatSendMorph.scrollGlideDuration + 0.1))
+            await settle(on: transcript.presentationID(for: top),
+                         at: ScrollPosition(id: transcript.presentationID(for: top), anchor: .top)) {
+                arrivalMotion.arrivalTop == top && arrivalMotion.isMakingRoom
+            }
+            guard arrivalMotion.arrivalTop == top, arrivalMotion.isMakingRoom else { return }
+            if let geometry = arrivalMotion.geometry { updateIsAwayFromBottom(geometry) }
+            if arrivalMotion.geometry?.showsEnd == true, !arrivalMotion.readerIsScrolling, scrollPosition.edge != .bottom {
+                scrollPosition.scrollTo(edge: .bottom)
+            }
+            arrivalMotion.isMakingRoom = false
+        }
     }
 
     /// Scrolls the history up to make room for a message that just joined it.
@@ -1027,6 +1125,12 @@ private struct ConversationHistoryContent: View, Equatable {
 }
 
 private extension ScrollGeometry {
+    /// Nothing is left to scroll. The container's height leaves out the top margin.
+    var showsEnd: Bool {
+        contentSize.height + contentInsets.bottom - contentOffset.y - containerSize.height
+            < contentInsets.top + 2
+    }
+
     /// Nothing is left to scroll below what is showing.
     var isAtEnd: Bool {
         contentSize.height + contentInsets.bottom - contentOffset.y - containerSize.height < 1
