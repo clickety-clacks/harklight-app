@@ -1326,6 +1326,12 @@
           "symbol": "checkmark",
           "title": "No question mark while a response sends",
           "detail": "Tapping Seen, Acknowledge or an answer no longer briefly shows a question mark. The question mark now appears only when a response could not be confirmed."
+        },
+        {
+          "id": "inbox-thread-navigation",
+          "symbol": "list.bullet",
+          "title": "Open messages in their threads",
+          "detail": "On iPad, open a threaded message to see its thread beside it. On iPhone, go back from the message to see its thread. Threads include messages you’ve already answered or acknowledged."
         }
       ]
     }
