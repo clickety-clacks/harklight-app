@@ -566,6 +566,8 @@ private struct ConversationHistoryContent: View, Equatable {
     @State private var focusScrollSampling = NativeFocusScrollSampling()
     @State private var scrollPosition = ScrollPosition(idType: ExactText.self)
     @State private var isAwayFromBottom = false
+    /// Changes when the list has to be laid out afresh from its end.
+    @State private var listGeneration = 0
     @State private var timestampDay = Date.now
     @ScaledMetric(relativeTo: .body) private var jumpLabelSize: CGFloat = 30
     @State private var openingPosition = ConversationOpeningPosition()
@@ -757,6 +759,7 @@ private struct ConversationHistoryContent: View, Equatable {
                     }
                 }
                 .scrollTargetLayout()
+                .id(listGeneration)
             }
             .padding(.horizontal, 16)
             // Keep the top and side gaps equal inside presented Chat, and
@@ -851,7 +854,7 @@ private struct ConversationHistoryContent: View, Equatable {
                 if let sent = ids.last, !previous.contains(sent) {
                     // Your own queued message always comes into view.
                     openingPosition.ownMessageSent(operation: sent)
-                    scrollPosition.scrollTo(edge: .bottom)
+                    showOwnMessage()
                     return
                 }
                 // Removing a pending entry is a receipt update, not an arrival.
@@ -882,6 +885,19 @@ private struct ConversationHistoryContent: View, Equatable {
         }
     }
 
+    /// Brings the message the person just sent into view.
+    private func showOwnMessage() {
+        if isAwayFromBottom, scrollPosition.edge != .bottom {
+            // Sent while reading further up. The rows below have only estimated
+            // heights, so scrolling there can stop past the real end, where nothing
+            // is drawn until the person scrolls. Lay the list out from its end.
+            listGeneration += 1
+            scrollPosition = ScrollPosition(idType: ExactText.self, edge: .bottom)
+        } else {
+            scrollPosition.scrollTo(edge: .bottom)
+        }
+    }
+
     private func scrollForArrival<ID: Hashable>(_ last: ID?, proxy: ScrollViewProxy) {
         if let target = ConversationHistoryAnchor.arrivalTarget(last: last,
                                                                 showsTerminalStatus: terminalLabel != nil) {
@@ -898,7 +914,8 @@ private struct ConversationHistoryContent: View, Equatable {
         case .restore(let turn):
             scrollPosition = ScrollPosition(idType: ExactText.self)
             proxy.scrollTo(transcript.presentationID(for: turn), anchor: .top)
-        case .initialNewest, .ownSend:
+        case .ownSend: showOwnMessage()
+        case .initialNewest:
             // A bound edge survives the lazy layout (including a rotation rebuild);
             // an immediate proxy jump can precede it.
             scrollPosition.scrollTo(edge: .bottom)

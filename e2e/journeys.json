@@ -177,6 +177,13 @@
         "test": "HarklightE2EUITests/IOS03ChatTests/testQueuedImageCanBeCancelledWhileEarlierReplyIsHeld"
       },
       {
+        "name": "IOS-03 sending while reading further up ends at the sent message",
+        "areas": [
+          "chat"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testSendingWhileReadingFurtherUpEndsAtTheSentMessage"
+      },
+      {
         "name": "IOS-03 an unsent Chat prompt survives a message revision",
         "areas": [
           "chat"
@@ -358,6 +365,13 @@
           "files"
         ],
         "test": "HarklightE2EUITests/IOS03ChatTests/testQueuedImageCanBeCancelledWhileEarlierReplyIsHeld"
+      },
+      {
+        "name": "IOS-03 sending while reading further up ends at the sent message",
+        "areas": [
+          "chat"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testSendingWhileReadingFurtherUpEndsAtTheSentMessage"
       },
       {
         "name": "IOS-03 an unsent Chat prompt survives a message revision",
