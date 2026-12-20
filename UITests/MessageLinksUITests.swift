@@ -321,7 +321,7 @@ private final class PageServer: @unchecked Sendable {
 final class MessageFilePlacementUITests: XCTestCase {
     private func launch(surface: String, enabled: Bool, draft: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--message-links"]
+        app.launchArguments = ["--message-links", "--harklight-test-chat-status-light"]
         app.launchEnvironment["MESSAGE_LINKS_SURFACE"] = surface
         app.launchEnvironment["MESSAGE_FILES_ENABLED"] = enabled ? "true" : "false"
         app.launchEnvironment["MESSAGE_FILES_DRAFT"] = draft ? "true" : "false"
@@ -339,7 +339,8 @@ final class MessageFilePlacementUITests: XCTestCase {
             XCTAssertTrue(second.waitForExistence(timeout: 15))
             XCTAssertLessThan(first.frame.minY, second.frame.minY)
             XCTAssertTrue(app.images.matching(identifier: "inline-image-file-image").firstMatch.waitForExistence(timeout: 15))
-            XCTAssertTrue(app.textViews.containing(NSPredicate(format: "value CONTAINS %@", "Missing readable")).firstMatch.exists)
+            XCTAssertTrue(app.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS %@", "Missing readable")).firstMatch.exists, app.debugDescription)
             let capture = XCTAttachment(screenshot: app.screenshot())
             capture.name = "Inline files " + surface
             capture.lifetime = .keepAlways
@@ -367,7 +368,9 @@ final class MessageFilePlacementUITests: XCTestCase {
     func testAbsentCapabilityKeepsLegacyMessageAndChat() {
         for surface in ["request", "chat"] {
             let app = launch(surface: surface, enabled: false)
-            XCTAssertTrue(app.staticTexts["Example request"].firstMatch.waitForExistence(timeout: 15))
+            let loaded = surface == "chat" ? app.textViews["sample-chat-composer"].firstMatch
+                : app.descendants(matching: .any).matching(identifier: "request-message-body").firstMatch
+            XCTAssertTrue(loaded.waitForExistence(timeout: 15), app.debugDescription)
             XCTAssertFalse(app.buttons.matching(identifier: "inline-file-file-doc").firstMatch.exists)
             XCTAssertFalse(app.buttons.matching(identifier: "inline-file-file-image").firstMatch.exists)
             if surface == "chat" {
