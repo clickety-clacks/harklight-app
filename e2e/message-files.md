@@ -23,7 +23,7 @@ No upload is duplicated by inserting another placement.
 Focused UI coverage: MessageFilePlacementUITests in MessageLinksUITests.swift
 uses the real request and Chat surfaces, with opposite manifest order in Chat.
 Run on iPhone and iPad with Scripts/verify.sh test and
-HARKLIGHT_ONLY_TESTING=HarklightUITests/MessageFilePlacementUITests.
+HARKLIGHT_ONLY_TESTING=HarklightConversationUITests/MessageFilePlacementUITests.
 This fixture establishes native presentation, not Server upload or quota
 admission. Integrated uploads, quota rejection and Hosted payer routing require
 the Server/Hosted contract and isolated end-to-end stack.
@@ -36,3 +36,13 @@ can_upgrade_storage: true plus billing_url in that quota response. Without that
 payer entitlement the app offers no upgrade action. Hosted and Server must
 supply those fields consistently; the native client does not infer payer status
 from a URL or from an account name.
+
+Native queue integration coverage in QueuedReplyUploadsTests:
+- testQuotaAtUploadRetainsDraftAndRetriesWithSameUploadKey
+- testQuotaAtCommitRetainsStagedHandleAndReplyKey
+
+These drive the repository, upload journal, connection and outbox against a
+synthetic quota transport. They establish native recovery and concurrent text
+behavior, independently of Hosted quota arithmetic or Stripe. Native UI
+coverage also exercises retained composer insertion/removal and cached PNG
+decoding. Neither fixture is a claim of integrated Server/Hosted acceptance.

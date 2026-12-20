@@ -90,6 +90,7 @@ private final class MessageLinksFixture {
         var model = ServerModelV2Store(fileURL: nil)
         let fileMode = ProcessInfo.processInfo.environment["MESSAGE_FILES_ENABLED"]
         var files: [[String: Any]] = []
+        var retainedDraftFiles: [ConversationFile] = []
         if fileMode != nil {
             let picture = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 80)).image { renderer in
                 UIColor.systemBlue.setFill()
@@ -111,6 +112,9 @@ private final class MessageLinksFixture {
                     byteCount: UInt64(bytes.count), sha256: ExactText(digest),
                     content: .v2Download(FileDownloadID(ExactText(id)), contentType: type))
                 try bytes.write(to: storage.previewDestination(for: file))
+                retainedDraftFiles.append(ConversationFile(id: file.id, name: file.name,
+                    byteCount: file.byteCount, sha256: file.sha256,
+                    content: .localFile(ExactText("Downloads/\(digest)/\(name)"))))
             }
         }
         let messages: [String: [String: Any]] = [
@@ -139,6 +143,13 @@ private final class MessageLinksFixture {
                         of: ExactText("request"))
         try domain.restoreCachedServerState(
             ServerModelV2Projection.cachedState(model.snapshot, identity: context.identity), context: context)
+        if ProcessInfo.processInfo.environment["MESSAGE_FILES_DRAFT"] == "true" {
+            let requestKey = RequestKey(accountScope: context.identity.personID, senderID: ExactText("example"),
+                                        messageID: ExactText("request"))
+            try domain.saveConversationDraft(ConversationDraft(
+                binding: ConversationBinding(request: requestKey, revision: 1),
+                text: ExactText("Draft kept"), files: retainedDraftFiles), context: context)
+        }
         let flags = RemoteFeatureFlags()
         let connectionID = UUID()
         flags.connect(context: context, connectionID: connectionID)

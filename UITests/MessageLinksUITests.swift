@@ -319,11 +319,12 @@ private final class PageServer: @unchecked Sendable {
 
 @MainActor
 final class MessageFilePlacementUITests: XCTestCase {
-    private func launch(surface: String, enabled: Bool) -> XCUIApplication {
+    private func launch(surface: String, enabled: Bool, draft: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--message-links"]
         app.launchEnvironment["MESSAGE_LINKS_SURFACE"] = surface
         app.launchEnvironment["MESSAGE_FILES_ENABLED"] = enabled ? "true" : "false"
+        app.launchEnvironment["MESSAGE_FILES_DRAFT"] = draft ? "true" : "false"
         app.launchEnvironment["MESSAGE_LINKS_TEXTS"] = #"["Before file\n\n[Open](attachment:1)\n\nAfter file\n\n![Picture](attachment:2)\n\n[Missing readable](attachment:9)"]"#
         app.launch()
         return app
@@ -339,8 +340,28 @@ final class MessageFilePlacementUITests: XCTestCase {
             XCTAssertLessThan(first.frame.minY, second.frame.minY)
             XCTAssertTrue(app.images.matching(identifier: "inline-image-file-image").firstMatch.waitForExistence(timeout: 15))
             XCTAssertTrue(app.textViews.containing(NSPredicate(format: "value CONTAINS %@", "Missing readable")).firstMatch.exists)
+            let capture = XCTAttachment(screenshot: app.screenshot())
+            capture.name = "Inline files " + surface
+            capture.lifetime = .keepAlways
+            add(capture)
             app.terminate()
         }
+    }
+
+    func testComposerPlacesRetainedFilesAndKeepsReferencesWhenRemoving() {
+        let app = launch(surface: "chat", enabled: true, draft: true)
+        let document = app.buttons["insert-attachment-file-doc"]
+        XCTAssertTrue(document.waitForExistence(timeout: 15))
+        document.tap()
+        app.buttons["insert-attachment-file-image"].tap()
+        let editor = app.textViews["sample-chat-composer"]
+        XCTAssertTrue((editor.value as? String ?? "").contains("(attachment:2)"))
+        app.buttons["Remove"].firstMatch.tap()
+        let body = editor.value as? String ?? ""
+        XCTAssertTrue(body.contains("Draft kept"))
+        XCTAssertTrue(body.contains("[Photo.png](attachment:1)"))
+        XCTAssertFalse(body.contains("(attachment:2)"))
+        app.terminate()
     }
 
     func testAbsentCapabilityKeepsLegacyMessageAndChat() {

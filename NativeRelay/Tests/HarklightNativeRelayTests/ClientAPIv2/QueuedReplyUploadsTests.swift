@@ -19,6 +19,58 @@ final class QueuedReplyUploadsTests: XCTestCase {
         return (directory, fileURL, draft)
     }
 
+    // Native queue integration: both admission stages preserve the same saved
+    // operation and bytes, and unrelated text can leave while storage is full.
+    func testQuotaAtUploadRetainsDraftAndRetriesWithSameUploadKey() async throws {
+        try await assertQuotaRecovery(atCommit: false)
+    }
+
+    func testQuotaAtCommitRetainsStagedHandleAndReplyKey() async throws {
+        try await assertQuotaRecovery(atCommit: true)
+    }
+
+    private func assertQuotaRecovery(atCommit: Bool) async throws {
+        let (directory, fileURL, draft) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = QuotaReplyTransport(atCommit: atCommit)
+        let (repository, context) = try seededRepository(server.base)
+        let message = try queue(draft.text, files: draft.files, item: "item", in: repository, context: context)
+        let operation = try XCTUnwrap(message.operationID)
+        let v2 = try ClientAPIv2Connection(transport: server, repository: repository, context: context,
+            directory: directory, errors: NoopErrorLog(), foregroundOnlyWrites: true,
+            retainedUploadURL: { _ in fileURL })
+        let run = Task { await v2.runForeground() }
+        defer { run.cancel() }
+
+        try await waitFor {
+            try repository.queuedChatMessages(context: context).first {
+                $0.operationID == operation
+            }?.disposition == .rejected(ExactText("storage_quota_exceeded"))
+        }
+        let saved = try XCTUnwrap(repository.queuedChatMessages(context: context).first {
+            $0.operationID == operation
+        })
+        XCTAssertEqual(saved.text, draft.text)
+        XCTAssertEqual(saved.files, draft.files)
+        XCTAssertEqual(try Data(contentsOf: fileURL), Data("abc".utf8))
+        let independent = try queue(ExactText("text continues"), item: "other", in: repository, context: context)
+        try await v2.queuedReplyWasSaved(independent)
+        try await waitFor { server.base.received.contains { $0.idempotencyKey == independent.operationID } }
+        let denied = await server.report
+        XCTAssertEqual(denied.uploadKeys.count, 1)
+        XCTAssertEqual(denied.replyKeys.count, atCommit ? 1 : 0)
+
+        await server.allowStorage()
+        try await v2.submitQueuedReply(saved)
+        try await waitFor { server.base.received.contains { $0.idempotencyKey == operation } }
+        let retried = await server.report
+        XCTAssertEqual(Set(retried.uploadKeys).count, 1)
+        XCTAssertEqual(retried.uploadKeys.count, atCommit ? 1 : 2)
+        if atCommit {
+            XCTAssertEqual(retried.replyKeys, [operation, operation])
+        }
+    }
+
     func testRelaunchReplaysAnUnknownUploadWithTheSavedKeyAndBytesOnlyOnce() async throws {
         let (directory, fileURL, draft) = try fixture()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -317,4 +369,42 @@ private actor UploadReplayTransport: ClientAPITransport {
     func changeBatch(after: Rev) async throws -> FeedBatch {
         FeedBatch(changes: [], rev: after, more: false)
     }
+}
+
+
+private actor QuotaReplyTransport: ClientAPITransport {
+    nonisolated let base = FakeClientAPIServer()
+    private let atCommit: Bool
+    private var full = true
+    private var uploadKeys: [UUID] = []
+    private var replyKeys: [UUID] = []
+    init(atCommit: Bool) { self.atCommit = atCommit }
+
+    var report: (uploadKeys: [UUID], replyKeys: [UUID]) { (uploadKeys, replyKeys) }
+    func allowStorage() { full = false }
+
+    func send(_ request: APIRequest) async throws -> APIResponse {
+        if request.path == "/v2/files", request.method == .post {
+            uploadKeys.append(try XCTUnwrap(request.idempotencyKey))
+            if full && !atCommit { throw quota() }
+            return APIResponse(status: 201, requestID: "upload",
+                body: Data(#"{"file_id":"stage-1","name":"sample.txt","sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","size":3}"#.utf8))
+        }
+        if request.path == "/v2/items/item/replies", request.method == .post {
+            replyKeys.append(try XCTUnwrap(request.idempotencyKey))
+            if full && atCommit { throw quota() }
+        }
+        return try await base.send(request)
+    }
+
+    private func quota() -> APIError {
+        APIError(status: 409,
+            body: Data(#"{"error":"storage_quota_exceeded","retryable":true}"#.utf8),
+            requestID: "quota", retryAfter: nil)
+    }
+
+    nonisolated func changeFeed(after: Rev) -> AsyncThrowingStream<FeedEvent, any Error> {
+        base.changeFeed(after: after)
+    }
+    func changeBatch(after: Rev) async throws -> FeedBatch { try await base.changeBatch(after: after) }
 }
