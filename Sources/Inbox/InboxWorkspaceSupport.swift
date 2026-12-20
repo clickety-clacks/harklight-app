@@ -890,6 +890,8 @@ final class InboxNavigationModel {
     var columnVisibility: NavigationSplitViewVisibility = .automatic
     var openThread: InboxThreadID?
     var compactThreadPath: [InboxThreadID] = []
+    // Native Back clears the detail selection while leaving the thread visible.
+    var compactThreadCurrentMessage: InboxSelection?
     var relatedMessageNavigationPath: [RelatedMessageTarget] = []
     var rememberedTabDetails: [InboxWorkspaceTab: TabDetail] = [:]
     var restoringTabPath = false
