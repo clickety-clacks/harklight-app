@@ -94,6 +94,17 @@ enum MessageMarkdown {
         String(attributed(source).characters)
     }
 
+    /// Titles stay on one line: a line break written in a title reads as a space.
+    static func title(_ source: String, prefixedBy prefix: String = "") -> AttributedString {
+        var result = cache.value(for: source, prefix: prefix).attributed
+        let breaks = result.runs.filter { $0.inlinePresentationIntent?.contains(.softBreak) == true }
+            .map { ($0.range, $0.attributes) }
+        for (range, attributes) in breaks.reversed() {
+            result.replaceSubrange(range, with: AttributedString(" ", attributes: attributes))
+        }
+        return result
+    }
+
     static func attributed(_ source: String, prefixedBy prefix: String) -> AttributedString {
         cache.value(for: source, prefix: prefix).attributed
     }
@@ -189,6 +200,13 @@ enum MessageMarkdown {
             }
 
             var content = AttributedString(parsed[run.range])
+            // Foundation reports a single written line break as a space. Show
+            // it as written, keeping any quote bar on the new line. The intent
+            // stays on the run so titles and paragraph spacing can find it.
+            if run.inlinePresentationIntent?.contains(.softBreak) == true {
+                let quoteBars = components.filter { $0.kind == .blockQuote }.map { _ in "▏ " }
+                content = AttributedString("\n" + quoteBars.joined(), attributes: run.attributes)
+            }
             if components.contains(where: { component in
                 if case .codeBlock(_) = component.kind { return true }
                 return false
@@ -276,7 +294,11 @@ struct SystemDetectedMessageBody: UIViewRepresentable {
                                   bodyFont: UIFont) -> NSAttributedString {
         let markdown = MessageMarkdown.attributed(text)
         let rendered = NSMutableAttributedString(string: "")
+        var softBreaks: [Int] = []
         for run in markdown.runs {
+            if run.inlinePresentationIntent?.contains(.softBreak) == true {
+                softBreaks.append(rendered.length)
+            }
             let content = AttributedString(markdown[run.range])
             // Markdown supplies Foundation attributes; UIKit font and color are
             // applied below. Avoid loading every SDK attribute scope on first open.
@@ -300,16 +322,23 @@ struct SystemDetectedMessageBody: UIViewRepresentable {
             }
             rendered.append(piece)
         }
+        // A written line break is not a new paragraph, so it gets no gap below.
+        let lineStyle = Self.bodyParagraphStyle(for: bodyFont, spacing: 0)
+        for location in softBreaks {
+            let line = (rendered.string as NSString).paragraphRange(for: NSRange(location: location, length: 1))
+            rendered.addAttribute(.paragraphStyle, value: lineStyle, range: line)
+        }
         return rendered
     }
 
     /// The design's message body line height, 1.5 times the size.
-    private static func bodyParagraphStyle(for bodyFont: UIFont) -> NSParagraphStyle {
+    private static func bodyParagraphStyle(for bodyFont: UIFont,
+                                           spacing: CGFloat? = nil) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         let lineHeight = bodyFont.pointSize * 1.5
         style.minimumLineHeight = lineHeight
         style.maximumLineHeight = lineHeight
-        style.paragraphSpacing = bodyFont.pointSize * 0.5
+        style.paragraphSpacing = spacing ?? bodyFont.pointSize * 0.5
         return style
     }
 

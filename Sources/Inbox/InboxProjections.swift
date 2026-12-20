@@ -54,7 +54,7 @@ struct ReplyItemNormalRowContent: View {
                 Image(systemName: "arrowshape.turn.up.left")
                     .font(.caption2.weight(.semibold))
                     .accessibilityHidden(true)
-                Text(MessageMarkdown.attributed(
+                Text(MessageMarkdown.title(
                     parentTitle,
                     prefixedBy: String(localized: "Reply · \(senderLabel) · ")))
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
@@ -124,8 +124,8 @@ struct ReplyItemNormalRowContent: View {
         .accessibilityElement(children: .combine)
         // The explicit label replaces the dot's own, so it carries Unseen itself.
         .accessibilityLabel(unseen
-            ? String(localized: "Unseen, Chat reply from \(senderLabel) about \(MessageMarkdown.visibleText(parentTitle))")
-            : String(localized: "Chat reply from \(senderLabel) about \(MessageMarkdown.visibleText(parentTitle))"))
+            ? String(localized: "Unseen, Chat reply from \(senderLabel) about \(String(MessageMarkdown.title(parentTitle).characters))")
+            : String(localized: "Chat reply from \(senderLabel) about \(String(MessageMarkdown.title(parentTitle).characters))"))
     }
 }
 

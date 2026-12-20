@@ -367,7 +367,7 @@ struct InboxRowContent: View {
                 .frame(minWidth: messageTab == nil ? symbolColumn - symbolSpacing : symbolColumn, alignment: .leading)
                 VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.rowContentSpacing)) {
                     HStack(alignment: .firstTextBaseline, spacing: HarklightDesignSystem.shape(.rowTitleStatusGap)) {
-                        let title = Text(MessageMarkdown.attributed(row.title))
+                        let title = Text(MessageMarkdown.title(row.title))
                         title
                             .harklightType(messageTab == nil ? .rowTitle : .inboxMessageTitle, scalesWithMessageText: true)
                             .foregroundStyle(titleColor)

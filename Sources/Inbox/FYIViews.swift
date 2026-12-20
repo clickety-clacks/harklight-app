@@ -275,7 +275,7 @@ struct FYIInboxRow: View {
                         .lineLimit(4)
                         .allowsHitTesting(false)
                 } else if let latest {
-                    Text(MessageMarkdown.attributed(latest.title))
+                    Text(MessageMarkdown.title(latest.title))
                         .harklightType(.fyiDigestTitle, scalesWithMessageText: true)
                         .lineLimit(2)
                         .allowsHitTesting(false)

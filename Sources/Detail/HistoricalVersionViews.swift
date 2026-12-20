@@ -27,7 +27,7 @@ struct HistoricalAnswerDraftView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(MessageMarkdown.attributed(request.title?.rawValue ?? "Earlier question"))
+            Text(MessageMarkdown.title(request.title?.rawValue ?? "Earlier question"))
                 .harklightMessageFont(.headline, relativeTo: .headline, weight: .semibold)
             if let body = request.body {
                 Text(MessageMarkdown.attributed(body.rawValue))

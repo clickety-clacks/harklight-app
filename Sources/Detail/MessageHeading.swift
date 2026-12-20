@@ -53,7 +53,7 @@ struct MessageHeading: View {
         }
     }
 
-    private var titleText: Text { Text(MessageMarkdown.attributed(title)) }
+    private var titleText: Text { Text(MessageMarkdown.title(title)) }
 
     private var titleLine: some View {
         HStack(alignment: .firstTextBaseline, spacing: inFYIList ? HarklightDesignSystem.shape(.fyiListTitleSymbolGap) : 14) {
