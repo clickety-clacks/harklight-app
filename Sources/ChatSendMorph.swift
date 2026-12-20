@@ -98,8 +98,9 @@ final class ChatSendMorph {
     static let longestFlight = Duration.seconds(2)
 
     private func abandon(_ id: UUID) {
-        guard flight?.id == id else { return }
-        lastLanding = "abandoned"
+        guard let current = flight, current.id == id else { return }
+        // "overdue": it reached for its bubble, but the spring never came to rest.
+        lastLanding = current.hasTarget ? "overdue" : "abandoned"
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {

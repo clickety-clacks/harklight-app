@@ -842,6 +842,12 @@
           "detail": "If you use more than one account, the Accounts list in Settings now shows how many messages are waiting in each of the others."
         },
         {
+          "id": "long-replies-from-the-top",
+          "symbol": "arrow.up.to.line",
+          "title": "Read long replies from the start",
+          "detail": "When a long message arrives in Chat, the chat stops at its first line. A reply that comes right after you send no longer leaves the chat empty for a moment."
+        },
+        {
           "id": "send-from-further-up",
           "symbol": "arrow.down.to.line",
           "title": "Your sent message stays in view",

@@ -592,6 +592,129 @@ final class IOS03ChatTests: XCTestCase {
         }
     }
 
+    /// Opens a request's chat at its end, with enough history to scroll.
+    private func openLongChat(_ agent: E2EUIAgent, _ driver: E2EDriver, seed: Int = 8) throws -> (E2EApp, String) {
+        let request = try agent.send("request", title: "Garden plan", body: "Which beds first?",
+                                     extra: ["--reply", "--display-name", "Atlas"])
+        for index in 0..<seed {
+            try agent.run(["reply", "--item-id", request.itemID, "--body", Self.paragraphs(6, "Note \(index)")])
+        }
+        let phone = E2EApp(extraArguments: ["--harklight-ui-diagnostics"])
+        phone.launch()
+        try phone.join(driver: driver, invitation: try driver.invitation(), deviceName: "Arrivals \(driver.run)")
+        try phone.open(titled: request.title)
+        let composer = phone.app.textViews["sample-chat-composer"].firstMatch
+        if !composer.waitForExistence(timeout: 2) { phone.tapScrolling(phone.app.buttons["Chat"].firstMatch) }
+        XCTAssertTrue(composer.waitForExistence(timeout: 15))
+        Thread.sleep(forTimeInterval: 2)
+        return (phone, request.itemID)
+    }
+
+    private static func paragraphs(_ count: Int, _ name: String) -> String {
+        (1...count).map { "\(name), part \($0). The north bed gets sun until four, and the south bed drains better after rain." }
+            .joined(separator: "\n\n")
+    }
+
+    /// The chat card that holds a message, found by words only it has.
+    private func card(_ words: String, in app: XCUIApplication) -> XCUIElement {
+        app.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH %@", "conversation-card-"))
+            .containing(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+    }
+
+    /// An agent message taller than the chat stops with its top in view, and the
+    /// chat stays there while more arrives and the keyboard opens. One that fits
+    /// shows whole, just above the composer, and sending still goes to the end.
+    func testReplyTallerThanTheChatStopsAtItsTop() throws {
+        let driver = try E2EDriver.connect()
+        let agent = try driver.enrollAgent("tall-reply")
+        let (phone, item) = try openLongChat(agent, driver)
+        let app = phone.app
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        let field = app.descendants(matching: .any)["sample-chat-input-surface"].firstMatch
+        func reply(_ body: String) throws { try agent.run(["reply", "--item-id", item, "--body", body]) }
+        func assertAtEnd(_ words: String, _ what: String) throws {
+            try eventually(what, timeout: 10) {
+                let card = card(words, in: app)
+                return card.exists && (0..<90).contains(field.frame.minY - card.frame.maxY)
+            }
+        }
+
+        try reply("The short answer is the north bed.")
+        try assertAtEnd("The short answer", "a reply that fits shows just above the composer")
+        phone.attachScreen("arrival-short")
+
+        try reply(Self.paragraphs(40, "Full plan"))
+        let tall = card("Full plan, part 1.", in: app)
+        func assertAtTop(_ what: String) {
+            let offset = tall.frame.minY - history.frame.minY
+            XCTAssertTrue((-2..<40).contains(offset), "\(what): the tall reply's top is \(offset) pt from the top of the chat")
+        }
+        XCTAssertTrue(tall.waitForExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 3)
+        phone.attachScreen("arrival-tall")
+        assertAtTop("after it arrived")
+        XCTAssertGreaterThan(tall.frame.maxY, history.frame.maxY, "the reply is taller than the chat")
+
+        try reply("One more thing about the plan.")
+        Thread.sleep(forTimeInterval: 3)
+        assertAtTop("after another reply")
+
+        let composer = app.textViews["sample-chat-composer"].firstMatch
+        composer.tap()
+        composer.typeText("Sounds good")
+        Thread.sleep(forTimeInterval: 1)
+        phone.attachScreen("arrival-tall-keyboard")
+        assertAtTop("with the keyboard open")
+
+        app.buttons["sample-chat-send"].firstMatch.tap()
+        try assertAtEnd("Sounds good", "sending goes to the end")
+
+        // The end is far below a tall reply's top, so every send from there has
+        // a long way to go over rows that are not laid out yet.
+        for round in 1...6 {
+            try reply(Self.paragraphs(40, "Plan \(round)"))
+            let top = card("Plan \(round), part 1.", in: app)
+            try eventually("round \(round): the reply stops at its top", timeout: 20) {
+                top.exists && (-2..<40).contains(top.frame.minY - history.frame.minY)
+            }
+            composer.tap()
+            composer.typeText("Thanks for plan \(round)")
+            app.buttons["sample-chat-send"].firstMatch.tap()
+            try assertAtEnd("Thanks for plan \(round)", "round \(round): sending goes to the end")
+            Thread.sleep(forTimeInterval: 1)
+        }
+    }
+
+    /// A reply can come while the sent message is still travelling to its bubble.
+    /// The message lands first, undisturbed, and then the reply joins; the chat
+    /// doesn't scroll away early and wait empty.
+    func testReplyRightAfterASendLetsTheSentMessageLand() throws {
+        let driver = try E2EDriver.connect()
+        let agent = try driver.enrollAgent("quick-reply")
+        let (phone, item) = try openLongChat(agent, driver)
+        let app = phone.app
+        let composer = app.textViews["sample-chat-composer"].firstMatch
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        let morph = app.descendants(matching: .any)["chat-send-morph-diagnostics"].firstMatch
+        for round in 1...4 {
+            composer.tap()
+            composer.typeText("Start with bed \(round)")
+            app.buttons["sample-chat-send"].firstMatch.tap()
+            try agent.run(["reply", "--item-id", item, "--body", Self.paragraphs(30, "Answer \(round)")])
+            try eventually("round \(round): the send ends", timeout: 10) { morph.label.contains("finished=\(round) active=false") }
+            // On a slow simulator the last, invisible part of the spring can outlast the flight's limit.
+            XCTAssertTrue(["on-bubble", "overdue"].contains { morph.label.contains("last=\($0)") },
+                          "round \(round): \(morph.label)")
+            let reply = card("Answer \(round), part 1.", in: app)
+            XCTAssertTrue(reply.waitForExistence(timeout: 10), "round \(round): the reply shows")
+            Thread.sleep(forTimeInterval: 2)
+            let offset = reply.frame.minY - history.frame.minY
+            XCTAssertTrue((-2..<40).contains(offset), "round \(round): the reply's top is \(offset) pt from the top of the chat")
+            XCTAssertTrue(app.buttons["Scroll to bottom"].firstMatch.exists,
+                          "round \(round): the rest of the reply is one tap away")
+        }
+    }
+
     /// Import two real PNGs, let the first upload commit, then interrupt the
     /// second transport operation. Retry must reuse the first staged handle.
     func testTwoImagesSurviveOneUploadFailureAndRetry() throws {
