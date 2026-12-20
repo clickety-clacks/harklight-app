@@ -531,7 +531,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         case let .fyi(key)?, let .progressBar(key)?, let .supersedes(key)?, let .replacement(key)?: return key
         case let .supersedesLookup(replacement, originalID)?:
             return conversationStore?.cachedSupersedesTarget(originalID, relativeTo: replacement) ?? replacement
-        case .threadMessage?, nil:
+        case nil:
             if case let .request(key)? = selection { return key }
             return nil
         }
@@ -588,7 +588,6 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     private func shows(_ target: RelatedMessageTarget) -> Bool {
         guard let store = conversationStore else { return false }
         switch target {
-        case .threadMessage: return false
         case let .fyi(key), let .progressBar(key):
             return store.request(for: key) != nil && !store.isRetracted(key)
         case let .supersedes(key), let .replacement(key):
@@ -655,7 +654,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         // slide, which takes about half a second.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [self] in
             if selection == leaving {
-                navigation.openThread = nil
+                navigation.compactThreadPath.removeAll()
                 navigate(to: nil)
             }
         }
@@ -818,62 +817,59 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     }
             }
         }
-    }
-
-    @ViewBuilder
-    private func relatedDetail(_ target: RelatedMessageTarget, tab: InboxWorkspaceTab,
-                               inlineChat: Bool, layout: WorkspaceLayout) -> some View {
-        switch target {
-        case .threadMessage:
-            detailContent(for: selection, tab: tab, inlineChat: inlineChat,
-                          inlineChatWidth: layout.inlineChatWidth)
-        case let .fyi(key):
-            if let store = conversationStore, store.request(for: key) != nil, !store.isRetracted(key) {
-                requestDetail(key, cardContext(for: .request(key), inlineChat: false,
-                    inFYIList: true, dismissToList: { relatedMessageNavigationPath.removeAll() }))
-                    .id(key)
-            } else {
-                ContentUnavailableView("Message not available", systemImage: "folder")
-            }
-        case let .progressBar(key):
-            if let store = conversationStore, store.request(for: key) != nil, !store.isRetracted(key) {
-                requestDetail(key, cardContext(for: .request(key), inlineChat: false,
-                    dismissToList: { relatedMessageNavigationPath.removeAll() }))
-                    .id(key)
-            } else {
-                ContentUnavailableView("Message not available", systemImage: "folder")
-            }
-        case let .supersedes(key):
-            if conversationStore?.request(for: key) != nil {
-                requestDetail(key, .supersedesTarget)
-            } else {
-                ContentUnavailableView("Message not available", systemImage: "questionmark.folder")
-            }
-        case let .supersedesLookup(replacement, originalID):
-            if let store = conversationStore {
-                SupersedesLookupView(load: {
-                    let key = try await store.resolveSupersedesTarget(originalID, relativeTo: replacement)
-                    if let key { store.messageOpened(key, from: .other) }
-                    return key
-                }) { key in
-                    if store.request(for: key) != nil {
-                        requestDetail(key, .supersedesTarget)
+        .navigationDestination(for: RelatedMessageTarget.self) { target in
+            Group {
+                switch target {
+                case let .fyi(key):
+                    if let store = conversationStore, store.request(for: key) != nil, !store.isRetracted(key) {
+                        requestDetail(key, cardContext(for: .request(key), inlineChat: false,
+                            inFYIList: true, dismissToList: { relatedMessageNavigationPath.removeAll() }))
                             .id(key)
-                            .onAppear { reportVisibleDetailFocus() }
+                    } else {
+                        ContentUnavailableView("Message not available", systemImage: "folder")
+                    }
+                case let .progressBar(key):
+                    if let store = conversationStore, store.request(for: key) != nil, !store.isRetracted(key) {
+                        requestDetail(key, cardContext(for: .request(key), inlineChat: false,
+                            dismissToList: { relatedMessageNavigationPath.removeAll() }))
+                            .id(key)
+                    } else {
+                        ContentUnavailableView("Message not available", systemImage: "folder")
+                    }
+                case let .supersedes(key):
+                    if conversationStore?.request(for: key) != nil {
+                        requestDetail(key, .supersedesTarget)
                     } else {
                         ContentUnavailableView("Message not available", systemImage: "questionmark.folder")
                     }
+                case let .supersedesLookup(replacement, originalID):
+                    if let store = conversationStore {
+                        SupersedesLookupView(load: {
+                            let key = try await store.resolveSupersedesTarget(originalID, relativeTo: replacement)
+                            if let key { store.messageOpened(key, from: .other) }
+                            return key
+                        }) { key in
+                            if store.request(for: key) != nil {
+                                requestDetail(key, .supersedesTarget)
+                                    .id(key)
+                                    .onAppear { reportVisibleDetailFocus() }
+                            } else {
+                                ContentUnavailableView("Message not available", systemImage: "questionmark.folder")
+                            }
+                        }
+                    }
+                case let .replacement(key):
+                    if conversationStore?.request(for: key) != nil {
+                        requestDetail(key, cardContext(for: .request(key), inlineChat: inlineChat))
+                            .id(key)
+                    } else {
+                        ContentUnavailableView("Replacement not available yet",
+                            systemImage: "clock",
+                            description: Text("The original message is still available."))
+                    }
                 }
             }
-        case let .replacement(key):
-            if conversationStore?.request(for: key) != nil {
-                requestDetail(key, cardContext(for: .request(key), inlineChat: inlineChat))
-                    .id(key)
-            } else {
-                ContentUnavailableView("Replacement not available yet",
-                    systemImage: "clock",
-                    description: Text("The original message is still available."))
-            }
+            .environment(\.isFYIDetail, item == .fyis)
         }
     }
 
@@ -1015,40 +1011,11 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
     }
 
-    private var compactDetailPath: Binding<[RelatedMessageTarget]> {
-        Binding {
-            if navigation.openThread != nil, selection != nil {
-                return [.threadMessage] + relatedMessageNavigationPath
-            }
-            return relatedMessageNavigationPath
-        } set: { path in
-            if path.first == .threadMessage {
-                relatedMessageNavigationPath = Array(path.dropFirst())
-            } else if path.isEmpty, navigation.openThread != nil, selection != nil {
-                navigate(to: nil)
-            } else {
-                relatedMessageNavigationPath = path
-            }
-        }
-    }
-
     private func inboxDetail(for tab: InboxWorkspaceTab, inlineChat: Bool,
                              layout: WorkspaceLayout) -> some View {
-        let isCompact = layout.horizontalSizeClass == .compact
-        let path = isCompact ? compactDetailPath : $navigation.relatedMessageNavigationPath
-        return NavigationStack(path: path) {
-            Group {
-                if isCompact, let thread = navigation.openThread {
-                    inboxThread(thread)
-                } else {
-                    detailContent(for: selection, tab: tab, inlineChat: inlineChat,
-                                  inlineChatWidth: layout.inlineChatWidth)
-                }
-            }
-            .navigationDestination(for: RelatedMessageTarget.self) { target in
-                relatedDetail(target, tab: tab, inlineChat: inlineChat, layout: layout)
-                    .environment(\.isFYIDetail, selection == .fyis)
-            }
+        NavigationStack(path: $navigation.relatedMessageNavigationPath) {
+            detailContent(for: selection, tab: tab, inlineChat: inlineChat,
+                          inlineChatWidth: layout.inlineChatWidth)
         }
     }
 
@@ -1064,10 +1031,15 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                                 layout: WorkspaceLayout) -> some View {
         Group {
             if layout.horizontalSizeClass == .compact {
-                // A compact thread is the root of the detail stack. The Inbox
-                // keeps the direct sidebar-to-detail route for standalone messages.
+                // Keep the existing direct sidebar-to-detail route for standalone
+                // messages. A thread lives on the sidebar's own Back stack.
                 NavigationSplitView(preferredCompactColumn: $navigation.preferredCompactColumn) {
-                    inboxSidebar(for: tab, layout: layout)
+                    NavigationStack(path: $navigation.compactThreadPath) {
+                        inboxSidebar(for: tab, layout: layout)
+                            .navigationDestination(for: InboxThreadID.self) { thread in
+                                inboxThread(thread)
+                            }
+                    }
                 } detail: {
                     inboxDetail(for: tab, inlineChat: inlineChat, layout: layout)
                 }
@@ -1300,21 +1272,24 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             rememberOpenMessage()
             if let next {
                 let thread = threadID(for: next)
+                if layout.horizontalSizeClass == .compact {
+                    navigation.compactThreadPath = thread.map { [$0] } ?? []
+                }
                 if navigation.openThread != thread {
                     navigation.openThread = thread
                     navigation.columnVisibility = thread == nil ? .all : .doubleColumn
                 }
                 preferredCompactColumn = .detail
-            } else if layout.horizontalSizeClass != .compact || navigation.openThread == nil {
-                if preferredCompactColumn != .sidebar { preferredCompactColumn = .sidebar }
+            } else {
+                preferredCompactColumn = .sidebar
                 navigation.openThread = nil
                 navigation.columnVisibility = .automatic
             }
             reportVisibleDetailFocus()
         }
-        .onChange(of: preferredCompactColumn) { _, column in
-            if column == .sidebar, layout.horizontalSizeClass == .compact, selection == nil {
-                navigation.openThread = nil
+        .onChange(of: layout.horizontalSizeClass) { _, sizeClass in
+            if sizeClass == .compact {
+                navigation.compactThreadPath = threadID(for: selection).map { [$0] } ?? []
             }
         }
         .onChange(of: settings) { _, isPresented in
