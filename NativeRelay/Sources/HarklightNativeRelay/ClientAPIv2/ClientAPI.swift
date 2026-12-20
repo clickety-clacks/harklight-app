@@ -40,6 +40,13 @@ public struct APIRequest: Equatable, Sendable {
     var continuation: String?
     var queuedRetry = false
 
+    /// The same request, also asking for shared messages when `include` is true.
+    public func includingSharedMessages(_ include: Bool) -> Self {
+        var request = self
+        request.sharedMessages = include
+        return request
+    }
+
     public init(method: Method, path: String, query: [String: String] = [:], body: Data? = nil,
                 contentType: String? = nil, idempotencyKey: UUID? = nil, ifMatch: String? = nil,
                 contentDisposition: String? = nil, accept: String? = nil) {

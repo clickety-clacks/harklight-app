@@ -1249,6 +1249,44 @@ final class HarklightUITests: XCTestCase {
         XCTAssertEqual(host.versionRefusals, 0)
     }
 
+    /// Settings › Accounts shows how many messages wait in each other account,
+    /// and nothing for the open account or an account with none waiting.
+    func testAccountListShowsMessagesWaitingInOtherAccounts() async throws {
+        let namespace = "Harklight.accounts-waiting-ui." + UUID().uuidString
+        let studio = try SignInLoopbackHost(personID: namespace, displayName: "Studio", unseenCount: 3)
+        defer { studio.close() }
+        let port = try await studio.start()
+        let home = try SignInLoopbackHost(personID: namespace + ".other", displayName: "Home",
+                                          deviceID: "ui-other-device", unseenCount: 0)
+        defer { home.close() }
+        let otherPort = try await home.start()
+        let app = signInWithCode(namespace: namespace, port: port, addAccountPort: otherPort,
+                                 additionalArguments: ["--harklight-test-no-apns"], accountName: "Studio")
+        defer { app.terminate() }
+
+        signInJourneySettings(in: app).tap()
+        let addAccount = app.buttons["Sign in to another account"]
+        XCTAssertTrue(addAccount.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["3 waiting"].exists, "the open account shows no count")
+        addAccount.tap()
+        enterSignInCode(in: app)
+        saveAccountName(in: app, renameTo: "Home")
+        XCTAssertTrue(signInJourneySettings(in: app).waitForExistence(timeout: 20), app.debugDescription)
+
+        signInJourneySettings(in: app).tap()
+        let shown = app.staticTexts["3 waiting"].waitForExistence(timeout: 20)
+        attachScreenshot("Accounts with messages waiting in the other account", from: app)
+        XCTAssertTrue(shown, app.debugDescription)
+
+        // Opening that account leaves only the other one, which has none waiting.
+        app.buttons["Studio"].tap()
+        XCTAssertTrue(signInJourneySettings(in: app).waitForExistence(timeout: 20), app.debugDescription)
+        signInJourneySettings(in: app).tap()
+        XCTAssertTrue(app.buttons["Home"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.staticTexts.matching(identifier: "account-waiting-count").firstMatch
+            .waitForExistence(timeout: 5), app.debugDescription)
+    }
+
     func testEmailCodeAccountNameUsesTypedAddressWhenReplyOmitsEmail() async throws {
         let namespace = "Harklight.typed-email-name-ui." + UUID().uuidString
         let host = try SignInLoopbackHost(personID: namespace)
@@ -2642,6 +2680,7 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     private var redemptionPublicKeys: [String] = []
     private var feeds = 0
     private let inboxTitle: String?
+    private let unseenCount: Int?
     private var baselineRequests = 0
     private var recordedFeedCursors: [String] = []
     var inboxReads: Int { lock.withLock { baselineRequests } }
@@ -2673,8 +2712,9 @@ private final class SignInLoopbackHost: @unchecked Sendable {
 
     init(personID: String, displayName: String? = nil, email: String? = nil, deviceID: String = "ui-device",
          offersAccountChoice: Bool = false, interruptFirstRedemption: Bool = false, signupMode: Int? = nil, captureMethods: Bool = false,
-         inboxTitle: String? = nil) throws {
+         inboxTitle: String? = nil, unseenCount: Int? = nil) throws {
         self.inboxTitle = inboxTitle
+        self.unseenCount = unseenCount
         self.captureMethods = captureMethods
         self.signupMode = signupMode
         self.personID = personID
@@ -2906,6 +2946,8 @@ private final class SignInLoopbackHost: @unchecked Sendable {
                 "rank": ["key": "a", "score": 1, "section": "current"]
             ]
             response = ["rev": 23, "items": [item], "counts": ["unresolved": 1]]
+        case "/v2/inbox" where unseenCount != nil:
+            response = ["rev": 0, "items": [], "counts": ["unresolved": unseenCount ?? 0, "unseen": unseenCount ?? 0]]
         case "/v2/changes":
             response = ["rev": inboxTitle == nil ? 0 : 23, "changes": [], "more": false]
         default: response = ["rev": 0, "items": [], "counts": ["unresolved": 0]]
