@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "links-in-messages",
+          "symbol": "link",
+          "title": "Web addresses are links everywhere",
+          "detail": "Web addresses in Progress updates are now links, as they are in other messages and chats. A long address that wraps opens from any of its lines."
+        },
+        {
           "id": "chat-open-fold-rotate",
           "symbol": "iphone.gen3",
           "title": "Chat stays open when you fold or rotate",

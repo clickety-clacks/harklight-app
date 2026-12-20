@@ -1,0 +1,168 @@
+import AttentionDomain
+import HarklightNativeRelay
+import ObjectiveC
+import SwiftUI
+import UIKit
+
+/// Shows one sent text at a time on a real message surface and records the
+/// address each tap asks the system to open, instead of leaving the app.
+/// With `--message-links-open`, taps reach the system as they do in the app.
+@MainActor
+struct MessageLinksHost: View {
+    private let surface = ProcessInfo.processInfo.environment["MESSAGE_LINKS_SURFACE"] ?? "request"
+    private let opensLinks = ProcessInfo.processInfo.arguments.contains("--message-links-open")
+    private let texts: [String]
+    @State private var index = 0
+    @State private var fixture: MessageLinksFixture
+    @State private var samples = SampleLibrary()
+    @State private var opened = OpenedAddresses.shared
+
+    init() {
+        do {
+            let data = Data((ProcessInfo.processInfo.environment["MESSAGE_LINKS_TEXTS"] ?? "[]").utf8)
+            texts = try JSONDecoder().decode([String].self, from: data)
+            _fixture = State(initialValue: try MessageLinksFixture(text: texts[0]))
+        } catch { preconditionFailure("Cannot prepare message link examples: \(error)") }
+        if !opensLinks {
+            OpenedAddresses.recordInsteadOfOpening()
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button("Next example") {
+                    do {
+                        fixture = try MessageLinksFixture(text: texts[index + 1])
+                        opened.values = []
+                        index += 1
+                    } catch { preconditionFailure("Cannot show the next example: \(error)") }
+                }
+                .accessibilityIdentifier("message-links-next")
+                .disabled(index + 1 >= texts.count)
+                Spacer()
+                Text("\(index)").accessibilityIdentifier("message-links-index")
+                Text("Opened")
+                    .accessibilityIdentifier("message-links-opened")
+                    .accessibilityValue(opened.values.joined(separator: "\n"))
+            }
+            .font(.caption)
+            .padding(.horizontal)
+            content.id(index)
+                .modifier(HarklightAccentTint())
+                .task(id: index) { if !opensLinks { await opened.recordTextViewLinks() } }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        let store = fixture.store
+        switch surface {
+        case "chat":
+            ConversationPanel(store: store, key: fixture.key("request"), sender: "Example agent",
+                              title: "Example request")
+        case "inbox":
+            LiveContentView(store: store, samples: samples)
+        case "progress":
+            NavigationStack {
+                let request = store.request(for: fixture.key("progress"))!
+                ProgressMessageDetail(request: request, progress: request.messageProgress!,
+                                      store: store, context: .standalone)
+            }
+        default:
+            NavigationStack {
+                LiveRequestDetail(request: store.request(for: fixture.key(surface))!, store: store)
+            }
+        }
+    }
+}
+
+@MainActor
+private final class MessageLinksFixture {
+    let store: LivePresentationStore
+    private let context: ProfileContext
+
+    init(text: String) throws {
+        context = ProfileContext(identity: ProfileIdentity(trustedRelayAuthority: ExactText("local-test"),
+            personID: ExactText("local-reader-\(UUID().uuidString)"), deviceID: ExactText("local-device")),
+            transportMode: .relay)
+        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        var model = ServerModelV2Store(fileURL: nil)
+        let messages: [String: [String: Any]] = [
+            "request": ["title": "Example request", "body": text, "answer_ui": [
+                "schema": "attention-client.actions/1", "actions": [["id": "reply", "label": "Reply", "kind": "text"]]]],
+            "fyi": ["title": "Example FYI", "message_type": "fyi", "body": text],
+            "progress": ["title": "Example Progress", "message_type": "progress", "body": text, "progress": [
+                "updated_at": "2026-12-19T10:00:00Z", "percent": 40, "stage": "coding", "note": text,
+                "segments": [["stage": "coding", "width": 40, "note": text, "reported_percent": 40, "delta": 40]]]],
+        ]
+        for (index, (id, message)) in messages.enumerated() {
+            let rev = UInt64(index + 1)
+            let item: [String: Any] = ["item_id": id, "rev": rev, "sender": "example", "request_revision": 1,
+                "message": message, "files": [], "seen": false,
+                "chat": ["started": id == "request", "available": true],
+                "rank": ["key": id, "section": "current"]]
+            try model.apply([.init(rev: rev, kind: "item",
+                                   data: JSONSerialization.data(withJSONObject: item))], cursor: rev)
+        }
+        // An opened message reads its chat as a page.
+        let entries = ["person", "origin"].enumerated().map { position, author -> [String: Any] in
+            ["entry_id": "entry-\(author)", "item_id": "request", "rev": position + 4, "position": position + 1,
+             "kind": "reply", "author": author, "request_revision": 1, "text": text]
+        }
+        try model.apply(APIEntriesPage(json: Self.json(["rev": 5, "entries": entries, "older": false])),
+                        of: ExactText("request"))
+        try domain.restoreCachedServerState(
+            ServerModelV2Projection.cachedState(model.snapshot, identity: context.identity), context: context)
+        store = try LivePresentationStore(store: domain, context: context)
+    }
+
+    func key(_ id: String) -> RequestKey {
+        RequestKey(accountScope: context.identity.personID, senderID: ExactText("example"), messageID: ExactText(id))
+    }
+
+    private static func json(_ value: [String: Any]) throws -> JSONValue {
+        try JSONValue.parse(JSONSerialization.data(withJSONObject: value))
+    }
+}
+
+@MainActor
+@Observable
+private final class OpenedAddresses: NSObject, UITextViewDelegate {
+    static let shared = OpenedAddresses()
+    var values: [String] = []
+
+    /// SwiftUI text opens links through the application.
+    static func recordInsteadOfOpening() {
+        let selector = NSSelectorFromString("openURL:options:completionHandler:")
+        guard let method = class_getInstanceMethod(UIApplication.self, selector) else {
+            preconditionFailure("UIApplication has no open method.")
+        }
+        let record: @convention(block) (AnyObject, NSURL, AnyObject?, AnyObject?) -> Void = { _, url, _, _ in
+            let address = url.absoluteString ?? ""
+            MainActor.assumeIsolated { shared.values.append(address) }
+        }
+        method_setImplementation(method, imp_implementationWithBlock(record))
+    }
+
+    /// A message body is a UIKit text view, which hands a tapped link to its
+    /// delegate before opening it.
+    func recordTextViewLinks() async {
+        while !Task.isCancelled {
+            for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+                scene.windows.forEach(adoptBodies)
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    private func adoptBodies(in view: UIView) {
+        if let body = view as? UITextView, !body.isEditable, body.delegate == nil { body.delegate = self }
+        view.subviews.forEach(adoptBodies)
+    }
+
+    func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem,
+                  defaultAction: UIAction) -> UIAction? {
+        guard case let .link(url) = textItem.content else { return defaultAction }
+        return UIAction { _ in self.values.append(url.absoluteString) }
+    }
+}

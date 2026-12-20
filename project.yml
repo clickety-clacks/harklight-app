@@ -101,6 +101,7 @@ targets:
         excludes:
           - ConversationSampleUITests.swift
           - FreeRenderedUITests.swift
+          - MessageLinksUITests.swift
           - ProgressRenderedUITests.swift
           - E2E/**
       - path: TestResources/guided-local-tls.p12
@@ -124,6 +125,7 @@ targets:
     sources:
       - path: UITests/ConversationSampleUITests.swift
       - path: UITests/FreeRenderedUITests.swift
+      - path: UITests/MessageLinksUITests.swift
       - path: UITests/ProgressRenderedUITests.swift
       - path: UITests/WorkspaceViewportQuery.swift
       - path: UITests/WorkspaceTabQuery.swift
