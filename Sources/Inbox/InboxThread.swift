@@ -122,6 +122,9 @@ struct InboxThreadList: View {
             }
         }
         .listStyle(.plain)
+        // The sequence line follows each entry's height, including its own
+        // padding. A minimum cell height would add gaps around short asks.
+        .environment(\.defaultMinListRowHeight, 0)
         .scrollContentBackground(.hidden)
         .background { palette.background.ignoresSafeArea() }
         .navigationBarTitleDisplayMode(.inline)
