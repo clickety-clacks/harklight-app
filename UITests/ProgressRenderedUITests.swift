@@ -365,9 +365,9 @@ final class ProgressRenderedUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         for mode in ["light", "dark"] {
             let app = XCUIApplication()
-            func openDetail(_ index: Int) -> XCUIElement {
+            func openDetail(_ index: Int, extra: [String] = []) -> XCUIElement {
                 app.launchArguments = ["--progress-rendered", "--progress-chat-projection", "--progress-page",
-                                       "--progress-plan-variants", "--harklight-test-inbox-list-\(mode)"]
+                                       "--progress-plan-variants", "--harklight-test-inbox-list-\(mode)"] + extra
                 app.launch()
                 let entry = app.buttons["inbox-progress"].firstMatch
                 XCTAssertTrue(entry.waitForExistence(timeout: 10))
@@ -396,18 +396,27 @@ final class ProgressRenderedUITests: XCTestCase {
             capture("progress-plan-steps-mid-\(mode)", app)
             app.terminate()
 
-            // Ten steps stay plain lines, and the current step is the fourth.
+            // Ten steps stay plain lines. The reported list decides what is done: out of
+            // order, including the current (fourth) step, ignoring a label that is no step.
             detail = openDetail(1)
-            XCTAssertEqual((0..<10).filter { step(detail, $0).value as? String == "Done" }.count, 3)
-            XCTAssertEqual(step(detail, 3).value as? String, "Current step")
+            XCTAssertEqual((0..<10).filter { step(detail, $0).value as? String == "Done" }, [1, 3, 6])
+            XCTAssertEqual((0..<10).filter { step(detail, $0).value as? String == "" }, [0, 2, 4, 5, 7, 8, 9])
             XCTAssertTrue(step(detail, 9).exists)
+            XCTAssertFalse(step(detail, 10).exists, "An unknown label adds no line.")
             capture("progress-plan-steps-ten-\(mode)", app)
             app.terminate()
 
-            // Finished: every step is done.
+            // Finished, with no list: every step is done.
             detail = openDetail(2)
             XCTAssertEqual((0..<4).filter { step(detail, $0).value as? String == "Done" }.count, 4)
             capture("progress-plan-steps-done-\(mode)", app)
+            app.terminate()
+
+            // An empty list means nothing is done, even before the current step.
+            detail = openDetail(0, extra: ["--progress-plan-nothing-done"])
+            XCTAssertEqual(step(detail, 0).value as? String, "")
+            XCTAssertEqual(step(detail, 1).value as? String, "")
+            XCTAssertEqual(step(detail, 2).value as? String, "Current step")
             app.terminate()
         }
     }

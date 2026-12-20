@@ -386,6 +386,7 @@ private struct ProgressDetailUpdates: View {
                 }
                 if !snapshot.plan.isEmpty || snapshot.currentStep != nil {
                     ProgressDetailPlan(steps: snapshot.plan, currentStep: snapshot.currentStep,
+                                       doneSteps: snapshot.doneSteps,
                                        blocked: snapshot.blockedReason != nil,
                                        complete: snapshot.percent >= 100)
                 }
@@ -404,9 +405,8 @@ private struct ProgressDetailUpdates: View {
     }
 }
 
-/// One plan line. The Progress data has no per-step state, only the step list and the
-/// current step, so state is inferred here and nowhere else. A future per-step flag
-/// replaces `progressPlanRows`.
+/// One plan line. A step is done when the Progress data lists it in `done_steps`;
+/// without that list, state is inferred from the current step, here and nowhere else.
 enum ProgressPlanStepState: Equatable {
     case done, current, blocked, upcoming
 }
@@ -416,32 +416,37 @@ struct ProgressPlanRow: Equatable {
     let state: ProgressPlanStepState
 }
 
-func progressPlanRows(steps: [String], currentStep: String?, blocked: Bool, complete: Bool) -> [ProgressPlanRow] {
+func progressPlanRows(steps: [String], currentStep: String?, doneSteps: [String]?,
+                      blocked: Bool, complete: Bool) -> [ProgressPlanRow] {
     let currentState: ProgressPlanStepState = blocked ? .blocked : .current
-    guard let currentStep else {
-        // No current step: a finished bar has done every step; otherwise nothing is inferred.
-        return steps.map { ProgressPlanRow(text: $0, state: complete ? .done : .upcoming) }
+    let at = currentStep.flatMap { steps.firstIndex(of: $0) }
+    var rows = steps.enumerated().map { index, text in
+        // A reported list is the whole truth, and wins over the current step. Without one,
+        // the steps before the current step are done, or every step of a finished bar
+        // that names no current step.
+        let done = doneSteps.map { $0.contains(text) }
+            ?? at.map { index < $0 }
+            ?? (currentStep == nil && complete)
+        return ProgressPlanRow(text: text, state: done ? .done : (index == at ? currentState : .upcoming))
     }
-    guard let at = steps.firstIndex(of: currentStep) else {
-        // A current step outside the list is shown on its own line; nothing is inferred done.
-        return [ProgressPlanRow(text: currentStep, state: currentState)]
-            + steps.map { ProgressPlanRow(text: $0, state: .upcoming) }
+    // A current step outside the list is shown on its own line.
+    if let currentStep, at == nil {
+        rows.insert(ProgressPlanRow(text: currentStep, state: currentState), at: 0)
     }
-    return steps.enumerated().map { index, text in
-        ProgressPlanRow(text: text, state: index < at ? .done : (index == at ? currentState : .upcoming))
-    }
+    return rows
 }
 
 private struct ProgressDetailPlan: View {
     let steps: [String]
     let currentStep: String?
+    let doneSteps: [String]?
     let blocked: Bool
     let complete: Bool
     @ScaledMetric(relativeTo: .body) private var markWidth: CGFloat = 16
 
     var body: some View {
-        let rows = progressPlanRows(steps: steps, currentStep: currentStep, blocked: blocked,
-                                     complete: complete)
+        let rows = progressPlanRows(steps: steps, currentStep: currentStep, doneSteps: doneSteps,
+                                     blocked: blocked, complete: complete)
         VStack(alignment: .leading, spacing: 6) {
             ForEach(rows.indices, id: \.self) { index in
                 let row = rows[index]
