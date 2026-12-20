@@ -996,6 +996,11 @@ struct LiveRequestDetail: View {
         return status
     }
 
+    private var answerButtonsFollowBody: Bool {
+        if case .compatibility = request.projection { return true }
+        return false
+    }
+
     var body: some View {
         MessageCardSurface(context: context,
                            replyEditorIsOpen: activeReplyEditor != nil || focusedReplyActionID != nil,
@@ -1119,6 +1124,9 @@ struct LiveRequestDetail: View {
                     SystemDetectedMessageBody(text: body.rawValue,
                                                foregroundColor: detailColors.text)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        // Seen, Acknowledge and choices get one more page step, so
+                        // the gap above them reads like the one above the text.
+                        .padding(.bottom, answerButtonsFollowBody ? 12 : 0)
                 }
                 if localExample?.message.kind == .review {
                     SampleDiffView()
