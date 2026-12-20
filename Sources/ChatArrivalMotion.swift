@@ -42,6 +42,8 @@ final class ChatArrivalMotion {
     @ObservationIgnored var readerIsScrolling = false
     /// Rows of the history with any part showing.
     @ObservationIgnored var visibleRows: Set<ExactText> = []
+    /// The person's latest message, if it was sent from further up.
+    @ObservationIgnored var sentRow: ExactText?
     /// What part of the history is on screen.
     @ObservationIgnored var geometry: ScrollGeometry?
     /// The history is taller than its viewport, so a new message needs a scroll.
