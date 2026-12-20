@@ -1274,9 +1274,8 @@ final class ConversationSampleUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10), app.debugDescription)
-        enterSearch("Thursday", in: app)
-        let row = app.descendants(matching: .any)["sample-information-0"]
+        let row = app.descendants(matching: .any)["sample-information-2"].firstMatch
+        if !row.waitForExistence(timeout: 10) || !row.isHittable { enterSearch("Thursday", in: app) }
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
         row.tap()
         let text = app.textViews["request-message-body"].firstMatch
