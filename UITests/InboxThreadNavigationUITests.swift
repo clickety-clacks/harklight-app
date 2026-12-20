@@ -115,11 +115,14 @@ final class InboxThreadNavigationUITests: XCTestCase {
         let answered = row("thread-answered", in: thread)
         let seen = row("thread-seen", in: thread)
         let active = row("thread-open", in: thread)
+        let previous = row("thread-next", in: thread)
         XCTAssertTrue(answered.waitForExistence(timeout: 5), thread.debugDescription)
         XCTAssertTrue(seen.exists)
         XCTAssertTrue(active.exists)
-        XCTAssertLessThan(answered.frame.minY, seen.frame.minY)
-        XCTAssertLessThan(seen.frame.minY, active.frame.minY)
+        XCTAssertTrue(previous.exists)
+        XCTAssertLessThan(active.frame.minY, previous.frame.minY)
+        XCTAssertLessThan(previous.frame.minY, seen.frame.minY)
+        XCTAssertLessThan(seen.frame.minY, answered.frame.minY)
     }
 
     private func assertMessage(_ title: String, in app: XCUIApplication) {
