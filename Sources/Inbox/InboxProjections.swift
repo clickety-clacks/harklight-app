@@ -201,7 +201,7 @@ final class InboxListModel {
         let sections = key.tab == .inbox ? InboxNormalListProjection.inboxSections(entries) : (mixed: entries, retracted: [])
         let mixedIDs = sections.mixed.flatMap { entry -> [InboxSelection] in
             guard case let .message(message) = entry else { return [] }
-            return message.members.map(\.id)
+            return [message.id]
         }
         let ids = mixedIDs + sections.retracted.map(\.id)
         if key.rowsBuild != nil {
@@ -229,7 +229,7 @@ final class InboxListModel {
                 guard !isBundledFYI(item, key: key) else { return false }
                 guard key.tab.messageTab == .inbox, case let .request(row) = item else { return true }
                 // Preserve a sending row only when free order retains it in History.
-                return !row.hidesDuringInboxSubmission || historyIDs.contains(.message(.row(item.id)))
+                return !row.hidesDuringInboxSubmission || historyIDs.contains(.message(item.id))
             },
             serverItems: key.serverItems, freeOrderVersion: key.freeOrderVersion,
             in: key.tab, search: key.search, order: key.order,
@@ -260,7 +260,7 @@ final class InboxListModel {
         }
         let ids = Set((serverItems ?? []).compactMap { item -> InboxNormalListDisplayEntry.ID? in
             guard item.freeSection?.state == .history else { return nil }
-            return item.kind == .reply ? .reply(item.key) : .message(.row(.request(item.key)))
+            return item.kind == .reply ? .reply(item.key) : .message(.request(item.key))
         })
         keptHistoryIDs = (freeOrderVersion, serverItems, ids)
         return ids

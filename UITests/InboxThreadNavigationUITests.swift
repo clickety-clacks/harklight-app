@@ -12,7 +12,20 @@ final class InboxThreadNavigationUITests: XCTestCase {
         let app = launch()
         defer { app.terminate() }
 
-        open("thread-open", in: app)
+        let inbox = app.collectionViews.containing(.any, identifier: "request-row-standalone").firstMatch
+        let first = row("thread-open", in: inbox)
+        let second = row("thread-next", in: inbox)
+        XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(first.isHittable)
+        XCTAssertTrue(second.isHittable)
+        XCTAssertLessThan(first.frame.minY, second.frame.minY)
+        capture("ipad-individual-inbox-rows")
+        second.tap()
+        assertMessage("Workshop agenda", in: app)
+        showSidebar(in: app)
+
+        XCTAssertTrue(first.isHittable, app.debugDescription)
+        first.tap()
         assertMessage("Workshop update", in: app)
         let thread = threadList(in: app)
         XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
@@ -25,9 +38,7 @@ final class InboxThreadNavigationUITests: XCTestCase {
         assertMessage("Workshop confirmation", in: app)
         capture("ipad-answered-message")
 
-        let sidebar = app.buttons["Show Sidebar"].firstMatch
-        XCTAssertTrue(sidebar.waitForExistence(timeout: 5), app.debugDescription)
-        sidebar.tap()
+        showSidebar(in: app)
         XCTAssertTrue(standalone.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(standalone.isHittable)
         capture("ipad-inbox-revealed")
@@ -115,6 +126,12 @@ final class InboxThreadNavigationUITests: XCTestCase {
         let back = workspaceBackButton(in: app)
         XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
         back.tap()
+    }
+
+    private func showSidebar(in app: XCUIApplication) {
+        let sidebar = app.buttons["Show Sidebar"].firstMatch
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 5), app.debugDescription)
+        sidebar.tap()
     }
 
     private func capture(_ name: String) {
