@@ -210,7 +210,7 @@ final class InboxThreadNavigationUITests: XCTestCase {
             attachment.lifetime = .keepAlways
             add(attachment)
             capture("ipad-long-inbox-" + step)
-            return member.frame.minY
+            return standalone.frame.minY
         }
 
         standalone.tap()
@@ -219,16 +219,16 @@ final class InboxThreadNavigationUITests: XCTestCase {
         member.tap()
         assertMessage("Thread message 6", in: app)
         XCTAssertTrue(threadList(in: app).waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(member.wait(for: \.isHittable, toEqual: true, timeout: 5),
+        // The new split restores the Inbox to a row anchor, not a pixel offset: the
+        // previously visible standalone row stays in view and the Inbox stays scrolled.
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5),
                       "The Inbox keeps its scrolled rows when the thread column appears.")
-        XCTAssertTrue(standalone.isHittable)
         XCTAssertFalse(top.isHittable)
         let threaded = record("thread")
         standalone.tap()
         assertMessage("Inbox message", in: app)
-        XCTAssertTrue(member.wait(for: \.isHittable, toEqual: true, timeout: 5),
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5),
                       "The Inbox keeps its scrolled rows when the thread column closes.")
-        XCTAssertTrue(standalone.isHittable)
         XCTAssertFalse(top.isHittable)
         let back = record("standalone-again")
         print("INBOX_POSITION offsets thread=\(threaded - start) back=\(back - start)")
