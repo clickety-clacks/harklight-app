@@ -1903,7 +1903,16 @@ final class NativeAppLaunch {
         try enrollment.clearPendingSignIn()
         try await connectSignedInSession(record)
 #if DEBUG && targetEnvironment(simulator)
-        if result.method == .company, SignupBrowserFixtureTransport.signupEnabled {
+        if result.method == .company, SignupBrowserFixtureTransport.signupEnabled,
+           let active = activeEnrollmentRecord,
+           active.isSameAccount(origin: pending.origin, personID: result.personID),
+           active.deviceID == result.deviceID,
+           case let .live(presentation) = state,
+           !presentation.isReadOnly, !presentation.isLocalExample,
+           presentation.notificationContext.identity == ProfileIdentity(
+               trustedRelayAuthority: ExactText(record.profileAuthority),
+               personID: ExactText(result.personID), deviceID: ExactText(result.deviceID)),
+           NativeRelayLifecycle.shared.isActive(for: presentation.notificationContext) {
             SignupBrowserFixtureTransport.shared.recordCompanyRedemption(result)
         }
 #endif

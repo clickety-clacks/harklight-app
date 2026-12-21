@@ -38,7 +38,9 @@ matching callback. The test checks native account opening and cold relaunch.
 Retain the coordinator's matching result alongside the XCTest result; a skipped
 selector or native-only assertion is not joined company sign-in proof.
 
-After successful company redemption and account connection, the opted-in Debug
+After company redemption, the receipt requires the active enrollment, live
+presentation and running native profile to match the returned person/device.
+A superseded activation produces no receipt. The opted-in Debug
 simulator handoff also writes `company-result.json` with only the returned
 `method`, `person_id` and `device_id`. The coordinator compares those identifiers
 with the intended fixture person and real Server device record. It contains no
