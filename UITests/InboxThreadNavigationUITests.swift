@@ -185,7 +185,7 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertTrue(list.waitForExistence(timeout: 5), app.debugDescription)
         let fillers = (1...18).map { list.buttons["request-row-filler-\($0)"] }
         let member = list.buttons["request-row-thread-6"]
-        XCTAssertTrue(member.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(fillers[0].waitForExistence(timeout: 5), app.debugDescription)
         guard let top = fillers.first(where: \.isHittable) else {
             return XCTFail("No Inbox message is visible. \(app.debugDescription)")
         }
@@ -291,6 +291,13 @@ final class InboxThreadNavigationUITests: XCTestCase {
             XCTAssertTrue(completed.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
             completed.tap()
             assertMessage(opened.1, in: app)
+            if gathered {
+                // Opening another member of the open thread from the Replied overlay leaves
+                // the mailbox and thread over the message; tapping the message closes them.
+                capture("ipad-overlay-replied-gathered-over-message")
+                app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+                XCTAssertTrue(completed.wait(for: \.isHittable, toEqual: false, timeout: 5), app.debugDescription)
+            }
             // Opened from Replied into a full-width thread message: thread first, then the mailbox.
             revealInboxThroughThread(completed, threadRow: opened.0, in: app,
                                      name: "ipad-overlay-reopened-replied-" + id)
