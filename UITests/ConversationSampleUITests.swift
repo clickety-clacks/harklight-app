@@ -253,7 +253,11 @@ final class ConversationSampleUITests: XCTestCase {
         capture("chat-insets-pending-send-immediate", app)
         let sentText = history.staticTexts["A pending message keeps its margins immediately."]
         XCTAssertTrue(sentText.exists, app.debugDescription)
-        let card = history.otherElements.containing(.staticText, identifier: sentText.identifier).firstMatch
+        let turnPrefix = "conversation-turn-"
+        let turnIdentifier = sentText.identifier
+        XCTAssertTrue(turnIdentifier.hasPrefix(turnPrefix), "Expected a Chat turn, found \(turnIdentifier).")
+        let cardID = String(turnIdentifier.dropFirst(turnPrefix.count))
+        let card = history.otherElements["conversation-card-\(cardID)"]
         let heading = card.staticTexts["conversation-message-heading"].firstMatch
         XCTAssertTrue(heading.exists, app.debugDescription)
         // Selectable text widens the accessible frame on the leading side.
