@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "thread-heading-readable",
+          "symbol": "text.alignleft",
+          "title": "Readable thread headings",
+          "detail": "A thread whose name is just an ID now shows the title of its first message at the top instead, or Thread if that has no title."
+        },
+        {
           "id": "reopen-inbox-from-standalone-message",
           "symbol": "sidebar.left",
           "title": "Reopen Inbox from a message on a wide screen",

@@ -106,6 +106,44 @@ final class InboxThreadNavigationUITests: XCTestCase {
         capture(isPad ? "ipad-thread-dark" : "iphone-thread-dark")
     }
 
+    func testThreadWithIDNameShowsOldestMessageTitleAsHeading() {
+        let uuid = "3f2b8c1e-9a4d-4e7b-8c15-0d6a7e2f9b34"
+        let thread = openThread(extraArguments: ["--harklight-test-thread-uuid-name"])
+        XCTAssertTrue(thread.staticTexts["Workshop confirmation"].waitForExistence(timeout: 5), thread.debugDescription)
+        XCTAssertFalse(thread.staticTexts[uuid].exists, "An ID thread name is never the heading.")
+        XCTAssertFalse(thread.staticTexts["Workshop plans"].exists)
+        let summary = thread.descendants(matching: .any)["inbox-thread-summary"].firstMatch
+        XCTAssertTrue(summary.exists)
+        // The heading sits directly above the count line.
+        let heading = thread.staticTexts["Workshop confirmation"].firstMatch
+        XCTAssertLessThanOrEqual(heading.frame.maxY, summary.frame.minY + 1, thread.debugDescription)
+        capture(UIDevice.current.userInterfaceIdiom == .pad ? "ipad-thread-id-heading" : "iphone-thread-id-heading")
+    }
+
+    func testThreadWithReadableNameShowsItAsHeading() {
+        let thread = openThread(extraArguments: [])
+        let summary = thread.descendants(matching: .any)["inbox-thread-summary"].firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout: 5), thread.debugDescription)
+        let heading = thread.staticTexts["Workshop plans"].firstMatch
+        XCTAssertTrue(heading.exists, thread.debugDescription)
+        XCTAssertLessThanOrEqual(heading.frame.maxY, summary.frame.minY + 1)
+        XCTAssertFalse(thread.staticTexts["Workshop confirmation"].firstMatch.frame.maxY <= summary.frame.minY + 1)
+        capture(UIDevice.current.userInterfaceIdiom == .pad ? "ipad-thread-readable-heading" : "iphone-thread-readable-heading")
+    }
+
+    private func openThread(extraArguments: [String]) -> XCUIElement {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
+        let app = launch(extraArguments: extraArguments)
+        addTeardownBlock { app.terminate() }
+        open("thread-open", in: app)
+        assertMessage("Workshop update", in: app)
+        if !isPad { goBack(in: app) }
+        let thread = threadList(in: app)
+        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        return thread
+    }
+
     func testIPhoneReopensInboxFromRepeatedThreadVisits() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Requires iPhone.") }
         XCUIDevice.shared.orientation = .portrait

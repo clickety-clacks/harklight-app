@@ -2627,7 +2627,10 @@ extension NativeAppLaunch {
             personID: ExactText(scenario == .threadNavigation ? "thread-navigation" : "inbox-sort-review"),
             deviceID: ExactText("fixture-device"))
         let context = ProfileContext(identity: identity, transportMode: .relay)
-        let syntheticThread = ExactText(scenario == .threadNavigation ? "Workshop plans" : "sort-review-thread")
+        let syntheticThread = ExactText(scenario == .threadNavigation
+            ? (ProcessInfo.processInfo.arguments.contains("--harklight-test-thread-uuid-name")
+                ? "3f2b8c1e-9a4d-4e7b-8c15-0d6a7e2f9b34" : "Workshop plans")
+            : "sort-review-thread")
         typealias Fixture = (id: String, title: String, time: UInt64, thread: ExactText?)
         var fixtures: [Fixture]
         switch scenario {

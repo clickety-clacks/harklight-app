@@ -141,6 +141,15 @@ struct InboxThreadList: View {
         HarklightDesignSystem.palette(for: colorScheme)
     }
 
+    @ViewBuilder
+    private var heading: some View {
+        if let title = InboxThreadHeading.text(name: thread.name, timeline: timeline) {
+            Text(verbatim: title)
+        } else {
+            Text("Thread")
+        }
+    }
+
     var body: some View {
         let entries = timeline?.entries ?? []
         let count = timeline?.messageCount ?? 0
@@ -165,7 +174,7 @@ struct InboxThreadList: View {
                 }
             } header: {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: thread.name.rawValue)
+                    heading
                         .harklightType(.sectionHeading)
                         .foregroundStyle(palette.text)
                         .accessibilityAddTraits(.isHeader)
