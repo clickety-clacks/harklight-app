@@ -213,10 +213,14 @@ final class InboxThreadNavigationUITests: XCTestCase {
     }
 
     func testDuoReopensInboxAcrossWidthChangesWithAThreadOpen() throws {
-        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Requires an iPhone window.") }
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("Requires a host that fits both portrait Duo viewport fixtures.")
+        }
         XCUIDevice.shared.orientation = .portrait
         let app = launch(extraArguments: ["--harklight-ui-diagnostics", "--harklight-test-overlay",
-                                          "--harklight-test-fold=rotation", "--harklight-test-settle-thread-answer"])
+                                          "--harklight-test-viewport=duo-unfolded-portrait",
+                                          "--harklight-test-resize-to=duo-folded-portrait",
+                                          "--harklight-test-settle-thread-answer"])
         defer {
             XCUIDevice.shared.orientation = .portrait
             app.terminate()
@@ -225,8 +229,7 @@ final class InboxThreadNavigationUITests: XCTestCase {
         let inbox = app.collectionViews.containing(.any, identifier: "request-row-standalone").firstMatch
         let standalone = row("standalone", in: inbox)
         let thread = threadList(in: app)
-        let diagnostics = app.descendants(matching: .any)["inbox-ui-diagnostics"].firstMatch
-        assertWidth(.portrait, regular: true, diagnostics: diagnostics, in: app)
+        assertDuoViewportWidth(669, in: app)
         if !standalone.isHittable { showSidebar(in: app) }
         let openMessage = row("thread-open", in: inbox)
         XCTAssertTrue(openMessage.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
@@ -235,7 +238,7 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
         capture("iphone-duo-unfolded-thread-open")
 
-        assertWidth(.landscapeLeft, regular: false, diagnostics: diagnostics, in: app)
+        resizeDuoViewport(to: 466, in: app)
         assertMessage("Workshop update", in: app)
         goBack(in: app)
         XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
@@ -246,7 +249,7 @@ final class InboxThreadNavigationUITests: XCTestCase {
 
         openMessage.tap()
         assertMessage("Workshop update", in: app)
-        assertWidth(.portrait, regular: true, diagnostics: diagnostics, in: app)
+        resizeDuoViewport(to: 669, in: app)
         assertMessage("Workshop update", in: app)
         showSidebar(in: app)
         XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
@@ -275,14 +278,14 @@ final class InboxThreadNavigationUITests: XCTestCase {
         assertMessage("Workshop agenda", in: app)
         capture("iphone-duo-unfolded-replied-message")
 
-        assertWidth(.landscapeRight, regular: false, diagnostics: diagnostics, in: app)
+        resizeDuoViewport(to: 466, in: app)
         assertMessage("Workshop agenda", in: app)
         goBack(in: app)
         XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
         goBack(in: app)
         XCTAssertTrue(answered.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         capture("iphone-duo-folded-replied-back")
-        assertWidth(.portrait, regular: true, diagnostics: diagnostics, in: app)
+        resizeDuoViewport(to: 669, in: app)
         if !answered.isHittable { showSidebar(in: app) }
         XCTAssertTrue(answered.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         workspaceTab("Inbox", in: app).tap()
@@ -292,18 +295,20 @@ final class InboxThreadNavigationUITests: XCTestCase {
     }
 
     func testDuoStandaloneReopensInboxOnFirstNativeAction() throws {
-        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Requires an iPhone window.") }
-        XCUIDevice.shared.orientation = .landscapeLeft
-        let app = launch(extraArguments: ["--harklight-ui-diagnostics", "--harklight-test-fold=rotation"])
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("Requires a host that fits both portrait Duo viewport fixtures.")
+        }
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(extraArguments: ["--harklight-ui-diagnostics", "--harklight-test-viewport=duo-folded-portrait",
+                                          "--harklight-test-resize-to=duo-unfolded-portrait"])
         defer { app.terminate() }
 
-        let diagnostics = app.descendants(matching: .any)["inbox-ui-diagnostics"].firstMatch
-        assertWidth(.landscapeLeft, regular: false, diagnostics: diagnostics, in: app)
+        assertDuoViewportWidth(466, in: app)
         let standalone = row("standalone", in: app)
         XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         standalone.tap()
         assertMessage("Visitor hours", in: app)
-        assertWidth(.portrait, regular: true, diagnostics: diagnostics, in: app)
+        resizeDuoViewport(to: 669, in: app)
         assertMessage("Visitor hours", in: app)
         XCTAssertFalse(threadList(in: app).isHittable)
 
@@ -320,10 +325,10 @@ final class InboxThreadNavigationUITests: XCTestCase {
                 if action == "button" {
                     self.showSidebar(in: app)
                 } else {
-                    let window = app.windows.firstMatch
-                    let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.44))
+                    let viewport = app.descendants(matching: .any)["workspace-test-viewport"].firstMatch
+                    let start = viewport.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.44))
                         .withOffset(CGVector(dx: 2, dy: 0))
-                    let end = window.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.44))
+                    let end = viewport.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.44))
                     start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
                 }
             }
@@ -342,18 +347,14 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertEqual(neededSecondAction, [], "The Inbox must open on the first native action.")
     }
 
-    private func assertWidth(_ orientation: UIDeviceOrientation, regular: Bool,
-                             diagnostics: XCUIElement, in app: XCUIApplication) {
-        XCUIDevice.shared.orientation = orientation
-        let width = regular ? "sizeClass=Optional(SwiftUI.UserInterfaceSizeClass.regular)" :
-            "sizeClass=Optional(SwiftUI.UserInterfaceSizeClass.compact)"
-        let compactLabel = regular ? "sizeClass=regular" : "sizeClass=compact"
-        let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            guard diagnostics.exists else { return false }
-            return (diagnostics.label.contains(width) || diagnostics.label.contains(compactLabel)) &&
-                diagnostics.label.contains("landscape=\(orientation.isLandscape)")
-        }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 10), .completed, app.debugDescription)
+    private func resizeDuoViewport(to width: CGFloat, in app: XCUIApplication) {
+        app.buttons["workspace-viewport-resize"].tap()
+        assertDuoViewportWidth(width, in: app)
+    }
+
+    private func assertDuoViewportWidth(_ width: CGFloat, in app: XCUIApplication) {
+        let viewport = app.descendants(matching: .any)["workspace-test-viewport"].firstMatch
+        XCTAssertTrue(viewport.wait(for: \.frame.size.width, toEqual: width, timeout: 5), app.debugDescription)
     }
 
     private func launch(appearance: String = "light", extraArguments: [String] = []) -> XCUIApplication {
