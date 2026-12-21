@@ -435,7 +435,7 @@ final class InboxThreadNavigationUITests: XCTestCase {
             assertCurrent(id, in: thread)
         }
 
-        if isPad { showSidebar(in: app) } else { goBack(in: app) }
+        if isPad { if !group.isHittable { showSidebar(in: app) } } else { goBack(in: app) }
         XCTAssertTrue(group.waitForExistence(timeout: 5))
         XCTAssertTrue(group.isHittable)
         open("done-standalone", in: app)
