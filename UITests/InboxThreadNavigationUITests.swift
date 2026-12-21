@@ -194,9 +194,8 @@ final class InboxThreadNavigationUITests: XCTestCase {
             XCTAssertTrue(noComment.waitForExistence(timeout: 5), app.debugDescription)
             noComment.tap()
             app.buttons["request-finish"].tap()
-            let accepted = app.descendants(matching: .any)["request-answered"].firstMatch
             capture("ipad-overlay-after-answer-" + id)
-            XCTAssertTrue(accepted.waitForExistence(timeout: 5), app.debugDescription)
+            assertNoCommentCompleted(in: app)
 
             showSidebar(in: app)
             capture("ipad-overlay-reopened-" + id)
@@ -270,8 +269,7 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertTrue(noComment.waitForExistence(timeout: 5), app.debugDescription)
         noComment.tap()
         app.buttons["request-finish"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["request-answered"].firstMatch.waitForExistence(timeout: 5),
-                      app.debugDescription)
+        assertNoCommentCompleted(in: app)
 
         revealInboxThroughThread(standalone, threadRow: "thread-next", in: app, name: "iphone-duo-unfolded-after-answer")
         XCTAssertFalse(next.isHittable)
@@ -554,6 +552,12 @@ final class InboxThreadNavigationUITests: XCTestCase {
         let back = workspaceBackButton(in: app)
         XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
         back.tap()
+    }
+
+    private func assertNoCommentCompleted(in app: XCUIApplication) {
+        let status = app.descendants(matching: .any)["request-no-comment-status"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(status.value as? String, "Completed", app.debugDescription)
     }
 
     private func hideSidebar(in app: XCUIApplication) {
