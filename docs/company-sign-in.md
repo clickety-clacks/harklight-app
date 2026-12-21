@@ -51,3 +51,9 @@ simulator handoff also writes `company-result.json` with only the returned
 `method`, `person_id` and `device_id`. The coordinator compares those identifiers
 with the intended fixture person and real Server device record. It contains no
 bearer, verifier, cookie or device proof and is unavailable in ordinary builds.
+
+In the opted-in Debug path, cancellation is checked before ownership transfers to
+a dedicated activation task. That task owns the publication outcome; normal
+navigation removing the sign-in view does not cancel it. Its own cancellation and
+activation-generation checks remain in force. Ordinary builds retain their
+existing activation path.

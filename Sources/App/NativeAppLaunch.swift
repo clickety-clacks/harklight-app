@@ -1948,10 +1948,16 @@ final class NativeAppLaunch {
         try enrollment.clearPendingSignIn()
 #if DEBUG && targetEnvironment(simulator)
         if result.method == .company, SignupBrowserFixtureTransport.signupEnabled {
+            try Task.checkCancellation()
             let receipt = NativeCompanySignInReceipt(origin: pending.origin, result: result)
-            try await NativeCompanySignInReceiptContext.$receipt.withValue(receipt) {
-                try await connectSignedInSession(record)
+            // The accepted Debug activation owns its outcome; replacing the sign-in
+            // view during normal navigation must not cancel this receipt's task.
+            let activation = Task { @MainActor in
+                try await NativeCompanySignInReceiptContext.$receipt.withValue(receipt) {
+                    try await connectSignedInSession(record)
+                }
             }
+            try await activation.value
         } else {
             try await connectSignedInSession(record)
         }
