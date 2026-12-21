@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "reopen-inbox-from-standalone-message",
+          "symbol": "sidebar.left",
+          "title": "Open Inbox directly from a standalone message",
+          "detail": "On a wide screen, the sidebar button opens Inbox directly when the message has no thread."
+        },
+        {
           "id": "short-supersedes-links",
           "symbol": "link",
           "title": "Short Supersedes links",
