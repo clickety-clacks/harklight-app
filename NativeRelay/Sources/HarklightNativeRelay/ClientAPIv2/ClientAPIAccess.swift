@@ -143,8 +143,12 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
                     try model?.saveAccountAccess(paused: next == .paused, companyMessagesHidden: decision,
                                                  companyAccessPrincipal: principal)
                 } catch {
-                    // Do not accept discovery or publish a decision the model did not retain.
-                    return (false, false, error, errors)
+                    // Ordinary runtime access still changes and notifies even if saving
+                    // fails. Company proof/binding and discovery remain unaccepted.
+                    let ordinaryChanged = current != next
+                    current = next
+                    if ordinaryChanged { generation += 1 }
+                    return (false, ordinaryChanged, error, errors)
                 }
             }
             if meCheck != nil {

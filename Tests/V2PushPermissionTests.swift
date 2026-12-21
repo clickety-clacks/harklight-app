@@ -53,12 +53,28 @@ final class V2PushPermissionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let transport = V2PermissionTransport()
         await transport.setMeResponse(#"{"server":{"id":"server-a"},"principal":{"person_id":"person","device_id":"device"},"account":{"state":"paused","company_locked":true},"features":{},"limits":{}}"#)
-        let connection = try ClientAPIv2Connection(transport: transport, repository: repository,
+        let accessChanges = CompanyTestAccessChanges()
+        let access = ClientAPIAccess(transport: transport, onChanged: { accessChanges.record($0) })
+        let connection = try ClientAPIv2Connection(transport: access, repository: repository,
             context: context, directory: directory, errors: NoopErrorLog())
+        let blockedModelURL = directory.appendingPathComponent("server-model-v2.json")
+        if FileManager.default.fileExists(atPath: blockedModelURL.path) {
+            try FileManager.default.removeItem(at: blockedModelURL)
+        }
+        try FileManager.default.createDirectory(at: blockedModelURL, withIntermediateDirectories: false)
         await transport.setInboxPaused(true)
         do { _ = try await connection.access.send(.get("/v2/inbox")); XCTFail("Expected ordinary pause") }
         catch let error as APIError { XCTAssertEqual(error.token, .accountPaused) }
+        XCTAssertEqual(connection.access.state, .paused, "Runtime pause survives a failed durable save.")
+        XCTAssertEqual(accessChanges.values.last, .paused, "Existing access-change notification is preserved.")
+        let readsAtPause = await transport.inboxReads
+        do { _ = try await connection.access.send(.get("/v2/inbox")); XCTFail("Runtime pause must gate another request") }
+        catch let error as APIError { XCTAssertEqual(error.token, .accountPaused) }
+        let readsAfterPause = await transport.inboxReads
+        XCTAssertEqual(readsAfterPause, readsAtPause, "No additional network request while runtime-paused.")
         XCTAssertNil(connection.model.snapshot.companyMessagesHidden, "An ordinary legacy pause preserves unknown.")
+        XCTAssertNil(connection.model.snapshot.companyAccessPrincipal)
+        try FileManager.default.removeItem(at: blockedModelURL)
         await transport.setInboxPaused(false)
         for company in ["", ",\"company_locked\":false"] {
             await transport.setMeResponse("{\"server\":{\"id\":\"server-a\"},\"principal\":{\"person_id\":\"person\",\"device_id\":\"device\"},\"account\":{\"state\":\"paused\"" + company + "},\"features\":{},\"limits\":{}}")
@@ -500,6 +516,7 @@ private actor V2PermissionTransport: ClientAPITransport {
     }
 
     private var meResponse: String?
+    private(set) var inboxReads = 0
     private var inboxPaused = false
     func setInboxPaused(_ value: Bool) { inboxPaused = value }
     func setMeResponse(_ response: String) { meResponse = response }
@@ -509,6 +526,7 @@ private actor V2PermissionTransport: ClientAPITransport {
             if let meResponse { return reply(meResponse) }
             return reply(#"{"account":{"state":"active"},"features":{},"limits":{},"server":{"id":"server"},"principal":{"person_id":"person","device_id":"device"}}"#)
         }
+        if request.path == "/v2/inbox" { inboxReads += 1 }
         if request.path == "/v2/inbox", inboxPaused {
             throw APIError(status: 403, token: .accountPaused, retryable: false, requestID: nil)
         }
@@ -577,4 +595,11 @@ private actor V2PermissionTransport: ClientAPITransport {
     func changeBatch(after: Rev) async throws -> FeedBatch {
         FeedBatch(changes: [], rev: after, more: false)
     }
+}
+
+private final class CompanyTestAccessChanges: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [ClientAPIAccessState] = []
+    func record(_ state: ClientAPIAccessState) { lock.lock(); recorded.append(state); lock.unlock() }
+    var values: [ClientAPIAccessState] { lock.lock(); defer { lock.unlock() }; return recorded }
 }

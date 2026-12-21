@@ -24,7 +24,9 @@ cached hold on offline cold or archive opening; only a cache without a persisted
 visibility decision may seed its first known hold from bound discovery. Ordinary
 pause and principal updates carry that optional decision unchanged; they do not
 turn unknown into confirmed recovery. A failed durable access write does not
-advance discovery or publish a new access decision.
+advance discovery, company visibility or verified binding. Ordinary runtime
+access gating and its existing change notification still take effect even when
+its save fails.
 Incomplete older discovery responses remain usable for
 legacy view hydration, but never establish or clear company visibility. Existing authenticated-read ordering excludes stale
 responses. Omission alone never clears a known hide. Failed refresh and an independent
