@@ -705,6 +705,7 @@ struct InboxList: View {
     @Binding var selected: InboxSelection?
     @Binding var workspaceTab: InboxWorkspaceTab
     @Binding var search: String
+    @Bindable var sidebarState = InboxSidebarState()
     let lastViewedSelection: InboxSelection?
     let restoreLastViewed: Bool
     let didRestoreLastViewed: () -> Void
@@ -728,19 +729,23 @@ struct InboxList: View {
     @State private var isFetchingOlderPage = false
     @State private var sidebarRefreshArmed = false
     @State private var sortScroll = InboxSortScrollState()
-    @State private var isProgressExpanded = false
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
-    @State private var isRetractedExpanded = false
     @State private var lastViewedReplyTarget: RequestKey?
     /// Set while the restore waits for the last viewed message's answer to
     /// finish sending (see `LastViewedRestorePlan.Step.waitForAnswer`).
     @State private var restoreWaitedForAnswer = false
     @State private var restoreWaitingForMount = false
-    /// How many History entries are shown; see `pagedHistory`.
-    @State private var shownHistory = InboxNormalListProjection.historyPageSize
     // A plain reference: keeping a result must not invalidate the view.
     @State private var listModel = InboxListModel()
+    @State private var didMountSidebar = false
+    @State private var visibleRows = VisibleRows()
+
+    /// The mounted list tracks visibility without making every row update.
+    @MainActor
+    private final class VisibleRows {
+        var ids: Set<InboxNormalListDisplayEntry.ID> = []
+    }
 
     private enum AnimatedRow: Identifiable {
         case progress(InboxRequestRow)
@@ -997,7 +1002,7 @@ struct InboxList: View {
             finishLastViewedRestore()
         case .revealProgress:
             guard let lastViewedSelection else { return }
-            isProgressExpanded = true
+            sidebarState.isProgressExpanded = true
             proxy.scrollTo(InboxListRowScrollTarget(tab: tab, selection: lastViewedSelection), anchor: .center)
             finishLastViewedRestore()
         case .scrollToReplyItem:
@@ -1242,7 +1247,7 @@ struct InboxList: View {
                     store?.dismissProgressFromUser(key, revision: revision)
                 }, markSeen: markSeen,
                 markNoComment: markNoComment),
-            isExpanded: $isRetractedExpanded)
+            isExpanded: $sidebarState.isRetractedExpanded)
     }
 
     @ViewBuilder
@@ -1251,12 +1256,12 @@ struct InboxList: View {
         let projection = projected
         let progressRows = projection.progressRows
         let shownProgressRows = showsProgressPage ? []
-            : ProgressInboxProjection.shown(progressRows, expanded: isProgressExpanded)
+            : ProgressInboxProjection.shown(progressRows, expanded: sidebarState.isProgressExpanded)
         let localReplies = projection.localReplies
         let sections = projection.sections
         let historyIDs = freeHistoryIDs
         let isRepliedList = tab.messageTab == .replied
-        let paged = InboxNormalListProjection.pagedHistory(sections.mixed, shownHistory: shownHistory,
+        let paged = InboxNormalListProjection.pagedHistory(sections.mixed, shownHistory: sidebarState.shownHistory,
             keeping: [selected, lastViewedSelection].compactMap { $0 }) { entry in
             if isRepliedList { return true }
             if case let .heading(heading) = entry { return heading.state == .history }
@@ -1279,7 +1284,7 @@ struct InboxList: View {
             return row.key
         })
         AnimatedInboxRows(rows: desired, rollbackKeys: pending, requestKeys: \.requestKeys,
-                          quietGeneration: shownHistory) {
+                          quietGeneration: sidebarState.shownHistory) {
             shown, shrinking, hasSettled in
             stagedList(for: tab, using: proxy, shown: shown, shrinking: shrinking,
                        progressRowCount: progressRows.count, localReplies: localReplies,
@@ -1371,7 +1376,7 @@ struct InboxList: View {
                         return nil
                     }),
                     rowSurface: rowSurface, actions: InboxProgressActions(store: conversationStore),
-                    isExpanded: $isProgressExpanded)
+                    isExpanded: $sidebarState.isProgressExpanded)
             }
             if tab == .inbox && showsBasicOrderMarker && !showsFreeOrder && normalOrder == .priority {
                 Text("Basic order")
@@ -1385,11 +1390,24 @@ struct InboxList: View {
                 normalListRow(entry, in: tab, localReplies: repliesByParent)
                     .opacity(historyIDs.contains(entry.id) ? 0.7 : 1)
                     .inboxRowMotion(shrinking: shrinking.contains(.normal(entry.id)))
+                    .onScrollVisibilityChange(threshold: 0.1) { visible in
+                        guard workspaceTab == tab else { return }
+                        if visible {
+                            visibleRows.ids.insert(entry.id)
+                        } else {
+                            visibleRows.ids.remove(entry.id)
+                        }
+                        // During teardown the old rows become invisible. Keep
+                        // the last onscreen row until a new viewport reports in.
+                        guard didMountSidebar, isUserScrolling || visible,
+                              let anchor = normalEntries.first(where: { visibleRows.ids.contains($0.id) }) else { return }
+                        sidebarState.scrollAnchors[tab] = anchor.id
+                    }
                     .onAppear {
                         // The page may already reach past shownHistory to a
                         // kept message; the next page starts after it.
                         if entry.id == loadsMoreHistoryAfter {
-                            shownHistory = shownHistoryLimit + InboxNormalListProjection.historyPageSize
+                            sidebarState.shownHistory = shownHistoryLimit + InboxNormalListProjection.historyPageSize
                         }
                     }
             }
@@ -1444,6 +1462,13 @@ struct InboxList: View {
         .toolbarMinimizationRestoration(.automatic, for: .navigationBar)
         .onAppear {
             guard workspaceTab == tab else { return }
+            if !didMountSidebar {
+                didMountSidebar = true
+                if !restoreLastViewed, let anchor = sidebarState.scrollAnchors[tab],
+                   normalEntries.contains(where: { $0.id == anchor }) {
+                    proxy.scrollTo(anchor, anchor: .top)
+                }
+            }
             restoreLastViewed(using: proxy, in: tab)
         }
         .onChange(of: workspaceTab) { _, activeTab in
@@ -1492,7 +1517,7 @@ struct InboxList: View {
                 placement = .normalReplyItem
             } else if desiredNormalEntries.contains(where: { $0.id == .message(selected) }) {
                 placement = .normal
-            } else if isRetractedExpanded, retractionRows.contains(where: { $0.id == selected }) {
+            } else if sidebarState.isRetractedExpanded, retractionRows.contains(where: { $0.id == selected }) {
                 placement = .normal
             } else {
                 return

@@ -629,6 +629,18 @@ struct InboxListRowScrollTarget: Hashable {
     }
 }
 
+/// State that belongs to the mailbox, even when SwiftUI rebuilds the
+/// sidebar on a change between two- and three-column splits.
+@MainActor
+@Observable
+final class InboxSidebarState {
+    var isProgressExpanded = false
+    var isRetractedExpanded = false
+    var shownHistory = InboxNormalListProjection.historyPageSize
+
+    @ObservationIgnored var scrollAnchors: [InboxWorkspaceTab: InboxNormalListDisplayEntry.ID] = [:]
+}
+
 struct InboxSortScrollState {
     struct Context: Equatable {
         let selection: InboxSelection?
@@ -887,7 +899,11 @@ final class InboxNavigationModel {
     var selection: InboxSelection?
     var retainedCardNavigationIDs: [InboxSelection]?
     var preferredCompactColumn: NavigationSplitViewColumn = .sidebar
-    var columnVisibility: NavigationSplitViewVisibility = .automatic
+    // Native visibility values have different meanings for the two layouts.
+    // Keep their bindings independent while SwiftUI replaces one split with the other.
+    var standaloneColumnVisibility: NavigationSplitViewVisibility = .automatic
+    var threadColumnVisibility: NavigationSplitViewVisibility = .automatic
+    let sidebarState = InboxSidebarState()
     var openThread: InboxThreadID?
     var compactThreadPath: [InboxThreadID] = []
     // Native Back clears the detail selection while leaving the thread visible.

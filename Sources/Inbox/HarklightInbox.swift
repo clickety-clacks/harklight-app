@@ -668,7 +668,6 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             guard next != selection else { return }
             if next != nil {
                 splitPresentation.dismissOverlay()
-                if threadID(for: next) != nil { navigation.columnVisibility = .doubleColumn }
             }
             if case let .request(key)? = next {
                 navigate(to: next, openedFrom: listPlace(of: key))
@@ -948,6 +947,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
               selected: navigationSelection,
                   workspaceTab: $navigation.workspaceTab,
                   search: $navigation.search,
+                  sidebarState: navigation.sidebarState,
                   lastViewedSelection: completedThreads?.group(for: lastViewedSelection)?.selection ?? lastViewedSelection,
                   restoreLastViewed: workspaceTab == tab && lastViewedRestore.isActive(in: tab),
                   didRestoreLastViewed: { lastViewedRestore.cancel() },
@@ -1060,29 +1060,27 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     @ViewBuilder
     private func regularInboxSplitView(for tab: InboxWorkspaceTab, inlineChat: Bool,
                                        layout: WorkspaceLayout) -> some View {
-        let splitView = NavigationSplitView(columnVisibility: $navigation.columnVisibility,
-                                            preferredCompactColumn: $navigation.preferredCompactColumn) {
-            inboxSidebar(for: tab, layout: layout)
-        } content: {
-            if let thread = navigation.openThread {
+        if let thread = navigation.openThread {
+            NavigationSplitView(columnVisibility: $navigation.threadColumnVisibility,
+                                preferredCompactColumn: $navigation.preferredCompactColumn) {
+                // Match the two-column Inbox width; the system may still adjust it.
+                inboxSidebar(for: tab, layout: layout)
+                    .navigationSplitViewColumnWidth(ideal: 320)
+            } content: {
                 inboxThread(thread, currentMessage: selection)
                     .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 400)
-            } else {
-                // SwiftUI drops the empty content pane when given a zero width.
-                Color.clear.navigationSplitViewColumnWidth(0)
+            } detail: {
+                inboxDetail(for: tab, inlineChat: inlineChat, layout: layout)
             }
-        } detail: {
-            inboxDetail(for: tab, inlineChat: inlineChat, layout: layout)
-        }
-        Group {
-            // A real framework overlay fixture, including on iPads whose
-            // automatic style keeps adjacent columns in portrait.
-            if UIDiagnostics.shared.enabled &&
-                ProcessInfo.processInfo.arguments.contains("--harklight-test-overlay") {
-                splitView.navigationSplitViewStyle(.prominentDetail)
-            } else {
-                splitView
+            .modifier(InboxSplitStyle())
+        } else {
+            NavigationSplitView(columnVisibility: $navigation.standaloneColumnVisibility,
+                                preferredCompactColumn: $navigation.preferredCompactColumn) {
+                inboxSidebar(for: tab, layout: layout)
+            } detail: {
+                inboxDetail(for: tab, inlineChat: inlineChat, layout: layout)
             }
+            .modifier(InboxSplitStyle())
         }
     }
 
@@ -1283,14 +1281,17 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     navigation.compactThreadCurrentMessage = thread == nil ? nil : next
                 }
                 if navigation.openThread != thread {
+                    if thread == nil {
+                        navigation.standaloneColumnVisibility = navigation.threadColumnVisibility == .all
+                            ? .all : .detailOnly
+                    }
                     navigation.openThread = thread
-                    navigation.columnVisibility = thread == nil ? .all : .doubleColumn
                 }
                 preferredCompactColumn = .detail
             } else {
                 preferredCompactColumn = .sidebar
                 navigation.openThread = nil
-                navigation.columnVisibility = .automatic
+                navigation.standaloneColumnVisibility = .automatic
             }
             reportVisibleDetailFocus()
         }
@@ -1411,5 +1412,19 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
         .tint(HarklightDesignSystem.palette(for: colorScheme).text)
         .environment(\.messageTextSize, messageTextSize)
+    }
+}
+
+private struct InboxSplitStyle: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        // Exercise a native overlay even on simulator sizes where the
+        // automatic style prefers adjacent columns.
+        if UIDiagnostics.shared.enabled &&
+            ProcessInfo.processInfo.arguments.contains("--harklight-test-overlay") {
+            content.navigationSplitViewStyle(.prominentDetail)
+        } else {
+            content
+        }
     }
 }

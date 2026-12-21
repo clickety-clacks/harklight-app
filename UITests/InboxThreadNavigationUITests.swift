@@ -22,25 +22,27 @@ final class InboxThreadNavigationUITests: XCTestCase {
         capture("ipad-individual-inbox-rows")
         second.tap()
         assertMessage("Workshop agenda", in: app)
-        showSidebar(in: app)
-
-        XCTAssertTrue(first.isHittable, app.debugDescription)
+        // A large landscape iPad keeps Inbox beside the thread and message.
+        XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         first.tap()
         assertMessage("Workshop update", in: app)
         let thread = threadList(in: app)
         XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
         assertThreadOrder(in: thread)
         let standalone = row("standalone", in: app)
-        XCTAssertFalse(standalone.isHittable, "Opening a thread should slide the inbox away.")
+        XCTAssertTrue(standalone.isHittable, "A large landscape iPad shows Inbox, thread and message together.")
         capture("ipad-thread-and-message")
 
         row("thread-answered", in: thread).tap()
         assertMessage("Workshop confirmation", in: app)
         capture("ipad-answered-message")
 
+        hideSidebar(in: app)
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: false, timeout: 5), app.debugDescription)
+        XCTAssertTrue(thread.isHittable, app.debugDescription)
+        capture("ipad-inbox-hidden")
         showSidebar(in: app)
-        XCTAssertTrue(standalone.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(standalone.isHittable)
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         capture("ipad-inbox-revealed")
 
         standalone.tap()
@@ -104,6 +106,391 @@ final class InboxThreadNavigationUITests: XCTestCase {
         capture(isPad ? "ipad-thread-dark" : "iphone-thread-dark")
     }
 
+    func testIPhoneReopensInboxFromRepeatedThreadVisits() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Requires iPhone.") }
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch()
+        defer { app.terminate() }
+        let inbox = app.collectionViews.containing(.any, identifier: "request-row-standalone").firstMatch
+        let thread = threadList(in: app)
+
+        for (visit, member) in ["thread-open", "thread-next"].enumerated() {
+            let item = row(member, in: inbox)
+            XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
+            item.tap()
+            assertMessage(visit == 0 ? "Workshop update" : "Workshop agenda", in: app)
+            capture("iphone-thread-reopen-\(visit)-detail")
+            goBack(in: app)
+            XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+            capture("iphone-thread-reopen-\(visit)-thread")
+            goBack(in: app)
+            capture("iphone-thread-reopen-\(visit)-inbox")
+            XCTAssertTrue(row("standalone", in: inbox).wait(for: \.isHittable, toEqual: true, timeout: 5),
+                          app.debugDescription)
+        }
+    }
+
+    func testIPadReopensInboxWithSidebarButtonAndEdgeSwipe() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Requires iPad.") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch()
+        defer { app.terminate() }
+        let inbox = app.collectionViews.containing(.any, identifier: "request-row-standalone").firstMatch
+        let standalone = row("standalone", in: inbox)
+        let thread = threadList(in: app)
+
+        open("thread-open", in: app)
+        assertMessage("Workshop update", in: app)
+        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        // A large landscape iPad shows Inbox, thread and message together.
+        XCTAssertTrue(standalone.isHittable, app.debugDescription)
+        hideSidebar(in: app)
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: false, timeout: 5), app.debugDescription)
+        capture("ipad-thread-reopen-before-button")
+        showSidebar(in: app)
+        capture("ipad-thread-reopen-after-button")
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        let second = row("thread-next", in: inbox)
+        XCTAssertTrue(second.isHittable)
+        second.tap()
+        assertMessage("Workshop agenda", in: app)
+        XCTAssertTrue(standalone.isHittable, app.debugDescription)
+        hideSidebar(in: app)
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: false, timeout: 5), app.debugDescription)
+
+        capture("ipad-thread-reopen-before-edge")
+        let window = app.windows.firstMatch
+        let leadingEdge = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.44))
+        leadingEdge.withOffset(CGVector(dx: 2, dy: 0)).press(
+            forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.36, dy: 0.44)),
+            withVelocity: .slow, thenHoldForDuration: 0)
+        capture("ipad-thread-reopen-after-edge")
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+
+        XCUIDevice.shared.orientation = .portrait
+        if !standalone.isHittable { showSidebar(in: app) }
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        capture("ipad-thread-reopen-portrait")
+        standalone.tap()
+        assertMessage("Visitor hours", in: app)
+    }
+
+    func testIPadKeepsLongInboxPositionAcrossColumnChanges() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Requires iPad.") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch(scenario: "--harklight-test-inbox-sort-thread")
+        defer { app.terminate() }
+        let list = app.collectionViews.matching(NSPredicate(format: "identifier != %@", "inbox-thread-list"))
+            .firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5), app.debugDescription)
+        let fillers = (1...18).map { list.buttons["request-row-filler-\($0)"] }
+        let member = list.buttons["request-row-thread-6"]
+        XCTAssertTrue(fillers[0].waitForExistence(timeout: 5), app.debugDescription)
+        guard let top = fillers.first(where: \.isHittable) else {
+            return XCTFail("No Inbox message is visible. \(app.debugDescription)")
+        }
+        // Scroll the long Inbox until its first visible row is gone and a thread member is in view.
+        for _ in 0..<8 where top.isHittable || !member.isHittable {
+            list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+                .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
+        }
+        XCTAssertFalse(top.isHittable, "The Inbox is scrolled away from its first rows.")
+        XCTAssertTrue(member.isHittable, app.debugDescription)
+        // The first visible row can sit under the status bar; use the last one, fully in view.
+        guard let standalone = fillers.last(where: \.isHittable) else {
+            return XCTFail("No standalone message is visible after scrolling. \(app.debugDescription)")
+        }
+
+        func record(_ step: String) -> CGFloat {
+            let note = "step=\(step) member.minY=\(member.frame.minY) "
+                + "standalone=\(standalone.identifier) standalone.minY=\(standalone.frame.minY) list=\(list.frame)"
+            print("INBOX_POSITION " + note)
+            let attachment = XCTAttachment(string: note)
+            attachment.name = "inbox-position-" + step
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            capture("ipad-long-inbox-" + step)
+            return standalone.frame.minY
+        }
+
+        standalone.tap()
+        assertMessage("Inbox message", in: app)
+        let start = record("standalone")
+        member.tap()
+        assertMessage("Thread message 6", in: app)
+        XCTAssertTrue(threadList(in: app).waitForExistence(timeout: 5), app.debugDescription)
+        // The new split restores the Inbox to a row anchor, not a pixel offset: the
+        // previously visible standalone row stays in view and the Inbox stays scrolled.
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5),
+                      "The Inbox keeps its scrolled rows when the thread column appears.")
+        XCTAssertFalse(top.isHittable)
+        let threaded = record("thread")
+        standalone.tap()
+        assertMessage("Inbox message", in: app)
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5),
+                      "The Inbox keeps its scrolled rows when the thread column closes.")
+        XCTAssertFalse(top.isHittable)
+        let back = record("standalone-again")
+        print("INBOX_POSITION offsets thread=\(threaded - start) back=\(back - start)")
+
+        // After both replacements, the Inbox's native search still takes focus and keyboard input.
+        let field = app.searchFields.firstMatch
+        if !field.isHittable {
+            let searchButton = app.buttons.matching(
+                NSPredicate(format: "label IN %@", ["Search", "Search messages"])).firstMatch
+            XCTAssertTrue(searchButton.waitForExistence(timeout: 5), app.debugDescription)
+            searchButton.tap()
+        }
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        if !app.keyboards.firstMatch.exists { field.tap() }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        field.typeText("Thread message 6")
+        XCTAssertTrue(member.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(standalone.exists, "Search filters the Inbox to the typed message.")
+        capture("ipad-long-inbox-search-after-replacement")
+    }
+
+    func testIPadReopensOverlayAfterAnswersAndMailboxSwitches() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Requires iPad.") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch(extraArguments: ["--harklight-ui-diagnostics", "--harklight-test-overlay",
+                                          "--harklight-test-settle-thread-answer"])
+        defer { app.terminate() }
+        let sidebar = app.collectionViews.containing(.any, identifier: "request-row-standalone").firstMatch
+        let standalone = row("standalone", in: sidebar)
+
+        for (id, title) in [("thread-open", "Workshop update"), ("thread-next", "Workshop agenda")] {
+            if !standalone.isHittable { showSidebar(in: app) }
+            let source = row(id, in: sidebar)
+            XCTAssertTrue(source.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+            source.tap()
+            assertMessage(title, in: app)
+            let noComment = app.buttons["request-no-comment"]
+            // Wait until the closing sidebar overlay no longer covers the answer controls.
+            XCTAssertTrue(noComment.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+            noComment.tap()
+            let selected = expectation(for: NSPredicate(format: "value != %@", "Not selected"), evaluatedWith: noComment)
+            wait(for: [selected], timeout: 5)
+            app.buttons["request-finish"].tap()
+            capture("ipad-overlay-after-answer-" + id)
+            assertNoCommentCompleted(in: app)
+
+            // The overlay starts full width; the system shows the thread first, then Inbox.
+            revealInboxThroughThread(standalone, threadRow: id, in: app, name: "ipad-overlay-reopened-" + id)
+            XCTAssertFalse(source.isHittable)
+
+            workspaceTab("Replied", in: app).tap()
+            // Once every member is answered, Replied gathers the thread into one entry
+            // that opens its newest message.
+            let gathered = id == "thread-next"
+            let repliedMarker = gathered ? "replied-thread-row" : "request-row-thread-answered"
+            let replied = app.collectionViews.matching(NSPredicate(format: "identifier != %@", "inbox-thread-list"))
+                .containing(.any, identifier: repliedMarker).firstMatch
+            let completed = gathered ? replied.descendants(matching: .any)["replied-thread-row"].firstMatch
+                : row(id, in: replied)
+            let opened = gathered ? ("thread-open", "Workshop update") : (id, title)
+            XCTAssertTrue(completed.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+            completed.tap()
+            assertMessage(opened.1, in: app)
+            if gathered {
+                // Replied restores its remembered thread-open selection, which the gathered row
+                // also opens, so the unchanged selection leaves the overlays; tapping the message closes them.
+                capture("ipad-overlay-replied-gathered-over-message")
+                app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+                XCTAssertTrue(completed.wait(for: \.isHittable, toEqual: false, timeout: 5), app.debugDescription)
+            }
+            // Opened from Replied into a full-width thread message: thread first, then the mailbox.
+            revealInboxThroughThread(completed, threadRow: opened.0, in: app,
+                                     name: "ipad-overlay-reopened-replied-" + id)
+
+            workspaceTab("Inbox", in: app).tap()
+            if !standalone.isHittable { showSidebar(in: app) }
+            XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        }
+    }
+
+    func testDuoReopensInboxAcrossWidthChangesWithAThreadOpen() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("Requires a host that fits both portrait Duo viewport fixtures.")
+        }
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(extraArguments: ["--harklight-ui-diagnostics",
+                                          "--harklight-test-viewport=duo-unfolded-portrait",
+                                          "--harklight-test-resize-to=duo-folded-portrait",
+                                          "--harklight-test-settle-thread-answer"])
+        defer {
+            XCUIDevice.shared.orientation = .portrait
+            app.terminate()
+        }
+
+        let inbox = app.collectionViews.containing(.any, identifier: "request-row-standalone").firstMatch
+        let standalone = row("standalone", in: inbox)
+        let thread = threadList(in: app)
+        assertDuoViewportWidth(669, in: app)
+        if !standalone.isHittable { showSidebar(in: app) }
+        let openMessage = row("thread-open", in: inbox)
+        XCTAssertTrue(openMessage.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        openMessage.tap()
+        assertMessage("Workshop update", in: app)
+        // The system opens a threaded message full width at this size.
+        XCTAssertFalse(standalone.isHittable, app.debugDescription)
+        capture("iphone-duo-unfolded-thread-open")
+
+        resizeDuoViewport(to: 466, in: app)
+        assertMessage("Workshop update", in: app)
+        goBack(in: app)
+        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        capture("iphone-duo-folded-thread-back")
+        goBack(in: app)
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        capture("iphone-duo-folded-inbox-back")
+
+        openMessage.tap()
+        assertMessage("Workshop update", in: app)
+        resizeDuoViewport(to: 669, in: app)
+        assertMessage("Workshop update", in: app)
+        revealInboxThroughThread(standalone, threadRow: "thread-open", in: app, name: "iphone-duo-unfolded-reopen")
+        recordInboxWidth(inbox, step: "unfolded-reopen")
+
+        let next = row("thread-next", in: inbox)
+        XCTAssertTrue(next.isHittable, app.debugDescription)
+        next.tap()
+        assertMessage("Workshop agenda", in: app)
+        closeThreadOverlay(showing: "thread-next", in: app,
+                           tapping: app.descendants(matching: .any)["workspace-test-viewport"].firstMatch,
+                           name: "iphone-duo-unfolded-pick-from-inbox")
+        let noComment = app.buttons["request-no-comment"]
+        // Wait until the closing sidebar overlay no longer covers the answer controls.
+        XCTAssertTrue(noComment.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        noComment.tap()
+        let selected = expectation(for: NSPredicate(format: "value != %@", "Not selected"), evaluatedWith: noComment)
+        wait(for: [selected], timeout: 5)
+        app.buttons["request-finish"].tap()
+        assertNoCommentCompleted(in: app)
+
+        revealInboxThroughThread(standalone, threadRow: "thread-next", in: app, name: "iphone-duo-unfolded-after-answer")
+        XCTAssertFalse(next.isHittable)
+        workspaceTab("Replied", in: app).tap()
+        let replied = app.collectionViews.containing(.any, identifier: "request-row-thread-answered").firstMatch
+        let answered = row("thread-next", in: replied)
+        if !answered.isHittable { showSidebar(in: app) }
+        XCTAssertTrue(answered.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        answered.tap()
+        assertMessage("Workshop agenda", in: app)
+        capture("iphone-duo-unfolded-replied-message")
+
+        resizeDuoViewport(to: 466, in: app)
+        assertMessage("Workshop agenda", in: app)
+        goBack(in: app)
+        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        goBack(in: app)
+        XCTAssertTrue(answered.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        capture("iphone-duo-folded-replied-back")
+        resizeDuoViewport(to: 669, in: app)
+        if !answered.isHittable { showSidebar(in: app) }
+        XCTAssertTrue(answered.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        workspaceTab("Inbox", in: app).tap()
+        if !standalone.isHittable { showSidebar(in: app) }
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        capture("iphone-duo-unfolded-inbox-after-replied")
+    }
+
+    func testDuoStandaloneReopensInboxOnFirstNativeAction() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("Requires a host that fits both portrait Duo viewport fixtures.")
+        }
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(extraArguments: ["--harklight-ui-diagnostics", "--harklight-test-viewport=duo-folded-portrait",
+                                          "--harklight-test-resize-to=duo-unfolded-portrait"])
+        defer { app.terminate() }
+
+        assertDuoViewportWidth(466, in: app)
+        let standalone = row("standalone", in: app)
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        standalone.tap()
+        assertMessage("Visitor hours", in: app)
+        resizeDuoViewport(to: 669, in: app)
+        assertMessage("Visitor hours", in: app)
+        XCTAssertFalse(threadList(in: app).isHittable)
+
+        var neededSecondAction: [String] = []
+        for action in ["button", "edge"] {
+            if standalone.isHittable {
+                let hide = app.navigationBars["Harklight"].buttons["Hide Sidebar"].firstMatch
+                XCTAssertTrue(hide.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+                hide.tap()
+            }
+            XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: false, timeout: 5), app.debugDescription)
+            capture("iphone-duo-standalone-before-" + action)
+            let reveal = {
+                if action == "button" {
+                    self.showSidebar(in: app)
+                } else {
+                    let viewport = app.descendants(matching: .any)["workspace-test-viewport"].firstMatch
+                    let start = viewport.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.44))
+                        .withOffset(CGVector(dx: 2, dy: 0))
+                    let end = viewport.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.44))
+                    start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+                }
+            }
+            reveal()
+            let visibleOnFirst = standalone.wait(for: \.isHittable, toEqual: true, timeout: 3)
+            capture("iphone-duo-standalone-first-" + action)
+            if !visibleOnFirst {
+                neededSecondAction.append(action)
+                reveal()
+                let visibleOnSecond = standalone.wait(for: \.isHittable, toEqual: true, timeout: 5)
+                capture("iphone-duo-standalone-second-" + action)
+                XCTAssertTrue(visibleOnSecond, app.debugDescription)
+            }
+            assertMessage("Visitor hours", in: app)
+        }
+        XCTAssertEqual(neededSecondAction, [], "The Inbox must open on the first native action.")
+    }
+
+    /// On the unfolded Duo a threaded message starts full width. The system's
+    /// first reveal shows the thread over the message; the next shows the Inbox.
+    private func revealInboxThroughThread(_ inboxRow: XCUIElement, threadRow id: String,
+                                          in app: XCUIApplication, name: String) {
+        XCTAssertFalse(inboxRow.isHittable, app.debugDescription)
+        tapHittableShowSidebar(in: app)
+        XCTAssertTrue(row(id, in: threadList(in: app)).wait(for: \.isHittable, toEqual: true, timeout: 5),
+                      app.debugDescription)
+        XCTAssertFalse(inboxRow.isHittable, "The first native reveal shows the thread.")
+        capture(name + "-thread")
+        tapHittableShowSidebar(in: app)
+        XCTAssertTrue(inboxRow.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        capture(name + "-inbox")
+    }
+
+    private func tapHittableShowSidebar(in app: XCUIApplication) {
+        let buttons = app.buttons.matching(identifier: "Show Sidebar")
+        XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        guard let control = buttons.allElementsBoundByIndex.first(where: \.isHittable) else {
+            return XCTFail("No hittable Show Sidebar button. \(app.debugDescription)")
+        }
+        control.tap()
+    }
+
+    private func recordInboxWidth(_ inbox: XCUIElement, step: String) {
+        let width = inbox.frame.width
+        print("DUO_INBOX_WIDTH \(step) \(width)")
+        let attachment = XCTAttachment(string: "Inbox width at \(step): \(width) pt")
+        attachment.name = "duo-inbox-width-" + step
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func resizeDuoViewport(to width: CGFloat, in app: XCUIApplication) {
+        app.buttons["workspace-viewport-resize"].tap()
+        assertDuoViewportWidth(width, in: app)
+    }
+
+    private func assertDuoViewportWidth(_ width: CGFloat, in app: XCUIApplication) {
+        let viewport = app.descendants(matching: .any)["workspace-test-viewport"].firstMatch
+        XCTAssertTrue(viewport.wait(for: \.frame.size.width, toEqual: width, timeout: 5), app.debugDescription)
+    }
+
     func testCompletedThreadInReplied() {
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
@@ -143,7 +530,7 @@ final class InboxThreadNavigationUITests: XCTestCase {
             assertCurrent(id, in: thread)
         }
 
-        if isPad { showSidebar(in: app) } else { goBack(in: app) }
+        if isPad { if !group.isHittable { showSidebar(in: app) } } else { goBack(in: app) }
         XCTAssertTrue(group.waitForExistence(timeout: 5))
         XCTAssertTrue(group.isHittable)
         open("done-standalone", in: app)
@@ -262,6 +649,32 @@ final class InboxThreadNavigationUITests: XCTestCase {
         let back = workspaceBackButton(in: app)
         XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
         back.tap()
+    }
+
+    /// Picking a message from Inbox while its thread split is open leaves the thread over
+    /// the message, as the system does in overlay mode. Tapping the message closes it.
+    private func closeThreadOverlay(showing id: String, in app: XCUIApplication, tapping area: XCUIElement,
+                                    name: String) {
+        let member = row(id, in: threadList(in: app))
+        XCTAssertTrue(member.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        capture(name + "-thread-over-message")
+        area.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertTrue(member.wait(for: \.isHittable, toEqual: false, timeout: 5), app.debugDescription)
+    }
+
+    private func assertNoCommentCompleted(in app: XCUIApplication) {
+        let status = app.descendants(matching: .any)["request-no-comment-status"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(status.value as? String, "Completed", app.debugDescription)
+    }
+
+    private func hideSidebar(in app: XCUIApplication) {
+        let buttons = app.buttons.matching(identifier: "Hide Sidebar")
+        XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        guard let control = buttons.allElementsBoundByIndex.first(where: \.isHittable) else {
+            return XCTFail("No hittable Hide Sidebar button. \(app.debugDescription)")
+        }
+        control.tap()
     }
 
     private func showSidebar(in app: XCUIApplication) {

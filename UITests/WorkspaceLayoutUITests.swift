@@ -276,6 +276,94 @@ final class WorkspaceLayoutUITests: XCTestCase {
         capture("\(name)-chat-keyboard", app)
     }
 
+    func testDuoStandaloneFoldLayoutAndBrand() throws {
+        try exerciseDuoLayout(message: "dated-message", title: "Dated Inbox message",
+                              scenario: "--harklight-test-inbox-sort-reply", label: "standalone")
+    }
+
+    func testDuoThreadFoldLayoutAndBrand() throws {
+        try exerciseDuoLayout(message: "thread-open", title: "Workshop update",
+                              scenario: "--harklight-test-thread-navigation", label: "threaded")
+    }
+
+    private func exerciseDuoLayout(message: String, title: String, scenario: String, label: String) throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("Uses an iPad simulator to fit the unfolded and folded portrait Duo viewports.")
+        }
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-fyi-list", scenario, "--harklight-ui-diagnostics",
+                               "--harklight-test-viewport=duo-unfolded-portrait",
+                               "--harklight-test-resize-to=duo-folded-portrait"]
+        app.launch()
+        defer { app.terminate() }
+        let viewport = app.descendants(matching: .any)["workspace-test-viewport"].firstMatch
+        let brand = app.descendants(matching: .any)["inbox-brand"].firstMatch
+        let inboxList = app.collectionViews.matching(NSPredicate(format: "identifier != %@", "inbox-thread-list"))
+            .containing(.any, identifier: "request-row-" + message).firstMatch
+        let item = inboxList.descendants(matching: .any)["request-row-" + message].firstMatch
+        let detail = app.scrollViews["message-card-scroll"].firstMatch
+        let heading = app.buttons["request-heading"].firstMatch
+        let toggle = app.buttons["Show Sidebar"].firstMatch
+        let resize = app.buttons["workspace-viewport-resize"].firstMatch
+
+        func record(_ state: String) {
+            capture("duo-\(label)-\(state)", app)
+            let listFrame = inboxList.exists ? String(describing: inboxList.frame) : "absent"
+            let detailFrame = detail.exists ? String(describing: detail.frame) : "absent"
+            let brandFrame = brand.exists ? String(describing: brand.frame) : "absent"
+            let attachment = XCTAttachment(string:
+                "viewport=\(viewport.frame) inbox=\(listFrame) detail=\(detailFrame) brand=\(brandFrame)\n" +
+                "Sidebar visible: \(item.isHittable), brand hittable: \(brand.isHittable)")
+            attachment.name = "measurements-duo-\(label)-\(state)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+
+        XCTAssertTrue(viewport.wait(for: \.frame.size.width, toEqual: 669, timeout: 5), app.debugDescription)
+        if !item.isHittable, toggle.waitForExistence(timeout: 3) { toggle.tap() }
+        record("unfolded-inbox")
+        XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        XCTAssertTrue(brand.isHittable, app.debugDescription)
+        item.tap()
+        XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(heading.label.contains(title), app.debugDescription)
+        record("unfolded-selected")
+
+        for pass in 1...2 {
+            resize.tap()
+            XCTAssertTrue(viewport.wait(for: \.frame.size.width, toEqual: 466, timeout: 5), app.debugDescription)
+            record("folded-selected-\(pass)")
+            XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(heading.label.contains(title), app.debugDescription)
+
+            resize.tap()
+            XCTAssertTrue(viewport.wait(for: \.frame.size.width, toEqual: 669, timeout: 5), app.debugDescription)
+            record("unfolded-selected-\(pass)")
+            XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(heading.label.contains(title), app.debugDescription)
+        }
+
+        if !item.isHittable {
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5), app.debugDescription)
+            toggle.tap()
+        }
+        if label == "threaded" {
+            // The thread opens full width here; the system shows the thread first, then Inbox.
+            let thread = app.collectionViews["inbox-thread-list"].firstMatch
+            XCTAssertTrue(thread.descendants(matching: .any)["request-row-" + message].firstMatch
+                .wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+            XCTAssertFalse(item.isHittable, app.debugDescription)
+            record("unfolded-reopened-thread")
+            let shown = app.buttons.matching(identifier: "Show Sidebar").allElementsBoundByIndex.first(where: \.isHittable)
+            XCTAssertNotNil(shown, app.debugDescription)
+            shown?.tap()
+        }
+        record("unfolded-reopened")
+        XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        XCTAssertTrue(brand.isHittable, app.debugDescription)
+    }
+
     private func openViewport(_ name: String, size: CGSize, resizeTo: String? = nil) throws -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples", "--harklight-ui-diagnostics",

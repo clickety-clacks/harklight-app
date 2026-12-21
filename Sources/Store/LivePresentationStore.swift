@@ -2422,6 +2422,24 @@ final class LivePresentationStore {
     }
 
     private func sendAnswerOperationForUserTap(_ intentID: UUID, request: RequestKey) {
+#if DEBUG
+        if profileContext.identity.trustedRelayAuthority == ExactText("fixture.invalid"),
+           ProcessInfo.processInfo.arguments.contains("--harklight-test-settle-thread-answer") {
+            Task { [weak self] in
+                guard let self else { return }
+                let snapshot = try attentionStore.snapshot(context: profileContext)
+                guard let answer = snapshot.intents[intentID], answer.isNoComment else { return }
+                let sequence = snapshot.cursor + 1
+                try attentionStore.recordAcceptedOperation(intentID, operationID: answer.operationID,
+                                                           terminalSequence: sequence, context: profileContext)
+                _ = try attentionStore.apply(RelayEvent(sequence: sequence,
+                    body: .terminal(request, .noComment, nil), accountAnswerOutcome: .noComment),
+                    context: profileContext)
+                try refreshFromDurableStore()
+            }
+            return
+        }
+#endif
         beginRefresh()
         Task { [weak self] in
             guard let self else { return }
