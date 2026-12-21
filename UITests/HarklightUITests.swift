@@ -38,7 +38,7 @@ final class HarklightUITests: XCTestCase {
             let app = try await launchSignup(host)
             defer { app.terminate() }
             try selectServer("https://localhost:\(host.portForCapture)", in: app)
-            XCTAssertTrue(app.descendants(matching: .any)["sign-in-server-destination"].firstMatch.waitForExistence(timeout: 15), app.debugDescription)
+            XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "sign-in-server-destination").firstMatch.waitForExistence(timeout: 15), app.debugDescription)
             XCTAssertEqual(app.buttons["sign-in-server-company"].exists, company)
             XCTAssertEqual(app.secureTextFields["sign-in-code"].exists, ownerCode)
             XCTAssertFalse(app.buttons["hosted-sign-up"].exists)
