@@ -15,7 +15,7 @@ enum InboxThreadHeading {
         let id = value.trimmingCharacters(in: .whitespacesAndNewlines)
         let hexDigits = id.filter { $0 != "-" }
         guard hexDigits.count >= 16 else { return false }
-        return id.allSatisfy { $0 == "-" || $0.isHexDigit }
+        return id.allSatisfy { $0 == "-" || $0.isASCII && $0.isHexDigit }
     }
 
     /// The completed-thread row shows its newest message's title, never the

@@ -112,7 +112,7 @@ final class InboxThreadNavigationUITests: XCTestCase {
         // Opaque values give way to the oldest message's title; anything else is shown as-is.
         let hidden = ["3f2b8c1e-9a4d-4e7b-8c15-0d6a7e2f9b34", "3F2B8C1E-9A4D-4E7B-8C15-0D6A7E2F9B34",
                       "a1b2-c3d4-e5f6-0718", "a1b2c3d4e5f60718ab"]
-        let shown = ["abc-def-1234", "release-2026"]
+        let shown = ["abc-def-1234", "release-2026", "ＡＢＣＤＥＦ１２３４５６７８９０"]
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         for value in hidden + shown {
             let thread = openThread(extraArguments: ["--harklight-test-thread-name=" + value])
