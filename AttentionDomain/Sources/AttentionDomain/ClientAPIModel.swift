@@ -894,6 +894,14 @@ public struct APIMe: Equatable, Sendable {
         matchesEnrollment(identity, expectedServerID: expectedServerID) ? companyLocked : nil
     }
 
+    /// Nil means this read does not change a previously known visibility decision.
+    public func companyMessageVisibilityHidden(for identity: ProfileIdentity,
+                                               expectedServerID: ExactText? = nil) -> Bool? {
+        guard matchesEnrollment(identity, expectedServerID: expectedServerID) else { return nil }
+        if companyLocked == true { return true }
+        return accountState == "active" ? false : nil
+    }
+
     public init(json: JSONValue) throws {
         let reader = try Reader(json, "me")
         let account = try reader.optionalObject("account")

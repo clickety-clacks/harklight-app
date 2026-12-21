@@ -17,6 +17,7 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
     private var updateRequired = false
     private var current: ClientAPIAccessState = .available
     private var messagesHiddenForCompanyLock = false
+    private var companyAccessPrincipal: APIPushPrincipal?
     private var closed = false
     private var generation = 0
     private var nextMeCheck = 0
@@ -83,14 +84,17 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
     }
 
     func restorePause(from model: ServerModelV2Store, savedMePaused: Bool,
-                      savedCompanyLocked: Bool? = nil, errors: any ErrorLogging) {
+                      savedCompanyLocked: Bool? = nil, savedCompanyPrincipal: APIPushPrincipal? = nil,
+                      errors: any ErrorLogging) {
         lock.withLock {
             self.model = model
             self.errors = errors
             messagesHiddenForCompanyLock = model.snapshot.companyMessagesHidden == true
+            companyAccessPrincipal = model.snapshot.companyAccessPrincipal
         }
         let paused = model.snapshot.accountPaused == true || savedMePaused
-        update(paused ? .paused : nil, companyMessagesHidden: savedCompanyLocked == true ? true : nil)
+        update(paused ? .paused : nil, companyMessagesHidden: savedCompanyLocked == true ? true : nil,
+               acceptedCompanyPrincipal: savedCompanyPrincipal)
     }
 
     func pause() { update(.paused) }
@@ -104,24 +108,22 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
         case "paused": .paused
         default: nil
         }
-        let matchesEnrollment = identity.map { me.matchesEnrollment($0, expectedServerID: expectedServerID) } ?? false
-        let knownCompanyLock = matchesEnrollment ? me.companyLocked : nil
-        let hidden: Bool?
-        if knownCompanyLock == true {
-            hidden = true
-        } else if matchesEnrollment, me.accountState == "active" {
-            hidden = false
-        } else {
-            hidden = nil
+        let expectedServerID = expectedServerID ?? lock.withLock { companyAccessPrincipal?.serverID }
+        let hidden = identity.flatMap {
+            me.companyMessageVisibilityHidden(for: $0, expectedServerID: expectedServerID)
+        }
+        let acceptedPrincipal = identity.flatMap {
+            me.matchesEnrollment($0, expectedServerID: expectedServerID) ? me.pushPrincipal : nil
         }
         return update(next, meCheck: check, companyMessagesHidden: hidden,
-                      progressKindEnabled: me.features["progress_kind"] == true,
+                      acceptedCompanyPrincipal: acceptedPrincipal, progressKindEnabled: me.features["progress_kind"] == true,
                       requiresAppUpdate: Self.requiresAppUpdate(minimum: me.minimumIOSAppBuild))
     }
 
     @discardableResult
     private func update(_ next: ClientAPIAccessState?, meCheck: MeCheck? = nil,
-                        companyMessagesHidden: Bool? = nil, progressKindEnabled: Bool? = nil, requiresAppUpdate: Bool = false) -> Bool {
+                        companyMessagesHidden: Bool? = nil, acceptedCompanyPrincipal: APIPushPrincipal? = nil,
+                        progressKindEnabled: Bool? = nil, requiresAppUpdate: Bool = false) -> Bool {
         var appUpdateChanged = false
         let result: (accepted: Bool, changed: Bool, saveError: (any Error)?, errors: any ErrorLogging) = lock.withLock {
             guard !closed, current != .revoked else { return (false, false, nil, errors) }
@@ -136,15 +138,18 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
             }
             let next = next ?? current
             let hidden = companyMessagesHidden ?? messagesHiddenForCompanyLock
-            guard current != next || hidden != messagesHiddenForCompanyLock else {
+            let principal = acceptedCompanyPrincipal ?? companyAccessPrincipal
+            guard current != next || hidden != messagesHiddenForCompanyLock || principal != companyAccessPrincipal else {
                 return (true, false, nil, errors)
             }
             current = next
             messagesHiddenForCompanyLock = hidden
+            companyAccessPrincipal = principal
             generation += 1
             do {
                 if next != .revoked {
-                    try model?.saveAccountAccess(paused: next == .paused, companyMessagesHidden: hidden)
+                    try model?.saveAccountAccess(paused: next == .paused, companyMessagesHidden: hidden,
+                                                 companyAccessPrincipal: principal)
                 }
                 return (true, true, nil, errors)
             } catch {

@@ -15,7 +15,12 @@ hold. False is authoritative absence on a supported store; omission is unknown.
 The App accepts the signal only for the matching enrolled person/device and
 established Server context. Once established, that identity is retained across
 missing or mismatched refresh replies; those replies cannot replace the accepted
-Server binding or saved `/v2/me` used on cold/archive reopening. Existing authenticated-read ordering excludes stale
+Server binding or saved `/v2/me` used on cold/archive reopening. Company-access
+identity is persisted independently of ordinary push registration metadata, so
+inactive push reconciliation or removal cannot replace it. Existing inactive
+authenticated reads can also update that profile's known visibility without an
+additional request. Incomplete older discovery responses remain usable for
+legacy view hydration, but never establish or clear company visibility. Existing authenticated-read ordering excludes stale
 responses. Omission alone never clears a known hide. Failed refresh and an independent
 remaining pause keep it hidden. Visibility returns after fresh matching authenticated `account.state: "active"`
 when that same response does not report `company_locked: true`. An explicit false

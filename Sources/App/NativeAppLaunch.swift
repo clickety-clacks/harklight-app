@@ -1060,7 +1060,7 @@ final class NativeAppLaunch {
                                                      replyItemAreaDefaults: .standard)
         presentation.companyMessagesHidden = model.snapshot.companyMessagesHidden == true ||
             savedMe?.companyLock(for: context.identity,
-                expectedServerID: model.snapshot.pushPrincipal?.serverID) == true
+                expectedServerID: model.snapshot.companyAccessPrincipal?.serverID) == true
         return presentation
     }
 
@@ -1216,7 +1216,7 @@ final class NativeAppLaunch {
             let model = ClientAPIv2Connection.loadModel(in: directory)
             let hidden = model.snapshot.companyMessagesHidden == true ||
                 ClientAPIv2Connection.savedMe(in: directory, matching: context.identity, model: model.snapshot)?
-                    .companyLock(for: context.identity, expectedServerID: model.snapshot.pushPrincipal?.serverID) == true
+                    .companyLock(for: context.identity, expectedServerID: model.snapshot.companyAccessPrincipal?.serverID) == true
             return (store, fileStorage, model, hidden)
         }.value
         guard activationGeneration == generation else { return }
@@ -1398,6 +1398,9 @@ final class NativeAppLaunch {
         lifecycle.onV2AccountAccessChanged = { [weak self] access, context in
             self?.applyV2AccountAccess(access, for: context)
         }
+        lifecycle.onCompanyMessageVisibilityChanged = { [weak self] identity, hidden in
+            self?.applyCompanyMessageVisibility(hidden, for: identity)
+        }
         lifecycle.onV2FeedOpened = { [weak self] context, attempt in
             self?.applyV2FeedOpening(for: context, attempt: attempt)
         }
@@ -1477,6 +1480,13 @@ final class NativeAppLaunch {
     func refreshForForegroundActivation() async {
         foregroundActivationPushCheckPending = true
         await refreshLive()
+    }
+
+    private func applyCompanyMessageVisibility(_ hidden: Bool, for identity: ProfileIdentity) {
+        for presentation in [inboxPresentation, disconnectedArchive, selectedArchivedPresentation].compactMap({ $0 })
+            where presentation.notificationContext.identity == identity {
+            presentation.companyMessagesHidden = hidden
+        }
     }
 
     func applyV2AccountAccess(_ access: ClientAPIAccessState, for context: ProfileContext) {

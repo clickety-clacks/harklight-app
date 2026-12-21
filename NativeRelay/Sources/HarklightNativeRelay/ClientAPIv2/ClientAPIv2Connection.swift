@@ -98,9 +98,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         let savedMe = directory.flatMap {
             Self.savedMe(in: $0, matching: context.identity, model: model.snapshot)
         }
-        establishedMeServerID = model.snapshot.pushPrincipal.flatMap {
-            $0.personID == context.identity.personID && $0.deviceID == context.identity.deviceID ? $0.serverID : nil
-        } ?? savedMe?.pushPrincipal?.serverID
+        establishedMeServerID = Self.companyAccessServerID(for: context.identity, model: model.snapshot, savedMe: savedMe)
         Self.saveHandoffCaptionFeature(savedMe?.handoffCaptionsEnabled == true, model: model, errors: errors)
         let access = (transport as? ClientAPIAccess) ?? ClientAPIAccess(transport: transport)
         self.access = access
@@ -223,7 +221,10 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         access.restoreAppMinimum(from: savedMe)
         access.restorePause(from: model, savedMePaused: savedMe?.accountState == "paused",
                             savedCompanyLocked: savedMe?.companyLock(for: context.identity,
-                                expectedServerID: model.snapshot.pushPrincipal?.serverID), errors: errors)
+                                expectedServerID: establishedMeServerID),
+                            savedCompanyPrincipal: savedMe.flatMap {
+                                $0.matchesEnrollment(context.identity, expectedServerID: establishedMeServerID) ? $0.pushPrincipal : nil
+                            }, errors: errors)
     }
 
     /// A fresh Chat reply never reaches transport for an item known not to
@@ -327,18 +328,23 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         return try? APIMe(json: json)
     }
 
-    /// Retain the last accepted identity for cold/archive reads as well as live refreshes.
+    public static func companyAccessServerID(for identity: ProfileIdentity, model: ServerModelV2,
+                                             savedMe: APIMe?) -> ExactText? {
+        for principal in [model.companyAccessPrincipal, savedMe?.pushPrincipal, model.pushPrincipal].compactMap({ $0 }) {
+            if principal.personID == identity.personID, principal.deviceID == identity.deviceID {
+                return principal.serverID
+            }
+        }
+        return nil
+    }
+
+    /// Complete enrolled identity is needed for company decisions, not legacy view hydration.
     public static func savedMe(in directory: URL, matching identity: ProfileIdentity,
                                model: ServerModelV2) -> APIMe? {
         guard let me = savedMe(in: directory) else { return nil }
-        let expectedServerID = model.pushPrincipal.flatMap {
-            $0.personID == identity.personID && $0.deviceID == identity.deviceID ? $0.serverID : nil
-        }
-        if expectedServerID != nil || model.companyMessagesHidden == true || me.pushPrincipal != nil {
-            return me.matchesEnrollment(identity, expectedServerID: expectedServerID) ? me : nil
-        }
-        // Older unbound discovery-only caches retain their ordinary behavior.
-        return me
+        guard me.pushPrincipal?.deviceID != nil else { return me }
+        let expected = companyAccessServerID(for: identity, model: model, savedMe: me)
+        return me.matchesEnrollment(identity, expectedServerID: expected) ? me : nil
     }
 
     public func refreshMe(userInitiated: Bool = false) async throws -> APIMe {

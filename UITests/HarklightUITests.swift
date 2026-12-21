@@ -31,6 +31,9 @@ final class HarklightUITests: XCTestCase {
     }
 
     func testKnownCompanyLockHidesRetainedMessagesAcrossColdLaunchAndKeepsOtherAccountUsable() async throws {
+        // One supported-layout setup attempt for the previously blocked iPad Inbox.
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { XCUIDevice.shared.orientation = .portrait }
         let namespace = "Harklight.company-visibility." + UUID().uuidString
         let target = try SignInLoopbackHost(personID: namespace, inboxTitle: "Saved company message")
         let sibling = try SignInLoopbackHost(personID: namespace + ".sibling", deviceID: "sibling-device",

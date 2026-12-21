@@ -1409,7 +1409,7 @@
           "id": "locked-company-saved-messages",
           "symbol": "lock",
           "title": "Saved messages while company access is locked",
-          "detail": "When your Server confirms a company lock, saved messages are hidden on this device and their local copy is kept. They appear again after access is confirmed for that same account."
+          "detail": "When your Server confirms a company lock, saved messages are hidden but kept on this device, even after reopening the app. They reappear after access is confirmed for the same enrolled account."
         }
       ]
     }

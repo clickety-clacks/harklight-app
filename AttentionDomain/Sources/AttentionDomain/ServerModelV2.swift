@@ -23,6 +23,8 @@ public struct ServerModelV2: Equatable, Codable, Sendable {
     /// A known company restriction hides presentation, without removing held data.
     /// Nil preserves the behavior of caches predating the company access contract.
     public internal(set) var companyMessagesHidden: Bool?
+    /// Accepted enrolled identity for company access; ordinary push updates cannot replace it.
+    public internal(set) var companyAccessPrincipal: APIPushPrincipal?
     public internal(set) var gate = RevGate()
     /// Items whose entries were read (the person opened them). Feed entries
     /// of other items are not kept; opening an item reads its entries.
@@ -310,10 +312,28 @@ public final class ServerModelV2Store: @unchecked Sendable {
     public func saveAccountPause(_ paused: Bool) throws {
         try mutate { $0.accountPaused = paused ? true : nil }
     }
-    public func saveAccountAccess(paused: Bool, companyMessagesHidden: Bool) throws {
+    public func saveAccountAccess(paused: Bool, companyMessagesHidden: Bool,
+                                  companyAccessPrincipal: APIPushPrincipal? = nil) throws {
         try mutate {
             $0.accountPaused = paused ? true : nil
             $0.companyMessagesHidden = companyMessagesHidden ? true : nil
+            if let companyAccessPrincipal { $0.companyAccessPrincipal = companyAccessPrincipal }
+        }
+    }
+
+    @discardableResult
+    public func applyCompanyAccess(_ me: APIMe, identity: ProfileIdentity,
+                                   expectedServerID: ExactText?) throws -> Bool {
+        try lock.withLock {
+            guard me.matchesEnrollment(identity, expectedServerID: expectedServerID),
+                  let principal = me.pushPrincipal else { return false }
+            let hidden = me.companyMessageVisibilityHidden(for: identity, expectedServerID: expectedServerID)
+                ?? (model.companyMessagesHidden == true)
+            try mutateLocked(cursor: nil, replacingCursor: false) {
+                $0.companyAccessPrincipal = principal
+                $0.companyMessagesHidden = hidden ? true : nil
+            }
+            return true
         }
     }
 

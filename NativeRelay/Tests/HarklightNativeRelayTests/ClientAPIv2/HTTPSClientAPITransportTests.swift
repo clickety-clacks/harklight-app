@@ -340,6 +340,43 @@ final class HTTPSClientAPITransportTests: XCTestCase {
         XCTAssertEqual(sibling.model.snapshot.pushPrincipal?.serverID, ExactText("sibling-server"))
     }
 
+    func testLegacyCachedDiscoveryHydratesViewsWithoutBecomingCompanyAccessProof() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let legacy = Data(#"{"server":{"id":"legacy-server"},"principal":{"person_id":"person"},"account":{"state":"active","company_locked":true},"min_ios_app_build":999999,"features":{"progress_kind":true},"limits":{}}"#.utf8)
+        try legacy.write(to: directory.appendingPathComponent("me-v2.json"))
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("legacy.example"),
+                                       personID: ExactText("person"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let model = ClientAPIv2Connection.loadModel(in: directory)
+        let cached = try XCTUnwrap(ClientAPIv2Connection.savedMe(in: directory, matching: identity, model: model.snapshot))
+        XCTAssertEqual(cached.minimumIOSAppBuild, 999999)
+        XCTAssertEqual(cached.features["progress_kind"], true)
+        XCTAssertNil(cached.companyLock(for: identity), "An incomplete discovery identity is not company proof.")
+        let replies = [legacy, Data(#"{"server":{"id":"server-a"},"principal":{"person_id":"person","device_id":"device"},"account":{"state":"active"},"features":{},"limits":{}}"#.utf8)]
+        let api = transport { _ in
+            let index = StubURLProtocol.seen.filter { $0.url?.path == "/v2/me" }.count - 1
+            return .init(status: 200, chunks: [replies[min(index, replies.count - 1)]])
+        }
+        defer { api.close() }
+        let ordinary = try ClientAPIv2Connection(transport: api, repository: repository,
+            context: context, directory: directory, errors: NoopErrorLog())
+        XCTAssertTrue(ordinary.presentation.hasRules)
+        XCTAssertFalse(ordinary.access.companyMessagesHidden)
+        let principal = try XCTUnwrap(APIMe(json: JSONValue.parse(replies[1])).pushPrincipal)
+        try model.saveAccountAccess(paused: true, companyMessagesHidden: true, companyAccessPrincipal: principal)
+        let held = try ClientAPIv2Connection(transport: api, repository: repository,
+            context: context, directory: directory, errors: NoopErrorLog())
+        XCTAssertTrue(held.presentation.hasRules, "Legacy cached view rules stay hydrated while hidden.")
+        _ = try await held.refreshMe()
+        XCTAssertTrue(held.access.companyMessagesHidden, "An incomplete active response cannot clear a known hide.")
+        XCTAssertEqual(held.model.snapshot.companyAccessPrincipal?.serverID, ExactText("server-a"))
+        _ = try await held.refreshMe()
+        XCTAssertFalse(held.access.companyMessagesHidden)
+    }
+
     func testSharedRequestsAndBothFeedTransportsCarryTheirScope() async throws {
         let api = transport { request in
             if request.value(forHTTPHeaderField: "Accept") == "text/event-stream" {

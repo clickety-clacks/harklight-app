@@ -40,6 +40,60 @@ final class V2PushPermissionTests: XCTestCase {
     }
 
     @MainActor
+    func testCompanyAccessBindingSurvivesNormalInactivePushReconciliationAndColdReopen() async throws {
+        let (enrollment, held, cleanup) = try saveEnrollment()
+        defer { cleanup() }
+        var selected = held
+        selected.personID = "selected-person"
+        try enrollment.retainAccount(selected)
+        let identity = try XCTUnwrap(held.accountIdentity)
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let transport = V2PermissionTransport()
+        await transport.setMeResponse(#"{"server":{"id":"server-a"},"principal":{"person_id":"person","device_id":"device"},"account":{"state":"paused","company_locked":true},"features":{},"limits":{}}"#)
+        let connection = try ClientAPIv2Connection(transport: transport, repository: repository,
+            context: context, directory: directory, errors: NoopErrorLog())
+        _ = try await connection.refreshMe()
+        XCTAssertEqual(connection.model.snapshot.companyAccessPrincipal?.serverID, ExactText("server-a"))
+        XCTAssertTrue(connection.access.companyMessagesHidden)
+        let lifecycle = NativeRelayLifecycle(enrollment: enrollment)
+        await transport.setMeResponse(#"{"server":{"id":"server-b"},"principal":{"person_id":"person","device_id":"device"},"account":{"state":"active"},"features":{},"limits":{}}"#)
+        try await lifecycle.reconcileInactivePush(held, model: connection.model, allowed: false) { transport }
+        XCTAssertEqual(connection.model.snapshot.pushPrincipal?.serverID, ExactText("server-b"),
+                       "Ordinary push metadata keeps its existing reconciliation behavior.")
+        XCTAssertEqual(connection.model.snapshot.companyAccessPrincipal?.serverID, ExactText("server-a"))
+        let cold = try ClientAPIv2Connection(transport: transport, repository: repository,
+            context: context, directory: directory, errors: NoopErrorLog())
+        _ = try await cold.refreshMe()
+        XCTAssertTrue(cold.access.companyMessagesHidden)
+        XCTAssertEqual(ClientAPIv2Connection.savedMe(in: directory, matching: identity, model: cold.model.snapshot)?
+            .pushPrincipal?.serverID, ExactText("server-a"))
+        try cold.model.savePushPrincipal(nil)
+        let reopened = try ClientAPIv2Connection(transport: transport, repository: repository,
+            context: context, directory: directory, errors: NoopErrorLog())
+        _ = try await reopened.refreshMe()
+        XCTAssertTrue(reopened.access.companyMessagesHidden)
+        XCTAssertEqual(reopened.model.snapshot.companyAccessPrincipal?.serverID, ExactText("server-a"))
+        await transport.setMeResponse(#"{"server":{"id":"server-a"},"principal":{"person_id":"person","device_id":"device"},"account":{"state":"active"},"features":{},"limits":{}}"#)
+        _ = try await reopened.refreshMe()
+        XCTAssertFalse(reopened.access.companyMessagesHidden)
+        var visibility: (ProfileIdentity, Bool)?
+        lifecycle.onCompanyMessageVisibilityChanged = { visibility = ($0, $1) }
+        await transport.setMeResponse(#"{"server":{"id":"server-a"},"principal":{"person_id":"person","device_id":"device"},"account":{"state":"paused","company_locked":true},"features":{},"limits":{}}"#)
+        try await lifecycle.reconcileInactivePush(held, model: reopened.model, allowed: false) { transport }
+        XCTAssertEqual(visibility?.0, identity)
+        XCTAssertEqual(visibility?.1, true)
+        XCTAssertEqual(reopened.model.snapshot.companyMessagesHidden, true)
+        await transport.setMeResponse(#"{"server":{"id":"server-a"},"principal":{"person_id":"person","device_id":"device"},"account":{"state":"active"},"features":{},"limits":{}}"#)
+        try await lifecycle.reconcileInactivePush(held, model: reopened.model, allowed: false) { transport }
+        XCTAssertEqual(visibility?.1, false)
+        XCTAssertNotEqual(reopened.model.snapshot.companyMessagesHidden, true)
+        XCTAssertEqual(try enrollment.load(), selected, "The unrelated selected account is unchanged.")
+    }
+
+    @MainActor
     func testInactivePushTokenUpdatesOnlyTheAuthenticatedAccount() async throws {
         let (enrollment, inactive, cleanup) = try saveEnrollment()
         defer { cleanup() }
@@ -406,8 +460,12 @@ private actor V2PermissionTransport: ClientAPITransport {
         environment = nil
     }
 
+    private var meResponse: String?
+    func setMeResponse(_ response: String) { meResponse = response }
+
     func send(_ request: APIRequest) async throws -> APIResponse {
         if request.path == "/v2/me" {
+            if let meResponse { return reply(meResponse) }
             return reply(#"{"account":{"state":"active"},"features":{},"limits":{},"server":{"id":"server"},"principal":{"person_id":"person","device_id":"device"}}"#)
         }
         if request.path == "/v2/inbox" { return reply(#"{"rev":0,"items":[],"counts":{"unresolved":0}}"#) }
