@@ -1057,7 +1057,9 @@ final class NativeAppLaunch {
         }
         let presentation = try LivePresentationStore(disconnectedStore: store, context: context,
                                                      replyItemAreaDefaults: .standard)
-        presentation.companyMessagesHidden = model.snapshot.companyMessagesHidden == true
+        presentation.companyMessagesHidden = model.snapshot.companyMessagesHidden == true ||
+            ClientAPIv2Connection.savedMe(in: directory)?.companyLock(for: context.identity,
+                expectedServerID: model.snapshot.pushPrincipal?.serverID) == true
         return presentation
     }
 
@@ -1203,7 +1205,7 @@ final class NativeAppLaunch {
         }
         let makePersistence = accountPersistence
         let directory = try NativeRelayLifecycle.v2Directory(for: context.identity)
-        let (store, fileStorage, initialModel) = try await Task.detached(priority: .userInitiated) {
+        let (store, fileStorage, initialModel, companyMessagesHidden) = try await Task.detached(priority: .userInitiated) {
             let persistence = try makePersistence()
             let fileStorage = try ConversationFileStorage(identity: context.identity)
             let store = try ClientRepository(context: context, persistence: persistence,
@@ -1211,7 +1213,10 @@ final class NativeAppLaunch {
             try store.migratePendingItemActionsToClientAPI(context: context)
             // Only read the model here. Connection setup still owns model writes and publication.
             let model = ClientAPIv2Connection.loadModel(in: directory)
-            return (store, fileStorage, model)
+            let hidden = model.snapshot.companyMessagesHidden == true ||
+                ClientAPIv2Connection.savedMe(in: directory)?.companyLock(for: context.identity,
+                    expectedServerID: model.snapshot.pushPrincipal?.serverID) == true
+            return (store, fileStorage, model, hidden)
         }.value
         guard activationGeneration == generation else { return }
         diagnostics.recordPendingActionsRecoveries(store.pendingActionsRecoveries)
@@ -1220,7 +1225,7 @@ final class NativeAppLaunch {
             replyItemAreaDefaults: .standard, conversationFiles: fileStorage)
         guard activationGeneration == generation else { return }
         let presentation = activation.presentation
-        presentation.companyMessagesHidden = initialModel.snapshot.companyMessagesHidden == true
+        presentation.companyMessagesHidden = companyMessagesHidden
         let log = ErrorLogStore(fileURL: directory.appendingPathComponent("error-log-v2.json"),
                                 build: Self.errorLogBuild())
         let accountLabel = activeEnrollmentRecord?.errorLogAccountLabel(among: signedInAccounts)
@@ -1476,6 +1481,7 @@ final class NativeAppLaunch {
     func applyV2AccountAccess(_ access: ClientAPIAccessState, for context: ProfileContext) {
         guard case let .live(presentation) = state, presentation.notificationContext == context else { return }
         presentation.v2AccountPaused = access == .paused
+        presentation.companyMessagesHidden = NativeRelayLifecycle.shared.v2CompanyMessagesHidden
         guard access == .revoked, let record = activeEnrollmentRecord,
               record.matchesNotificationIdentity(context.identity) else { return }
         let recovery = presentation.prepareRevokedTextRecovery()

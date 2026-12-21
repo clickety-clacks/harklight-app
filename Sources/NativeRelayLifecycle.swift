@@ -687,6 +687,7 @@ final class NativeRelayLifecycle {
     var onV2FeedOpened: ((ProfileContext, UUID) -> Void)?
     var onV2AccountAccessChanged: ((ClientAPIAccessState, ProfileContext) -> Void)?
     var v2AccountAccess: ClientAPIAccessState? { v2Connection?.access.state }
+    var v2CompanyMessagesHidden: Bool { v2Connection?.access.companyMessagesHidden == true }
 
     func requiresAppUpdate(for context: ProfileContext) -> Bool {
         snapshotState.appUpdateContext == context

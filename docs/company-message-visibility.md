@@ -9,10 +9,16 @@ switching remain available. Other profiles retain their own state.
 
 Generic account pause keeps its existing behavior. A network failure, advertised
 sign-in method or previous company login does not establish a company lock.
-Authoritative current-account lock and authenticated recovery semantics must be
-agreed before connecting the visibility state to native replies. The present
-preparatory implementation has no wire producer and changes no generic pause
-behavior. An old cache without the new optional visibility state keeps its
+The enrolled native `GET /v2/me` contract adds optional Boolean
+`account.company_locked`. A true value identifies a current durable company-source
+hold. False is authoritative absence on a supported store; omission is unknown.
+The App accepts the signal only for the matching enrolled person/device and
+established Server context. Existing authenticated-read ordering excludes stale
+responses. Omission alone never clears a known hide. Failed refresh and an independent
+remaining pause keep it hidden. Visibility returns after matching confirmed active
+access. Generic administrator-only and billing-only pauses keep their existing
+behavior. The additive Server producer is separately delivered; older responses
+without the field do not create a company restriction. An old cache without the new optional visibility state keeps its
 previous behavior.
 
 Store persistence coverage checks that the visibility restriction and subsequent

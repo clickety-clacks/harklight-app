@@ -223,6 +223,51 @@ final class HTTPSClientAPITransportTests: XCTestCase {
         }
     }
 
+    func testCompanyHoldHidesOnlyAfterBoundProofAndKeepsHiddenUntilActiveRecovery() throws {
+        let api = transport { _ in .init(status: 200, chunks: []) }
+        defer { api.close() }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let model = ServerModelV2Store(fileURL: file)
+        let access = ClientAPIAccess(transport: api)
+        access.restorePause(from: model, savedMePaused: false, errors: NoopErrorLog())
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("https://account.example.test"),
+                                       personID: ExactText("person"), deviceID: ExactText("device"))
+        func apply(_ state: String, company: Bool?, person: String = "person",
+                   device: String = "device", server: String = "server") throws {
+            var account: [String: Any] = ["state": state]
+            if let company { account["company_locked"] = company }
+            let data = try JSONSerialization.data(withJSONObject: ["account": account,
+                "server": ["id": server], "principal": ["person_id": person, "device_id": device]])
+            let me = try APIMe(json: JSONValue.parse(data))
+            XCTAssertTrue(access.applyMe(me, check: access.beginMeCheck(), identity: identity,
+                                         expectedServerID: ExactText("server")))
+        }
+        try apply("paused", company: nil)
+        XCTAssertFalse(access.companyMessagesHidden, "An ordinary pause retains existing saved-message behavior.")
+        try apply("paused", company: true, person: "unrelated")
+        try apply("paused", company: true, device: "other-device")
+        try apply("paused", company: true, server: "other-server")
+        XCTAssertFalse(access.companyMessagesHidden)
+
+        let earlierCheck = access.beginMeCheck()
+        try apply("paused", company: true)
+        XCTAssertTrue(access.companyMessagesHidden)
+        XCTAssertEqual(ServerModelV2Store(fileURL: file).snapshot.companyMessagesHidden, true)
+        let earlierActive = try APIMe(json: JSONValue.parse(Data(
+            #"{"account":{"state":"active","company_locked":false},"server":{"id":"server"},"principal":{"person_id":"person","device_id":"device"}}"#.utf8)))
+        XCTAssertFalse(access.applyMe(earlierActive, check: earlierCheck, identity: identity,
+                                      expectedServerID: ExactText("server")))
+        try apply("paused", company: nil)
+        try apply("paused", company: false)
+        XCTAssertTrue(access.companyMessagesHidden, "An independent remaining hold does not reveal messages.")
+        try apply("active", company: false, person: "unrelated")
+        XCTAssertTrue(access.companyMessagesHidden)
+        try apply("active", company: false)
+        XCTAssertFalse(access.companyMessagesHidden)
+        XCTAssertNotEqual(ServerModelV2Store(fileURL: file).snapshot.companyMessagesHidden, true)
+    }
+
     func testSharedRequestsAndBothFeedTransportsCarryTheirScope() async throws {
         let api = transport { request in
             if request.value(forHTTPHeaderField: "Accept") == "text/event-stream" {

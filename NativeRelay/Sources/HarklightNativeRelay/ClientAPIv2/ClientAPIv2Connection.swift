@@ -214,7 +214,9 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                                    })
         relay.connection = self
         access.restoreAppMinimum(from: savedMe)
-        access.restorePause(from: model, savedMePaused: savedMe?.accountState == "paused", errors: errors)
+        access.restorePause(from: model, savedMePaused: savedMe?.accountState == "paused",
+                            savedCompanyLocked: savedMe?.companyLock(for: context.identity,
+                                expectedServerID: model.snapshot.pushPrincipal?.serverID), errors: errors)
     }
 
     /// A fresh Chat reply never reaches transport for an item known not to
@@ -347,7 +349,8 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         let update: (editingEnabled: Bool, resumed: Bool, scopeChanged: Bool, progressKindChanged: Bool)? = try lock.withLock {
             let wasPaused = access.state == .paused
             let previousProgressKind = access.progressKindEnabled
-            guard access.applyMe(me, check: check) else { return nil }
+            guard access.applyMe(me, check: check, identity: context.identity,
+                                 expectedServerID: model.snapshot.pushPrincipal?.serverID) else { return nil }
             let progressKindChanged = previousProgressKind != access.progressKindEnabled
             let sharedServerID = me.pushPrincipal?.personID == context.identity.personID
                 ? me.sharedMessagesServerID : nil

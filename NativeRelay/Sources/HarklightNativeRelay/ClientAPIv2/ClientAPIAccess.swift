@@ -16,6 +16,7 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
     private let lock = NSLock()
     private var updateRequired = false
     private var current: ClientAPIAccessState = .available
+    private var messagesHiddenForCompanyLock = false
     private var closed = false
     private var generation = 0
     private var nextMeCheck = 0
@@ -38,6 +39,7 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
     }
 
     public var state: ClientAPIAccessState { lock.withLock { current } }
+    public var companyMessagesHidden: Bool { lock.withLock { messagesHiddenForCompanyLock } }
     public var requiresAppUpdate: Bool { lock.withLock { updateRequired } }
 
     private static func requiresAppUpdate(minimum: Int?) -> Bool {
@@ -80,31 +82,45 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
         }
     }
 
-    func restorePause(from model: ServerModelV2Store, savedMePaused: Bool, errors: any ErrorLogging) {
+    func restorePause(from model: ServerModelV2Store, savedMePaused: Bool,
+                      savedCompanyLocked: Bool? = nil, errors: any ErrorLogging) {
         lock.withLock {
             self.model = model
             self.errors = errors
+            messagesHiddenForCompanyLock = model.snapshot.companyMessagesHidden == true
         }
-        if model.snapshot.accountPaused == true || savedMePaused { pause() }
+        let paused = model.snapshot.accountPaused == true || savedMePaused
+        update(paused ? .paused : nil, companyMessagesHidden: savedCompanyLocked == true ? true : nil)
     }
 
     func pause() { update(.paused) }
     func revoke() { update(.revoked) }
     var progressKindEnabled: Bool { lock.withLock { progressKind } }
 
-    func applyMe(_ me: APIMe, check: MeCheck) -> Bool {
+    func applyMe(_ me: APIMe, check: MeCheck, identity: ProfileIdentity? = nil,
+                 expectedServerID: ExactText? = nil) -> Bool {
         let next: ClientAPIAccessState? = switch me.accountState {
         case "active": .available
         case "paused": .paused
         default: nil
         }
-        return update(next, meCheck: check, progressKindEnabled: me.features["progress_kind"] == true,
+        let knownCompanyLock = identity.flatMap { me.companyLock(for: $0, expectedServerID: expectedServerID) }
+        let hidden: Bool?
+        if knownCompanyLock == true {
+            hidden = true
+        } else if knownCompanyLock == false, me.accountState == "active" {
+            hidden = false
+        } else {
+            hidden = nil
+        }
+        return update(next, meCheck: check, companyMessagesHidden: hidden,
+                      progressKindEnabled: me.features["progress_kind"] == true,
                       requiresAppUpdate: Self.requiresAppUpdate(minimum: me.minimumIOSAppBuild))
     }
 
     @discardableResult
     private func update(_ next: ClientAPIAccessState?, meCheck: MeCheck? = nil,
-                        progressKindEnabled: Bool? = nil, requiresAppUpdate: Bool = false) -> Bool {
+                        companyMessagesHidden: Bool? = nil, progressKindEnabled: Bool? = nil, requiresAppUpdate: Bool = false) -> Bool {
         var appUpdateChanged = false
         let result: (accepted: Bool, changed: Bool, saveError: (any Error)?, errors: any ErrorLogging) = lock.withLock {
             guard !closed, current != .revoked else { return (false, false, nil, errors) }
@@ -117,11 +133,18 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
                 appUpdateChanged = updateRequired != requiresAppUpdate
                 updateRequired = requiresAppUpdate
             }
-            guard let next, current != next else { return (true, false, nil, errors) }
+            let next = next ?? current
+            let hidden = companyMessagesHidden ?? messagesHiddenForCompanyLock
+            guard current != next || hidden != messagesHiddenForCompanyLock else {
+                return (true, false, nil, errors)
+            }
             current = next
+            messagesHiddenForCompanyLock = hidden
             generation += 1
             do {
-                if next != .revoked { try model?.saveAccountPause(next == .paused) }
+                if next != .revoked {
+                    try model?.saveAccountAccess(paused: next == .paused, companyMessagesHidden: hidden)
+                }
                 return (true, true, nil, errors)
             } catch {
                 return (true, true, error, errors)
@@ -132,7 +155,7 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
                 operation: "account_pause_save", phase: "save", reason: .from(error: error), retryable: true))
         }
         if appUpdateChanged { onAppUpdateChanged() }
-        if result.changed, let next { onChanged(next) }
+        if result.changed { onChanged(state) }
         return result.accepted
     }
 
