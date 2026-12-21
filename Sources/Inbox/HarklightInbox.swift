@@ -246,7 +246,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     private var activeFYIsOnly: Bool { conversationStore?.isReadOnly != true }
     private func fyiProjection(for tab: InboxWorkspaceTab) -> FYIListProjected {
         listModel.fyiProjection(rows: requests, key: .init(rowsBuild: requestsBuild,
-            tab: tab.messageTab, activeFYIsOnly: activeFYIsOnly))
+            tab: tab.messageTab, activeFYIsOnly: activeFYIsOnly),
+            completedThreads: tab == .replied ? conversationStore?.completedInboxThreads : nil)
     }
 
     private func fyis(for tab: InboxWorkspaceTab) -> [InboxRequestRow] {
@@ -320,7 +321,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             activeFYIsOnly: activeFYIsOnly, tab: tab, query: query, order: order,
             serverItems: conversationStore?.presentation.inboxViewListItems,
             freeOrderVersion: conversationStore?.presentation.inboxFreeOrderVersion)
-        return listModel.cardNavigationIDs(rows: rows(), key: key)
+        let completedThreads = tab == .replied && query.isEmpty ? conversationStore?.completedInboxThreads : nil
+        return listModel.cardNavigationIDs(rows: rows(), key: key, completedThreads: completedThreads)
     }
 
     private var activeNotificationNavigation: NativeInboxNavigation? {
@@ -927,6 +929,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         // column only as an overlay. There Search stays a normal system field
         // without placeholder text, beside icon tabs, inside the panel.
         let isPortraitOverlay = layout.usesPortraitOverlayChrome
+        let completedThreads = tab == .replied && search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? conversationStore?.completedInboxThreads : nil
         return InboxList(tab: tab, rows: rows,
               rowsBuild: showsLocalExamples ? nil : requestsBuild,
               warnings: visibleWarnings,
@@ -934,6 +938,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
               progressInboxRow: search.isEmpty ? progressInboxRow(for: tab) : nil,
               showsProgressPage: showsProgressPage,
               activeFYIsOnly: activeFYIsOnly,
+              completedThreads: completedThreads,
               inboxOrder: tab == .inbox ? $inboxOrder : nil,
               showsBasicOrderMarker: showsBasicOrderMarker, isRefreshing: isRefreshing,
               refreshInbox: workspaceRefreshAction,
@@ -943,7 +948,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
               selected: navigationSelection,
                   workspaceTab: $navigation.workspaceTab,
                   search: $navigation.search,
-                  lastViewedSelection: lastViewedSelection,
+                  lastViewedSelection: completedThreads?.group(for: lastViewedSelection)?.selection ?? lastViewedSelection,
                   restoreLastViewed: workspaceTab == tab && lastViewedRestore.isActive(in: tab),
                   didRestoreLastViewed: { lastViewedRestore.cancel() },
                   showSettings: { dismissPendingNotification(); settings = true },

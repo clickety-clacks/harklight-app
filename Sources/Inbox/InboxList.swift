@@ -389,6 +389,43 @@ struct PersonSeenSwipeAction: View {
     }
 }
 
+private struct CompletedThreadRow: View {
+    let group: CompletedInboxThreads.Group
+    let isSelected: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let palette = HarklightDesignSystem.palette(for: colorScheme)
+        NavigationLink(value: group.selection) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: group.id.name.rawValue)
+                    .harklightType(.rowTitle, scalesWithMessageText: true)
+                Group {
+                    if group.members.count == 1 {
+                        Text("Thread · 1 message")
+                    } else {
+                        Text("Thread · \(group.members.count) messages")
+                    }
+                }
+                .harklightType(.newStatus)
+                .foregroundStyle(palette.label)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, HarklightDesignSystem.shape(.rowHorizontalPadding))
+            .padding(.vertical, HarklightDesignSystem.shape(.rowVerticalPadding))
+            .foregroundStyle(palette.text)
+            .inboxRowSurface(priority: nil, openType: isSelected ? .request : nil)
+            .accessibilityElement(children: .combine)
+        }
+        .buttonStyle(.plain)
+        .navigationLinkIndicatorVisibility(.hidden)
+        .tag(group.selection)
+        .id(InboxListRowScrollTarget(tab: .replied, selection: group.selection))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("replied-thread-row")
+    }
+}
+
 struct InboxMessageRow: View {
     let row: InboxItem
     let isSelected: Bool
@@ -657,6 +694,7 @@ struct InboxList: View {
     /// With the Progress page, the list shows one Progress entry instead of its Progress section.
     var showsProgressPage = false
     var activeFYIsOnly = false
+    var completedThreads: CompletedInboxThreads? = nil
     var inboxOrder: Binding<InboxOrder>? = nil
     var showsBasicOrderMarker = false
     var isRefreshing = false
@@ -825,7 +863,7 @@ struct InboxList: View {
             freeOrderVersion: conversationStore?.presentation.inboxFreeOrderVersion,
             replyEntries: tab == .inbox ? replyItemAreaStore?.entries ?? [] : [],
             progressEnabled: progressEnabled)
-        return listModel.projected(rows: rows, key: key,
+        return listModel.projected(rows: rows, key: key, completedThreads: completedThreads,
             rowForReply: { conversationStore?.inboxRow(for: $0) },
             locallyReadThrough: { InboxReplyObservation.readThrough(for: $0, in: conversationStore) },
             replyReceiptDate: { normalReplyProjection(for: $0)?.receivedAt })
@@ -938,7 +976,8 @@ struct InboxList: View {
                 projected.progressRows.contains(where: { InboxSelection.request($0.key) == selection })
             } ?? false,
             inTabRows: lastViewedSelection.map { selection in
-                filteredRows(in: tab).contains(where: { $0.id == selection })
+                completedThreads?.group(for: selection) != nil ||
+                    filteredRows(in: tab).contains(where: { $0.id == selection })
             } ?? false,
             searchIsEmpty: search.isEmpty,
             answerInFlight: lastViewedAnswerInFlight,
@@ -1047,7 +1086,8 @@ struct InboxList: View {
             return
         }
         guard let first = filteredRows(in: tab).first else { return }
-        proxy.scrollTo(InboxListRowScrollTarget(tab: tab, selection: first.id), anchor: .top)
+        let firstSelection = completedThreads?.group(for: first.id)?.selection ?? first.id
+        proxy.scrollTo(InboxListRowScrollTarget(tab: tab, selection: firstSelection), anchor: .top)
     }
 
     private func scrollAfterSort(_ request: InboxSortScrollState.Request,
@@ -1178,7 +1218,11 @@ struct InboxList: View {
             .listRowSeparator(.hidden)
             .listRowBackground(rowSurface)
         case let .message(row):
-            listRow(for: row, in: tab)
+            if let group = completedThreads?.group(for: row.id) {
+                CompletedThreadRow(group: group, isSelected: completedThreads?.group(for: selected)?.id == group.id)
+            } else {
+                listRow(for: row, in: tab)
+            }
         case let .reply(reference):
             let selection = InboxSelection.request(reference.key)
             normalReplyItemRow(reference, in: tab,

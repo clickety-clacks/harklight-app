@@ -200,6 +200,7 @@ final class LivePresentationStore {
     private var localViewed: [RequestKey: UInt64] = [:]
     #if DEBUG
     var rejectFYIOpenInUITest = false
+    var refreshCompletedThreadFixture: (@MainActor () throws -> Void)?
     #endif
 
     private struct ExplicitSeenFlag {
@@ -535,6 +536,7 @@ final class LivePresentationStore {
         /// Each row's position in `rows`, the first when a key repeats.
         let rowIndices: [RequestKey: Int]
         let threads: [InboxThreadID: InboxThreadTimeline]
+        let completedThreads: CompletedInboxThreads
         let canDismissProgress: Bool
         let importanceFeedback: Bool
         let validUntil: Date
@@ -1948,10 +1950,12 @@ final class LivePresentationStore {
         }
         let validUntil = Self.inboxRowsValidUntil(now: now, dueTimes: built.dueTimes)
         inboxRowMemoValidUntil = validUntil
+        let threads = InboxThreadProjection.threads(in: built.rows)
         inboxRowsCache = InboxRowsCache(rows: built.rows,
                                         rowIndices: Dictionary(built.rows.indices.map { (built.rows[$0].key, $0) },
                                                                uniquingKeysWith: { first, _ in first }),
-                                        threads: InboxThreadProjection.threads(in: built.rows),
+                                        threads: threads,
+                                        completedThreads: CompletedInboxThreads(timelines: threads),
                                         canDismissProgress: canDismissProgress,
                                         importanceFeedback: importanceFeedback,
                                         validUntil: validUntil,
@@ -1968,6 +1972,11 @@ final class LivePresentationStore {
     func inboxThreadTimeline(for thread: InboxThreadID) -> InboxThreadTimeline? {
         _ = inboxRows
         return inboxRowsCache?.threads[thread]
+    }
+
+    var completedInboxThreads: CompletedInboxThreads? {
+        _ = inboxRows
+        return inboxRowsCache?.completedThreads
     }
 
     private func currentInboxRowsCache(canDismissProgress: Bool, now: Date,
@@ -2256,6 +2265,8 @@ final class LivePresentationStore {
             hasUserAction: receiptStatus == .pendingOrAccepted ||
                 request.lifecycleStatus == .answered ||
                 request.lifecycleStatus == .noComment,
+            inboxStateIsCurrent: request.inboxStateIsCurrent,
+            hasFinalServerAnswer: serverReportedFinalResponse || sharedAnswerSettled,
             hasFailedResponse: receiptStatus == .failed || hasDeliveryWarning,
             hasDeliveryWarning: hasDeliveryWarning,
             hasMessageLoadWarning: hasMessageLoadWarning,

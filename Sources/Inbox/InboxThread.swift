@@ -71,6 +71,65 @@ struct InboxThreadTimeline {
     }
 }
 
+struct CompletedInboxThreads {
+    struct Group {
+        let id: InboxThreadID
+        let newest: InboxRequestRow
+        let members: [RequestKey]
+
+        var selection: InboxSelection { .request(newest.key) }
+    }
+
+    let groups: [Group]
+    private let groupByMember: [RequestKey: Group]
+
+    init(timelines: [InboxThreadID: InboxThreadTimeline]) {
+        groups = timelines.compactMap { id, timeline -> Group? in
+            let rows = timeline.entries.compactMap { entry -> InboxRequestRow? in
+                if case let .message(row) = entry { return row }
+                return nil
+            }
+            guard let newest = rows.first, rows.allSatisfy(\.isCompletedThreadMember) else { return nil }
+            return Group(id: id, newest: newest, members: rows.map(\.key))
+        }.sorted { left, right in
+            let leftDate = left.newest.postedAt ?? .distantPast
+            let rightDate = right.newest.postedAt ?? .distantPast
+            if leftDate != rightDate { return leftDate > rightDate }
+            return (left.id.accountScope.rawValue, left.id.senderID.rawValue, left.id.name.rawValue) <
+                (right.id.accountScope.rawValue, right.id.senderID.rawValue, right.id.name.rawValue)
+        }
+        var byMember: [RequestKey: Group] = [:]
+        for group in groups {
+            for member in group.members { byMember[member] = group }
+        }
+        groupByMember = byMember
+    }
+
+    subscript(key: RequestKey) -> Group? { groupByMember[key] }
+
+    func group(for selection: InboxSelection?) -> Group? {
+        guard case let .request(key)? = selection else { return nil }
+        return self[key]
+    }
+
+    /// Use the first member's position in Replied, opening the newest message
+    /// even if it was previously listed under Seen FYIs instead.
+    func collapse(_ entries: [InboxNormalListDisplayEntry]) -> [InboxNormalListDisplayEntry] {
+        guard !groups.isEmpty else { return entries }
+        var inserted: Set<InboxThreadID> = []
+        var result = entries.compactMap { entry -> InboxNormalListDisplayEntry? in
+            guard case let .message(.request(row)) = entry, let group = self[row.key] else { return entry }
+            guard inserted.insert(group.id).inserted else { return nil }
+            return .message(.request(group.newest))
+        }
+        // A thread entirely from a digest may have no normal list reference.
+        result.append(contentsOf: groups.filter { !inserted.contains($0.id) }.map {
+            .message(.request($0.newest))
+        })
+        return result
+    }
+}
+
 struct InboxThreadList: View {
     let thread: InboxThreadID
     let timeline: InboxThreadTimeline?

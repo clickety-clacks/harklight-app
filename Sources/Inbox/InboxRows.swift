@@ -33,6 +33,8 @@ struct InboxRequestRow: Identifiable {
     var noCommentUnavailable = false
     var localSeenSelected = false
     var hasUserAction = false
+    var inboxStateIsCurrent = false
+    var hasFinalServerAnswer = false
     var hasFailedResponse = false
     /// List-only visibility for an operation saved to the outbox. Details
     /// continue to show its existing pending or delivery status.
@@ -273,6 +275,17 @@ struct InboxRequestRow: Identifiable {
         case .durable, .queuedForRelay, .accepted: .pendingOrAccepted
         case .refusedByRetraction, .refusedClosed, .refusedNotFound, .terminalUnconfirmed, .notDelivered, .unsupported, .repairRequired: .failed
         }
+    }
+
+    /// Replied also shows in-flight submissions. A thread only gathers
+    /// after every member has a final answer or acknowledgment.
+    var isCompletedThreadMember: Bool {
+        guard inboxStateIsCurrent, !isRetracted, !isSuperseded, !progressDismissed,
+              !hasFailedResponse, !isSeenPending, !seenFlagFailed else { return false }
+        if hasFinalServerAnswer { return true }
+        let acknowledged = informationalSeenStatus == .confirmed ||
+            (serverSeen == true && informationalSeenStatus == nil)
+        return acknowledged && (isFYI || (isProgress && progressIsFinished))
     }
 
     var belongsToReplied: Bool {
