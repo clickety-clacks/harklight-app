@@ -235,7 +235,8 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertTrue(openMessage.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         openMessage.tap()
         assertMessage("Workshop update", in: app)
-        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        // The system opens a threaded message full width at this size.
+        XCTAssertFalse(standalone.isHittable, app.debugDescription)
         capture("iphone-duo-unfolded-thread-open")
 
         resizeDuoViewport(to: 466, in: app)
