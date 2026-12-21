@@ -40,6 +40,115 @@ final class V2PushPermissionTests: XCTestCase {
     }
 
     @MainActor
+    func testCompanyAccessBindingSurvivesNormalInactivePushReconciliationAndColdReopen() async throws {
+        let (enrollment, held, cleanup) = try saveEnrollment()
+        defer { cleanup() }
+        var selected = held
+        selected.personID = "selected-person"
+        try enrollment.retainAccount(selected)
+        let identity = try XCTUnwrap(held.accountIdentity)
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let transport = V2PermissionTransport()
+        await transport.setMeResponse(#"{"server":{"id":"server-a"},"principal":{"person_id":"person","device_id":"device"},"account":{"state":"paused","company_locked":true},"features":{},"limits":{}}"#)
+        let accessChanges = CompanyTestAccessChanges()
+        let access = ClientAPIAccess(transport: transport, onChanged: { accessChanges.record($0) })
+        let connection = try ClientAPIv2Connection(transport: access, repository: repository,
+            context: context, directory: directory, errors: NoopErrorLog())
+        let blockedModelURL = directory.appendingPathComponent("server-model-v2.json")
+        if FileManager.default.fileExists(atPath: blockedModelURL.path) {
+            try FileManager.default.removeItem(at: blockedModelURL)
+        }
+        try FileManager.default.createDirectory(at: blockedModelURL, withIntermediateDirectories: false)
+        await transport.setInboxPaused(true)
+        do { _ = try await connection.access.send(.get("/v2/inbox")); XCTFail("Expected ordinary pause") }
+        catch let error as APIError { XCTAssertEqual(error.token, .accountPaused) }
+        XCTAssertEqual(connection.access.state, .paused, "Runtime pause survives a failed durable save.")
+        XCTAssertEqual(accessChanges.values.last, .paused, "Existing access-change notification is preserved.")
+        let readsAtPause = await transport.inboxReads
+        do { _ = try await connection.access.send(.get("/v2/inbox")); XCTFail("Runtime pause must gate another request") }
+        catch let error as APIError { XCTAssertEqual(error.token, .accountPaused) }
+        let readsAfterPause = await transport.inboxReads
+        XCTAssertEqual(readsAfterPause, readsAtPause, "No additional network request while runtime-paused.")
+        XCTAssertNil(connection.model.snapshot.companyMessagesHidden, "An ordinary legacy pause preserves unknown.")
+        XCTAssertNil(connection.model.snapshot.companyAccessPrincipal)
+        try FileManager.default.removeItem(at: blockedModelURL)
+        await transport.setInboxPaused(false)
+        for company in ["", ",\"company_locked\":false"] {
+            await transport.setMeResponse("{\"server\":{\"id\":\"server-a\"},\"principal\":{\"person_id\":\"person\",\"device_id\":\"device\"},\"account\":{\"state\":\"paused\"" + company + "},\"features\":{},\"limits\":{}}")
+            _ = try await connection.refreshMe()
+            XCTAssertNil(connection.model.snapshot.companyMessagesHidden, "Omitted or false without active is no visibility decision.")
+        }
+        let previousMe = try Data(contentsOf: directory.appendingPathComponent("me-v2.json"))
+        let modelURL = directory.appendingPathComponent("server-model-v2.json")
+        let previousModel = try Data(contentsOf: modelURL)
+        try FileManager.default.removeItem(at: modelURL)
+        try FileManager.default.createDirectory(at: modelURL, withIntermediateDirectories: false)
+        await transport.setMeResponse(#"{"server":{"id":"server-a"},"principal":{"person_id":"person","device_id":"device"},"account":{"state":"paused","company_locked":true},"features":{},"limits":{}}"#)
+        _ = try await connection.refreshMe()
+        XCTAssertNil(connection.model.snapshot.companyMessagesHidden, "A failed durable write leaves the prior model decision intact.")
+        XCTAssertFalse(connection.access.companyMessagesHidden)
+        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("me-v2.json")), previousMe,
+                       "Discovery is not published ahead of the failed durable access decision.")
+        try FileManager.default.removeItem(at: modelURL)
+        try previousModel.write(to: modelURL)
+        _ = try await connection.refreshMe()
+        XCTAssertEqual(connection.model.snapshot.companyAccessPrincipal?.serverID, ExactText("server-a"))
+        XCTAssertTrue(connection.access.companyMessagesHidden)
+        let lifecycle = NativeRelayLifecycle(enrollment: enrollment)
+        await transport.setMeResponse(#"{"server":{"id":"server-b"},"principal":{"person_id":"person","device_id":"device"},"account":{"state":"active"},"features":{},"limits":{}}"#)
+        try await lifecycle.reconcileInactivePush(held, model: connection.model, allowed: false) { transport }
+        XCTAssertEqual(connection.model.snapshot.pushPrincipal?.serverID, ExactText("server-b"),
+                       "Ordinary push metadata keeps its existing reconciliation behavior.")
+        XCTAssertEqual(connection.model.snapshot.companyAccessPrincipal?.serverID, ExactText("server-a"))
+        let cold = try ClientAPIv2Connection(transport: transport, repository: repository,
+            context: context, directory: directory, errors: NoopErrorLog())
+        _ = try await cold.refreshMe()
+        XCTAssertTrue(cold.access.companyMessagesHidden)
+        XCTAssertEqual(ClientAPIv2Connection.savedMe(in: directory, matching: identity, model: cold.model.snapshot)?
+            .pushPrincipal?.serverID, ExactText("server-a"))
+        try cold.model.savePushPrincipal(nil)
+        let reopened = try ClientAPIv2Connection(transport: transport, repository: repository,
+            context: context, directory: directory, errors: NoopErrorLog())
+        _ = try await reopened.refreshMe()
+        XCTAssertTrue(reopened.access.companyMessagesHidden)
+        XCTAssertEqual(reopened.model.snapshot.companyAccessPrincipal?.serverID, ExactText("server-a"))
+        await transport.setMeResponse(#"{"server":{"id":"server-a"},"principal":{"person_id":"person","device_id":"device"},"account":{"state":"active"},"features":{},"limits":{}}"#)
+        _ = try await reopened.refreshMe()
+        XCTAssertFalse(reopened.access.companyMessagesHidden)
+        var visibility: (ProfileIdentity, Bool)?
+        lifecycle.onCompanyMessageVisibilityChanged = { visibility = ($0, $1) }
+        await transport.setMeResponse(#"{"server":{"id":"server-a"},"principal":{"person_id":"person","device_id":"device"},"account":{"state":"paused","company_locked":true},"features":{},"limits":{}}"#)
+        _ = try await reopened.refreshMe() // Cache the accepted hold before inactive recovery.
+        try await lifecycle.reconcileInactivePush(held, model: reopened.model, allowed: false) { transport }
+        XCTAssertEqual(visibility?.0, identity)
+        XCTAssertEqual(visibility?.1, true)
+        XCTAssertEqual(reopened.model.snapshot.companyMessagesHidden, true)
+        await transport.setMeResponse(#"{"server":{"id":"server-a"},"principal":{"person_id":"person","device_id":"device"},"account":{"state":"active"},"features":{},"limits":{}}"#)
+        try await lifecycle.reconcileInactivePush(held, model: reopened.model, allowed: false) { transport }
+        XCTAssertEqual(visibility?.1, false)
+        XCTAssertNotEqual(reopened.model.snapshot.companyMessagesHidden, true)
+        XCTAssertEqual(reopened.model.snapshot.companyMessagesHidden, false)
+        // Inactive reads do not replace ordinary cached discovery. Its old hold
+        // must not override the newer persisted recovery at first publication.
+        let oldHold = try XCTUnwrap(ClientAPIv2Connection.savedMe(in: directory,
+            matching: identity, model: reopened.model.snapshot))
+        XCTAssertEqual(oldHold.companyLock(for: identity, expectedServerID: ExactText("server-a")), true)
+        let offline = try ClientAPIv2Connection(transport: transport, repository: repository,
+            context: context, directory: directory, errors: NoopErrorLog())
+        XCTAssertFalse(offline.access.companyMessagesHidden, "Cold open publishes confirmed recovery before networking.")
+        let archiveModel = ClientAPIv2Connection.loadModel(in: directory)
+        let archiveMe = ClientAPIv2Connection.savedMe(in: directory, matching: identity, model: archiveModel.snapshot)
+        XCTAssertFalse(archiveModel.snapshot.restoredCompanyMessagesHidden(cachedCompanyLocked:
+            archiveMe?.companyLock(for: identity, expectedServerID: archiveModel.snapshot.companyAccessPrincipal?.serverID)),
+            "The archive publication uses the same durable recovery with older discovery.")
+        XCTAssertEqual(oldHold.pushPrincipal?.serverID, ExactText("server-a"))
+        XCTAssertEqual(try enrollment.load(), selected, "The unrelated selected account is unchanged.")
+    }
+
+    @MainActor
     func testInactivePushTokenUpdatesOnlyTheAuthenticatedAccount() async throws {
         let (enrollment, inactive, cleanup) = try saveEnrollment()
         defer { cleanup() }
@@ -406,9 +515,20 @@ private actor V2PermissionTransport: ClientAPITransport {
         environment = nil
     }
 
+    private var meResponse: String?
+    private(set) var inboxReads = 0
+    private var inboxPaused = false
+    func setInboxPaused(_ value: Bool) { inboxPaused = value }
+    func setMeResponse(_ response: String) { meResponse = response }
+
     func send(_ request: APIRequest) async throws -> APIResponse {
         if request.path == "/v2/me" {
+            if let meResponse { return reply(meResponse) }
             return reply(#"{"account":{"state":"active"},"features":{},"limits":{},"server":{"id":"server"},"principal":{"person_id":"person","device_id":"device"}}"#)
+        }
+        if request.path == "/v2/inbox" { inboxReads += 1 }
+        if request.path == "/v2/inbox", inboxPaused {
+            throw APIError(status: 403, token: .accountPaused, retryable: false, requestID: nil)
         }
         if request.path == "/v2/inbox" { return reply(#"{"rev":0,"items":[],"counts":{"unresolved":0}}"#) }
         if request.path == "/v2/settings" { settingsReads += 1 }
@@ -475,4 +595,11 @@ private actor V2PermissionTransport: ClientAPITransport {
     func changeBatch(after: Rev) async throws -> FeedBatch {
         FeedBatch(changes: [], rev: after, more: false)
     }
+}
+
+private final class CompanyTestAccessChanges: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [ClientAPIAccessState] = []
+    func record(_ state: ClientAPIAccessState) { lock.lock(); recorded.append(state); lock.unlock() }
+    var values: [ClientAPIAccessState] { lock.lock(); defer { lock.unlock() }; return recorded }
 }

@@ -103,7 +103,9 @@ struct LiveContentView: View {
                 guard !isPresented, let launch, let failureKey else { return }
                 launch.dismissForegroundConnectFailure(failureKey)
             })
-        if let loadError = fixtureStore?.loadError {
+        if store.companyMessagesHidden {
+            CompanyAccountLockedContent(store: store, launch: launch, archiveDeparture: archiveDeparture)
+        } else if let loadError = fixtureStore?.loadError {
             ContentUnavailableView(loadError, systemImage: "exclamationmark.triangle")
         } else {
             HarklightInbox(
@@ -341,6 +343,34 @@ struct LiveContentView: View {
         } else {
             store.submitFromUser(key, explicitCompatibilityAction: ExactText("seen"),
                                  requestRevision: requestRevision)
+        }
+    }
+}
+
+/// Uses the existing account Settings/switching surface while the workspace is hidden.
+@MainActor
+private struct CompanyAccountLockedContent: View {
+    let store: LivePresentationStore
+    let launch: NativeAppLaunch?
+    let archiveDeparture: NativeAccountDeparture?
+    @State private var showingSettings = false
+
+    var body: some View {
+        NavigationStack {
+            ContentUnavailableView {
+                Label("This company account is locked", systemImage: "lock")
+                    .accessibilityIdentifier("company-account-locked")
+            } description: {
+                Text("Saved messages are hidden on this device. Their local copy is kept.")
+            }
+            .toolbar {
+                Button("Settings", systemImage: "gear") { showingSettings = true }
+                    .accessibilityIdentifier("company-account-locked-settings")
+            }
+            .sheet(isPresented: $showingSettings) {
+                LiveInboxSettings(store: store, launch: launch, archiveDeparture: archiveDeparture,
+                                  connectionStatus: nil)
+            }
         }
     }
 }

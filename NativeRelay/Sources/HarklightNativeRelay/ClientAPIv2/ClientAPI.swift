@@ -120,7 +120,8 @@ public enum APIErrorToken: String, Equatable, Sendable, CaseIterable {
     case cursorExpired = "cursor_expired"
     case unauthorized
     case forbidden
-    /// The account is paused. Not retryable; what the client holds stays readable.
+    /// Account delivery is paused. Not retryable; this generic token does not
+    /// identify a company hold. Saved visibility follows confirmed account access.
     case accountPaused = "account_paused"
     case appUpdateRequired = "app_update_required"
     case internalError = "internal_error"

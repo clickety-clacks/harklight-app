@@ -851,6 +851,8 @@ public enum APIUploadCap: Equatable, Sendable {
 public struct APIMe: Equatable, Sendable {
     /// active or paused.
     public let accountState: String?
+    /// Authoritative company-source hold; absent means unsupported or unknown.
+    public let companyLocked: Bool?
     /// Server-controlled client features still behind a flag at 0.2.
     public let features: [String: Bool]
     /// `limits.answer_ui_limits`, or nil when it is missing or incomplete.
@@ -882,9 +884,29 @@ public struct APIMe: Equatable, Sendable {
                                 deviceID: principal.uniqueValue(named: "device_id")?.stringValue)
     }
 
+    public func matchesEnrollment(_ identity: ProfileIdentity, expectedServerID: ExactText? = nil) -> Bool {
+        guard let principal = pushPrincipal else { return false }
+        return principal.personID == identity.personID && principal.deviceID == identity.deviceID &&
+            (expectedServerID == nil || principal.serverID == expectedServerID)
+    }
+
+    public func companyLock(for identity: ProfileIdentity, expectedServerID: ExactText? = nil) -> Bool? {
+        matchesEnrollment(identity, expectedServerID: expectedServerID) ? companyLocked : nil
+    }
+
+    /// Nil means this read does not change a previously known visibility decision.
+    public func companyMessageVisibilityHidden(for identity: ProfileIdentity,
+                                               expectedServerID: ExactText? = nil) -> Bool? {
+        guard matchesEnrollment(identity, expectedServerID: expectedServerID) else { return nil }
+        if companyLocked == true { return true }
+        return accountState == "active" ? false : nil
+    }
+
     public init(json: JSONValue) throws {
         let reader = try Reader(json, "me")
-        accountState = try reader.optionalObject("account").flatMap { try $0.optionalString("state")?.rawValue }
+        let account = try reader.optionalObject("account")
+        accountState = try account?.optionalString("state")?.rawValue
+        companyLocked = try account?.optionalBool("company_locked")
         var features: [String: Bool] = [:]
         if let raw = reader.raw("features"), case let .object(members) = raw {
             for member in members { if case let .bool(on) = member.value { features[member.key.rawValue] = on } }

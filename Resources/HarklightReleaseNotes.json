@@ -1404,6 +1404,12 @@
           "symbol": "building.2",
           "title": "Sign in with your company",
           "detail": "When Hosted offers company sign-in, use your company’s sign-in link and return to the app."
+        },
+        {
+          "id": "locked-company-saved-messages",
+          "symbol": "lock",
+          "title": "Saved messages while company access is locked",
+          "detail": "When your Server confirms a company lock, saved messages are hidden but kept on this device, even after reopening the app. They reappear after access is confirmed for the same enrolled account."
         }
       ]
     }
