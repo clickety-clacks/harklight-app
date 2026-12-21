@@ -112,6 +112,22 @@ the leg and keeps `result.json` and the evidence. `upgrade_server_ref` and
 and is never uploaded. The full run starts the same legs from `harklight-e2e`.
 This workflow is optional. The Hosted signup and sign-in check below is required before release.
 
+### Self-hosted company simulator journeys
+
+Use an isolated packaged Server with a local TLS provider, invented explicitly
+bound person and administrator-enabled company connection. Follow normal **Sign
+in to a Server** selection; the App-created browser URL must use that Server's
+`/sign-in/company` route and original native transaction. No Hosted component is
+required. Run the company and company-off owner-code selectors documented in
+[Native company sign-in](../docs/company-sign-in.md#self-hosted-server) through
+`Scripts/verify.sh test` on iPhone and iPad, using the existing simulator guard
+and Debug redirect coordinator. Preserve exact App and packaged Server revisions,
+provider callback, native receipt and real Server person/device association.
+Retain failed Inbox assertions distinctly from authentication and cold-launch
+observations. An absent company method must hide the action while ordinary entry
+and invitation routes remain reachable. Keep all fixture settings and local CA
+trust confined to the disposable test environment.
+
 ### Hosted simulator journeys
 
 The private Hosted fixture runs `hosted-ios-iphone` and `hosted-ios-ipad`

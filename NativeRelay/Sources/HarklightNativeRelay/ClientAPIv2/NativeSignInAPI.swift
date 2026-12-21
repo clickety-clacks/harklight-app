@@ -12,16 +12,26 @@ public enum NativeSignInMethod: String, Codable, Sendable, CaseIterable {
 }
 
 public struct NativeSignInAPI: Sendable {
+    public enum BrowserContext: Equatable, Sendable {
+        case hosted
+        case server
+    }
+
     public struct Transaction: Codable, Sendable {
         public let reference: String
         public let verifier: String
 
-        public func sheetURL(origin: URL, method: NativeSignInMethod) -> URL? {
+        public func sheetURL(origin: URL, method: NativeSignInMethod,
+                             context: BrowserContext = .hosted) -> URL? {
             guard var url = URLComponents(url: origin, resolvingAgainstBaseURL: false),
                   url.scheme == "https", let host = url.host, !host.isEmpty,
                   url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
                   url.path.isEmpty || url.path == "/" else { return nil }
-            url.path = method == .company ? "/account/sign-in/company" : "/sign-in"
+            if method == .company {
+                url.path = context == .hosted ? "/account/sign-in/company" : "/sign-in/company"
+            } else {
+                url.path = "/sign-in"
+            }
             url.queryItems = [
                 URLQueryItem(name: "return", value: "app"),
                 URLQueryItem(name: "transaction", value: reference)

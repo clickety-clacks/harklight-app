@@ -526,6 +526,22 @@ final class HTTPSClientAPITransportTests: XCTestCase {
             URL(string: "harklight://sign-in?transaction=another"))))
     }
 
+    func testServerCompanySheetUsesSelectedOriginAndOriginalTransaction() throws {
+        let transaction = NativeSignInAPI.Transaction(reference: "server+transaction", verifier: "fixture")
+        let origin = try XCTUnwrap(URL(string: "https://selected.example.test:8443"))
+        let url = try XCTUnwrap(transaction.sheetURL(origin: origin, method: .company, context: .server))
+        let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(components.host, origin.host)
+        XCTAssertEqual(components.port, origin.port)
+        XCTAssertEqual(components.path, "/sign-in/company")
+        XCTAssertEqual(components.queryItems, [
+            URLQueryItem(name: "return", value: "app"),
+            URLQueryItem(name: "transaction", value: transaction.reference)
+        ])
+        XCTAssertTrue(transaction.matchesCallback(try XCTUnwrap(
+            URL(string: "harklight://sign-in?transaction=server%2Btransaction"))))
+    }
+
     func testTransactionRedemptionAcceptsCompanyAndEveryExistingMethod() async throws {
         for method in NativeSignInMethod.allCases {
             let client = transport { request in
