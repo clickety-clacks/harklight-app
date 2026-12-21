@@ -731,12 +731,14 @@ final class InboxThreadRowStylingUITests: XCTestCase {
             XCTAssertTrue(viewport.wait(for: \.frame.size.width, toEqual: 669, timeout: 5))
         }
         let initial = row("style-request", in: app)
-        XCTAssertTrue(initial.waitForExistence(timeout: 5))
-        if !initial.isHittable {
-            let sidebar = app.buttons["Show Sidebar"].firstMatch
-            XCTAssertTrue(sidebar.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        if !initial.isHittable, duoViewport {
+            let sidebars = app.buttons.matching(identifier: "Show Sidebar")
+            guard let sidebar = sidebars.allElementsBoundByIndex.first(where: \.isHittable) else {
+                return XCTFail("No visible control to open the Duo viewport Inbox. \(app.debugDescription)")
+            }
             sidebar.tap()
         }
+        XCTAssertTrue(initial.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         initial.tap()
         assertDetail("Confirm the schedule", in: app)
 
