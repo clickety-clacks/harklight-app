@@ -30,6 +30,482 @@ final class HarklightUITests: XCTestCase {
         }
     }
 
+    func testKnownCompanyLockHidesRetainedMessagesAcrossColdLaunchAndKeepsOtherAccountUsable() async throws {
+        // One supported-layout setup attempt for the previously blocked iPad Inbox.
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let namespace = "Harklight.company-visibility." + UUID().uuidString
+        let target = try SignInLoopbackHost(personID: namespace, inboxTitle: "Saved company message")
+        let sibling = try SignInLoopbackHost(personID: namespace + ".sibling", deviceID: "sibling-device",
+                                             inboxTitle: "Unrelated saved message")
+        defer { target.close(); sibling.close() }
+        let port = try await target.start()
+        let siblingPort = try await sibling.start()
+        let app = signInWithCode(namespace: namespace, port: port, addAccountPort: siblingPort,
+                                 additionalArguments: ["--harklight-test-no-apns"], accountName: "Company account")
+        defer { app.terminate() }
+        func message(_ title: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(
+                format: "(identifier BEGINSWITH %@ OR identifier BEGINSWITH %@ OR identifier IN %@) AND label CONTAINS %@",
+                "request-row-", "progress-row-", ["inbox-fyi", "replied-fyi"], title)).firstMatch
+        }
+        func coldLaunch() {
+            app.terminate()
+            app.launch()
+            revealSignedInInbox(in: app)
+        }
+        let saved = message("Saved company message")
+        XCTAssertTrue(saved.waitForExistence(timeout: 20), app.debugDescription)
+        target.setCompanyAccess(locked: nil, paused: true)
+        coldLaunch()
+        XCTAssertTrue(saved.waitForExistence(timeout: 20), "A legacy generic pause keeps saved messages available.")
+        target.setCompanyAccess(locked: false, paused: true)
+        coldLaunch()
+        XCTAssertTrue(saved.waitForExistence(timeout: 20), "Administrator/billing-only pauses do not hide company messages.")
+
+        // Learn the hold while an existing message surface is open.
+        saved.tap()
+        target.setCompanyAccess(locked: true, paused: true)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        let locked = app.descendants(matching: .any).matching(identifier: "company-account-locked").firstMatch
+        XCTAssertTrue(locked.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertFalse(saved.exists)
+        XCTAssertFalse(app.staticTexts["A stored message."].exists)
+        target.setMeUnavailable(true)
+        coldLaunch()
+        XCTAssertTrue(locked.waitForExistence(timeout: 15), "Known hidden state is applied before a failed refresh.")
+        XCTAssertFalse(saved.exists)
+
+        app.buttons["company-account-locked-settings"].tap()
+        let add = app.buttons["Sign in to another account"]
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        add.tap()
+        let finishPopover = app.otherElements["PopoverDismissRegion"].firstMatch.exists
+        enterSignInCode(in: app, finishEditingBeforeTap: finishPopover)
+        saveAccountName(in: app, renameTo: "Unrelated account")
+        XCTAssertTrue(message("Unrelated saved message").waitForExistence(timeout: 20), app.debugDescription)
+        signInJourneySettings(in: app).tap()
+        XCTAssertTrue(app.buttons["Company account"].waitForExistence(timeout: 10))
+        app.buttons["Company account"].tap()
+        XCTAssertTrue(locked.waitForExistence(timeout: 20))
+        XCTAssertFalse(saved.exists)
+
+        target.setMeUnavailable(false)
+        target.setCompanyAccess(locked: false, paused: true)
+        let previousMeReads = target.companyAccessMeReads
+        coldLaunch()
+        let observedRemainingPause = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in target.companyAccessMeReads > previousMeReads }, object: nil)
+        let remainingPauseResult = await XCTWaiter.fulfillment(of: [observedRemainingPause], timeout: 20)
+        XCTAssertEqual(remainingPauseResult, .completed)
+        XCTAssertTrue(locked.waitForExistence(timeout: 20), "Clearing company while another hold remains does not reveal.")
+        target.setCompanyAccess(locked: nil, paused: false)
+        coldLaunch()
+        XCTAssertTrue(saved.waitForExistence(timeout: 30), "Matching authenticated active access restores held content.")
+        XCTAssertFalse(locked.exists)
+        signInJourneySettings(in: app).tap()
+        XCTAssertTrue(app.buttons["Unrelated account"].waitForExistence(timeout: 10))
+        app.buttons["Unrelated account"].tap()
+        XCTAssertTrue(message("Unrelated saved message").waitForExistence(timeout: 20))
+    }
+
+    func testCompanyContactHelpFollowsOnlyItsProfileAcrossEditsRemovalAndColdLaunch() async throws {
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let namespace = "Harklight.company-help." + UUID().uuidString
+        let target = try SignInLoopbackHost(personID: namespace, inboxTitle: "North saved message")
+        let sibling = try SignInLoopbackHost(personID: namespace + ".sibling", deviceID: "south-device",
+                                             inboxTitle: "South saved message")
+        defer { target.close(); sibling.close() }
+        let port = try await target.start(); let otherPort = try await sibling.start()
+        let app = signInWithCode(namespace: namespace, port: port, addAccountPort: otherPort,
+            additionalArguments: ["--harklight-test-no-apns"], accountName: "North account")
+        defer { app.terminate() }
+        let locked = app.descendants(matching: .any).matching(identifier: "company-account-locked").firstMatch
+        let fallback = app.staticTexts["company-sign-in-help-fallback"]
+        let name = app.staticTexts["company-sign-in-help-name"]
+        let email = app.descendants(matching: .any).matching(identifier: "company-sign-in-help-email").firstMatch
+        func coldLaunch() { app.terminate(); app.launch(); revealSignedInInbox(in: app) }
+        func refresh() { XCUIDevice.shared.press(.home); app.activate() }
+        func assertContact(_ expectedName: String?, _ expectedEmail: String?) {
+            XCTAssertTrue(locked.waitForExistence(timeout: 25), app.debugDescription)
+            if let expectedName {
+                let matchingName = app.staticTexts.matching(identifier: "company-sign-in-help-name")
+                    .matching(NSPredicate(format: "label CONTAINS %@", expectedName)).firstMatch
+                XCTAssertTrue(matchingName.waitForExistence(timeout: 20), app.debugDescription)
+            } else { XCTAssertTrue(name.waitForNonExistence(timeout: 20), app.debugDescription) }
+            if let expectedEmail {
+                let matchingEmail = app.descendants(matching: .any).matching(identifier: "company-sign-in-help-email")
+                    .matching(NSPredicate(format: "label == %@", expectedEmail)).firstMatch
+                XCTAssertTrue(matchingEmail.waitForExistence(timeout: 20), app.debugDescription)
+            } else { XCTAssertTrue(email.waitForNonExistence(timeout: 20), app.debugDescription) }
+            if expectedName == nil && expectedEmail == nil {
+                XCTAssertTrue(fallback.waitForExistence(timeout: 15), app.debugDescription)
+                XCTAssertEqual(fallback.label, "For sign-in help, contact your company's sign-in administrator.")
+            } else { XCTAssertFalse(fallback.exists) }
+            XCTAssertTrue(app.staticTexts["Saved messages are hidden on this device. Their local copy is kept."].exists)
+            XCTAssertTrue(app.buttons["company-account-locked-settings"].exists)
+        }
+        target.setCompanyContact(name: "North help", email: "help@north.example.test")
+        target.setCompanyAccess(locked: true, paused: true)
+        refresh()
+        assertContact("North help", "help@north.example.test")
+        attachScreenshot("Configured company help", from: app)
+        target.setMeUnavailable(true)
+        coldLaunch()
+        assertContact("North help", "help@north.example.test")
+        target.setMeUnavailable(false)
+        target.setCompanyContact(name: "North name only")
+        coldLaunch()
+        assertContact("North name only", nil)
+        target.setCompanyContact(email: "email-only@north.example.test")
+        coldLaunch()
+        assertContact(nil, "email-only@north.example.test")
+        target.setCompanyContact()
+        coldLaunch()
+        assertContact(nil, nil)
+        attachScreenshot("Company help administrator fallback after removal", from: app)
+        target.setCompanyContact(name: "  ", email: " ")
+        coldLaunch()
+        assertContact(nil, nil)
+        app.buttons["company-account-locked-settings"].tap()
+        XCTAssertTrue(app.buttons["Sign in to another account"].waitForExistence(timeout: 10))
+        app.buttons["Sign in to another account"].tap()
+        enterSignInCode(in: app, finishEditingBeforeTap: app.otherElements["PopoverDismissRegion"].firstMatch.exists)
+        saveAccountName(in: app, renameTo: "South account")
+        XCTAssertFalse(locked.exists)
+        XCTAssertFalse(name.exists)
+        sibling.setCompanyContact(name: "South help", email: "help@south.example.test")
+        sibling.setCompanyAccess(locked: true, paused: true)
+        refresh()
+        assertContact("South help", "help@south.example.test")
+        app.buttons["company-account-locked-settings"].tap()
+        XCTAssertTrue(app.buttons["North account"].waitForExistence(timeout: 10))
+        app.buttons["North account"].tap()
+        assertContact(nil, nil)
+        target.setCompanyContact(name: "North edited", email: "edited@north.example.test")
+        coldLaunch()
+        assertContact("North edited", "edited@north.example.test")
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "South help")).firstMatch.exists)
+        target.setCompanyAccess(locked: false, paused: false)
+        coldLaunch()
+        XCTAssertTrue(locked.waitForNonExistence(timeout: 25), app.debugDescription)
+        XCTAssertFalse(name.exists)
+        XCTAssertTrue(signInJourneySettings(in: app).waitForExistence(timeout: 15), app.debugDescription)
+        signInJourneySettings(in: app).tap()
+        XCTAssertTrue(app.buttons["South account"].waitForExistence(timeout: 10))
+        app.buttons["South account"].tap()
+        assertContact("South help", "help@south.example.test")
+    }
+
+    /// Opt-in paired producer journey. The private coordinator uses ordinary admin controls.
+    func testGenuineCompanyHelpOnRetainedProfilesAcrossContactChangesAndRecovery() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let origin = environment["HARKLIGHT_COMPANY_HELP_ORIGIN"],
+              let control = environment["HARKLIGHT_COMPANY_HELP_CONTROL"].flatMap(URL.init(string:)) else {
+            throw XCTSkip("Requires the exact isolated company contact producer fixture.")
+        }
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { XCUIDevice.shared.orientation = .portrait }
+        func command(_ value: [String: Any]) async throws -> Any {
+            var request = URLRequest(url: control)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: value)
+            request.timeoutInterval = 120
+            let (data, response) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "Private fixture operation failed.")
+            return try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+        }
+        let configurationValue = try await command(["op": "configuration"])
+        let configuration = try XCTUnwrap(configurationValue as? [String: Any])
+        let mode = try XCTUnwrap(configuration["mode"] as? String)
+        XCTAssertTrue(["hosted", "self_hosted"].contains(mode))
+        let profiles = try XCTUnwrap(configuration["profiles"] as? [String: [String: String]])
+        let contacts = try XCTUnwrap(configuration["contacts"] as? [String: [String: String]])
+        func profile(_ key: String, _ field: String) throws -> String {
+            try XCTUnwrap(profiles[key]?[field], "Missing public fixture profile metadata.")
+        }
+        func expectedContact(_ stage: String) throws -> [String: String] {
+            try XCTUnwrap(contacts[stage], "Missing public expected contact metadata.")
+        }
+        // Require each representation so a fixture cannot silently skip an approved case.
+        func requiredContact(_ stage: String, fields: Set<String>) throws -> [String: String] {
+            let value = try expectedContact(stage)
+            return try XCTUnwrap(Set(value.keys) == fields && value.values.allSatisfy {
+                !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            } ? value : nil, "Unexpected contact representation for \(stage).")
+        }
+        let initialContact = try requiredContact("initial", fields: ["name", "email"])
+        let editedContact = try requiredContact("edited", fields: ["name", "email"])
+        XCTAssertNotEqual(editedContact["name"], initialContact["name"])
+        XCTAssertNotEqual(editedContact["email"], initialContact["email"])
+        XCTAssertEqual(try requiredContact("email_only", fields: ["email"]), ["email": editedContact["email"]!])
+        XCTAssertEqual(try requiredContact("name_only", fields: ["name"]), ["name": editedContact["name"]!])
+        XCTAssertEqual(try requiredContact("removed", fields: []), [:])
+        _ = try requiredContact("off", fields: ["name", "email"])
+        if mode == "hosted" {
+            XCTAssertNotEqual(try requiredContact("sibling", fields: ["name", "email"]), initialContact)
+        } else {
+            XCTAssertEqual(try requiredContact("sibling", fields: []), [:])
+        }
+        func phase(_ name: String) async throws { _ = try await command(["op": "phase", "name": name]) }
+        func observe(_ key: String, _ stage: String, hidden: Bool, contact: [String: String]) async throws {
+            _ = try await command(["op": "observe", "profile": key, "stage": stage,
+                                   "hidden": hidden, "contact": contact])
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-real-sign-in", "--harklight-test-no-apns"]
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = "Harklight.company-help-real." + UUID().uuidString
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = origin
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ADD_ORIGIN"] = origin
+        let locked = app.descendants(matching: .any).matching(identifier: "company-account-locked").firstMatch
+        func settings() -> XCUIElement {
+            locked.exists ? app.buttons["company-account-locked-settings"] : signInJourneySettings(in: app)
+        }
+        func coldLaunch() { app.terminate(); app.launch(); revealSignedInInbox(in: app) }
+        func refresh() { XCUIDevice.shared.press(.home); app.activate() }
+        func message(_ key: String) throws -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(
+                format: "(identifier BEGINSWITH %@ OR identifier BEGINSWITH %@ OR identifier IN %@) AND label CONTAINS %@",
+                "request-row-", "progress-row-", ["inbox-fyi", "replied-fyi"], try profile(key, "title"))).firstMatch
+        }
+        func choose(_ key: String) throws {
+            let button = settings()
+            XCTAssertTrue(button.waitForExistence(timeout: 15), app.debugDescription)
+            button.tap()
+            let account = app.buttons[try profile(key, "label")]
+            XCTAssertTrue(account.waitForExistence(timeout: 15), app.debugDescription)
+            account.tap()
+        }
+        func enroll(_ key: String) async throws {
+            let secret: String
+            if mode == "hosted" {
+                let mark = try await command(["op": "mail-mark", "profile": key])
+                let email = app.textFields["sign-in-email"]
+                XCTAssertTrue(email.waitForExistence(timeout: 20), app.debugDescription)
+                email.tap(); email.typeText(try profile(key, "email"))
+                if app.otherElements["PopoverDismissRegion"].firstMatch.exists { email.typeText("\n") }
+                app.buttons["Email me a code"].tap()
+                XCTAssertTrue(app.secureTextFields["sign-in-code"].waitForExistence(timeout: 25))
+                let delivered = try await command(["op": "mail-code", "profile": key, "mark": mark])
+                secret = try XCTUnwrap(delivered as? String)
+            } else {
+                let serverOption = app.buttons["Sign in to a Server"]
+                XCTAssertTrue(serverOption.waitForExistence(timeout: 20), app.debugDescription)
+                serverOption.tap()
+                let address = app.textFields["sign-in-server"]
+                XCTAssertTrue(address.waitForExistence(timeout: 15))
+                address.tap(); address.typeText(origin)
+                app.buttons["Continue"].tap()
+                XCTAssertTrue(app.secureTextFields["sign-in-code"].waitForExistence(timeout: 25), app.debugDescription)
+                let delivered = try await command(["op": "member-code", "profile": key])
+                secret = try XCTUnwrap(delivered as? String)
+            }
+            let code = app.secureTextFields["sign-in-code"]
+            code.tap(); code.typeText(secret)
+            if app.otherElements["PopoverDismissRegion"].firstMatch.exists { code.typeText("\n") }
+            app.buttons["Sign in"].tap()
+            saveAccountName(in: app, renameTo: try profile(key, "label"), timeout: 60)
+            XCTAssertTrue(try message(key).waitForExistence(timeout: 30), app.debugDescription)
+        }
+        func assertContact(_ value: [String: String]) {
+            XCTAssertTrue(locked.waitForExistence(timeout: 30), app.debugDescription)
+            let name = app.staticTexts["company-sign-in-help-name"]
+            let email = app.descendants(matching: .any).matching(identifier: "company-sign-in-help-email").firstMatch
+            if let expectedName = value["name"] {
+                let matching = app.staticTexts.matching(identifier: "company-sign-in-help-name")
+                    .matching(NSPredicate(format: "label CONTAINS %@", expectedName)).firstMatch
+                XCTAssertTrue(matching.waitForExistence(timeout: 30), app.debugDescription)
+            } else { XCTAssertTrue(name.waitForNonExistence(timeout: 30), app.debugDescription) }
+            if let expectedEmail = value["email"] {
+                let matching = app.descendants(matching: .any).matching(identifier: "company-sign-in-help-email")
+                    .matching(NSPredicate(format: "label == %@", expectedEmail)).firstMatch
+                XCTAssertTrue(matching.waitForExistence(timeout: 30), app.debugDescription)
+            } else { XCTAssertTrue(email.waitForNonExistence(timeout: 30), app.debugDescription) }
+            let fallback = app.staticTexts["company-sign-in-help-fallback"]
+            if value.isEmpty { XCTAssertTrue(fallback.waitForExistence(timeout: 20), app.debugDescription) }
+            else { XCTAssertFalse(fallback.exists) }
+            XCTAssertTrue(app.staticTexts["Saved messages are hidden on this device. Their local copy is kept."].exists)
+            XCTAssertTrue(app.buttons["company-account-locked-settings"].exists)
+        }
+        try await phase("baseline")
+        app.launch()
+        defer { app.terminate() }
+        let orderedProfiles = mode == "hosted" ? ["target", "sibling", "personal"] : ["target", "sibling"]
+        for (index, key) in orderedProfiles.enumerated() {
+            if index > 0 {
+                settings().tap()
+                XCTAssertTrue(app.buttons["Sign in to another account"].waitForExistence(timeout: 15))
+                app.buttons["Sign in to another account"].tap()
+            }
+            try await enroll(key)
+            try await observe(key, "enrolled", hidden: false, contact: [:])
+        }
+        try choose("target")
+        XCTAssertTrue(try message("target").waitForExistence(timeout: 30))
+        try await phase("administrator-hold")
+        coldLaunch()
+        XCTAssertTrue(try message("target").waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertFalse(locked.exists)
+        try await observe("target", "ordinary-pause", hidden: false, contact: [:])
+        try await phase("company-hold")
+        refresh()
+        let initial = try expectedContact("initial")
+        assertContact(initial)
+        XCTAssertFalse(try message("target").exists)
+        try await observe("target", "held", hidden: true, contact: initial)
+        attachScreenshot("Real configured company help", from: app)
+        _ = try await command(["op": "network", "enabled": false])
+        coldLaunch()
+        assertContact(initial)
+        try await observe("target", "cold-offline", hidden: true, contact: initial)
+        attachScreenshot("Retained company help after offline cold launch", from: app)
+        _ = try await command(["op": "network", "enabled": true])
+        for (stage, operation) in [("edited", "contact-edited"), ("email_only", "contact-email-only"),
+                                   ("name_only", "contact-name-only"), ("removed", "contact-removed"),
+                                   ("off", "company-off")] {
+            try await phase(operation)
+            coldLaunch()
+            let contact = try expectedContact(stage)
+            assertContact(contact)
+            try await observe("target", stage, hidden: true, contact: contact)
+        }
+        attachScreenshot("Company help retained with company sign-in off", from: app)
+        for key in orderedProfiles.dropFirst() {
+            try choose(key)
+            if mode == "hosted" && key == "sibling" {
+                let other = try expectedContact("sibling")
+                assertContact(other)
+                try await observe(key, "other-company-held", hidden: true, contact: other)
+            } else {
+                XCTAssertTrue(try message(key).waitForExistence(timeout: 30), app.debugDescription)
+                XCTAssertFalse(locked.exists)
+                try await observe(key, "unrelated-active", hidden: false, contact: [:])
+            }
+        }
+        try choose("target")
+        assertContact(try expectedContact("off"))
+        try await phase("fresh-company-proof")
+        coldLaunch()
+        assertContact([:])
+        try await observe("target", "independent-pause", hidden: true, contact: [:])
+        try await phase("final-release")
+        coldLaunch()
+        XCTAssertTrue(locked.waitForNonExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(try message("target").waitForExistence(timeout: 30), app.debugDescription)
+        try await observe("target", "recovered", hidden: false, contact: [:])
+        attachScreenshot("Same saved message after effective recovery", from: app)
+    }
+
+    /// Opt-in joined journey: the external fixture controls real holds; the app uses normal native APIs.
+    func testGenuineCompanyLockRetainsSavedMessagesAndRecoversAlongsideAnotherAccount() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let origin = environment["HARKLIGHT_COMPANY_CACHE_ORIGIN"],
+              let control = environment["HARKLIGHT_COMPANY_CACHE_CONTROL"].flatMap(URL.init(string:)) else {
+            throw XCTSkip("Requires the isolated company-lock Server fixture and phase coordinator.")
+        }
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { XCUIDevice.shared.orientation = .portrait }
+        func command(_ value: [String: Any]) async throws -> Any {
+            var request = URLRequest(url: control)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: value)
+            request.timeoutInterval = 90
+            let (data, response) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "Fixture operation failed.")
+            return try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+        }
+        func phase(_ name: String) async throws { _ = try await command(["op": "phase", "name": name]) }
+        func observe(_ profile: String, _ stage: String, hidden: Bool) async throws {
+            _ = try await command(["op": "observe", "profile": profile, "stage": stage, "hidden": hidden])
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-real-sign-in", "--harklight-test-no-apns"]
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = "Harklight.company-cache-joined." + UUID().uuidString
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = origin
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ADD_ORIGIN"] = origin
+        func signIn(_ profile: String, email address: String, name: String) async throws {
+            let mark = try await command(["op": "mail-mark", "profile": profile])
+            let email = app.textFields["sign-in-email"]
+            XCTAssertTrue(email.waitForExistence(timeout: 15), app.debugDescription)
+            email.tap(); email.typeText(address)
+            if app.otherElements["PopoverDismissRegion"].firstMatch.exists { email.typeText("\n") }
+            app.buttons["Email me a code"].tap()
+            let code = app.secureTextFields["sign-in-code"]
+            XCTAssertTrue(code.waitForExistence(timeout: 20))
+            let delivered = try await command(["op": "mail-code", "profile": profile, "mark": mark])
+            let value = try XCTUnwrap(delivered as? String)
+            code.tap(); code.typeText(value)
+            if app.otherElements["PopoverDismissRegion"].firstMatch.exists { code.typeText("\n") }
+            app.buttons["Sign in"].tap()
+            saveAccountName(in: app, renameTo: name)
+        }
+        func message(_ title: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(
+                format: "(identifier BEGINSWITH %@ OR identifier BEGINSWITH %@ OR identifier IN %@) AND label CONTAINS %@",
+                "request-row-", "progress-row-", ["inbox-fyi", "replied-fyi"], title)).firstMatch
+        }
+        func coldLaunch() { app.terminate(); app.launch(); revealSignedInInbox(in: app) }
+        func refresh() { XCUIDevice.shared.press(.home); app.activate() }
+        let title = "i1029 saved target message"
+        let siblingTitle = "i1029 unrelated message"
+        let locked = app.descendants(matching: .any).matching(identifier: "company-account-locked").firstMatch
+        try await phase("baseline")
+        app.launch()
+        defer { app.terminate() }
+        try await signIn("target", email: "sam@company.e2e.test", name: "Company fixture")
+        XCTAssertTrue(message(title).waitForExistence(timeout: 30), app.debugDescription)
+        try await observe("target", "saved", hidden: false)
+        attachScreenshot("Joined target saved message before hold", from: app)
+        try await phase("administrator-hold")
+        coldLaunch()
+        XCTAssertTrue(message(title).waitForExistence(timeout: 25), "Administrator-only pause retains ordinary saved visibility.")
+        try await observe("target", "administrator-only", hidden: false)
+        try await phase("administrator-release")
+        coldLaunch()
+        XCTAssertTrue(message(title).waitForExistence(timeout: 25))
+        message(title).tap()
+        try await phase("company-hold")
+        refresh()
+        XCTAssertTrue(locked.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertFalse(message(title).exists)
+        try await observe("target", "hidden", hidden: true)
+        coldLaunch()
+        XCTAssertTrue(locked.waitForExistence(timeout: 25))
+        XCTAssertFalse(message(title).exists)
+        try await observe("target", "cold-hidden", hidden: true)
+        attachScreenshot("Joined target hidden after cold launch", from: app)
+        app.buttons["company-account-locked-settings"].tap()
+        XCTAssertTrue(app.buttons["Sign in to another account"].waitForExistence(timeout: 10))
+        app.buttons["Sign in to another account"].tap()
+        try await signIn("sibling", email: "i1029-unrelated@e2e.test", name: "Unrelated fixture")
+        XCTAssertTrue(message(siblingTitle).waitForExistence(timeout: 30), app.debugDescription)
+        try await observe("sibling", "usable-during-company-hold", hidden: false)
+        signInJourneySettings(in: app).tap()
+        XCTAssertTrue(app.buttons["Company fixture"].waitForExistence(timeout: 10))
+        app.buttons["Company fixture"].tap()
+        XCTAssertTrue(locked.waitForExistence(timeout: 20))
+        try await phase("independent-hold")
+        try await phase("fresh-company-proof")
+        coldLaunch()
+        XCTAssertTrue(locked.waitForExistence(timeout: 25))
+        try await observe("target", "independent-pause", hidden: true)
+        try await phase("final-release")
+        coldLaunch()
+        XCTAssertTrue(message(title).waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertFalse(locked.exists)
+        try await observe("target", "recovered", hidden: false)
+        attachScreenshot("Joined target message after confirmed recovery", from: app)
+        signInJourneySettings(in: app).tap()
+        XCTAssertTrue(app.buttons["Unrelated fixture"].waitForExistence(timeout: 10))
+        app.buttons["Unrelated fixture"].tap()
+        XCTAssertTrue(message(siblingTitle).waitForExistence(timeout: 25))
+        try await observe("sibling", "usable-after-recovery", hidden: false)
+    }
+
     /// Opt-in visual evidence for the approved sign-in flow; uses only the local TLS fixture.
     func testCaptureApprovedSignInScreens() async throws {
         guard ProcessInfo.processInfo.environment["HARKLIGHT_CAPTURE_SIGNIN"] == "1" else {
@@ -2743,6 +3219,24 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     private let inboxTitle: String?
     private let unseenCount: Int?
     private var baselineRequests = 0
+    private var companyLock: Bool?
+    private var companyContact: [String: String]?
+    func setCompanyContact(name: String? = nil, email: String? = nil) {
+        lock.withLock {
+            var fields: [String: String] = [:]
+            if let name { fields["name"] = name }
+            if let email { fields["email"] = email }
+            companyContact = fields.isEmpty ? nil : fields
+        }
+    }
+    private var accountPaused = false
+    private var meUnavailable = false
+    private var companyAccessReads = 0
+    var companyAccessMeReads: Int { lock.withLock { companyAccessReads } }
+    func setCompanyAccess(locked: Bool?, paused: Bool) {
+        lock.withLock { companyLock = locked; accountPaused = paused }
+    }
+    func setMeUnavailable(_ unavailable: Bool) { lock.withLock { meUnavailable = unavailable } }
     private var recordedFeedCursors: [String] = []
     var inboxReads: Int { lock.withLock { baselineRequests } }
     var feedCursors: [String] { lock.withLock { recordedFeedCursors } }
@@ -2987,7 +3481,20 @@ private final class SignInLoopbackHost: @unchecked Sendable {
             if let displayName { response["display_name"] = displayName }
             if let email { response["email"] = email }
         case "/v2/me":
-            response = ["account": ["state": "active"], "features": [:], "limits": [:],
+            let account = lock.withLock { () -> [String: Any]? in
+                companyAccessReads += 1
+                guard !meUnavailable else { return nil }
+                var value: [String: Any] = ["state": accountPaused ? "paused" : "active"]
+                if let companyLock { value["company_locked"] = companyLock }
+                if companyLock == true, let companyContact { value["company_sign_in_contact"] = companyContact }
+                return value
+            }
+            guard let account else {
+                replyJSON(connection, status: "503 Service Unavailable",
+                          response: ["error": "server_unavailable", "retryable": true])
+                return
+            }
+            response = ["account": account, "features": [:], "limits": [:],
                         "server": ["id": String(repeating: "a", count: 32)],
                         "principal": ["person_id": personID, "device_id": deviceID]]
             if lock.withLock({ advertiseOnMe }), let minimum {

@@ -16,6 +16,9 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
     private let lock = NSLock()
     private var updateRequired = false
     private var current: ClientAPIAccessState = .available
+    private var companyVisibilityDecision: Bool?
+    private var companyAccessPrincipal: APIPushPrincipal?
+    private var companyContact: APICompanySignInContact?
     private var closed = false
     private var generation = 0
     private var nextMeCheck = 0
@@ -38,6 +41,8 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
     }
 
     public var state: ClientAPIAccessState { lock.withLock { current } }
+    public var companyMessagesHidden: Bool { lock.withLock { companyVisibilityDecision == true } }
+    public var companySignInContact: APICompanySignInContact { lock.withLock { companyContact ?? APICompanySignInContact() } }
     public var requiresAppUpdate: Bool { lock.withLock { updateRequired } }
 
     private static func requiresAppUpdate(minimum: Int?) -> Bool {
@@ -80,31 +85,55 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
         }
     }
 
-    func restorePause(from model: ServerModelV2Store, savedMePaused: Bool, errors: any ErrorLogging) {
+    func restorePause(from model: ServerModelV2Store, savedMePaused: Bool,
+                      savedCompanyLocked: Bool? = nil, savedCompanyPrincipal: APIPushPrincipal? = nil,
+                      savedCompanyContact: APICompanySignInContact? = nil,
+                      errors: any ErrorLogging) {
         lock.withLock {
             self.model = model
             self.errors = errors
+            companyVisibilityDecision = model.snapshot.companyMessagesHidden
+                ?? (savedCompanyLocked == true ? true : nil)
+            companyAccessPrincipal = model.snapshot.companyAccessPrincipal
+            companyContact = model.snapshot.companySignInContact ?? savedCompanyContact
         }
-        if model.snapshot.accountPaused == true || savedMePaused { pause() }
+        let paused = model.snapshot.accountPaused == true || savedMePaused
+        update(paused ? .paused : nil,
+               acceptedCompanyPrincipal: savedCompanyPrincipal)
     }
 
     func pause() { update(.paused) }
     func revoke() { update(.revoked) }
     var progressKindEnabled: Bool { lock.withLock { progressKind } }
 
-    func applyMe(_ me: APIMe, check: MeCheck) -> Bool {
+    func applyMe(_ me: APIMe, check: MeCheck, identity: ProfileIdentity? = nil,
+                 expectedServerID: ExactText? = nil, onSaveFailure: () -> Void = {}) -> Bool {
         let next: ClientAPIAccessState? = switch me.accountState {
         case "active": .available
         case "paused": .paused
         default: nil
         }
-        return update(next, meCheck: check, progressKindEnabled: me.features["progress_kind"] == true,
-                      requiresAppUpdate: Self.requiresAppUpdate(minimum: me.minimumIOSAppBuild))
+        let expectedServerID = expectedServerID ?? lock.withLock { companyAccessPrincipal?.serverID }
+        let hidden = identity.flatMap {
+            me.companyMessageVisibilityHidden(for: $0, expectedServerID: expectedServerID)
+        }
+        let acceptedPrincipal = identity.flatMap {
+            me.matchesEnrollment($0, expectedServerID: expectedServerID) ? me.pushPrincipal : nil
+        }
+        return update(next, meCheck: check, companyMessagesHidden: hidden,
+                      acceptedCompanyPrincipal: acceptedPrincipal,
+                      companySignInContact: identity.flatMap { me.companySignInContact(for: $0, expectedServerID: expectedServerID) },
+                      progressKindEnabled: me.features["progress_kind"] == true,
+                      requiresAppUpdate: Self.requiresAppUpdate(minimum: me.minimumIOSAppBuild),
+                      onSaveFailure: onSaveFailure)
     }
 
     @discardableResult
     private func update(_ next: ClientAPIAccessState?, meCheck: MeCheck? = nil,
-                        progressKindEnabled: Bool? = nil, requiresAppUpdate: Bool = false) -> Bool {
+                        companyMessagesHidden: Bool? = nil, acceptedCompanyPrincipal: APIPushPrincipal? = nil,
+                        companySignInContact: APICompanySignInContact? = nil,
+                        progressKindEnabled: Bool? = nil, requiresAppUpdate: Bool = false,
+                        onSaveFailure: () -> Void = {}) -> Bool {
         var appUpdateChanged = false
         let result: (accepted: Bool, changed: Bool, saveError: (any Error)?, errors: any ErrorLogging) = lock.withLock {
             guard !closed, current != .revoked else { return (false, false, nil, errors) }
@@ -113,26 +142,46 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
                     return (false, false, nil, errors)
                 }
                 latestMeCheck = meCheck.number
+            }
+            let next = next ?? current
+            let decision = companyMessagesHidden ?? companyVisibilityDecision
+            let principal = acceptedCompanyPrincipal ?? companyAccessPrincipal
+            let contact = companySignInContact ?? companyContact
+            let accessChanged = current != next || decision != companyVisibilityDecision || principal != companyAccessPrincipal
+            let changed = accessChanged || contact != companyContact
+            if changed, next != .revoked {
+                do {
+                    try model?.saveAccountAccess(paused: next == .paused, companyMessagesHidden: decision,
+                                                 companyAccessPrincipal: principal, companySignInContact: contact)
+                } catch {
+                    // Ordinary runtime access still changes and notifies even if saving
+                    // fails. Company proof/binding and discovery remain unaccepted.
+                    let ordinaryChanged = current != next
+                    current = next
+                    if ordinaryChanged { generation += 1 }
+                    return (false, ordinaryChanged, error, errors)
+                }
+            }
+            if meCheck != nil {
                 if let progressKindEnabled { progressKind = progressKindEnabled }
                 appUpdateChanged = updateRequired != requiresAppUpdate
                 updateRequired = requiresAppUpdate
             }
-            guard let next, current != next else { return (true, false, nil, errors) }
+            guard changed else { return (true, false, nil, errors) }
             current = next
-            generation += 1
-            do {
-                if next != .revoked { try model?.saveAccountPause(next == .paused) }
-                return (true, true, nil, errors)
-            } catch {
-                return (true, true, error, errors)
-            }
+            companyVisibilityDecision = decision
+            companyAccessPrincipal = principal
+            companyContact = contact
+            if accessChanged { generation += 1 }
+            return (true, accessChanged, nil, errors)
         }
         if let error = result.saveError {
             result.errors.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
                 operation: "account_pause_save", phase: "save", reason: .from(error: error), retryable: true))
+            onSaveFailure()
         }
         if appUpdateChanged { onAppUpdateChanged() }
-        if result.changed, let next { onChanged(next) }
+        if result.changed { onChanged(state) }
         return result.accepted
     }
 

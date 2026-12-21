@@ -103,7 +103,9 @@ struct LiveContentView: View {
                 guard !isPresented, let launch, let failureKey else { return }
                 launch.dismissForegroundConnectFailure(failureKey)
             })
-        if let loadError = fixtureStore?.loadError {
+        if store.companyMessagesHidden {
+            CompanyAccountLockedContent(store: store, launch: launch, archiveDeparture: archiveDeparture)
+        } else if let loadError = fixtureStore?.loadError {
             ContentUnavailableView(loadError, systemImage: "exclamationmark.triangle")
         } else {
             HarklightInbox(
@@ -341,6 +343,65 @@ struct LiveContentView: View {
         } else {
             store.submitFromUser(key, explicitCompatibilityAction: ExactText("seen"),
                                  requestRevision: requestRevision)
+        }
+    }
+}
+
+/// Uses the existing account Settings/switching surface while the workspace is hidden.
+@MainActor
+private struct CompanyAccountLockedContent: View {
+    let store: LivePresentationStore
+    let launch: NativeAppLaunch?
+    let archiveDeparture: NativeAccountDeparture?
+    @State private var showingSettings = false
+
+    var body: some View {
+        NavigationStack {
+            ContentUnavailableView {
+                Label("This company account is locked", systemImage: "lock")
+                    .accessibilityIdentifier("company-account-locked")
+            } description: {
+                VStack(spacing: 12) {
+                    Text("Saved messages are hidden on this device. Their local copy is kept.")
+                    CompanySignInHelp(contact: store.companySignInContact)
+                }
+            }
+            .toolbar {
+                Button("Settings", systemImage: "gear") { showingSettings = true }
+                    .accessibilityIdentifier("company-account-locked-settings")
+            }
+            .sheet(isPresented: $showingSettings) {
+                LiveInboxSettings(store: store, launch: launch, archiveDeparture: archiveDeparture,
+                                  connectionStatus: nil)
+            }
+        }
+    }
+}
+
+private struct CompanySignInHelp: View {
+    let contact: APICompanySignInContact
+
+    var body: some View {
+        VStack(spacing: 4) {
+            if contact.isEmpty {
+                Text("For sign-in help, contact your company's sign-in administrator.")
+                    .accessibilityIdentifier("company-sign-in-help-fallback")
+            } else {
+                if let name = contact.name {
+                    Text("For sign-in help, contact \(name).")
+                        .accessibilityIdentifier("company-sign-in-help-name")
+                } else {
+                    Text("For sign-in help, contact:")
+                }
+                if let email = contact.email {
+                    if let url = URL(string: "mailto:" + email) {
+                        Link(email, destination: url)
+                            .accessibilityIdentifier("company-sign-in-help-email")
+                    } else {
+                        Text(email).accessibilityIdentifier("company-sign-in-help-email")
+                    }
+                }
+            }
         }
     }
 }

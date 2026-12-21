@@ -848,9 +848,28 @@ public enum APIUploadCap: Equatable, Sendable {
     case unlimited
 }
 
+/// Company-provided display metadata, never a lock or recovery decision.
+public struct APICompanySignInContact: Equatable, Codable, Sendable {
+    public let name: String?
+    public let email: String?
+
+    public init(name: String? = nil, email: String? = nil) {
+        func nonblank(_ value: String?) -> String? {
+            guard let value else { return nil }
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        self.name = nonblank(name)
+        self.email = nonblank(email)
+    }
+    public var isEmpty: Bool { name == nil && email == nil }
+}
+
 public struct APIMe: Equatable, Sendable {
     /// active or paused.
     public let accountState: String?
+    /// Authoritative company-source hold; absent means unsupported or unknown.
+    public let companyLocked: Bool?
     /// Server-controlled client features still behind a flag at 0.2.
     public let features: [String: Bool]
     /// `limits.answer_ui_limits`, or nil when it is missing or incomplete.
@@ -873,6 +892,17 @@ public struct APIMe: Equatable, Sendable {
 
     public var handoffCaptionsEnabled: Bool { features["handoff_captions"] == true }
 
+    public var companySignInContact: APICompanySignInContact {
+        let value = body.uniqueValue(named: "account")?.uniqueValue(named: "company_sign_in_contact")
+        return APICompanySignInContact(name: value?.uniqueValue(named: "name")?.stringValue?.rawValue,
+                                       email: value?.uniqueValue(named: "email")?.stringValue?.rawValue)
+    }
+
+    public func companySignInContact(for identity: ProfileIdentity,
+                                     expectedServerID: ExactText? = nil) -> APICompanySignInContact? {
+        matchesEnrollment(identity, expectedServerID: expectedServerID) ? companySignInContact : nil
+    }
+
     public var pushPrincipal: APIPushPrincipal? {
         guard let server = body.uniqueValue(named: "server")?.uniqueValue(named: "id")?.stringValue,
               let principal = body.uniqueValue(named: "principal"),
@@ -882,9 +912,29 @@ public struct APIMe: Equatable, Sendable {
                                 deviceID: principal.uniqueValue(named: "device_id")?.stringValue)
     }
 
+    public func matchesEnrollment(_ identity: ProfileIdentity, expectedServerID: ExactText? = nil) -> Bool {
+        guard let principal = pushPrincipal else { return false }
+        return principal.personID == identity.personID && principal.deviceID == identity.deviceID &&
+            (expectedServerID == nil || principal.serverID == expectedServerID)
+    }
+
+    public func companyLock(for identity: ProfileIdentity, expectedServerID: ExactText? = nil) -> Bool? {
+        matchesEnrollment(identity, expectedServerID: expectedServerID) ? companyLocked : nil
+    }
+
+    /// Nil means this read does not change a previously known visibility decision.
+    public func companyMessageVisibilityHidden(for identity: ProfileIdentity,
+                                               expectedServerID: ExactText? = nil) -> Bool? {
+        guard matchesEnrollment(identity, expectedServerID: expectedServerID) else { return nil }
+        if companyLocked == true { return true }
+        return accountState == "active" ? false : nil
+    }
+
     public init(json: JSONValue) throws {
         let reader = try Reader(json, "me")
-        accountState = try reader.optionalObject("account").flatMap { try $0.optionalString("state")?.rawValue }
+        let account = try reader.optionalObject("account")
+        accountState = try account?.optionalString("state")?.rawValue
+        companyLocked = try account?.optionalBool("company_locked")
         var features: [String: Bool] = [:]
         if let raw = reader.raw("features"), case let .object(members) = raw {
             for member in members { if case let .bool(on) = member.value { features[member.key.rawValue] = on } }

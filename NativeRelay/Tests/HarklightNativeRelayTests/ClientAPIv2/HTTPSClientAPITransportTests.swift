@@ -80,6 +80,31 @@ private final class EnteringFocusTransport: ClientAPITransport, @unchecked Senda
     func changeBatch(after: Rev) async throws -> FeedBatch { try await https.changeBatch(after: after) }
 }
 
+/// Releases ordinary matching Me requests in either completion order.
+private actor OverlappingCompanyMeTransport: ClientAPITransport {
+    let bodies: [Data]
+    let entered: [XCTestExpectation]
+    let gates: [AsyncGate]
+    private var reads = 0
+
+    init(bodies: [Data], entered: [XCTestExpectation], gates: [AsyncGate]) {
+        self.bodies = bodies; self.entered = entered; self.gates = gates
+    }
+    func send(_ request: APIRequest) async throws -> APIResponse {
+        guard request.path == "/v2/me", reads < bodies.count else { throw URLError(.unsupportedURL) }
+        let index = reads; reads += 1
+        if index > 0 {
+            entered[index - 1].fulfill()
+            await gates[index - 1].wait()
+        }
+        return APIResponse(status: 200, requestID: nil, body: bodies[index])
+    }
+    nonisolated func changeFeed(after: Rev) -> AsyncThrowingStream<FeedEvent, any Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+    func changeBatch(after: Rev) async throws -> FeedBatch { throw URLError(.unsupportedURL) }
+}
+
 /// Hands decoded HTTPS events to Sync with the burst already queued.
 private struct QueuedHTTPSFeedFixture: ClientAPITransport {
     let https: HTTPSClientAPITransport
@@ -221,6 +246,278 @@ final class HTTPSClientAPITransportTests: XCTestCase {
             XCTAssertTrue(error is CancellationError || (error as? URLError)?.code == .cancelled,
                           String(describing: error))
         }
+    }
+
+    func testCompanyHoldHidesOnlyAfterBoundProofAndKeepsHiddenUntilActiveRecovery() throws {
+        let api = transport { _ in .init(status: 200, chunks: []) }
+        defer { api.close() }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let model = ServerModelV2Store(fileURL: file)
+        let access = ClientAPIAccess(transport: api)
+        access.restorePause(from: model, savedMePaused: false, errors: NoopErrorLog())
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("https://account.example.test"),
+                                       personID: ExactText("person"), deviceID: ExactText("device"))
+        func apply(_ state: String, company: Bool?, person: String = "person",
+                   device: String = "device", server: String = "server") throws {
+            var account: [String: Any] = ["state": state]
+            if let company { account["company_locked"] = company }
+            let data = try JSONSerialization.data(withJSONObject: ["account": account,
+                "server": ["id": server], "principal": ["person_id": person, "device_id": device]])
+            let me = try APIMe(json: JSONValue.parse(data))
+            XCTAssertTrue(access.applyMe(me, check: access.beginMeCheck(), identity: identity,
+                                         expectedServerID: ExactText("server")))
+        }
+        try apply("paused", company: nil)
+        XCTAssertFalse(access.companyMessagesHidden, "An ordinary pause retains existing saved-message behavior.")
+        try apply("paused", company: true, person: "unrelated")
+        try apply("paused", company: true, device: "other-device")
+        try apply("paused", company: true, server: "other-server")
+        XCTAssertFalse(access.companyMessagesHidden)
+
+        let earlierCheck = access.beginMeCheck()
+        try apply("paused", company: true)
+        XCTAssertTrue(access.companyMessagesHidden)
+        XCTAssertEqual(ServerModelV2Store(fileURL: file).snapshot.companyMessagesHidden, true)
+        let earlierActive = try APIMe(json: JSONValue.parse(Data(
+            #"{"account":{"state":"active","company_locked":false},"server":{"id":"server"},"principal":{"person_id":"person","device_id":"device"}}"#.utf8)))
+        XCTAssertFalse(access.applyMe(earlierActive, check: earlierCheck, identity: identity,
+                                      expectedServerID: ExactText("server")))
+        try apply("paused", company: nil)
+        try apply("paused", company: false)
+        XCTAssertTrue(access.companyMessagesHidden, "An independent remaining hold does not reveal messages.")
+        try apply("active", company: false, person: "unrelated")
+        XCTAssertTrue(access.companyMessagesHidden)
+        try apply("active", company: false)
+        XCTAssertFalse(access.companyMessagesHidden)
+        XCTAssertNotEqual(ServerModelV2Store(fileURL: file).snapshot.companyMessagesHidden, true)
+        try apply("paused", company: true)
+        try apply("paused", company: nil)
+        XCTAssertTrue(access.companyMessagesHidden)
+        try apply("active", company: nil)
+        XCTAssertFalse(access.companyMessagesHidden,
+                       "Fresh matching active access establishes recovery even when the optional field is absent.")
+    }
+
+    func testOverlappingContactEditDoesNotFenceCurrentHoldOrRecovery() async throws {
+        func body(name: String?, active: Bool = false) throws -> Data {
+            var account: [String: Any] = ["state": active ? "active" : "paused", "company_locked": !active]
+            if let name { account["company_sign_in_contact"] = ["name": name] }
+            return try JSONSerialization.data(withJSONObject: ["server": ["id": "server-a"],
+                "principal": ["person_id": "person", "device_id": "device"],
+                "account": account, "features": [:], "limits": [:]])
+        }
+        // Active -> held, held contact edit, and held -> active, in either completion order.
+        for (initiallyActive, recovered) in [(true, false), (false, false), (false, true)] {
+            for contactCompletesFirst in [true, false] {
+                let firstEntered = expectation(description: "earlier contact request entered")
+                let laterEntered = expectation(description: "later access request entered")
+                let gates = [AsyncGate(), AsyncGate()]
+                defer { gates.forEach { $0.release() } }
+                let laterBody = try body(name: recovered ? nil : "Current company help", active: recovered)
+                let transport = OverlappingCompanyMeTransport(
+                    bodies: try [body(name: initiallyActive ? nil : "Original help", active: initiallyActive),
+                                 body(name: initiallyActive ? nil : "Edited help", active: initiallyActive), laterBody],
+                    entered: [firstEntered, laterEntered], gates: gates)
+                let identity = ProfileIdentity(trustedRelayAuthority: ExactText("https://company.example.test"),
+                                               personID: ExactText("person"), deviceID: ExactText("device"))
+                let context = ProfileContext(identity: identity, transportMode: .relay)
+                let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+                let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: directory) }
+                let connection = try ClientAPIv2Connection(transport: transport, repository: repository,
+                    context: context, directory: directory, errors: NoopErrorLog())
+                _ = try await connection.refreshMe()
+                let earlier = Task { try await connection.refreshMe() }
+                await fulfillment(of: [firstEntered], timeout: 5)
+                let later = Task { try await connection.refreshMe() }
+                await fulfillment(of: [laterEntered], timeout: 5)
+                if contactCompletesFirst {
+                    gates[0].release()
+                    _ = try await earlier.value
+                    XCTAssertEqual(connection.access.companySignInContact,
+                                   APICompanySignInContact(name: initiallyActive ? nil : "Edited help"))
+                    XCTAssertEqual(connection.access.companyMessagesHidden, !initiallyActive)
+                    gates[1].release()
+                    _ = try await later.value
+                } else {
+                    gates[1].release()
+                    _ = try await later.value
+                    gates[0].release()
+                    _ = try await earlier.value
+                }
+                let expected = APICompanySignInContact(name: recovered ? nil : "Current company help")
+                XCTAssertEqual(connection.access.companyMessagesHidden, !recovered)
+                XCTAssertEqual(connection.access.companySignInContact, expected)
+                XCTAssertEqual(connection.model.snapshot.companySignInContact, expected)
+                XCTAssertEqual(connection.model.snapshot.companyMessagesHidden, !recovered)
+                let saved = try XCTUnwrap(ClientAPIv2Connection.savedMe(in: directory,
+                    matching: identity, model: connection.model.snapshot))
+                XCTAssertEqual(saved.accountState, recovered ? "active" : "paused")
+                XCTAssertEqual(saved.companyLocked, !recovered)
+                XCTAssertEqual(saved.companySignInContact, expected,
+                               "Older metadata cannot replace the later matching response.")
+            }
+        }
+    }
+
+    func testCompanyContactEditsAreBoundToAcceptedMeWithoutChangingAccess() async throws {
+        func body(_ contact: Any?, server: String = "server-a", person: String = "person",
+                  device: String? = "device", state: String = "paused", held: Bool = true) throws -> Data {
+            var principal = ["person_id": person]
+            if let device { principal["device_id"] = device }
+            var account: [String: Any] = ["state": state, "company_locked": held]
+            if let contact { account["company_sign_in_contact"] = contact }
+            return try JSONSerialization.data(withJSONObject: ["server": ["id": server],
+                "principal": principal, "account": account, "features": [:], "limits": [:]])
+        }
+        let pair = APICompanySignInContact(name: "North help", email: "help@north.example.test")
+        let replies = try [body(["name": " North help ", "email": " help@north.example.test "]),
+            body(["name": "Foreign"], server: "server-b"), body(["name": "Foreign"], person: "other"),
+            body(["name": "Foreign"], device: "other"), body(["name": "Foreign"], device: nil),
+            body(["name": "Mira Example"]), body(["email": "new@north.example.test"]),
+            body(["name": "  ", "email": "\n"]), body(nil), body(["name": 42]),
+            body(nil, held: false), body(nil, state: "active", held: false)]
+        let api = transport { request in
+            let index = StubURLProtocol.seen.filter { $0.url?.path == "/v2/me" }.count - 1
+            return .init(status: 200, chunks: [replies[min(max(index, 0), replies.count - 1)]])
+        }
+        defer { api.close() }
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("https://north.example.test"),
+                                       personID: ExactText("person"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let connection = try ClientAPIv2Connection(transport: api, repository: repository,
+            context: context, directory: directory, errors: NoopErrorLog())
+        _ = try await connection.refreshMe()
+        XCTAssertEqual(connection.access.companySignInContact, pair)
+        XCTAssertTrue(connection.access.companyMessagesHidden)
+        let acceptedBytes = try Data(contentsOf: directory.appendingPathComponent("me-v2.json"))
+        for _ in 0..<4 {
+            _ = try await connection.refreshMe()
+            XCTAssertEqual(connection.access.companySignInContact, pair)
+            XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("me-v2.json")), acceptedBytes)
+        }
+        for expected in [APICompanySignInContact(name: "Mira Example"),
+                         APICompanySignInContact(email: "new@north.example.test"),
+                         APICompanySignInContact(), APICompanySignInContact(), APICompanySignInContact()] {
+            _ = try await connection.refreshMe()
+            XCTAssertEqual(connection.access.companySignInContact, expected)
+            XCTAssertEqual(connection.model.snapshot.companySignInContact, expected)
+            XCTAssertEqual(connection.access.state, .paused)
+            XCTAssertTrue(connection.access.companyMessagesHidden, "Contact metadata never clears the hold.")
+        }
+        _ = try await connection.refreshMe()
+        XCTAssertTrue(connection.access.companyMessagesHidden, "A remaining independent pause retains the mask.")
+        XCTAssertTrue(connection.access.companySignInContact.isEmpty)
+        _ = try await connection.refreshMe()
+        XCTAssertFalse(connection.access.companyMessagesHidden)
+        XCTAssertTrue(connection.access.companySignInContact.isEmpty)
+    }
+
+    func testConnectionPreservesEstablishedEnrollmentAcrossSuccessiveUnmatchedMeReadsAndReopen() async throws {
+        func body(server: String?, person: String = "person", device: String = "device",
+                  state: String = "active", company: Bool? = false) throws -> Data {
+            var account: [String: Any] = ["state": state]
+            if let company { account["company_locked"] = company }
+            var value: [String: Any] = ["account": account, "features": [:], "limits": [:]]
+            if let server {
+                value["server"] = ["id": server]
+                value["principal"] = ["person_id": person, "device_id": device]
+            }
+            return try JSONSerialization.data(withJSONObject: value)
+        }
+        let replies = try [
+            body(server: "server-a", state: "paused", company: true),
+            body(server: "server-b"), body(server: "server-b", company: nil),
+            body(server: nil), body(server: "server-a", person: "different"),
+            body(server: "server-a", device: "different"),
+            body(server: "sibling-server", person: "sibling", device: "sibling-device"),
+            body(server: "server-a", company: nil)
+        ]
+        let api = transport { request in
+            let count = StubURLProtocol.seen.filter { $0.url?.path == "/v2/me" }.count
+            return .init(status: 200, chunks: [replies[min(count - 1, replies.count - 1)]])
+        }
+        defer { api.close() }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("account.example"),
+                                       personID: ExactText("person"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let connection = try ClientAPIv2Connection(transport: api, repository: repository,
+            context: context, directory: directory, errors: NoopErrorLog())
+        _ = try await connection.refreshMe()
+        let saved = try Data(contentsOf: directory.appendingPathComponent("me-v2.json"))
+        for _ in 0..<5 {
+            _ = try await connection.refreshMe()
+            XCTAssertTrue(connection.access.companyMessagesHidden)
+            XCTAssertEqual(connection.access.state, .paused)
+            XCTAssertEqual(connection.model.snapshot.pushPrincipal?.serverID, ExactText("server-a"))
+            XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("me-v2.json")), saved)
+            let cold = ClientAPIv2Connection.loadModel(in: directory).snapshot
+            XCTAssertEqual(cold.companyMessagesHidden, true)
+            XCTAssertEqual(ClientAPIv2Connection.savedMe(in: directory, matching: identity, model: cold)?
+                .pushPrincipal?.serverID, ExactText("server-a"))
+        }
+        let siblingIdentity = ProfileIdentity(trustedRelayAuthority: ExactText("sibling.example"),
+            personID: ExactText("sibling"), deviceID: ExactText("sibling-device"))
+        let siblingContext = ProfileContext(identity: siblingIdentity, transportMode: .relay)
+        let siblingRepository = try ClientRepository(context: siblingContext, persistence: MemoryPendingActionPersistence())
+        let sibling = try ClientAPIv2Connection(transport: api, repository: siblingRepository,
+            context: siblingContext, directory: directory.appendingPathComponent("sibling"), errors: NoopErrorLog())
+        _ = try await sibling.refreshMe()
+        XCTAssertFalse(sibling.access.companyMessagesHidden)
+        XCTAssertTrue(connection.access.companyMessagesHidden)
+
+        let reopened = try ClientAPIv2Connection(transport: api, repository: repository,
+            context: context, directory: directory, errors: NoopErrorLog())
+        XCTAssertTrue(reopened.access.companyMessagesHidden)
+        _ = try await reopened.refreshMe()
+        XCTAssertFalse(reopened.access.companyMessagesHidden,
+                       "Fresh matching active access restores after reopening without requiring an explicit false.")
+        XCTAssertEqual(reopened.model.snapshot.pushPrincipal?.serverID, ExactText("server-a"))
+        XCTAssertEqual(sibling.model.snapshot.pushPrincipal?.serverID, ExactText("sibling-server"))
+    }
+
+    func testLegacyCachedDiscoveryHydratesViewsWithoutBecomingCompanyAccessProof() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let legacy = Data(#"{"server":{"id":"legacy-server"},"principal":{"person_id":"person"},"account":{"state":"active","company_locked":true},"min_ios_app_build":999999,"features":{"progress_kind":true},"limits":{}}"#.utf8)
+        try legacy.write(to: directory.appendingPathComponent("me-v2.json"))
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("legacy.example"),
+                                       personID: ExactText("person"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let model = ClientAPIv2Connection.loadModel(in: directory)
+        let cached = try XCTUnwrap(ClientAPIv2Connection.savedMe(in: directory, matching: identity, model: model.snapshot))
+        XCTAssertEqual(cached.minimumIOSAppBuild, 999999)
+        XCTAssertEqual(cached.features["progress_kind"], true)
+        XCTAssertNil(cached.companyLock(for: identity), "An incomplete discovery identity is not company proof.")
+        let replies = [legacy, Data(#"{"server":{"id":"server-a"},"principal":{"person_id":"person","device_id":"device"},"account":{"state":"active"},"features":{},"limits":{}}"#.utf8)]
+        let api = transport { _ in
+            let index = StubURLProtocol.seen.filter { $0.url?.path == "/v2/me" }.count - 1
+            return .init(status: 200, chunks: [replies[min(index, replies.count - 1)]])
+        }
+        defer { api.close() }
+        let ordinary = try ClientAPIv2Connection(transport: api, repository: repository,
+            context: context, directory: directory, errors: NoopErrorLog())
+        XCTAssertTrue(ordinary.presentation.hasRules)
+        XCTAssertFalse(ordinary.access.companyMessagesHidden)
+        let principal = try XCTUnwrap(APIMe(json: JSONValue.parse(replies[1])).pushPrincipal)
+        try model.saveAccountAccess(paused: true, companyMessagesHidden: true, companyAccessPrincipal: principal)
+        let held = try ClientAPIv2Connection(transport: api, repository: repository,
+            context: context, directory: directory, errors: NoopErrorLog())
+        XCTAssertTrue(held.presentation.hasRules, "Legacy cached view rules stay hydrated while hidden.")
+        _ = try await held.refreshMe()
+        XCTAssertTrue(held.access.companyMessagesHidden, "An incomplete active response cannot clear a known hide.")
+        XCTAssertEqual(held.model.snapshot.companyAccessPrincipal?.serverID, ExactText("server-a"))
+        _ = try await held.refreshMe()
+        XCTAssertFalse(held.access.companyMessagesHidden)
     }
 
     func testSharedRequestsAndBothFeedTransportsCarryTheirScope() async throws {

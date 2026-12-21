@@ -686,7 +686,13 @@ final class NativeRelayLifecycle {
     private let v2NotificationPermission: NativeNotificationPermission
     var onV2FeedOpened: ((ProfileContext, UUID) -> Void)?
     var onV2AccountAccessChanged: ((ClientAPIAccessState, ProfileContext) -> Void)?
+    var onCompanyMessageVisibilityChanged: ((ProfileIdentity, Bool) -> Void)?
+    var onCompanySignInContactChanged: ((ProfileIdentity, APICompanySignInContact) -> Void)?
     var v2AccountAccess: ClientAPIAccessState? { v2Connection?.access.state }
+    var v2CompanyMessagesHidden: Bool { v2Connection?.access.companyMessagesHidden == true }
+    var v2CompanySignInContact: APICompanySignInContact {
+        v2Connection?.access.companySignInContact ?? APICompanySignInContact()
+    }
 
     func requiresAppUpdate(for context: ProfileContext) -> Bool {
         snapshotState.appUpdateContext == context
@@ -900,6 +906,7 @@ final class NativeRelayLifecycle {
                         me.features[feature].map { JSONMember(feature, .bool($0)) }
                     }
                     self.featureFlags.replace(RemoteFeatureFlagSnapshot(field: .object(fields)), connectionID: attempt)
+                    self.onCompanySignInContactChanged?(context.identity, self.v2CompanySignInContact)
                     self.requestV2PushRegistration()
                 }
             }, onStorageQuota: { [weak self] item, billingURL in
@@ -1484,7 +1491,8 @@ final class NativeRelayLifecycle {
             do {
                 let directory = try Self.v2Directory(for: identity)
                 let model = ServerModelV2Store(fileURL: directory.appendingPathComponent("server-model-v2.json"))
-                try await reconcileInactivePush(record, model: model, allowed: allowed) {
+                try await reconcileInactivePush(record, model: model, allowed: allowed,
+                    cachedDiscovery: ClientAPIv2Connection.savedMe(in: directory)) {
                     try self.inactiveTransport(for: record)
                 }
             } catch is CancellationError {
@@ -1527,7 +1535,7 @@ final class NativeRelayLifecycle {
     }
 
     func reconcileInactivePush(_ record: NativeEnrollmentRecord, model: ServerModelV2Store, allowed: Bool,
-                               makeTransport: () throws -> (any ClientAPITransport)?) async throws {
+                               cachedDiscovery: APIMe? = nil, makeTransport: () throws -> (any ClientAPITransport)?) async throws {
         guard let identity = record.accountIdentity else { return }
         let journal = record.v2PushRegistration
         let address = try enrollment.v2APNsAddress().map { ExactText($0) }
@@ -1540,6 +1548,12 @@ final class NativeRelayLifecycle {
         let response = try await transport.send(.get("/v2/me"))
         try Task.checkCancellation()
         let me = try APIMe(json: JSONValue.parse(response.body))
+        let expectedServer = ClientAPIv2Connection.companyAccessServerID(for: identity,
+            model: model.snapshot, savedMe: cachedDiscovery)
+        if try model.applyCompanyAccess(me, identity: identity, expectedServerID: expectedServer) {
+            onCompanyMessageVisibilityChanged?(identity, model.snapshot.companyMessagesHidden == true)
+            onCompanySignInContactChanged?(identity, model.snapshot.companySignInContact ?? APICompanySignInContact())
+        }
         guard let principal = me.pushPrincipal, principal.personID == identity.personID,
               principal.deviceID == identity.deviceID else { return }
         try model.savePushPrincipal(principal)
