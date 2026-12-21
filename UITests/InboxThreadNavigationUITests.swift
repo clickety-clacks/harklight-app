@@ -190,6 +190,11 @@ final class InboxThreadNavigationUITests: XCTestCase {
             XCTAssertTrue(source.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
             source.tap()
             assertMessage(title, in: app)
+            if id == "thread-next" {
+                // This thread's split is already open, so its thread stays over the message.
+                closeThreadOverlay(showing: id, in: app, tapping: app.windows.firstMatch,
+                                   name: "ipad-overlay-pick-from-inbox")
+            }
             let noComment = app.buttons["request-no-comment"]
             // Wait until the closing sidebar overlay no longer covers the answer controls.
             XCTAssertTrue(noComment.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
@@ -205,14 +210,14 @@ final class InboxThreadNavigationUITests: XCTestCase {
             XCTAssertFalse(source.isHittable)
 
             workspaceTab("Replied", in: app).tap()
-            let replied = app.collectionViews.containing(.any, identifier: "request-row-thread-answered").firstMatch
+            let replied = app.collectionViews.matching(NSPredicate(format: "identifier != %@", "inbox-thread-list"))
+                .containing(.any, identifier: "request-row-thread-answered").firstMatch
             let completed = row(id, in: replied)
             XCTAssertTrue(completed.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
             completed.tap()
             assertMessage(title, in: app)
-            showSidebar(in: app)
-            capture("ipad-overlay-reopened-replied-" + id)
-            XCTAssertTrue(completed.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+            // Opened from Replied into a full-width thread message: thread first, then the mailbox.
+            revealInboxThroughThread(completed, threadRow: id, in: app, name: "ipad-overlay-reopened-replied-" + id)
 
             workspaceTab("Inbox", in: app).tap()
             if !standalone.isHittable { showSidebar(in: app) }
@@ -267,6 +272,9 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertTrue(next.isHittable, app.debugDescription)
         next.tap()
         assertMessage("Workshop agenda", in: app)
+        closeThreadOverlay(showing: "thread-next", in: app,
+                           tapping: app.descendants(matching: .any)["workspace-test-viewport"].firstMatch,
+                           name: "iphone-duo-unfolded-pick-from-inbox")
         let noComment = app.buttons["request-no-comment"]
         // Wait until the closing sidebar overlay no longer covers the answer controls.
         XCTAssertTrue(noComment.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
@@ -557,6 +565,17 @@ final class InboxThreadNavigationUITests: XCTestCase {
         let back = workspaceBackButton(in: app)
         XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
         back.tap()
+    }
+
+    /// Picking a message from Inbox while its thread split is open leaves the thread over
+    /// the message, as the system does in overlay mode. Tapping the message closes it.
+    private func closeThreadOverlay(showing id: String, in app: XCUIApplication, tapping area: XCUIElement,
+                                    name: String) {
+        let member = row(id, in: threadList(in: app))
+        XCTAssertTrue(member.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        capture(name + "-thread-over-message")
+        area.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertTrue(member.wait(for: \.isHittable, toEqual: false, timeout: 5), app.debugDescription)
     }
 
     private func assertNoCommentCompleted(in app: XCUIApplication) {
