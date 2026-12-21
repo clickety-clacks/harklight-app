@@ -348,6 +348,17 @@ final class WorkspaceLayoutUITests: XCTestCase {
             XCTAssertTrue(toggle.waitForExistence(timeout: 5), app.debugDescription)
             toggle.tap()
         }
+        if label == "threaded" {
+            // The thread opens full width here; the system shows the thread first, then Inbox.
+            let thread = app.collectionViews["inbox-thread-list"].firstMatch
+            XCTAssertTrue(thread.descendants(matching: .any)["request-row-" + message].firstMatch
+                .wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+            XCTAssertFalse(item.isHittable, app.debugDescription)
+            record("unfolded-reopened-thread")
+            let shown = app.buttons.matching(identifier: "Show Sidebar").allElementsBoundByIndex.first(where: \.isHittable)
+            XCTAssertNotNil(shown, app.debugDescription)
+            shown?.tap()
+        }
         record("unfolded-reopened")
         XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         XCTAssertTrue(brand.isHittable, app.debugDescription)
