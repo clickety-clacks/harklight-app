@@ -839,7 +839,7 @@
           "id": "chat-unread-dot",
           "symbol": "arrow.down.circle",
           "title": "See when a new Chat message is below",
-          "detail": "If a message arrives while you are reading further up in Chat, the scroll-to-bottom arrow shows a small amber dot until you reach the bottom."
+          "detail": "If a new reply arrives while you are reading further up in Chat, the scroll-to-bottom arrow shows a small amber dot until you reach the bottom."
         },
         {
           "id": "reopen-inbox-from-standalone-message",
