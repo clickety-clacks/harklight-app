@@ -299,9 +299,9 @@ final class WorkspaceLayoutUITests: XCTestCase {
         defer { app.terminate() }
         let viewport = app.descendants(matching: .any)["workspace-test-viewport"].firstMatch
         let brand = app.descendants(matching: .any)["inbox-brand"].firstMatch
-        let item = app.descendants(matching: .any)["request-row-" + message].firstMatch
-        let inbox = app.collectionViews.containing(.any, identifier: "inbox-brand").firstMatch
-        let inboxList = app.collectionViews.containing(.any, identifier: "request-row-" + message).firstMatch
+        let inboxList = app.collectionViews.matching(NSPredicate(format: "identifier != %@", "inbox-thread-list"))
+            .containing(.any, identifier: "request-row-" + message).firstMatch
+        let item = inboxList.descendants(matching: .any)["request-row-" + message].firstMatch
         let detail = app.scrollViews["message-card-scroll"].firstMatch
         let heading = app.buttons["request-heading"].firstMatch
         let toggle = app.buttons["Show Sidebar"].firstMatch
@@ -309,8 +309,7 @@ final class WorkspaceLayoutUITests: XCTestCase {
 
         func record(_ state: String) {
             capture("duo-\(label)-\(state)", app)
-            let list = inbox.exists ? inbox : inboxList
-            let listFrame = list.exists ? String(describing: list.frame) : "absent"
+            let listFrame = inboxList.exists ? String(describing: inboxList.frame) : "absent"
             let detailFrame = detail.exists ? String(describing: detail.frame) : "absent"
             let brandFrame = brand.exists ? String(describing: brand.frame) : "absent"
             let attachment = XCTAttachment(string:

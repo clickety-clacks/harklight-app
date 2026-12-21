@@ -217,7 +217,7 @@ final class InboxThreadNavigationUITests: XCTestCase {
             throw XCTSkip("Requires a host that fits both portrait Duo viewport fixtures.")
         }
         XCUIDevice.shared.orientation = .portrait
-        let app = launch(extraArguments: ["--harklight-ui-diagnostics", "--harklight-test-overlay",
+        let app = launch(extraArguments: ["--harklight-ui-diagnostics",
                                           "--harklight-test-viewport=duo-unfolded-portrait",
                                           "--harklight-test-resize-to=duo-folded-portrait",
                                           "--harklight-test-settle-thread-answer"])
@@ -315,9 +315,9 @@ final class InboxThreadNavigationUITests: XCTestCase {
         var neededSecondAction: [String] = []
         for action in ["button", "edge"] {
             if standalone.isHittable {
-                let hide = app.buttons.matching(identifier: "Hide Sidebar").allElementsBoundByIndex.first(where: \.isHittable)
-                let control = try XCTUnwrap(hide, app.debugDescription)
-                control.tap()
+                let hide = app.navigationBars["Harklight"].buttons["Hide Sidebar"].firstMatch
+                XCTAssertTrue(hide.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+                hide.tap()
             }
             XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: false, timeout: 5), app.debugDescription)
             capture("iphone-duo-standalone-before-" + action)

@@ -666,7 +666,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             guard next != selection else { return }
             if next != nil {
                 splitPresentation.dismissOverlay()
-                if threadID(for: next) != nil { navigation.columnVisibility = .doubleColumn }
+                if threadID(for: next) != nil { navigation.threadColumnVisibility = .doubleColumn }
             }
             if case let .request(key)? = next {
                 navigate(to: next, openedFrom: listPlace(of: key))
@@ -1057,7 +1057,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     private func regularInboxSplitView(for tab: InboxWorkspaceTab, inlineChat: Bool,
                                        layout: WorkspaceLayout) -> some View {
         if let thread = navigation.openThread {
-            NavigationSplitView(columnVisibility: $navigation.columnVisibility,
+            NavigationSplitView(columnVisibility: $navigation.threadColumnVisibility,
                                 preferredCompactColumn: $navigation.preferredCompactColumn) {
                 inboxSidebar(for: tab, layout: layout)
             } content: {
@@ -1068,7 +1068,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             }
             .modifier(InboxSplitStyle())
         } else {
-            NavigationSplitView(columnVisibility: $navigation.columnVisibility,
+            NavigationSplitView(columnVisibility: $navigation.standaloneColumnVisibility,
                                 preferredCompactColumn: $navigation.preferredCompactColumn) {
                 inboxSidebar(for: tab, layout: layout)
             } detail: {
@@ -1276,11 +1276,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 }
                 if navigation.openThread != thread {
                     if thread != nil {
-                        navigation.columnVisibility = .doubleColumn
-                    } else if navigation.columnVisibility == .doubleColumn {
-                        // In a three-column split this has the Inbox hidden.
-                        // The corresponding two-column state is detail only.
-                        navigation.columnVisibility = .detailOnly
+                        navigation.threadColumnVisibility = .doubleColumn
+                    } else {
+                        navigation.standaloneColumnVisibility = navigation.threadColumnVisibility == .all
+                            ? .all : .detailOnly
                     }
                     navigation.openThread = thread
                 }
@@ -1288,7 +1287,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             } else {
                 preferredCompactColumn = .sidebar
                 navigation.openThread = nil
-                navigation.columnVisibility = .automatic
+                navigation.standaloneColumnVisibility = .automatic
             }
             reportVisibleDetailFocus()
         }

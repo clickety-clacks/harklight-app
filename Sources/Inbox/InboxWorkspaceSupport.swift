@@ -899,7 +899,10 @@ final class InboxNavigationModel {
     var selection: InboxSelection?
     var retainedCardNavigationIDs: [InboxSelection]?
     var preferredCompactColumn: NavigationSplitViewColumn = .sidebar
-    var columnVisibility: NavigationSplitViewVisibility = .automatic
+    // Native visibility values have different meanings for the two layouts.
+    // Keep their bindings independent while SwiftUI replaces one split with the other.
+    var standaloneColumnVisibility: NavigationSplitViewVisibility = .automatic
+    var threadColumnVisibility: NavigationSplitViewVisibility = .doubleColumn
     let sidebarState = InboxSidebarState()
     var openThread: InboxThreadID?
     var compactThreadPath: [InboxThreadID] = []
