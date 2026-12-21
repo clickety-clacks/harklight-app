@@ -347,6 +347,32 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertEqual(neededSecondAction, [], "The Inbox must open on the first native action.")
     }
 
+    func testDuoRecordsNativeThreadDisplayModes() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(extraArguments: ["--harklight-ui-diagnostics", "--harklight-test-native-split-diagnostics",
+                                          "--harklight-test-viewport=duo-unfolded-portrait"])
+        defer { app.terminate() }
+
+        let probe = app.descendants(matching: .any)["split-detail-diagnostic"].firstMatch
+        let diagnostics = app.descendants(matching: .any)["inbox-ui-diagnostics"].firstMatch
+        let sidebar = app.collectionViews.containing(.any, identifier: "request-row-standalone").firstMatch
+        let inboxItem = row("thread-open", in: sidebar)
+        let thread = threadList(in: app)
+        for step in ["initial", "thread-open", "first-native-reveal", "second-native-reveal"] {
+            if step == "thread-open" {
+                if !inboxItem.isHittable { showSidebar(in: app) }
+                inboxItem.tap()
+                assertMessage("Workshop update", in: app)
+            }
+            if step.hasSuffix("native-reveal"),
+               let control = app.buttons.matching(identifier: "Show Sidebar").allElementsBoundByIndex.first(where: \.isHittable) {
+                control.tap()
+            }
+            print("DUO_MODE \(step) \(probe.value ?? "none") \(diagnostics.label) sidebar=\(inboxItem.isHittable) thread=\(thread.exists)")
+            capture("iphone-duo-mode-" + step)
+        }
+    }
+
     private func resizeDuoViewport(to width: CGFloat, in app: XCUIApplication) {
         app.buttons["workspace-viewport-resize"].tap()
         assertDuoViewportWidth(width, in: app)

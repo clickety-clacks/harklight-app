@@ -501,6 +501,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             "selection=\(UIDiagnostics.describe(selection)) tab=\(selectedTab.rawValue) entryTab=\(listTabOnMessageEntry?.rawValue ?? "nil") lastViewed=\(UIDiagnostics.describe(lastViewedSelection))",
             "betweenMessages=\(navigatedBetweenMessages) restoreOnReturn=\(lastViewedRestore.isActive(in: workspaceTab))",
             "sizeClass=\(horizontalSizeClass.map { "\($0)" } ?? "nil") landscape=\(landscape)",
+            "columns=\(navigation.threadColumnVisibility) standalone=\(navigation.standaloneColumnVisibility) compact=\(preferredCompactColumn)",
             "samples.selected=\(samples.selectedID ?? "nil") samples.lastViewed=\(samples.lastViewedID ?? "nil") loadError=\(samples.loadError ?? "nil")",
             "rows=\(rowSummary)",
             UIDiagnostics.shared.eventSummary,
@@ -1019,6 +1020,15 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             detailContent(for: selection, tab: tab, inlineChat: inlineChat,
                           inlineChatWidth: layout.inlineChatWidth)
         }
+        #if DEBUG
+        .background(alignment: .topLeading) {
+            if ProcessInfo.processInfo.arguments.contains("--harklight-test-native-split-diagnostics") {
+                InboxSplitPresentationReader(presentation: InboxSplitPresentation(), identifier: "split-detail-diagnostic")
+                    .frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
+            }
+        }
+        #endif
     }
 
     private func inboxThread(_ thread: InboxThreadID, currentMessage: InboxSelection?) -> some View {

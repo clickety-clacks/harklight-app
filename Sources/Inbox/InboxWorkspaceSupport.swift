@@ -38,9 +38,10 @@ final class InboxSplitPresentation {
 
 struct InboxSplitPresentationReader: UIViewControllerRepresentable {
     let presentation: InboxSplitPresentation
+    var identifier = "inbox-split-presentation"
 
     func makeUIViewController(context: Context) -> Reader {
-        Reader(presentation: presentation)
+        Reader(presentation: presentation, identifier: identifier)
     }
 
     func updateUIViewController(_ controller: Reader, context: Context) {}
@@ -48,8 +49,11 @@ struct InboxSplitPresentationReader: UIViewControllerRepresentable {
     final class Reader: UIViewController {
         let presentation: InboxSplitPresentation
 
-        init(presentation: InboxSplitPresentation) {
+        let identifier: String
+
+        init(presentation: InboxSplitPresentation, identifier: String) {
             self.presentation = presentation
+            self.identifier = identifier
             super.init(nibName: nil, bundle: nil)
         }
 
@@ -60,7 +64,7 @@ struct InboxSplitPresentationReader: UIViewControllerRepresentable {
             probe.reader = self
             probe.backgroundColor = .clear
             probe.isAccessibilityElement = UIDiagnostics.shared.enabled
-            probe.accessibilityIdentifier = "inbox-split-presentation"
+            probe.accessibilityIdentifier = identifier
             probe.accessibilityLabel = "Inbox split presentation"
             view = probe
         }
@@ -92,6 +96,13 @@ struct InboxSplitPresentationReader: UIViewControllerRepresentable {
         override var accessibilityValue: String? {
             get {
                 guard let split = reader?.splitViewController else { return "presentation=unknown" }
+                if accessibilityIdentifier == "split-detail-diagnostic" {
+                    let names: [UISplitViewController.Column] = [.primary, .supplementary, .secondary]
+                    let frames = names.map { column in
+                        split.viewController(for: column)?.viewIfLoaded.map { String(describing: $0.frame) } ?? "absent"
+                    }
+                    return "collapsed=\(split.isCollapsed) mode=\(split.displayMode.rawValue) style=\(split.style.rawValue) frames=\(frames)"
+                }
                 if split.isCollapsed { return "presentation=compact" }
                 switch split.displayMode {
                 case .oneOverSecondary, .twoOverSecondary: return "presentation=overlay"
