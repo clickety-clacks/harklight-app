@@ -30,6 +30,82 @@ final class HarklightUITests: XCTestCase {
         }
     }
 
+    func testKnownCompanyLockHidesRetainedMessagesAcrossColdLaunchAndKeepsOtherAccountUsable() async throws {
+        let namespace = "Harklight.company-visibility." + UUID().uuidString
+        let target = try SignInLoopbackHost(personID: namespace, inboxTitle: "Saved company message")
+        let sibling = try SignInLoopbackHost(personID: namespace + ".sibling", deviceID: "sibling-device",
+                                             inboxTitle: "Unrelated saved message")
+        defer { target.close(); sibling.close() }
+        let port = try await target.start()
+        let siblingPort = try await sibling.start()
+        let app = signInWithCode(namespace: namespace, port: port, addAccountPort: siblingPort,
+                                 additionalArguments: ["--harklight-test-no-apns"], accountName: "Company account")
+        defer { app.terminate() }
+        func message(_ title: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "request-row-", title)).firstMatch
+        }
+        func coldLaunch() {
+            app.terminate()
+            app.launch()
+            revealSignedInInbox(in: app)
+        }
+        let saved = message("Saved company message")
+        XCTAssertTrue(saved.waitForExistence(timeout: 20), app.debugDescription)
+        target.setCompanyAccess(locked: nil, paused: true)
+        coldLaunch()
+        XCTAssertTrue(saved.waitForExistence(timeout: 20), "A legacy generic pause keeps saved messages available.")
+        target.setCompanyAccess(locked: false, paused: true)
+        coldLaunch()
+        XCTAssertTrue(saved.waitForExistence(timeout: 20), "Administrator/billing-only pauses do not hide company messages.")
+
+        // Learn the hold while an existing message surface is open.
+        saved.tap()
+        target.setCompanyAccess(locked: true, paused: true)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        let locked = app.descendants(matching: .any).matching(identifier: "company-account-locked").firstMatch
+        XCTAssertTrue(locked.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertFalse(saved.exists)
+        XCTAssertFalse(app.staticTexts["A stored message."].exists)
+        target.setMeUnavailable(true)
+        coldLaunch()
+        XCTAssertTrue(locked.waitForExistence(timeout: 15), "Known hidden state is applied before a failed refresh.")
+        XCTAssertFalse(saved.exists)
+
+        app.buttons["company-account-locked-settings"].tap()
+        let add = app.buttons["Sign in to another account"]
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        add.tap()
+        let finishPopover = app.otherElements["PopoverDismissRegion"].firstMatch.exists
+        enterSignInCode(in: app, finishEditingBeforeTap: finishPopover)
+        saveAccountName(in: app, renameTo: "Unrelated account")
+        XCTAssertTrue(message("Unrelated saved message").waitForExistence(timeout: 20), app.debugDescription)
+        signInJourneySettings(in: app).tap()
+        XCTAssertTrue(app.buttons["Company account"].waitForExistence(timeout: 10))
+        app.buttons["Company account"].tap()
+        XCTAssertTrue(locked.waitForExistence(timeout: 20))
+        XCTAssertFalse(saved.exists)
+
+        target.setMeUnavailable(false)
+        target.setCompanyAccess(locked: false, paused: true)
+        let previousMeReads = target.companyAccessMeReads
+        coldLaunch()
+        let observedRemainingPause = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in target.companyAccessMeReads > previousMeReads }, object: nil)
+        let remainingPauseResult = await XCTWaiter.fulfillment(of: [observedRemainingPause], timeout: 20)
+        XCTAssertEqual(remainingPauseResult, .completed)
+        XCTAssertTrue(locked.waitForExistence(timeout: 20), "Clearing company while another hold remains does not reveal.")
+        target.setCompanyAccess(locked: nil, paused: false)
+        coldLaunch()
+        XCTAssertTrue(saved.waitForExistence(timeout: 30), "Matching authenticated active access restores held content.")
+        XCTAssertFalse(locked.exists)
+        signInJourneySettings(in: app).tap()
+        XCTAssertTrue(app.buttons["Unrelated account"].waitForExistence(timeout: 10))
+        app.buttons["Unrelated account"].tap()
+        XCTAssertTrue(message("Unrelated saved message").waitForExistence(timeout: 20))
+    }
+
     /// Opt-in visual evidence for the approved sign-in flow; uses only the local TLS fixture.
     func testCaptureApprovedSignInScreens() async throws {
         guard ProcessInfo.processInfo.environment["HARKLIGHT_CAPTURE_SIGNIN"] == "1" else {
@@ -2743,6 +2819,15 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     private let inboxTitle: String?
     private let unseenCount: Int?
     private var baselineRequests = 0
+    private var companyLock: Bool?
+    private var accountPaused = false
+    private var meUnavailable = false
+    private var companyAccessReads = 0
+    var companyAccessMeReads: Int { lock.withLock { companyAccessReads } }
+    func setCompanyAccess(locked: Bool?, paused: Bool) {
+        lock.withLock { companyLock = locked; accountPaused = paused }
+    }
+    func setMeUnavailable(_ unavailable: Bool) { lock.withLock { meUnavailable = unavailable } }
     private var recordedFeedCursors: [String] = []
     var inboxReads: Int { lock.withLock { baselineRequests } }
     var feedCursors: [String] { lock.withLock { recordedFeedCursors } }
@@ -2987,7 +3072,19 @@ private final class SignInLoopbackHost: @unchecked Sendable {
             if let displayName { response["display_name"] = displayName }
             if let email { response["email"] = email }
         case "/v2/me":
-            response = ["account": ["state": "active"], "features": [:], "limits": [:],
+            let account = lock.withLock { () -> [String: Any]? in
+                companyAccessReads += 1
+                guard !meUnavailable else { return nil }
+                var value: [String: Any] = ["state": accountPaused ? "paused" : "active"]
+                if let companyLock { value["company_locked"] = companyLock }
+                return value
+            }
+            guard let account else {
+                replyJSON(connection, status: "503 Service Unavailable",
+                          response: ["error": "server_unavailable", "retryable": true])
+                return
+            }
+            response = ["account": account, "features": [:], "limits": [:],
                         "server": ["id": String(repeating: "a", count: 32)],
                         "principal": ["person_id": personID, "device_id": deviceID]]
             if lock.withLock({ advertiseOnMe }), let minimum {

@@ -104,11 +104,12 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
         case "paused": .paused
         default: nil
         }
-        let knownCompanyLock = identity.flatMap { me.companyLock(for: $0, expectedServerID: expectedServerID) }
+        let matchesEnrollment = identity.map { me.matchesEnrollment($0, expectedServerID: expectedServerID) } ?? false
+        let knownCompanyLock = matchesEnrollment ? me.companyLocked : nil
         let hidden: Bool?
         if knownCompanyLock == true {
             hidden = true
-        } else if knownCompanyLock == false, me.accountState == "active" {
+        } else if matchesEnrollment, me.accountState == "active" {
             hidden = false
         } else {
             hidden = nil

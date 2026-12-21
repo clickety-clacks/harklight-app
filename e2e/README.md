@@ -112,6 +112,27 @@ the leg and keeps `result.json` and the evidence. `upgrade_server_ref` and
 and is never uploaded. The full run starts the same legs from `harklight-e2e`.
 This workflow is optional. The Hosted signup and sign-in check below is required before release.
 
+### Known company lock and retained messages
+
+The App accepts only the enrolled current account's authoritative
+`GET /v2/me` company-source hold. Generic pause, failed networking and sign-in
+method visibility do not identify it. The local HTTPS UI selector
+`HarklightUITests/HarklightUITests/testKnownCompanyLockHidesRetainedMessagesAcrossColdLaunchAndKeepsOtherAccountUsable`
+exercises scoped hiding, cold restart, independent account switching and confirmed
+active restoration through the existing sign-in fixture. Run it through
+`Scripts/verify.sh test` on iPhone and iPad. The store retention and native access
+cases check retained messages/Chat/cursor and enrolled identity/stale response
+boundaries.
+
+Real end-to-end evidence additionally requires an exact isolated Server package
+with the `account.company_locked` contract, a genuine controlled company-source
+hold and authenticated recovery, a previously saved target message, and an
+unrelated account. Retain actual API/feed and person/device records alongside the
+UI results and physical local-data retention observation. Keep any Inbox/helper
+failure separate from authentication or retained-data observations. See
+[Saved messages and company access](../docs/company-message-visibility.md).
+This test setup does not depend on the separate self-hosted company sign-in UI.
+
 ### Hosted simulator journeys
 
 The private Hosted fixture runs `hosted-ios-iphone` and `hosted-ios-ipad`

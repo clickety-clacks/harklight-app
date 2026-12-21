@@ -15,8 +15,10 @@ hold. False is authoritative absence on a supported store; omission is unknown.
 The App accepts the signal only for the matching enrolled person/device and
 established Server context. Existing authenticated-read ordering excludes stale
 responses. Omission alone never clears a known hide. Failed refresh and an independent
-remaining pause keep it hidden. Visibility returns after matching confirmed active
-access. Generic administrator-only and billing-only pauses keep their existing
+remaining pause keep it hidden. Visibility returns after fresh matching authenticated `account.state: "active"`
+when that same response does not report `company_locked: true`. An explicit false
+is not additionally required; active access establishes recovery even if the
+optional field is absent. Generic administrator-only and billing-only pauses keep their existing
 behavior. The additive Server producer is separately delivered; older responses
 without the field do not create a company restriction. An old cache without the new optional visibility state keeps its
 previous behavior.
@@ -29,3 +31,11 @@ account, learn an authoritative lock, check unavailable content and retained loc
 data across cold launch, then confirm recovery and restored content. The
 unrelated account must remain usable. Preserve failed UI steps separately rather
 than expanding the change into navigation fixes.
+
+The local transport UI case
+`testKnownCompanyLockHidesRetainedMessagesAcrossColdLaunchAndKeepsOtherAccountUsable`
+checks generic pauses remain readable, a learned scoped hold masks an already
+open message, the known hide survives a failed cold refresh, another account
+remains usable, a remaining independent pause keeps messages hidden, and fresh
+matching active access restores them. This synthetic HTTPS peer exercises the
+App contract; it does not replace controlled real-Server lock/recovery evidence.

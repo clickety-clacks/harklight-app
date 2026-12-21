@@ -266,6 +266,12 @@ final class HTTPSClientAPITransportTests: XCTestCase {
         try apply("active", company: false)
         XCTAssertFalse(access.companyMessagesHidden)
         XCTAssertNotEqual(ServerModelV2Store(fileURL: file).snapshot.companyMessagesHidden, true)
+        try apply("paused", company: true)
+        try apply("paused", company: nil)
+        XCTAssertTrue(access.companyMessagesHidden)
+        try apply("active", company: nil)
+        XCTAssertFalse(access.companyMessagesHidden,
+                       "Fresh matching active access establishes recovery even when the optional field is absent.")
     }
 
     func testSharedRequestsAndBothFeedTransportsCarryTheirScope() async throws {

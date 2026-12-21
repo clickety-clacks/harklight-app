@@ -884,11 +884,14 @@ public struct APIMe: Equatable, Sendable {
                                 deviceID: principal.uniqueValue(named: "device_id")?.stringValue)
     }
 
+    public func matchesEnrollment(_ identity: ProfileIdentity, expectedServerID: ExactText? = nil) -> Bool {
+        guard let principal = pushPrincipal else { return false }
+        return principal.personID == identity.personID && principal.deviceID == identity.deviceID &&
+            (expectedServerID == nil || principal.serverID == expectedServerID)
+    }
+
     public func companyLock(for identity: ProfileIdentity, expectedServerID: ExactText? = nil) -> Bool? {
-        guard let principal = pushPrincipal,
-              principal.personID == identity.personID, principal.deviceID == identity.deviceID,
-              expectedServerID == nil || principal.serverID == expectedServerID else { return nil }
-        return companyLocked
+        matchesEnrollment(identity, expectedServerID: expectedServerID) ? companyLocked : nil
     }
 
     public init(json: JSONValue) throws {
