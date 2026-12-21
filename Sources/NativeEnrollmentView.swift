@@ -384,6 +384,8 @@ struct NativeSharedSignInView: View {
     @State private var pending: NativePendingSignIn?
     @State private var showingAccounts = false
     @State private var passkeyAvailable = false
+    @State private var companyAvailable = false
+    @State private var requestedCompanySignIn = false
     @State private var signupURL: URL?
     @State private var passkeyTask: Task<Void, Never>?
     @State private var canResumeSignIn = false
@@ -472,10 +474,22 @@ struct NativeSharedSignInView: View {
         .disabled(busy)
         .onDisappear { passkeyTask?.cancel() }
         .task(id: origin) {
-            passkeyAvailable = (try? await launch.hostedPasskeyAvailable(origin: origin)) ?? false
+            let methods = (try? await launch.hostedSignInMethods(origin: origin)) ?? []
+            guard !Task.isCancelled else { return }
+            passkeyAvailable = methods.contains(.passkey)
+            companyAvailable = methods.contains(.company)
         }
         .task {
             updateInterruptedSignIn()
+        }
+        .task(id: requestedCompanySignIn) {
+            guard requestedCompanySignIn, !busy else { return }
+            busy = true
+            message = nil
+            await perform {
+                try await signInWithBrowser(method: .company)
+            }
+            requestedCompanySignIn = false
         }
     }
 
@@ -487,6 +501,13 @@ struct NativeSharedSignInView: View {
                 VStack(spacing: 0) {
                     if canResumeSignIn {
                         NativeSignInOption("Continue previous sign-in", detail: "Pick up where you left off", symbol: "arrow.clockwise") { run(resumeSignIn) }
+                        Divider()
+                    }
+                    if companyAvailable {
+                        NativeSignInOption("Sign in with your company", detail: "Use your company’s sign-in link", symbol: "building.2") {
+                            requestedCompanySignIn = true
+                        }
+                        .accessibilityIdentifier("sign-in-company")
                         Divider()
                     }
                     NativeSignInOption("Sign in to a Server", detail: "A Server you or your team hosts", symbol: "server.rack") {
@@ -660,15 +681,29 @@ struct NativeSharedSignInView: View {
     }
 
     private func signInWithPasskey() async throws {
+        try await signInWithBrowser(method: .passkey)
+    }
+
+    private func signInWithBrowser(method: NativeSignInMethod) async throws {
         focus = nil
         let pending = try await launch.beginSharedSignIn(origin: origin, rememberMethod: false,
                                                          allowsLegacyRecovery: false,
                                                          addingAccount: addingAccount)
         try Task.checkCancellation()
-        guard let url = pending.transaction.sheetURL(origin: origin, method: .passkey) else {
+        guard let url = pending.transaction.sheetURL(origin: origin, method: method) else {
             throw URLError(.badURL)
         }
-        let callback = try await NativeSignInSheet().authenticate(url)
+        let callback: URL
+#if DEBUG && targetEnvironment(simulator)
+        if method == .company, SignupBrowserFixtureTransport.signupEnabled {
+            callback = try await SignupBrowserFixtureTransport.shared.authenticate(
+                url, origin: origin, matchesCallback: pending.transaction.matchesCallback)
+        } else {
+            callback = try await NativeSignInSheet().authenticate(url)
+        }
+#else
+        callback = try await NativeSignInSheet().authenticate(url)
+#endif
         try Task.checkCancellation()
         guard pending.transaction.matchesCallback(callback) else {
             throw URLError(.badServerResponse)
@@ -728,27 +763,29 @@ struct NativeSharedSignInView: View {
         guard !busy else { return nil }
         busy = true
         message = nil
-        return Task { @MainActor in
-            defer {
-                busy = false
-                updateInterruptedSignIn()
-            }
-            do { try await operation() }
-            catch is CancellationError {}
-            catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {}
-            catch NativeHostedEmailCode.Failure.expired {
-                reset()
-                message = "This sign-in expired. Request a new code."
-            } catch NativeHostedEmailCode.Failure.invalidCode {
-                message = "That code didn’t work. Check the code or request a new one."
-            } catch NativeHostedEmailCode.Failure.invalidAccount {
-                reset()
-                message = "That account is unavailable. Request a new code to try again."
-            } catch {
-                launch.diagnostics.record(area: .connection, phase: .approvedConnection,
-                                          transition: .failed, error: error)
-                message = "Sign-in couldn’t be completed. Try again."
-            }
+        return Task { @MainActor in await perform(operation) }
+    }
+
+    private func perform(_ operation: @MainActor () async throws -> Void) async {
+        defer {
+            busy = false
+            updateInterruptedSignIn()
+        }
+        do { try await operation() }
+        catch is CancellationError {}
+        catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {}
+        catch NativeHostedEmailCode.Failure.expired {
+            reset()
+            message = "This sign-in expired. Request a new code."
+        } catch NativeHostedEmailCode.Failure.invalidCode {
+            message = "That code didn’t work. Check the code or request a new one."
+        } catch NativeHostedEmailCode.Failure.invalidAccount {
+            reset()
+            message = "That account is unavailable. Request a new code to try again."
+        } catch {
+            launch.diagnostics.record(area: .connection, phase: .approvedConnection,
+                                      transition: .failed, error: error)
+            message = "Sign-in couldn’t be completed. Try again."
         }
     }
 }

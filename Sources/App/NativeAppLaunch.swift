@@ -1824,10 +1824,10 @@ final class NativeAppLaunch {
         try await connectSignedInSession(record)
     }
 
-    func hostedPasskeyAvailable(origin: URL) async throws -> Bool {
+    func hostedSignInMethods(origin: URL) async throws -> [NativeSignInMethod] {
         let transport = try signInTransport(origin, nil)
         defer { transport.close() }
-        return try await NativeSignInAPI(transport: transport).methods().contains(.passkey)
+        return try await NativeSignInAPI(transport: transport).methods()
     }
 
     func beginSharedSignIn(origin: URL, rememberMethod: Bool, allowsLegacyRecovery: Bool,

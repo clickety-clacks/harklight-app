@@ -11,6 +11,25 @@ final class HarklightUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
+    func testCompanyOfferRequiresAdvertisedMethodAndKeepsExistingSignInOptions() async throws {
+        for enabled in [false, true] {
+            let host = try SignInLoopbackHost(personID: "company-offer-person", captureMethods: true,
+                                             companyEnabled: enabled)
+            defer { host.close() }
+            let app = try await launchSignup(host)
+            defer { app.terminate() }
+            // Passkey visibility establishes that capability discovery finished.
+            XCTAssertTrue(app.buttons["Use a passkey"].waitForExistence(timeout: 15))
+            XCTAssertEqual(app.buttons["sign-in-company"].exists, enabled)
+            XCTAssertTrue(app.textFields["sign-in-email"].exists)
+            XCTAssertTrue(app.buttons["Email me a code"].exists)
+            XCTAssertTrue(app.buttons["Sign in to a Server"].exists)
+            XCTAssertTrue(app.buttons["Sign in with an invite"].exists)
+            attachScreenshot(enabled ? "Company offer enabled" : "Company offer absent", from: app)
+            app.terminate()
+        }
+    }
+
     /// Opt-in visual evidence for the approved sign-in flow; uses only the local TLS fixture.
     func testCaptureApprovedSignInScreens() async throws {
         guard ProcessInfo.processInfo.environment["HARKLIGHT_CAPTURE_SIGNIN"] == "1" else {
@@ -2657,6 +2676,7 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     private let email: String?
     private let deviceID: String
     private let captureMethods: Bool
+    private let companyEnabled: Bool
     private let offersAccountChoice: Bool
     private let interruptFirstRedemption: Bool
     private let signupMode: Int?
@@ -2712,10 +2732,11 @@ private final class SignInLoopbackHost: @unchecked Sendable {
 
     init(personID: String, displayName: String? = nil, email: String? = nil, deviceID: String = "ui-device",
          offersAccountChoice: Bool = false, interruptFirstRedemption: Bool = false, signupMode: Int? = nil, captureMethods: Bool = false,
-         inboxTitle: String? = nil, unseenCount: Int? = nil) throws {
+         companyEnabled: Bool = false, inboxTitle: String? = nil, unseenCount: Int? = nil) throws {
         self.inboxTitle = inboxTitle
         self.unseenCount = unseenCount
         self.captureMethods = captureMethods
+        self.companyEnabled = companyEnabled
         self.signupMode = signupMode
         self.personID = personID
         self.displayName = displayName
@@ -2830,7 +2851,7 @@ private final class SignInLoopbackHost: @unchecked Sendable {
             replyJSON(connection, status: "200 OK", response: ["page": "Hosted account deletion fixture"])
             return
         case "/v2/auth/methods" where captureMethods:
-            response = ["methods": ["email_code", "owner_code", "passkey"]]
+            response = ["methods": ["email_code", "owner_code", "passkey"] + (companyEnabled ? ["company"] : [])]
         case "/v2/auth/transactions":
             let reference = lock.withLock {
                 if signupMode != nil {

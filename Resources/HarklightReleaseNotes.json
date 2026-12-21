@@ -887,7 +887,7 @@
           "id": "more-room-above-acknowledge",
           "symbol": "arrow.up.and.down",
           "title": "More room above Acknowledge",
-          "detail": "There is more space between a message\u2019s text and the Seen, Acknowledge or choice buttons below it."
+          "detail": "There is more space between a message’s text and the Seen, Acknowledge or choice buttons below it."
         },
         {
           "id": "links-in-messages",
@@ -1392,6 +1392,12 @@
           "symbol": "list.bullet",
           "title": "Open messages in their threads",
           "detail": "On iPad, open a threaded message to see its thread beside it. On iPhone, go back from the message to see its thread. Threads include messages you’ve already answered or acknowledged."
+        },
+        {
+          "id": "hosted-company-sign-in",
+          "symbol": "building.2",
+          "title": "Sign in with your company",
+          "detail": "When Hosted offers company sign-in, use your company’s sign-in link and return to the app."
         }
       ]
     }

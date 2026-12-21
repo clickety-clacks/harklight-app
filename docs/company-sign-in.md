@@ -12,9 +12,10 @@ provider authentication and account selection. The app does not discover teams
 from an email address. Completion returns
 `harklight://sign-in?transaction=<original transaction>`.
 
-This compatibility slice does not expose a company option. Native visibility
-requires an agreed default-off capability; Hosted's browser controls and company
-routes are independently controlled by its company sign-in flag. Existing
+The app offers company sign-in only when the existing `GET /v2/auth/methods`
+response advertises `company`. An absent method keeps the offer hidden. Hosted's
+browser controls and company routes are independently controlled by its company
+sign-in flag. Existing
 personal sign-in, passkey, invitation and manual Server entry remain available
 under their current conditions. Self-hosted company entry, account-lock display,
 and saved-message handling are separate work.
