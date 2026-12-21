@@ -1524,6 +1524,21 @@ final class SignupBrowserFixtureTransport {
         return redirect
     }
 
+    /// Readback for the opted-in company journey, containing no session material.
+    func recordCompanyRedemption(_ result: NativeSignInAPI.Result) {
+        guard Self.signupEnabled, let token = Self.attemptToken,
+              result.method == .company,
+              let data = try? JSONEncoder().encode([
+                "method": "company", "person_id": result.personID, "device_id": result.deviceID
+              ]) else { return }
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("harklight-e2e-signup", isDirectory: true)
+            .appendingPathComponent(token, isDirectory: true)
+            .appendingPathComponent("company-result.json")
+        _ = FileManager.default.createFile(atPath: file.path, contents: data,
+                                           attributes: [.posixPermissions: 0o600])
+    }
+
     private func makeDirectory(_ token: String) throws -> URL {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("harklight-e2e-signup", isDirectory: true)

@@ -1902,6 +1902,11 @@ final class NativeAppLaunch {
         }
         try enrollment.clearPendingSignIn()
         try await connectSignedInSession(record)
+#if DEBUG && targetEnvironment(simulator)
+        if result.method == .company, SignupBrowserFixtureTransport.signupEnabled {
+            SignupBrowserFixtureTransport.shared.recordCompanyRedemption(result)
+        }
+#endif
     }
 
     /// Signing in again as a saved account leaves one entry for that person.
