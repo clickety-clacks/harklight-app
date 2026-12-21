@@ -26,7 +26,9 @@ pause and principal updates carry that optional decision unchanged; they do not
 turn unknown into confirmed recovery. A failed durable access write does not
 advance discovery, company visibility or verified binding. Ordinary runtime
 access gating and its existing change notification still take effect even when
-its save fails.
+its save fails. The ordinary best-effort handoff metadata save/error path also
+continues for a validated response when access-state storage fails, without
+accepting its company proof or publishing discovery.
 Incomplete older discovery responses remain usable for
 legacy view hydration, but never establish or clear company visibility. Existing authenticated-read ordering excludes stale
 responses. Omission alone never clears a known hide. Failed refresh and an independent

@@ -380,7 +380,12 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             let wasPaused = access.state == .paused
             let previousProgressKind = access.progressKindEnabled
             guard access.applyMe(me, check: check, identity: context.identity,
-                                 expectedServerID: establishedMeServerID) else { return nil }
+                                 expectedServerID: establishedMeServerID, onSaveFailure: {
+                                     // Keep the ordinary best-effort metadata save/error path
+                                     // without accepting company proof or publishing discovery.
+                                     Self.saveHandoffCaptionFeature(me.handoffCaptionsEnabled,
+                                         model: model, errors: errors)
+                                 }) else { return nil }
             let progressKindChanged = previousProgressKind != access.progressKindEnabled
             let sharedServerID = me.pushPrincipal?.personID == context.identity.personID
                 ? me.sharedMessagesServerID : nil

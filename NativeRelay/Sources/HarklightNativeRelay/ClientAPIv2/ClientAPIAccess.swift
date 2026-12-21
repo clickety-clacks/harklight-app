@@ -103,7 +103,7 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
     var progressKindEnabled: Bool { lock.withLock { progressKind } }
 
     func applyMe(_ me: APIMe, check: MeCheck, identity: ProfileIdentity? = nil,
-                 expectedServerID: ExactText? = nil) -> Bool {
+                 expectedServerID: ExactText? = nil, onSaveFailure: () -> Void = {}) -> Bool {
         let next: ClientAPIAccessState? = switch me.accountState {
         case "active": .available
         case "paused": .paused
@@ -118,13 +118,15 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
         }
         return update(next, meCheck: check, companyMessagesHidden: hidden,
                       acceptedCompanyPrincipal: acceptedPrincipal, progressKindEnabled: me.features["progress_kind"] == true,
-                      requiresAppUpdate: Self.requiresAppUpdate(minimum: me.minimumIOSAppBuild))
+                      requiresAppUpdate: Self.requiresAppUpdate(minimum: me.minimumIOSAppBuild),
+                      onSaveFailure: onSaveFailure)
     }
 
     @discardableResult
     private func update(_ next: ClientAPIAccessState?, meCheck: MeCheck? = nil,
                         companyMessagesHidden: Bool? = nil, acceptedCompanyPrincipal: APIPushPrincipal? = nil,
-                        progressKindEnabled: Bool? = nil, requiresAppUpdate: Bool = false) -> Bool {
+                        progressKindEnabled: Bool? = nil, requiresAppUpdate: Bool = false,
+                        onSaveFailure: () -> Void = {}) -> Bool {
         var appUpdateChanged = false
         let result: (accepted: Bool, changed: Bool, saveError: (any Error)?, errors: any ErrorLogging) = lock.withLock {
             guard !closed, current != .revoked else { return (false, false, nil, errors) }
@@ -166,6 +168,7 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
         if let error = result.saveError {
             result.errors.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
                 operation: "account_pause_save", phase: "save", reason: .from(error: error), retryable: true))
+            onSaveFailure()
         }
         if appUpdateChanged { onAppUpdateChanged() }
         if result.changed { onChanged(state) }
