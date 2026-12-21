@@ -191,15 +191,17 @@ final class InboxThreadNavigationUITests: XCTestCase {
             source.tap()
             assertMessage(title, in: app)
             let noComment = app.buttons["request-no-comment"]
-            XCTAssertTrue(noComment.waitForExistence(timeout: 5), app.debugDescription)
+            // Wait until the closing sidebar overlay no longer covers the answer controls.
+            XCTAssertTrue(noComment.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
             noComment.tap()
+            let selected = expectation(for: NSPredicate(format: "value != %@", "Not selected"), evaluatedWith: noComment)
+            wait(for: [selected], timeout: 5)
             app.buttons["request-finish"].tap()
             capture("ipad-overlay-after-answer-" + id)
             assertNoCommentCompleted(in: app)
 
-            showSidebar(in: app)
-            capture("ipad-overlay-reopened-" + id)
-            XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+            // The overlay starts full width; the system shows the thread first, then Inbox.
+            revealInboxThroughThread(standalone, threadRow: id, in: app, name: "ipad-overlay-reopened-" + id)
             XCTAssertFalse(source.isHittable)
 
             workspaceTab("Replied", in: app).tap()
@@ -266,8 +268,11 @@ final class InboxThreadNavigationUITests: XCTestCase {
         next.tap()
         assertMessage("Workshop agenda", in: app)
         let noComment = app.buttons["request-no-comment"]
-        XCTAssertTrue(noComment.waitForExistence(timeout: 5), app.debugDescription)
+        // Wait until the closing sidebar overlay no longer covers the answer controls.
+        XCTAssertTrue(noComment.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         noComment.tap()
+        let selected = expectation(for: NSPredicate(format: "value != %@", "Not selected"), evaluatedWith: noComment)
+        wait(for: [selected], timeout: 5)
         app.buttons["request-finish"].tap()
         assertNoCommentCompleted(in: app)
 
