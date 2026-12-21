@@ -12,7 +12,7 @@ answered card. This happens as soon as they tap, not when the Server replies.
 
 While the answer sends, the card shows the existing sending spinner where the
 check goes. When the Server confirms the answer, the spinner turns into the
-check. If the send fails, the card turns back into the controls, and the
+check, in the same space, so the answer beside it doesn't move. If the send fails, the card turns back into the controls, and the
 picked choice offers the existing Retry. On iPhone, sending still returns to
 the list, but only after the morph has finished (about 0.5 s; 0.2 s with
 Reduce Motion).

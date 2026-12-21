@@ -132,7 +132,11 @@ final class ChatArrivalMotion {
         }.keys)
         guard !rows.isEmpty else { return }
         begun += rows.count
-        withAnimation(rising ? Self.spring : Self.fade) { started.formUnion(rows) } completion: { [weak self] in
+        // `.removed` waits for the spring to come to rest. When it only looks
+        // done, about 1% of the way is left, and ending there would jump it.
+        withAnimation(rising ? Self.spring : Self.fade, completionCriteria: .removed) {
+            started.formUnion(rows)
+        } completion: { [weak self] in
             guard let self else { return }
             self.last = rising ? "rise from=\(Int(rows.map(self.distance).max() ?? 0))" : "fade"
             for row in rows { self.groups[row] = nil; self.roomOpens[row] = nil; self.tops[row] = nil }

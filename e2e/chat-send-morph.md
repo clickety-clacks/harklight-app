@@ -22,6 +22,9 @@ crossfade (0.16 s).
 - If the bubble moves while the copy is in flight (the history gliding up, the
   keyboard), the same spring retargets instead of jumping, and the copy lands
   only once it has reached the bubble's newest place.
+- Nothing jumps once the field has landed. When a status takes more or less
+  space than the one before it, the card and the history around it follow over
+  the same 0.3 s as the fade, also while the field is still landing.
 - If the send is refused before it is queued, nothing morphs: the words stay
   in the composer and no bubble appears. A message refused later keeps the
   existing failed card with Retry and Edit.

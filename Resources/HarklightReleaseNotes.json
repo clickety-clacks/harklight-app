@@ -914,6 +914,12 @@
           "detail": "If you administer Harklight on the hosted service, you can tap Not pressing on a message marked High or Urgent, or Buried inside a message you found low in your Inbox. It moves right away, and Undo puts it back. Nothing changes for other accounts."
         },
         {
+          "id": "steady-animation-ends",
+          "symbol": "checkmark.bubble",
+          "title": "No more jump at the end",
+          "detail": "Chat messages and answers now come to rest exactly where they belong. A delivery status that arrives late no longer makes them jump."
+        },
+        {
           "id": "chat-arrival-motion",
           "symbol": "arrow.up.message",
           "title": "Replies glide into place",

@@ -143,7 +143,12 @@ final class ChatSendMorph {
     /// later ones (the history settling at the bottom, the keyboard moving)
     /// retarget the same spring so the copy never jumps.
     func target(_ frame: CGRect) {
-        guard let current = flight, !current.landed else { return }
+        guard let current = flight else { return }
+        guard !current.landed else {
+            // A status that arrives during the handoff can still move the bubble.
+            flight?.frame = frame
+            return
+        }
         latestTarget = frame
         guard current.frame != frame || !current.hasTarget else { return }
         let id = current.id
@@ -253,20 +258,19 @@ struct ChatSendMorphCopy: View {
     }
 }
 
+// Both modifiers keep one shape whether or not the row is a target. Branching
+// would rebuild the bubble when the morph ends, just after it has landed.
 private struct ChatSendMorphBubble: ViewModifier {
     let rowID: ExactText
     @Environment(\.chatSendMorph) private var morph
 
     func body(content: Content) -> some View {
-        if let morph, morph.isTarget(rowID) {
-            content
-                .onGeometryChange(for: CGRect.self) {
-                    $0.frame(in: .named(ChatSendMorph.coordinateSpace))
-                } action: { morph.target($0) }
-                .opacity(morph.hidesBubble(rowID) ? 0 : 1)
-        } else {
-            content
-        }
+        let isTarget = morph?.isTarget(rowID) == true
+        content
+            .onGeometryChange(for: CGRect?.self) {
+                isTarget ? $0.frame(in: .named(ChatSendMorph.coordinateSpace)) : nil
+            } action: { if let frame = $0 { morph?.target(frame) } }
+            .opacity(morph?.hidesBubble(rowID) == true ? 0 : 1)
     }
 }
 
@@ -275,17 +279,10 @@ private struct ChatSendMorphBubbleText: ViewModifier {
     let rowID: ExactText
 
     func body(content: Content) -> some View {
-        if let morph, morph.isTarget(rowID) {
-            content.background {
-                GeometryReader { text in
-                    Color.clear.onChange(of: text.frame(in: .named("chat-send-morph-bubble")).minY, initial: true) { _, top in
-                        morph.targetTextTop(top)
-                    }
-                }
-            }
-        } else {
-            content
-        }
+        let isTarget = morph?.isTarget(rowID) == true
+        content.onGeometryChange(for: CGFloat?.self) {
+            isTarget ? $0.frame(in: .named("chat-send-morph-bubble")).minY : nil
+        } action: { if let top = $0 { morph?.targetTextTop(top) } }
     }
 }
 
