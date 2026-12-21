@@ -104,6 +104,70 @@ final class InboxThreadNavigationUITests: XCTestCase {
         capture(isPad ? "ipad-thread-dark" : "iphone-thread-dark")
     }
 
+    func testIPhoneReopensInboxFromRepeatedThreadVisits() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Requires iPhone.") }
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch()
+        defer { app.terminate() }
+        let inbox = app.collectionViews.containing(.any, identifier: "request-row-standalone").firstMatch
+        let thread = threadList(in: app)
+
+        for (visit, member) in ["thread-open", "thread-next"].enumerated() {
+            let item = row(member, in: inbox)
+            XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
+            item.tap()
+            assertMessage(visit == 0 ? "Workshop update" : "Workshop agenda", in: app)
+            capture("iphone-thread-reopen-\(visit)-detail")
+            goBack(in: app)
+            XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+            capture("iphone-thread-reopen-\(visit)-thread")
+            goBack(in: app)
+            capture("iphone-thread-reopen-\(visit)-inbox")
+            XCTAssertTrue(row("standalone", in: inbox).wait(for: \.isHittable, toEqual: true, timeout: 5),
+                          app.debugDescription)
+        }
+    }
+
+    func testIPadReopensInboxWithSidebarButtonAndEdgeSwipe() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Requires iPad.") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch()
+        defer { app.terminate() }
+        let inbox = app.collectionViews.containing(.any, identifier: "request-row-standalone").firstMatch
+        let standalone = row("standalone", in: inbox)
+        let thread = threadList(in: app)
+
+        open("thread-open", in: app)
+        assertMessage("Workshop update", in: app)
+        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(standalone.isHittable)
+        capture("ipad-thread-reopen-before-button")
+        showSidebar(in: app)
+        capture("ipad-thread-reopen-after-button")
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        let second = row("thread-next", in: inbox)
+        XCTAssertTrue(second.isHittable)
+        second.tap()
+        assertMessage("Workshop agenda", in: app)
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: false, timeout: 5), app.debugDescription)
+
+        capture("ipad-thread-reopen-before-edge")
+        let window = app.windows.firstMatch
+        let leadingEdge = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.44))
+        leadingEdge.withOffset(CGVector(dx: 2, dy: 0)).press(
+            forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.36, dy: 0.44)),
+            withVelocity: .slow, thenHoldForDuration: 0)
+        capture("ipad-thread-reopen-after-edge")
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+
+        XCUIDevice.shared.orientation = .portrait
+        if !standalone.isHittable { showSidebar(in: app) }
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        capture("ipad-thread-reopen-portrait")
+        standalone.tap()
+        assertMessage("Visitor hours", in: app)
+    }
+
     private func launch(appearance: String = "light") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-thread-navigation",
