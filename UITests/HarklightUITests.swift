@@ -211,6 +211,7 @@ final class HarklightUITests: XCTestCase {
         app.terminate()
         let firstFeedCount = host.feedCursors.count
         app.launch()
+        revealSignedInInbox(in: app)
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
         assertSavedFYI()
         let resumedFeed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -901,6 +902,7 @@ final class HarklightUITests: XCTestCase {
     private func verifyHostedColdRelaunch(in app: XCUIApplication) {
         app.terminate()
         app.launch()
+        revealSignedInInbox(in: app)
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 25), app.debugDescription)
         XCTAssertFalse(app.textFields["sign-in-email"].exists)
     }
@@ -1567,6 +1569,7 @@ final class HarklightUITests: XCTestCase {
         if let name { replaceText(in: field, with: name) }
         app.buttons["account-name-save"].tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 10), app.debugDescription)
+        revealSignedInInbox(in: app)
         return name ?? offered
     }
 
@@ -1578,6 +1581,12 @@ final class HarklightUITests: XCTestCase {
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count))
         }
         field.typeText(text)
+    }
+
+    private func revealSignedInInbox(in app: XCUIApplication) {
+        guard !workspaceTab("Inbox", in: app).waitForExistence(timeout: 2) else { return }
+        let sidebar = app.buttons["Show Sidebar"].firstMatch
+        if sidebar.waitForExistence(timeout: 5) { sidebar.tap() }
     }
 
     private func signInJourneySettings(in app: XCUIApplication) -> XCUIElement {
