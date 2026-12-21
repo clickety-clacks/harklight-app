@@ -1,7 +1,7 @@
-name: Verify Replied thread grouping
+name: Compare standalone Replied FYIs on main
 on:
   push:
-    branches: [tmp-replied-thread-verification]
+    branches: [tmp-replied-fyi-main-comparison]
 permissions:
   contents: read
 jobs:
@@ -11,11 +11,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        device: [iPhone, iPad]
+        device: [iPad]
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 7621fc9a17075a7df6e5635960fb324ecab076ed
+          ref: 8242d4b5c539378f959fe70711041f8168d1c133
       - name: Record source revision
         run: git rev-parse HEAD
       - run: brew install xcodegen
@@ -45,9 +45,7 @@ jobs:
       - run: Scripts/verify.sh build
       - name: Test completed thread
         env:
-          HARKLIGHT_ONLY_TESTING: >-
-            HarklightUITests/InboxThreadNavigationUITests
-            HarklightUITests/SampleWorkspaceUITests/testRepliedFYIsHaveTheirOwnListAndControls
+          HARKLIGHT_ONLY_TESTING: HarklightUITests/SampleWorkspaceUITests/testRepliedFYIsHaveTheirOwnListAndControls
         run: Scripts/verify.sh test
       - name: Export test screenshots
         if: always()
