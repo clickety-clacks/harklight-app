@@ -231,6 +231,22 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertFalse(top.isHittable)
         let back = record("standalone-again")
         print("INBOX_POSITION offsets thread=\(threaded - start) back=\(back - start)")
+
+        // After both replacements, the Inbox's native search still takes focus and keyboard input.
+        let field = app.searchFields.firstMatch
+        if !field.isHittable {
+            let searchButton = app.buttons.matching(
+                NSPredicate(format: "label IN %@", ["Search", "Search messages"])).firstMatch
+            XCTAssertTrue(searchButton.waitForExistence(timeout: 5), app.debugDescription)
+            searchButton.tap()
+        }
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        if !app.keyboards.firstMatch.exists { field.tap() }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        field.typeText("Thread message 6")
+        XCTAssertTrue(member.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(standalone.exists, "Search filters the Inbox to the typed message.")
+        capture("ipad-long-inbox-search-after-replacement")
     }
 
     func testIPadReopensOverlayAfterAnswersAndMailboxSwitches() throws {
