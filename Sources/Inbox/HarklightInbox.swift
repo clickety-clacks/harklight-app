@@ -665,7 +665,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
 
     private var navigationSelection: Binding<InboxSelection?> {
         Binding(get: { selection }, set: { next in
-            guard next != selection else { return }
+            guard next != selection else {
+                reopenThread(of: next)
+                return
+            }
             if next != nil {
                 splitPresentation.dismissOverlay()
             }
@@ -675,6 +678,18 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 navigate(to: next)
             }
         })
+    }
+
+    /// On a wide phone the thread sits on the Inbox column's stack, and its
+    /// Back leaves the message open. Picking that message again pushes its
+    /// thread back, as picking another thread message does.
+    private func reopenThread(of selected: InboxSelection?) {
+        let layout = workspaceLayout
+        guard layout.horizontalSizeClass != .compact, usesThreadStack(layout),
+              navigation.compactThreadPath.isEmpty, let thread = threadID(for: selected) else { return }
+        splitPresentation.dismissOverlay()
+        navigation.compactThreadPath = [thread]
+        navigation.compactThreadCurrentMessage = selected
     }
 
     private func threadID(for selection: InboxSelection?) -> InboxThreadID? {
