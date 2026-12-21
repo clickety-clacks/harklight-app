@@ -230,6 +230,26 @@ final class HarklightUITests: XCTestCase {
         func expectedContact(_ stage: String) throws -> [String: String] {
             try XCTUnwrap(contacts[stage], "Missing public expected contact metadata.")
         }
+        // Require each representation so a fixture cannot silently skip an approved case.
+        func requiredContact(_ stage: String, fields: Set<String>) throws -> [String: String] {
+            let value = try expectedContact(stage)
+            return try XCTUnwrap(Set(value.keys) == fields && value.values.allSatisfy {
+                !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            } ? value : nil, "Unexpected contact representation for \(stage).")
+        }
+        let initialContact = try requiredContact("initial", fields: ["name", "email"])
+        let editedContact = try requiredContact("edited", fields: ["name", "email"])
+        XCTAssertNotEqual(editedContact["name"], initialContact["name"])
+        XCTAssertNotEqual(editedContact["email"], initialContact["email"])
+        XCTAssertEqual(try requiredContact("email_only", fields: ["email"]), ["email": editedContact["email"]!])
+        XCTAssertEqual(try requiredContact("name_only", fields: ["name"]), ["name": editedContact["name"]!])
+        XCTAssertEqual(try requiredContact("removed", fields: []), [:])
+        _ = try requiredContact("off", fields: ["name", "email"])
+        if mode == "hosted" {
+            XCTAssertNotEqual(try requiredContact("sibling", fields: ["name", "email"]), initialContact)
+        } else {
+            XCTAssertEqual(try requiredContact("sibling", fields: []), [:])
+        }
         func phase(_ name: String) async throws { _ = try await command(["op": "phase", "name": name]) }
         func observe(_ key: String, _ stage: String, hidden: Bool, contact: [String: String]) async throws {
             _ = try await command(["op": "observe", "profile": key, "stage": stage,
