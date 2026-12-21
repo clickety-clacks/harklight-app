@@ -33,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: d4ca04089691f4568b759f0897c87babb3d3c990
+          ref: 09f08ebef2a9a832498f48b15b410056bc2c4da0
       - name: Record source revision
         run: git rev-parse HEAD
       - run: brew install xcodegen
@@ -54,7 +54,7 @@ jobs:
                   name = device["name"]
                   if device["isAvailable"] and name.startswith(family):
                       devices.append((name != "iPhone Duo", int(version.group(1)),
-                                      int(version.group(2) or 0), "Pro" in name, name, device["udid"]))
+                                      int(version.group(2) or 0), "iPad Pro" in name or "iPhone" in family and "Pro" in name, name, device["udid"]))
           if not devices:
               sys.exit("No eligible simulator for " + family)
           print("Simulator:", max(devices)[-2])
