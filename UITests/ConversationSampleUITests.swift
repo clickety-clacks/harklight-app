@@ -1768,15 +1768,15 @@ final class ConversationSampleUITests: XCTestCase {
         let history = app.scrollViews["conversation-history-scroll"]
         XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
         history.swipeUp()
-        let latestMessage = app.staticTexts["Could you check whether this message reached anyone?"]
+        let latestMessage = history.staticTexts["Could you check whether this message reached anyone?"]
         XCTAssertTrue(latestMessage.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(latestMessage.isHittable, app.debugDescription)
         assertReceipt("Agent replied", for: "sample-information-2-question", in: history)
-        let latestCard = history.otherElements.containing(.staticText, identifier: latestMessage.identifier).firstMatch
-        XCTAssertTrue(latestCard.staticTexts.matching(
-            NSPredicate(format: "identifier == %@ AND label == %@", "conversation-sent-chat-status",
-                        "Saved on Harklight")).firstMatch.exists,
-                      "An unsupported local route keeps the message saved without claiming an agent received it.")
+        let turnPrefix = "conversation-turn-"
+        let turnIdentifier = latestMessage.identifier
+        XCTAssertTrue(turnIdentifier.hasPrefix(turnPrefix), "Expected a Chat turn, found \(turnIdentifier).")
+        let latestCardID = String(turnIdentifier.dropFirst(turnPrefix.count))
+        assertReceipt("Saved on Harklight", for: latestCardID, in: history)
         XCTAssertTrue(app.textViews["sample-chat-composer"].isHittable, app.debugDescription)
         let warning = app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@", "can’t receive chat here")).firstMatch
