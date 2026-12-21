@@ -207,12 +207,18 @@ final class InboxThreadNavigationUITests: XCTestCase {
             workspaceTab("Replied", in: app).tap()
             let replied = app.collectionViews.matching(NSPredicate(format: "identifier != %@", "inbox-thread-list"))
                 .containing(.any, identifier: "request-row-thread-answered").firstMatch
-            let completed = row(id, in: replied)
+            // Once every member is answered, Replied gathers the thread into one entry
+            // that opens its newest message.
+            let gathered = id == "thread-next"
+            let completed = gathered ? replied.descendants(matching: .any)["replied-thread-row"].firstMatch
+                : row(id, in: replied)
+            let opened = gathered ? ("thread-open", "Workshop update") : (id, title)
             XCTAssertTrue(completed.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
             completed.tap()
-            assertMessage(title, in: app)
+            assertMessage(opened.1, in: app)
             // Opened from Replied into a full-width thread message: thread first, then the mailbox.
-            revealInboxThroughThread(completed, threadRow: id, in: app, name: "ipad-overlay-reopened-replied-" + id)
+            revealInboxThroughThread(completed, threadRow: opened.0, in: app,
+                                     name: "ipad-overlay-reopened-replied-" + id)
 
             workspaceTab("Inbox", in: app).tap()
             if !standalone.isHittable { showSidebar(in: app) }
