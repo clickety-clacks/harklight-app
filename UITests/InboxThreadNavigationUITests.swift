@@ -388,9 +388,104 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertTrue(viewport.wait(for: \.frame.size.width, toEqual: width, timeout: 5), app.debugDescription)
     }
 
-    private func launch(appearance: String = "light", extraArguments: [String] = []) -> XCUIApplication {
+    func testCompletedThreadInReplied() {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
+        let app = launch(scenario: "--harklight-test-completed-thread")
+        defer { app.terminate() }
+
+        let groups = app.descendants(matching: .any).matching(identifier: "replied-thread-row")
+        XCTAssertTrue(row("done-mixed-open", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(groups.firstMatch.exists)
+
+        workspaceTab("Replied", in: app).tap()
+        let group = groups.firstMatch
+        XCTAssertTrue(group.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertTrue(group.label.contains("Thread view test"))
+        XCTAssertTrue(group.label.contains("4 messages"))
+        XCTAssertFalse(app.buttons["replied-fyi"].exists)
+        XCTAssertFalse(row("done-color", in: app).exists)
+        XCTAssertTrue(row("done-standalone", in: app).exists)
+        XCTAssertTrue(row("done-mixed-answered", in: app).exists)
+        capture(isPad ? "ipad-done-grouped" : "iphone-done-grouped")
+
+        group.tap()
+        assertMessage("Thread view test — follow-up", in: app)
+        if !isPad { goBack(in: app) }
+        let thread = threadList(in: app)
+        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        assertCompletedTimeline(in: thread)
+        assertCurrent("done-followup", in: thread)
+        capture(isPad ? "ipad-done-grouped-timeline" : "iphone-done-grouped-timeline")
+
+        for (id, title) in [("done-color", "choose a color"), ("done-second", "second note"), ("done-first", "first note")] {
+            row(id, in: thread).tap()
+            assertMessage("Thread view test — " + title, in: app)
+            if !isPad { goBack(in: app) }
+            XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+            assertCurrent(id, in: thread)
+        }
+
+        if isPad { showSidebar(in: app) } else { goBack(in: app) }
+        XCTAssertTrue(group.waitForExistence(timeout: 5))
+        XCTAssertTrue(group.isHittable)
+        open("done-standalone", in: app)
+        assertMessage("Standalone answer", in: app)
+        if !isPad { goBack(in: app) }
+        XCTAssertFalse(thread.isHittable)
+        open("done-mixed-answered", in: app)
+        assertMessage("Workshop answer", in: app)
+        if !isPad { goBack(in: app) }
+        XCTAssertTrue(row("done-mixed-open", in: thread).waitForExistence(timeout: 5))
+    }
+
+    func testRepliedThreadGathersAfterCachedAcknowledgmentRefreshes() {
+        XCUIDevice.shared.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+        let app = launch(scenario: "--harklight-test-completed-thread",
+                         extraArguments: ["--harklight-test-cached-thread-outcomes"])
+        defer { app.terminate() }
+
+        workspaceTab("Replied", in: app).tap()
+        let group = app.descendants(matching: .any)["replied-thread-row"].firstMatch
+        let individual = row("done-color", in: app)
+        XCTAssertTrue(individual.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["replied-fyi"].exists)
+        XCTAssertFalse(group.exists, "A cached acknowledgment must not replace individual Replied history.")
+
+        let refresh = app.buttons["replied-thread-fixture-refresh"]
+        XCTAssertTrue(refresh.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        refresh.tap()
+        XCTAssertTrue(group.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(group.label.contains("4 messages"))
+        XCTAssertFalse(individual.exists)
+        XCTAssertFalse(app.buttons["replied-fyi"].exists)
+    }
+
+    private func assertCompletedTimeline(in thread: XCUIElement) {
+        let asks = thread.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ AND label != %@", "inbox-thread-ask", ""
+        )).allElementsBoundByIndex
+        XCTAssertEqual(asks.map(\.label), ["Show me a choice and a follow-up.", "Show me a few related messages."])
+        let positions = ["done-followup", "done-color", "done-second", "done-first"].map { id in
+            let member = row(id, in: thread)
+            XCTAssertTrue(member.exists, id)
+            return member.frame.minY
+        }
+        for (newer, older) in zip(positions, positions.dropFirst()) {
+            XCTAssertLessThan(newer, older)
+        }
+        guard asks.count == 2 else { return }
+        XCTAssertLessThan(asks[0].frame.minY, positions[0])
+        XCTAssertLessThan(positions[1], asks[1].frame.minY)
+        XCTAssertLessThan(asks[1].frame.minY, positions[2])
+    }
+
+    private func launch(appearance: String = "light",
+                        scenario: String = "--harklight-test-thread-navigation",
+                        extraArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-thread-navigation",
+        app.launchArguments = ["--harklight-test-fyi-list", scenario,
                                "--harklight-message-kind-acceptance"] + extraArguments
         app.launchEnvironment["HARKLIGHT_MESSAGE_KIND_TEST_APPEARANCE"] = appearance
         app.launch()

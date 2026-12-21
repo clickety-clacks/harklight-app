@@ -1398,6 +1398,12 @@
           "symbol": "list.bullet",
           "title": "Open messages in their threads",
           "detail": "On iPad, open a threaded message to see its thread beside it. On iPhone, go back from the message to see its thread. Threads include messages you’ve already answered or acknowledged."
+        },
+        {
+          "id": "answered-threads-in-replied",
+          "symbol": "checkmark",
+          "title": "Answered threads stay together in Replied",
+          "detail": "Once every message in a thread is answered or acknowledged, open one Replied entry to see the full thread."
         }
       ]
     }

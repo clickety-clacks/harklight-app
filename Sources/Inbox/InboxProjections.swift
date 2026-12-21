@@ -173,9 +173,11 @@ final class InboxListModel {
         return items
     }
 
-    func fyiProjection(rows: [InboxRequestRow], key: FYIKey) -> FYIListProjected {
+    func fyiProjection(rows: [InboxRequestRow], key: FYIKey, completedThreads: CompletedInboxThreads? = nil) -> FYIListProjected {
         if key.rowsBuild != nil, let kept = fyis.first(where: { $0.key == key }) { return kept.value }
-        let items = FYIDigest.rows(rows, in: key.tab, activeFYIsOnly: key.activeFYIsOnly)
+        let items = FYIDigest.rows(rows, in: key.tab, activeFYIsOnly: key.activeFYIsOnly).filter {
+            completedThreads?[$0.key] == nil
+        }
         let visible = items.filter { key.tab != .inbox || !$0.hidesDuringInboxSubmission }
         let value = FYIListProjected(items: items, visibleItems: visible)
         if key.rowsBuild != nil {
@@ -188,19 +190,25 @@ final class InboxListModel {
     private var cards: [(key: CardKey, ids: [InboxSelection])] = []
     private var lists: [(key: ListKey, value: InboxListProjected)] = []
 
-    func cardNavigationIDs(rows: @autoclosure () -> [InboxItem], key: CardKey) -> [InboxSelection] {
+    func cardNavigationIDs(rows: @autoclosure () -> [InboxItem], key: CardKey,
+                           completedThreads: CompletedInboxThreads? = nil) -> [InboxSelection] {
         if key.rowsBuild != nil, let kept = cards.first(where: { $0.key == key }) { return kept.ids }
         let visibleRows = rows().filter { item in
-            guard key.query.isEmpty, case let .request(row) = item, !row.isRetracted else { return true }
+            guard key.query.isEmpty, case let .request(row) = item, !row.isRetracted,
+                  completedThreads?[row.key] == nil else { return true }
             return key.activeFYIsOnly ? !row.isBundledFYI(in: key.tab.messageTab) :
                 (key.tab != .inbox || !row.isFYI)
         }
-        let entries = InboxNormalListProjection.entries(rows: visibleRows,
+        let normalEntries = InboxNormalListProjection.entries(rows: visibleRows,
             serverItems: key.serverItems, freeOrderVersion: key.freeOrderVersion,
             in: key.tab, search: key.query, order: key.order)
+        let entries = completedThreads?.collapse(normalEntries) ?? normalEntries
         let sections = key.tab == .inbox ? InboxNormalListProjection.inboxSections(entries) : (mixed: entries, retracted: [])
         let mixedIDs = sections.mixed.flatMap { entry -> [InboxSelection] in
             guard case let .message(message) = entry else { return [] }
+            if let group = completedThreads?.group(for: message.id) {
+                return group.members.map(InboxSelection.request)
+            }
             return [message.id]
         }
         let ids = mixedIDs + sections.retracted.map(\.id)
@@ -213,19 +221,20 @@ final class InboxListModel {
     }
 
     /// Lookup callbacks are evaluated only on a cache miss and never retained.
-    func projected(rows: [InboxItem], key: ListKey,
+    func projected(rows: [InboxItem], key: ListKey, completedThreads: CompletedInboxThreads? = nil,
                    rowForReply: (RequestKey) -> InboxRequestRow?,
                    locallyReadThrough: (RequestKey) -> UInt64?,
                    replyReceiptDate: (InboxViewListItem) -> Date?) -> InboxListProjected {
         if key.rowsBuild != nil, let kept = lists.first(where: { $0.key == key }) { return kept.value }
         let localReplies = localReplyEntries(rows: rows, key: key, rowForReply: rowForReply)
         let progressRows = ProgressInboxProjection.rows(rows, search: key.search, in: key.tab.messageTab,
-                                                        enabled: key.progressEnabled)
+                                                        enabled: key.progressEnabled).filter { completedThreads?[$0.key] == nil }
         let dates = Dictionary(uniqueKeysWithValues: localReplies.map { ($0.parent, $0.receivedAt) })
         let historyIDs = Self.freeHistoryIDs(tab: key.tab, serverItems: key.serverItems,
                                              freeOrderVersion: key.freeOrderVersion)
-        let entries = InboxNormalListProjection.entries(
+        let normalEntries = InboxNormalListProjection.entries(
             rows: rows.filter { item in
+                if completedThreads?.group(for: item.id) != nil { return true }
                 guard !isBundledFYI(item, key: key) else { return false }
                 guard key.tab.messageTab == .inbox, case let .request(row) = item else { return true }
                 // Preserve a sending row only when free order retains it in History.
@@ -235,6 +244,7 @@ final class InboxListModel {
             in: key.tab, search: key.search, order: key.order,
             localReplies: localReplies.map(\.reference), locallyReadThrough: locallyReadThrough,
             replyReceiptDate: { replyReceiptDate($0) ?? dates[$0.key] })
+        let entries = completedThreads?.collapse(normalEntries) ?? normalEntries
         let value = InboxListProjected(
             progressRows: progressRows,
             localReplies: localReplies, entries: entries,
