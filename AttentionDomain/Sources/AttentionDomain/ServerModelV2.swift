@@ -25,6 +25,11 @@ public struct ServerModelV2: Equatable, Codable, Sendable {
     public internal(set) var companyMessagesHidden: Bool?
     /// Accepted enrolled identity for company access; ordinary push updates cannot replace it.
     public internal(set) var companyAccessPrincipal: APIPushPrincipal?
+    /// Nil is an older cache; an empty value records accepted contact removal.
+    public internal(set) var companySignInContact: APICompanySignInContact?
+    public func restoredCompanySignInContact(cachedContact: APICompanySignInContact?) -> APICompanySignInContact {
+        companySignInContact ?? cachedContact ?? APICompanySignInContact()
+    }
     /// A persisted decision includes confirmed recovery; older discovery cannot undo it.
     /// Only caches without a decision may seed a known hold from bound discovery.
     public func restoredCompanyMessagesHidden(cachedCompanyLocked: Bool?) -> Bool {
@@ -318,11 +323,13 @@ public final class ServerModelV2Store: @unchecked Sendable {
         try mutate { $0.accountPaused = paused ? true : nil }
     }
     public func saveAccountAccess(paused: Bool, companyMessagesHidden: Bool?,
-                                  companyAccessPrincipal: APIPushPrincipal? = nil) throws {
+                                  companyAccessPrincipal: APIPushPrincipal? = nil,
+                                  companySignInContact: APICompanySignInContact? = nil) throws {
         try mutate {
             $0.accountPaused = paused ? true : nil
             $0.companyMessagesHidden = companyMessagesHidden
             if let companyAccessPrincipal { $0.companyAccessPrincipal = companyAccessPrincipal }
+            if let companySignInContact { $0.companySignInContact = companySignInContact }
         }
     }
 
@@ -337,6 +344,7 @@ public final class ServerModelV2Store: @unchecked Sendable {
             try mutateLocked(cursor: nil, replacingCursor: false) {
                 $0.companyAccessPrincipal = principal
                 $0.companyMessagesHidden = hidden
+                $0.companySignInContact = me.companySignInContact
             }
             return true
         }

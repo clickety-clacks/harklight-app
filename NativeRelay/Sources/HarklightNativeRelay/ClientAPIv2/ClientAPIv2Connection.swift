@@ -224,7 +224,8 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                                 expectedServerID: establishedMeServerID),
                             savedCompanyPrincipal: savedMe.flatMap {
                                 $0.matchesEnrollment(context.identity, expectedServerID: establishedMeServerID) ? $0.pushPrincipal : nil
-                            }, errors: errors)
+                            }, savedCompanyContact: savedMe?.companySignInContact(for: context.identity,
+                                expectedServerID: establishedMeServerID), errors: errors)
     }
 
     /// A fresh Chat reply never reaches transport for an item known not to

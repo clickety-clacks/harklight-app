@@ -385,6 +385,7 @@ final class LivePresentationStore {
     var v2AccountPaused = false
     /// Presentation only: the repository, messages, drafts and outbox stay intact.
     var companyMessagesHidden = false
+    var companySignInContact = APICompanySignInContact()
     var connectionWarning: String? {
         get {
             if v2AccountPaused { return "This account is paused. Your saved messages are still available." }

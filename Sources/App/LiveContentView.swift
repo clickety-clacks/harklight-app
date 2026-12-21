@@ -361,7 +361,10 @@ private struct CompanyAccountLockedContent: View {
                 Label("This company account is locked", systemImage: "lock")
                     .accessibilityIdentifier("company-account-locked")
             } description: {
-                Text("Saved messages are hidden on this device. Their local copy is kept.")
+                VStack(spacing: 12) {
+                    Text("Saved messages are hidden on this device. Their local copy is kept.")
+                    CompanySignInHelp(contact: store.companySignInContact)
+                }
             }
             .toolbar {
                 Button("Settings", systemImage: "gear") { showingSettings = true }
@@ -370,6 +373,34 @@ private struct CompanyAccountLockedContent: View {
             .sheet(isPresented: $showingSettings) {
                 LiveInboxSettings(store: store, launch: launch, archiveDeparture: archiveDeparture,
                                   connectionStatus: nil)
+            }
+        }
+    }
+}
+
+private struct CompanySignInHelp: View {
+    let contact: APICompanySignInContact
+
+    var body: some View {
+        VStack(spacing: 4) {
+            if contact.isEmpty {
+                Text("For sign-in help, contact your company's sign-in administrator.")
+                    .accessibilityIdentifier("company-sign-in-help-fallback")
+            } else {
+                if let name = contact.name {
+                    Text("For sign-in help, contact \(name).")
+                        .accessibilityIdentifier("company-sign-in-help-name")
+                } else {
+                    Text("For sign-in help, contact:")
+                }
+                if let email = contact.email {
+                    if let url = URL(string: "mailto:" + email) {
+                        Link(email, destination: url)
+                            .accessibilityIdentifier("company-sign-in-help-email")
+                    } else {
+                        Text(email).accessibilityIdentifier("company-sign-in-help-email")
+                    }
+                }
             }
         }
     }

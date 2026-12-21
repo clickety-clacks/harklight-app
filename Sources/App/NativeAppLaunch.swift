@@ -1061,6 +1061,9 @@ final class NativeAppLaunch {
         presentation.companyMessagesHidden = model.snapshot.restoredCompanyMessagesHidden(
             cachedCompanyLocked: savedMe?.companyLock(for: context.identity,
                 expectedServerID: model.snapshot.companyAccessPrincipal?.serverID))
+        presentation.companySignInContact = model.snapshot.restoredCompanySignInContact(cachedContact:
+            savedMe?.companySignInContact(for: context.identity,
+                expectedServerID: model.snapshot.companyAccessPrincipal?.serverID))
         return presentation
     }
 
@@ -1206,7 +1209,7 @@ final class NativeAppLaunch {
         }
         let makePersistence = accountPersistence
         let directory = try NativeRelayLifecycle.v2Directory(for: context.identity)
-        let (store, fileStorage, initialModel, companyMessagesHidden) = try await Task.detached(priority: .userInitiated) {
+        let (store, fileStorage, initialModel, companyMessagesHidden, companyContact) = try await Task.detached(priority: .userInitiated) {
             let persistence = try makePersistence()
             let fileStorage = try ConversationFileStorage(identity: context.identity)
             let store = try ClientRepository(context: context, persistence: persistence,
@@ -1214,10 +1217,12 @@ final class NativeAppLaunch {
             try store.migratePendingItemActionsToClientAPI(context: context)
             // Only read the model here. Connection setup still owns model writes and publication.
             let model = ClientAPIv2Connection.loadModel(in: directory)
+            let cachedMe = ClientAPIv2Connection.savedMe(in: directory, matching: context.identity, model: model.snapshot)
             let hidden = model.snapshot.restoredCompanyMessagesHidden(cachedCompanyLocked:
-                ClientAPIv2Connection.savedMe(in: directory, matching: context.identity, model: model.snapshot)?
-                    .companyLock(for: context.identity, expectedServerID: model.snapshot.companyAccessPrincipal?.serverID))
-            return (store, fileStorage, model, hidden)
+                cachedMe?.companyLock(for: context.identity, expectedServerID: model.snapshot.companyAccessPrincipal?.serverID))
+            let contact = model.snapshot.restoredCompanySignInContact(cachedContact:
+                cachedMe?.companySignInContact(for: context.identity, expectedServerID: model.snapshot.companyAccessPrincipal?.serverID))
+            return (store, fileStorage, model, hidden, contact)
         }.value
         guard activationGeneration == generation else { return }
         diagnostics.recordPendingActionsRecoveries(store.pendingActionsRecoveries)
@@ -1227,6 +1232,7 @@ final class NativeAppLaunch {
         guard activationGeneration == generation else { return }
         let presentation = activation.presentation
         presentation.companyMessagesHidden = companyMessagesHidden
+        presentation.companySignInContact = companyContact
         let log = ErrorLogStore(fileURL: directory.appendingPathComponent("error-log-v2.json"),
                                 build: Self.errorLogBuild())
         let accountLabel = activeEnrollmentRecord?.errorLogAccountLabel(among: signedInAccounts)
@@ -1401,6 +1407,9 @@ final class NativeAppLaunch {
         lifecycle.onCompanyMessageVisibilityChanged = { [weak self] identity, hidden in
             self?.applyCompanyMessageVisibility(hidden, for: identity)
         }
+        lifecycle.onCompanySignInContactChanged = { [weak self] identity, contact in
+            self?.applyCompanySignInContact(contact, for: identity)
+        }
         lifecycle.onV2FeedOpened = { [weak self] context, attempt in
             self?.applyV2FeedOpening(for: context, attempt: attempt)
         }
@@ -1489,10 +1498,18 @@ final class NativeAppLaunch {
         }
     }
 
+    private func applyCompanySignInContact(_ contact: APICompanySignInContact, for identity: ProfileIdentity) {
+        for presentation in [inboxPresentation, disconnectedArchive, selectedArchivedPresentation].compactMap({ $0 })
+            where presentation.notificationContext.identity == identity {
+            presentation.companySignInContact = contact
+        }
+    }
+
     func applyV2AccountAccess(_ access: ClientAPIAccessState, for context: ProfileContext) {
         guard case let .live(presentation) = state, presentation.notificationContext == context else { return }
         presentation.v2AccountPaused = access == .paused
         presentation.companyMessagesHidden = NativeRelayLifecycle.shared.v2CompanyMessagesHidden
+        presentation.companySignInContact = NativeRelayLifecycle.shared.v2CompanySignInContact
         guard access == .revoked, let record = activeEnrollmentRecord,
               record.matchesNotificationIdentity(context.identity) else { return }
         let recovery = presentation.prepareRevokedTextRecovery()

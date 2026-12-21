@@ -687,8 +687,12 @@ final class NativeRelayLifecycle {
     var onV2FeedOpened: ((ProfileContext, UUID) -> Void)?
     var onV2AccountAccessChanged: ((ClientAPIAccessState, ProfileContext) -> Void)?
     var onCompanyMessageVisibilityChanged: ((ProfileIdentity, Bool) -> Void)?
+    var onCompanySignInContactChanged: ((ProfileIdentity, APICompanySignInContact) -> Void)?
     var v2AccountAccess: ClientAPIAccessState? { v2Connection?.access.state }
     var v2CompanyMessagesHidden: Bool { v2Connection?.access.companyMessagesHidden == true }
+    var v2CompanySignInContact: APICompanySignInContact {
+        v2Connection?.access.companySignInContact ?? APICompanySignInContact()
+    }
 
     func requiresAppUpdate(for context: ProfileContext) -> Bool {
         snapshotState.appUpdateContext == context
@@ -902,6 +906,7 @@ final class NativeRelayLifecycle {
                         me.features[feature].map { JSONMember(feature, .bool($0)) }
                     }
                     self.featureFlags.replace(RemoteFeatureFlagSnapshot(field: .object(fields)), connectionID: attempt)
+                    self.onCompanySignInContactChanged?(context.identity, self.v2CompanySignInContact)
                     self.requestV2PushRegistration()
                 }
             }, onStorageQuota: { [weak self] item, billingURL in
@@ -1547,6 +1552,7 @@ final class NativeRelayLifecycle {
             model: model.snapshot, savedMe: cachedDiscovery)
         if try model.applyCompanyAccess(me, identity: identity, expectedServerID: expectedServer) {
             onCompanyMessageVisibilityChanged?(identity, model.snapshot.companyMessagesHidden == true)
+            onCompanySignInContactChanged?(identity, model.snapshot.companySignInContact ?? APICompanySignInContact())
         }
         guard let principal = me.pushPrincipal, principal.personID == identity.personID,
               principal.deviceID == identity.deviceID else { return }

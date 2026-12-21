@@ -848,6 +848,23 @@ public enum APIUploadCap: Equatable, Sendable {
     case unlimited
 }
 
+/// Company-provided display metadata, never a lock or recovery decision.
+public struct APICompanySignInContact: Equatable, Codable, Sendable {
+    public let name: String?
+    public let email: String?
+
+    public init(name: String? = nil, email: String? = nil) {
+        func nonblank(_ value: String?) -> String? {
+            guard let value else { return nil }
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        self.name = nonblank(name)
+        self.email = nonblank(email)
+    }
+    public var isEmpty: Bool { name == nil && email == nil }
+}
+
 public struct APIMe: Equatable, Sendable {
     /// active or paused.
     public let accountState: String?
@@ -874,6 +891,17 @@ public struct APIMe: Equatable, Sendable {
     public var minimumIOSAppBuild: Int? { body.uniqueValue(named: "min_ios_app_build")?.integerValue }
 
     public var handoffCaptionsEnabled: Bool { features["handoff_captions"] == true }
+
+    public var companySignInContact: APICompanySignInContact {
+        let value = body.uniqueValue(named: "account")?.uniqueValue(named: "company_sign_in_contact")
+        return APICompanySignInContact(name: value?.uniqueValue(named: "name")?.stringValue?.rawValue,
+                                       email: value?.uniqueValue(named: "email")?.stringValue?.rawValue)
+    }
+
+    public func companySignInContact(for identity: ProfileIdentity,
+                                     expectedServerID: ExactText? = nil) -> APICompanySignInContact? {
+        matchesEnrollment(identity, expectedServerID: expectedServerID) ? companySignInContact : nil
+    }
 
     public var pushPrincipal: APIPushPrincipal? {
         guard let server = body.uniqueValue(named: "server")?.uniqueValue(named: "id")?.stringValue,

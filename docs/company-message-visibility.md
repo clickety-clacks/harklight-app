@@ -67,3 +67,14 @@ through hidden, cold-hidden and recovered stages, without reading enrollment
 credentials. Run families sequentially because the isolated hold controls are
 shared. The intended item must be visible before a hold and after recovery; an
 initial Inbox setup failure establishes no company visibility result.
+
+Company sign-in help is display-only metadata from optional authenticated
+`account.company_sign_in_contact` (`name` and `email`). The locked screen keeps
+its retained-copy explanation and Settings/account switching, and shows either
+configured value when available. With neither value it directs the person to
+their company's sign-in administrator. It changes no lock/recovery or generic
+pause behavior. Accepted per-profile edits and removal are retained for cold and
+archive display; a recorded empty contact takes precedence over older cached
+contact values. Existing reads update it without a new timer or recovery step.
+The Hosted and self-hosted contact producers are delivered separately; absent
+support uses the administrator fallback.
