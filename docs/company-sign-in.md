@@ -40,7 +40,11 @@ selector or native-only assertion is not joined company sign-in proof.
 
 After company redemption, the receipt requires the active enrollment, live
 presentation and running native profile to match the returned person/device.
-A superseded activation produces no receipt. The opted-in Debug
+The receipt belongs to the initiating task and is emitted synchronously when
+that activation generation publishes the live profile. Cancellation before that
+publication or a superseded generation produces no receipt, including when a
+replacement opens the same profile. Normal dismissal after publication keeps the
+successful receipt. The opted-in Debug
 simulator handoff also writes `company-result.json` with only the returned
 `method`, `person_id` and `device_id`. The coordinator compares those identifiers
 with the intended fixture person and real Server device record. It contains no

@@ -8,6 +8,17 @@ import Security
 import UIKit
 import UserNotifications
 
+#if DEBUG && targetEnvironment(simulator)
+private struct NativeCompanySignInReceipt: Sendable {
+    let origin: URL
+    let result: NativeSignInAPI.Result
+}
+
+private enum NativeCompanySignInReceiptContext {
+    @TaskLocal static var receipt: NativeCompanySignInReceipt?
+}
+#endif
+
 struct NativeFirstAgentScope: Equatable {
     let context: ProfileContext
     let attempt: UUID
@@ -1139,6 +1150,9 @@ final class NativeAppLaunch {
             isOpeningAccount = false
         }
         let generation = UUID()
+#if DEBUG && targetEnvironment(simulator)
+        let companyReceipt = NativeCompanySignInReceiptContext.receipt
+#endif
         activationGeneration = generation
         pendingNotificationRetry = nil
         notificationNavigation = nil
@@ -1229,7 +1243,28 @@ final class NativeAppLaunch {
             Task { await lifecycle.sendV2QueuedReply(message, expected: context) }
         }
         presentation.startObserving()
+#if DEBUG && targetEnvironment(simulator)
+        let companyReceiptWasCancelled = Task.isCancelled
+#endif
         state = .live(presentation)
+#if DEBUG && targetEnvironment(simulator)
+        // This synchronous publication belongs to this activation generation.
+        // A later normal sign-in-view dismissal cannot erase its successful outcome.
+        if let receipt = companyReceipt, !companyReceiptWasCancelled, !Task.isCancelled,
+           activationGeneration == generation,
+           receipt.result.method == .company, SignupBrowserFixtureTransport.signupEnabled,
+           let active = activeEnrollmentRecord,
+           active.isSameAccount(origin: receipt.origin, personID: receipt.result.personID),
+           active.deviceID == receipt.result.deviceID,
+           case let .live(current) = state, current === presentation,
+           !current.isReadOnly, !current.isLocalExample,
+           current.notificationContext.identity == context.identity,
+           context.identity.personID == ExactText(receipt.result.personID),
+           context.identity.deviceID == ExactText(receipt.result.deviceID),
+           lifecycle.isActive(for: context) {
+            SignupBrowserFixtureTransport.shared.recordCompanyRedemption(receipt.result)
+        }
+#endif
         if let access = lifecycle.v2AccountAccess {
             applyV2AccountAccess(access, for: context)
             guard activationGeneration == generation else { return }
@@ -1901,20 +1936,17 @@ final class NativeAppLaunch {
             UserDefaults.standard.set(method.rawValue, forKey: Self.methodPreferenceKey(pending.origin))
         }
         try enrollment.clearPendingSignIn()
-        try await connectSignedInSession(record)
 #if DEBUG && targetEnvironment(simulator)
-        if result.method == .company, SignupBrowserFixtureTransport.signupEnabled,
-           let active = activeEnrollmentRecord,
-           active.isSameAccount(origin: pending.origin, personID: result.personID),
-           active.deviceID == result.deviceID,
-           case let .live(presentation) = state,
-           !presentation.isReadOnly, !presentation.isLocalExample,
-           presentation.notificationContext.identity == ProfileIdentity(
-               trustedRelayAuthority: ExactText(record.profileAuthority),
-               personID: ExactText(result.personID), deviceID: ExactText(result.deviceID)),
-           NativeRelayLifecycle.shared.isActive(for: presentation.notificationContext) {
-            SignupBrowserFixtureTransport.shared.recordCompanyRedemption(result)
+        if result.method == .company, SignupBrowserFixtureTransport.signupEnabled {
+            let receipt = NativeCompanySignInReceipt(origin: pending.origin, result: result)
+            try await NativeCompanySignInReceiptContext.$receipt.withValue(receipt) {
+                try await connectSignedInSession(record)
+            }
+        } else {
+            try await connectSignedInSession(record)
         }
+#else
+        try await connectSignedInSession(record)
 #endif
     }
 
