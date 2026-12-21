@@ -1,0 +1,61 @@
+name: Compare Duo fold layout
+on:
+  push:
+    branches: [tmp-duo-layout-pre770]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iPad]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record source revision
+        run: git rev-parse HEAD
+      - run: brew install xcodegen
+      - name: Select an iOS 27 or newer simulator
+        env:
+          DEVICE_FAMILY: ${{ matrix.device }}
+        run: |
+          xcrun simctl list devices available --json | python3 -c '
+          import json, os, re, sys
+          family = os.environ["DEVICE_FAMILY"]
+          devices = []
+          for runtime, entries in json.load(sys.stdin)["devices"].items():
+              version = re.search(r"iOS-(\d+)(?:-(\d+))?", runtime)
+              if not version or int(version.group(1)) < 27:
+                  continue
+              for device in entries:
+                  name = device["name"]
+                  if device["isAvailable"] and name.startswith(family):
+                      devices.append((int(version.group(1)), int(version.group(2) or 0),
+                                      "Pro" in name, name, device["udid"]))
+          if not devices:
+              sys.exit("No eligible simulator for " + family)
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              print("HARKLIGHT_SIMULATOR_ID=" + max(devices)[-1], file=env)
+          '
+      - run: Scripts/prepare-test-tls.sh
+      - run: Scripts/verify.sh build
+      - name: Measure and capture Duo viewport transitions
+        env:
+          HARKLIGHT_ONLY_TESTING: HarklightUITests/WorkspaceLayoutUITests/testDuoStandaloneFoldLayoutAndBrand
+        run: Scripts/verify.sh test
+      - name: Export test screenshots
+        if: always()
+        run: |
+          mkdir -p evidence
+          for result in DerivedData/Logs/Test/*.xcresult; do
+            if [ -d "$result" ]; then
+              xcrun xcresulttool export attachments --path "$result" --output-path evidence
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: duo-layout-${{ matrix.device }}
+          path: evidence
