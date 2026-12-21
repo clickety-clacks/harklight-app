@@ -1694,7 +1694,7 @@ final class ConversationSampleUITests: XCTestCase {
         }
     }
 
-    func testSentChatStatusLightShowsDeliveredAndKeepsReplyAsNextChatTurn() {
+    func testSentChatStatusLightShowsAReplyAsEvidence() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-samples", "--harklight-test-chat-status-light"]
@@ -1711,11 +1711,11 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.staticTexts["Local example · status is simulated; nothing was sent."].exists,
                       app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Delivered"].exists, app.debugDescription)
+        assertReceipt("Agent replied", for: "30", in: history)
         XCTAssertTrue(app.staticTexts["Agent example: the shorter path is faster, while the longer path is easier to revise."].exists,
                       app.debugDescription)
         XCTAssertFalse(app.staticTexts["The agent marked this handled."].exists,
-                       "Action folds into Delivered; an actual reply remains a chat turn.")
+                       "The receipt does not add a separate activity row; the reply remains a chat turn.")
         XCTAssertFalse(app.staticTexts["Nothing's listening right now"].exists,
                        "A listening report does not add a composer warning.")
         capture("sent-chat-status-listening-light", app)
@@ -1726,7 +1726,7 @@ final class ConversationSampleUITests: XCTestCase {
             ? .landscapeLeft : .portrait
     }
 
-    func testSentChatStatusDarkHighlightsUnreachableAndAgedWaitingWithoutClaimingFailure() {
+    func testSentChatStatusDarkShowsSavedMessageWaitingForAgent() {
         XCUIDevice.shared.orientation = chatStatusTestOrientation
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-samples", "--harklight-test-chat-status-dark"]
@@ -1741,8 +1741,7 @@ final class ConversationSampleUITests: XCTestCase {
         let history = app.scrollViews["conversation-history-scroll"]
         XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
         history.swipeUp()
-        let delayed = app.staticTexts["Not delivered yet"]
-        XCTAssertTrue(delayed.waitForExistence(timeout: 5), app.debugDescription)
+        assertReceipt("Saved on Harklight · Waiting for Calendar assistant", for: "sample-information-2-file", in: history)
         XCTAssertFalse(app.staticTexts["Nothing's listening right now"].exists,
                        "Chat shows no standing availability line above the composer. \(app.debugDescription)")
         XCTAssertTrue(app.staticTexts["Local example · status is simulated; nothing was sent."].exists,
@@ -1752,7 +1751,7 @@ final class ConversationSampleUITests: XCTestCase {
         capture("sent-chat-status-not-listening-dark", app)
     }
 
-    func testUnsupportedLatestReportShowsRedComposerNoticeWithoutRelabelingDeliveredMessage() {
+    func testUnsupportedLocalExampleKeepsPriorReplyAndReportsUnreceivedMessageAsSaved() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-samples", "--harklight-test-chat-status-dark",
@@ -1769,22 +1768,23 @@ final class ConversationSampleUITests: XCTestCase {
         let history = app.scrollViews["conversation-history-scroll"]
         XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
         history.swipeUp()
-        let latestMessage = app.staticTexts["Could you check whether this message reached anyone?"]
+        let latestMessage = history.staticTexts["Could you check whether this message reached anyone?"]
         XCTAssertTrue(latestMessage.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(latestMessage.isHittable, app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Delivered"].exists, app.debugDescription)
-        XCTAssertFalse(app.staticTexts["Not delivered yet"].exists,
-                       "The latest unsupported report makes unreceived messages undeliverable.")
-        let noOneWillGetThis = app.staticTexts["No one will get this"]
-        XCTAssertTrue(noOneWillGetThis.exists, app.debugDescription)
+        assertReceipt("Agent replied", for: "sample-information-2-question", in: history)
+        let turnPrefix = "conversation-turn-"
+        let turnIdentifier = latestMessage.identifier
+        XCTAssertTrue(turnIdentifier.hasPrefix(turnPrefix), "Expected a Chat turn, found \(turnIdentifier).")
+        let latestCardID = String(turnIdentifier.dropFirst(turnPrefix.count))
+        assertReceipt("Saved on Harklight", for: latestCardID, in: history)
         XCTAssertTrue(app.textViews["sample-chat-composer"].isHittable, app.debugDescription)
-        XCTAssertGreaterThanOrEqual(app.staticTexts.matching(
-            NSPredicate(format: "label == %@", "No one will get this")).count, 2,
-            "An unreceived message and the composer show the latest unsupported report; an earlier receipt stays Delivered.")
+        let warning = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "can’t receive chat here")).firstMatch
+        XCTAssertFalse(warning.exists, "A local example does not show a live availability warning.")
         capture("sent-chat-status-unsupported-composer-dark", app)
     }
 
-    func testTwoAckStatusLightShowsSendingWaitingRerouteAndNegativeReason() {
+    func testTwoAckStatusLightDistinguishesReceiptPickupWaitingAndFailure() {
         XCUIDevice.shared.orientation = chatStatusTestOrientation
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-samples", "--harklight-test-chat-status-light",
@@ -1802,26 +1802,19 @@ final class ConversationSampleUITests: XCTestCase {
         history.swipeUp()
         XCTAssertTrue(app.staticTexts["Local example · status is simulated; nothing was sent."].exists,
                       "These rows are synthetic display fixtures, not Server acceptance evidence.\n\(app.debugDescription)")
-        XCTAssertTrue(app.staticTexts["Sending…"].exists, app.debugDescription)
-        XCTAssertEqual(
-            app.staticTexts.matching(NSPredicate(
-                format: "identifier == %@ AND label == %@",
-                "conversation-turn-two-ack-waiting", "Sending…")).count,
-            1,
-            app.debugDescription)
-        XCTAssertTrue(app.staticTexts.matching(
-            NSPredicate(format: "label CONTAINS %@", "Delivered to Release orchestrator")).firstMatch.exists,
-            app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Delivered"].exists, app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Not delivered: The receiving system is unavailable."].exists,
-                      app.debugDescription)
-        XCTAssertTrue(app.staticTexts["No listener has picked this up"].exists, app.debugDescription)
+        assertReceipt("Received on agent device", for: "two-ack-sending", in: history)
+        assertReceipt("Received on agent device", for: "two-ack-waiting", in: history)
+        assertReceipt("Picked up by Release orchestrator", for: "two-ack-rerouted", in: history)
+        assertReceipt("Picked up by Release orchestrator", for: "two-ack-handed", in: history)
+        assertReceipt("Saved on Harklight. The agent couldn’t receive it.", for: "two-ack-not-handed", in: history)
+        assertReceipt("The receiving system is unavailable.", for: "two-ack-not-handed", in: history)
+        assertReceipt("Saved on Harklight · Waiting for Calendar assistant", for: "two-ack-no-listener", in: history)
         XCTAssertFalse(app.staticTexts["Nothing's listening right now"].exists,
                        "Chat shows no standing availability line above the composer. \(app.debugDescription)")
         capture("sent-chat-two-ack-light", app)
     }
 
-    func testTwoAckIncapableListenerAck1IsFinalDeliveredLight() {
+    func testAck1OnlyListenerShowsDeviceReceiptLight() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-samples", "--harklight-test-chat-status-light",
@@ -1840,13 +1833,13 @@ final class ConversationSampleUITests: XCTestCase {
         XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
         let incapableListener = app.staticTexts["This listener cannot send ACK2."]
         XCTAssertTrue(incapableListener.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Delivered"].exists, app.debugDescription)
+        assertReceipt("Received on agent device", for: "two-ack-ack1-final", in: history)
         XCTAssertTrue(app.staticTexts["Local example · status is simulated; nothing was sent."].exists,
                       app.debugDescription)
         capture("sent-chat-two-ack-ack1-final-light", app)
     }
 
-    func testTwoAckStatusDarkKeepsWaitingQuietAndDeliveredCaptionStable() {
+    func testTwoAckStatusDarkShowsReceiptAndPickupWithoutStandingWarning() {
         XCUIDevice.shared.orientation = chatStatusTestOrientation
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-samples", "--harklight-test-chat-status-dark",
@@ -1862,18 +1855,20 @@ final class ConversationSampleUITests: XCTestCase {
         let history = app.scrollViews["conversation-history-scroll"]
         XCTAssertTrue(history.waitForExistence(timeout: 5), app.debugDescription)
         history.swipeUp()
-        XCTAssertEqual(
-            app.staticTexts.matching(NSPredicate(
-                format: "identifier == %@ AND label == %@",
-                "conversation-turn-two-ack-waiting", "Sending…")).count,
-            1,
-            app.debugDescription)
-        XCTAssertTrue(app.staticTexts.matching(
-            NSPredicate(format: "label CONTAINS %@", "Delivered to Release orchestrator")).firstMatch.exists,
-            app.debugDescription)
+        assertReceipt("Received on agent device", for: "two-ack-waiting", in: history)
+        assertReceipt("Picked up by Release orchestrator", for: "two-ack-rerouted", in: history)
         XCTAssertFalse(app.staticTexts["Nothing's listening right now"].exists,
                        "Chat shows no standing availability line above the composer. \(app.debugDescription)")
         capture("sent-chat-two-ack-dark", app)
+    }
+
+    private func assertReceipt(_ label: String, for cardID: String, in history: XCUIElement,
+                               file: StaticString = #filePath, line: UInt = #line) {
+        let card = history.otherElements["conversation-card-\(cardID)"]
+        let receipt = card.staticTexts.matching(
+            NSPredicate(format: "identifier == %@ AND label == %@", "conversation-sent-chat-status", label)).firstMatch
+        XCTAssertTrue(receipt.waitForExistence(timeout: 5), "Expected \(label) on \(cardID).\n\(history.debugDescription)",
+                      file: file, line: line)
     }
 
     func testSendButtonAndReturnClearAcceptedLocalDiscussion() {
