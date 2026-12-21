@@ -2697,10 +2697,30 @@ extension NativeAppLaunch {
         let view = InboxView(revision: ExactText("sort-review"), entries: entries, listItems: references,
                              freeOrderVersion: scenario == .dates ? 1 : nil)
         let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
-        try repository.restoreCachedServerState(CachedAttentionServerState(identity: identity,
-            requests: cached.requests, remoteStates: cached.remoteStates, cursor: 1, conversationCursor: 1,
-            conversations: conversations, inboxView: view, currentRequestKeys: cached.currentRequestKeys), context: context)
-        return try LivePresentationStore(store: repository, context: context)
+        func restore(currentKeys: Set<RequestKey>?) throws {
+            try repository.restoreCachedServerState(CachedAttentionServerState(identity: identity,
+                requests: cached.requests, remoteStates: cached.remoteStates, cursor: 1, conversationCursor: 1,
+                conversations: conversations, inboxView: view, currentRequestKeys: currentKeys), context: context)
+        }
+
+        let testsCachedOutcomes = scenario == .completedThread &&
+            ProcessInfo.processInfo.arguments.contains("--harklight-test-cached-thread-outcomes")
+        if testsCachedOutcomes {
+            // This acknowledged FYI is still in local history but absent from
+            // the current bounded Inbox snapshot until the fixture refreshes.
+            let keys = cached.currentRequestKeys ?? Set(cached.requests.keys)
+            try restore(currentKeys: Set(keys.filter { $0.messageID != ExactText("done-first") }))
+        } else {
+            try restore(currentKeys: cached.currentRequestKeys)
+        }
+        let presentation = try LivePresentationStore(store: repository, context: context)
+        if testsCachedOutcomes {
+            presentation.refreshCompletedThreadFixture = { [weak presentation] in
+                try restore(currentKeys: cached.currentRequestKeys)
+                try presentation?.refreshFromDurableStore()
+            }
+        }
+        return presentation
     }
 
     static func fyiProgressTestPage(progressPercent: Int?, progressSeen: Bool,

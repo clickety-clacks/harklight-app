@@ -156,6 +156,28 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertTrue(row("done-mixed-open", in: thread).waitForExistence(timeout: 5))
     }
 
+    func testRepliedThreadGathersAfterCachedAcknowledgmentRefreshes() {
+        XCUIDevice.shared.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+        let app = launch(scenario: "--harklight-test-completed-thread",
+                         extraArguments: ["--harklight-test-cached-thread-outcomes"])
+        defer { app.terminate() }
+
+        workspaceTab("Replied", in: app).tap()
+        let group = app.descendants(matching: .any)["replied-thread-row"].firstMatch
+        let individual = row("done-color", in: app)
+        XCTAssertTrue(individual.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["replied-fyi"].exists)
+        XCTAssertFalse(group.exists, "A cached acknowledgment must not replace individual Replied history.")
+
+        let refresh = app.buttons["replied-thread-fixture-refresh"]
+        XCTAssertTrue(refresh.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        refresh.tap()
+        XCTAssertTrue(group.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(group.label.contains("4 messages"))
+        XCTAssertFalse(individual.exists)
+        XCTAssertFalse(app.buttons["replied-fyi"].exists)
+    }
+
     private func assertCompletedTimeline(in thread: XCUIElement) {
         let asks = thread.staticTexts.matching(NSPredicate(
             format: "identifier == %@ AND label != %@", "inbox-thread-ask", ""
@@ -176,10 +198,11 @@ final class InboxThreadNavigationUITests: XCTestCase {
     }
 
     private func launch(appearance: String = "light",
-                        scenario: String = "--harklight-test-thread-navigation") -> XCUIApplication {
+                        scenario: String = "--harklight-test-thread-navigation",
+                        extraArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-fyi-list", scenario,
-                               "--harklight-message-kind-acceptance"]
+                               "--harklight-message-kind-acceptance"] + extraArguments
         app.launchEnvironment["HARKLIGHT_MESSAGE_KIND_TEST_APPEARANCE"] = appearance
         app.launch()
         return app

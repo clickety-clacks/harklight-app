@@ -200,6 +200,7 @@ final class LivePresentationStore {
     private var localViewed: [RequestKey: UInt64] = [:]
     #if DEBUG
     var rejectFYIOpenInUITest = false
+    var refreshCompletedThreadFixture: (@MainActor () throws -> Void)?
     #endif
 
     private struct ExplicitSeenFlag {
@@ -2264,6 +2265,7 @@ final class LivePresentationStore {
             hasUserAction: receiptStatus == .pendingOrAccepted ||
                 request.lifecycleStatus == .answered ||
                 request.lifecycleStatus == .noComment,
+            inboxStateIsCurrent: request.inboxStateIsCurrent,
             hasFinalServerAnswer: serverReportedFinalResponse || sharedAnswerSettled,
             hasFailedResponse: receiptStatus == .failed || hasDeliveryWarning,
             hasDeliveryWarning: hasDeliveryWarning,
