@@ -263,11 +263,12 @@ final class InboxThreadNavigationUITests: XCTestCase {
             XCTAssertFalse(source.isHittable)
 
             workspaceTab("Replied", in: app).tap()
-            let replied = app.collectionViews.matching(NSPredicate(format: "identifier != %@", "inbox-thread-list"))
-                .containing(.any, identifier: "request-row-thread-answered").firstMatch
             // Once every member is answered, Replied gathers the thread into one entry
             // that opens its newest message.
             let gathered = id == "thread-next"
+            let repliedMarker = gathered ? "replied-thread-row" : "request-row-thread-answered"
+            let replied = app.collectionViews.matching(NSPredicate(format: "identifier != %@", "inbox-thread-list"))
+                .containing(.any, identifier: repliedMarker).firstMatch
             let completed = gathered ? replied.descendants(matching: .any)["replied-thread-row"].firstMatch
                 : row(id, in: replied)
             let opened = gathered ? ("thread-open", "Workshop update") : (id, title)
