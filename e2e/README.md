@@ -235,3 +235,14 @@ For a named layout comparison, `HARKLIGHT_E2E_SIMULATOR_TYPE` selects an exact i
 IOS-03 `testNewestUncachedPageAppearsBeforeOlderHistory` creates 205 real Agent entries before enrolling the app. A DEBUG real-sign-in-only transport fixture holds every older entries response after the authenticated request succeeds. The journey requires the newest message to be visible with incomplete history before releasing it, checks unchanged position after completion, reaches the oldest entry and reopens at the saved position. The companion `testManuallyScrolledPageStaysPutWhenOlderHistoryArrives` checks the same strict position tolerance after the person scrolls to an earlier message while the older responses remain held. The fixture changes no response bytes or production paging limit. Run the same journey against baseline and candidate sources to preserve before/after evidence.
 
 IOS-03 `testLiveEntrySurvivesFirstUncachedHistoryLoad` seeds 205 person replies from another enrolled device, with no agent replies. While the first app open holds older history, that device sends another real reply. The fixture reads only the enrolled app's saved cursor, completion state and selected item's entry identities to prove the live event was consumed and retained exactly once. It checks creation order, the manually selected message's position, complete history and cached reopening. The local `/app-chat-state` readback never changes the app model or Server.
+
+### Company saved-message visibility
+
+The opt-in `HarklightUITests/testGenuineCompanyLockRetainsSavedMessagesAndRecoversAlongsideAnotherAccount`
+journey requires an isolated real Server with the enrolled-device
+`account.company_locked` contract, a company-bound target and unrelated profile,
+and the external phase coordinator described in
+[company-message-visibility.md](../docs/company-message-visibility.md). It uses
+normal email-code enrollment. Preserve per-stage UI, retained-model and Server
+principal evidence separately, including setup failures; run iPhone and iPad
+serially against shared phase controls.

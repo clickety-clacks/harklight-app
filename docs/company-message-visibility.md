@@ -46,3 +46,14 @@ open message, the known hide survives a failed cold refresh, another account
 remains usable, a remaining independent pause keeps messages hidden, and fresh
 matching active access restores them. This synthetic HTTPS peer exercises the
 App contract; it does not replace controlled real-Server lock/recovery evidence.
+
+The opt-in joined case
+`testGenuineCompanyLockRetainsSavedMessagesAndRecoversAlongsideAnotherAccount`
+uses `HARKLIGHT_COMPANY_CACHE_ORIGIN` and `HARKLIGHT_COMPANY_CACHE_CONTROL`.
+The external fixture coordinator supplies ordinary fresh email codes and applies
+real Server company/administrator holds and recovery. It records each phase and
+compares the known saved item's content hash in the normal per-profile model
+through hidden, cold-hidden and recovered stages, without reading enrollment
+credentials. Run families sequentially because the isolated hold controls are
+shared. The intended item must be visible before a hold and after recovery; an
+initial Inbox setup failure establishes no company visibility result.
