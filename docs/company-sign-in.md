@@ -1,0 +1,26 @@
+# Hosted company sign-in compatibility
+
+Native sign-in accepts the `company` method returned by the Server's existing
+`POST /v2/auth/sign-in` transaction redemption. It uses the same saved verifier,
+device proof, callback matching, account retention and retry behavior as the
+other methods.
+
+For Hosted, the company browser entry is
+`/account/sign-in/company?return=app&transaction=<original transaction>`.
+Hosted asks for a company-specific sign-in link and owns company identification,
+provider authentication and account selection. The app does not discover teams
+from an email address. Completion returns
+`harklight://sign-in?transaction=<original transaction>`.
+
+This compatibility slice does not expose a company option. Native visibility
+requires an agreed default-off capability; Hosted's browser controls and company
+routes are independently controlled by its company sign-in flag. Existing
+personal sign-in, passkey, invitation and manual Server entry remain available
+under their current conditions. Self-hosted company entry, account-lock display,
+and saved-message handling are separate work.
+
+The native transport tests cover company and existing redemption methods,
+discovery with company absent or present, and the Hosted company transaction URL
+and callback. Those fixture tests do not establish a real provider or physical
+iPhone/iPad completion; simulator browser continuation requires the isolated
+Hosted fixture and stand-in identity provider.
