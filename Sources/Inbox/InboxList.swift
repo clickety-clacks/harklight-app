@@ -667,7 +667,7 @@ struct InboxList: View {
     @Binding var selected: InboxSelection?
     @Binding var workspaceTab: InboxWorkspaceTab
     @Binding var search: String
-    @Bindable var sidebarState: InboxSidebarState
+    @Bindable var sidebarState = InboxSidebarState()
     let lastViewedSelection: InboxSelection?
     let restoreLastViewed: Bool
     let didRestoreLastViewed: () -> Void

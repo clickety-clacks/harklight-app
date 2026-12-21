@@ -293,19 +293,17 @@ final class InboxThreadNavigationUITests: XCTestCase {
 
     func testDuoStandaloneReopensInboxOnFirstNativeAction() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Requires an iPhone window.") }
-        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.orientation = .landscapeLeft
         let app = launch(extraArguments: ["--harklight-ui-diagnostics", "--harklight-test-fold=rotation"])
         defer { app.terminate() }
 
         let diagnostics = app.descendants(matching: .any)["inbox-ui-diagnostics"].firstMatch
-        assertWidth(.portrait, regular: true, diagnostics: diagnostics, in: app)
+        assertWidth(.landscapeLeft, regular: false, diagnostics: diagnostics, in: app)
         let standalone = row("standalone", in: app)
-        if !standalone.isHittable {
-            showSidebar(in: app)
-            if !standalone.wait(for: \.isHittable, toEqual: true, timeout: 2) { showSidebar(in: app) }
-        }
         XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         standalone.tap()
+        assertMessage("Visitor hours", in: app)
+        assertWidth(.portrait, regular: true, diagnostics: diagnostics, in: app)
         assertMessage("Visitor hours", in: app)
         XCTAssertFalse(threadList(in: app).isHittable)
 
