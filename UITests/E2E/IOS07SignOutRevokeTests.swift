@@ -127,7 +127,8 @@ final class IOS07SignOutRevokeTests: XCTestCase {
                        keepsAccountNameOpen: true)
         // An invitation carries no email, so the default is the Server's name.
         phone.nameAccount(expecting: mainServer, renameTo: "studio-mac", screenshot: "Server account name default")
-        XCTAssertNotNil(phone.row(titled: firstMessage.title))
+        _ = phone.fyiRow(firstMessage)
+        phone.goBack()
 
         showSecondInvitation(try driver.invitation(server: "named"), in: phone)
         let add = app.buttons["Add account"]
@@ -137,7 +138,8 @@ final class IOS07SignOutRevokeTests: XCTestCase {
                               keepsAccountNameOpen: true)
         let secondDefault = phone.nameAccount(expecting: namedServer,
                                               screenshot: "Second Server account name default")
-        XCTAssertNotNil(phone.row(titled: secondMessage.title))
+        _ = phone.fyiRow(secondMessage)
+        phone.goBack()
 
         openSettings(phone)
         let first = app.buttons["studio-mac"]
@@ -154,7 +156,8 @@ final class IOS07SignOutRevokeTests: XCTestCase {
 
         // The account list switches by name.
         phone.tapScrolling(first)
-        XCTAssertNotNil(phone.row(titled: firstMessage.title))
+        _ = phone.fyiRow(firstMessage)
+        phone.goBack()
         app.terminate()
         phone.launch()
         try phone.waitForInbox(keepsAccountNameOpen: true)
