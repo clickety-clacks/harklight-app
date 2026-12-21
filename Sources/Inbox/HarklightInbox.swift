@@ -1067,8 +1067,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     private func regularInboxSplitView(for tab: InboxWorkspaceTab, inlineChat: Bool,
                                        layout: WorkspaceLayout) -> some View {
         if let thread = navigation.openThread {
-            NavigationSplitView(columnVisibility: $navigation.threadColumnVisibility,
-                                preferredCompactColumn: $navigation.preferredCompactColumn) {
+            NavigationSplitView(columnVisibility: $navigation.threadColumnVisibility) {
                 inboxSidebar(for: tab, layout: layout)
             } content: {
                 inboxThread(thread, currentMessage: selection)
