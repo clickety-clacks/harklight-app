@@ -1059,7 +1059,9 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         if let thread = navigation.openThread {
             NavigationSplitView(columnVisibility: $navigation.threadColumnVisibility,
                                 preferredCompactColumn: $navigation.preferredCompactColumn) {
+                // Match the two-column Inbox width; the system may still adjust it.
                 inboxSidebar(for: tab, layout: layout)
+                    .navigationSplitViewColumnWidth(ideal: 320)
             } content: {
                 inboxThread(thread, currentMessage: selection)
                     .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 400)

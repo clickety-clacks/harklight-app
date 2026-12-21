@@ -251,9 +251,8 @@ final class InboxThreadNavigationUITests: XCTestCase {
         assertMessage("Workshop update", in: app)
         resizeDuoViewport(to: 669, in: app)
         assertMessage("Workshop update", in: app)
-        showSidebar(in: app)
-        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
-        capture("iphone-duo-unfolded-inbox-reopened")
+        revealInboxThroughThread(standalone, threadRow: "thread-open", in: app, name: "iphone-duo-unfolded-reopen")
+        recordInboxWidth(inbox, step: "unfolded-reopen")
 
         let next = row("thread-next", in: inbox)
         XCTAssertTrue(next.isHittable, app.debugDescription)
@@ -266,8 +265,7 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["request-answered"].firstMatch.waitForExistence(timeout: 5),
                       app.debugDescription)
 
-        showSidebar(in: app)
-        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        revealInboxThroughThread(standalone, threadRow: "thread-next", in: app, name: "iphone-duo-unfolded-after-answer")
         XCTAssertFalse(next.isHittable)
         workspaceTab("Replied", in: app).tap()
         let replied = app.collectionViews.containing(.any, identifier: "request-row-thread-answered").firstMatch
@@ -345,6 +343,39 @@ final class InboxThreadNavigationUITests: XCTestCase {
             assertMessage("Visitor hours", in: app)
         }
         XCTAssertEqual(neededSecondAction, [], "The Inbox must open on the first native action.")
+    }
+
+    /// On the unfolded Duo a threaded message starts full width. The system's
+    /// first reveal shows the thread over the message; the next shows the Inbox.
+    private func revealInboxThroughThread(_ inboxRow: XCUIElement, threadRow id: String,
+                                          in app: XCUIApplication, name: String) {
+        XCTAssertFalse(inboxRow.isHittable, app.debugDescription)
+        tapHittableShowSidebar(in: app)
+        XCTAssertTrue(row(id, in: threadList(in: app)).wait(for: \.isHittable, toEqual: true, timeout: 5),
+                      app.debugDescription)
+        XCTAssertFalse(inboxRow.isHittable, "The first native reveal shows the thread.")
+        capture(name + "-thread")
+        tapHittableShowSidebar(in: app)
+        XCTAssertTrue(inboxRow.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        capture(name + "-inbox")
+    }
+
+    private func tapHittableShowSidebar(in app: XCUIApplication) {
+        let buttons = app.buttons.matching(identifier: "Show Sidebar")
+        XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        guard let control = buttons.allElementsBoundByIndex.first(where: \.isHittable) else {
+            return XCTFail("No hittable Show Sidebar button. \(app.debugDescription)")
+        }
+        control.tap()
+    }
+
+    private func recordInboxWidth(_ inbox: XCUIElement, step: String) {
+        let width = inbox.frame.width
+        print("DUO_INBOX_WIDTH \(step) \(width)")
+        let attachment = XCTAttachment(string: "Inbox width at \(step): \(width) pt")
+        attachment.name = "duo-inbox-width-" + step
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     private func resizeDuoViewport(to width: CGFloat, in app: XCUIApplication) {

@@ -838,8 +838,8 @@
         {
           "id": "reopen-inbox-from-standalone-message",
           "symbol": "sidebar.left",
-          "title": "Open Inbox directly from a standalone message",
-          "detail": "On a wide screen, the sidebar button opens Inbox directly when the message has no thread."
+          "title": "Reopen Inbox from a message on a wide screen",
+          "detail": "When a message has no thread, the sidebar button opens Inbox directly. On a narrower wide screen, such as an unfolded phone, a threaded message opens full width: the first tap shows its thread and the next shows Inbox."
         },
         {
           "id": "short-supersedes-links",
