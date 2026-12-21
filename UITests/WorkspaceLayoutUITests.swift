@@ -11,7 +11,7 @@ final class WorkspaceLayoutUITests: XCTestCase {
             let app = XCUIApplication()
             app.launchArguments = ["--reset-attention-fixture", "--harklight-samples", "--harklight-ui-diagnostics"]
             app.launch()
-            XCTAssertTrue(app.collectionViews.firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+            showInboxIfNeeded(in: app)
             capture("workspace-\(name)-inbox", app)
             captureMessageAndChat("workspace-\(name)", app)
             // Rotate while the app still owns the scene, before returning to the Home Screen.
@@ -28,6 +28,7 @@ final class WorkspaceLayoutUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         let row = app.descendants(matching: .any)["request-row-facilities-01"].firstMatch
+        showInboxIfNeeded(in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
         row.tap()
         XCTAssertTrue(app.buttons["request-heading"].waitForExistence(timeout: 5), app.debugDescription)
@@ -49,6 +50,7 @@ final class WorkspaceLayoutUITests: XCTestCase {
         capture("compact-message-load-warning-dialog", app)
         app.terminate()
         app.launch()
+        showInboxIfNeeded(in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
         row.tap()
         XCTAssertTrue(menu.waitForExistence(timeout: 5), app.debugDescription)
@@ -66,7 +68,7 @@ final class WorkspaceLayoutUITests: XCTestCase {
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples", "--harklight-ui-diagnostics",
                                "--harklight-profile-workspace"]
         app.launch()
-        XCTAssertTrue(app.collectionViews.firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        showInboxIfNeeded(in: app)
         let windowSize = app.windows.firstMatch.frame.size
         let focusStart = Date().timeIntervalSince1970
         let field = workspaceSearchField(in: app)
@@ -170,6 +172,7 @@ final class WorkspaceLayoutUITests: XCTestCase {
         }
         XCTAssertTrue(target.exists && list.frame.insetBy(dx: 0, dy: 140).contains(target.frame), app.debugDescription)
         capture("viewport-resize-scrolled-before", app)
+        let before = "Inbox \(list.frame), target \(target.frame)"
         let resize = app.buttons["workspace-viewport-resize"]
         XCTAssertTrue(resize.isHittable, app.debugDescription)
         resize.tap()
@@ -177,11 +180,13 @@ final class WorkspaceLayoutUITests: XCTestCase {
             app.descendants(matching: .any)["workspace-test-viewport"].firstMatch.frame.size == CGSize(width: 507, height: 834)
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [resized], timeout: 5), .completed, app.debugDescription)
-        XCTAssertTrue(list.waitForExistence(timeout: 5), app.debugDescription)
+        showInboxIfNeeded(in: app)
         XCTAssertEqual(refresh.label, "available", "Compact lists retain native pull-to-refresh.")
         capture("viewport-resize-scrolled-after", app)
+        let after = "Inbox \(list.frame), target \(target.exists ? String(describing: target.frame) : "absent")"
         XCTAssertTrue(target.exists && list.frame.intersects(target.frame),
-                      "Changing window size and refresh chrome must keep the scrolled message in view.")
+                      "Changing window size and refresh chrome must keep the scrolled message in view. " +
+                      "Before: \(before). After: \(after).")
     }
 
     func testListWithoutRefreshCapabilityKeepsNativeRefreshUnavailable() throws {
@@ -362,6 +367,22 @@ final class WorkspaceLayoutUITests: XCTestCase {
         record("unfolded-reopened")
         XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         XCTAssertTrue(brand.isHittable, app.debugDescription)
+    }
+
+    private func showInboxIfNeeded(in app: XCUIApplication,
+                                   file: StaticString = #filePath, line: UInt = #line) {
+        let list = app.collectionViews.firstMatch
+        let buttons = app.buttons.matching(identifier: "Show Sidebar")
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            list.isHittable || buttons.allElementsBoundByIndex.contains(where: \.isHittable)
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed, app.debugDescription,
+                       file: file, line: line)
+        if !list.isHittable, let sidebar = buttons.allElementsBoundByIndex.first(where: \.isHittable) {
+            sidebar.tap()
+        }
+        XCTAssertTrue(list.wait(for: \.isHittable, toEqual: true, timeout: 10), app.debugDescription,
+                      file: file, line: line)
     }
 
     private func openViewport(_ name: String, size: CGSize, resizeTo: String? = nil) throws -> XCUIApplication {
