@@ -1067,7 +1067,13 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     private func regularInboxSplitView(for tab: InboxWorkspaceTab, inlineChat: Bool,
                                        layout: WorkspaceLayout) -> some View {
         if let thread = navigation.openThread {
-            NavigationSplitView(columnVisibility: $navigation.threadColumnVisibility) {
+            let visibility = Binding(
+                get: { navigation.threadColumnVisibility },
+                set: {
+                    print("DUO_VISIBILITY native \($0)")
+                    navigation.threadColumnVisibility = $0
+                })
+            NavigationSplitView(columnVisibility: visibility) {
                 inboxSidebar(for: tab, layout: layout)
             } content: {
                 inboxThread(thread, currentMessage: selection)
@@ -1076,6 +1082,12 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 inboxDetail(for: tab, inlineChat: inlineChat, layout: layout)
             }
             .modifier(InboxSplitStyle(balancesThread: layout.compatibility.usesPortraitOverlayChrome))
+            .onAppear {
+                print("DUO_VISIBILITY mounted \(navigation.threadColumnVisibility)")
+                if navigation.threadColumnVisibility != .all {
+                    navigation.threadColumnVisibility = .doubleColumn
+                }
+            }
         } else {
             NavigationSplitView(columnVisibility: $navigation.standaloneColumnVisibility,
                                 preferredCompactColumn: $navigation.preferredCompactColumn) {
