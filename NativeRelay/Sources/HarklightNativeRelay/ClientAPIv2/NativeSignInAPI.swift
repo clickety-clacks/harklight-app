@@ -2,6 +2,7 @@ import AttentionDomain
 import Foundation
 
 public enum NativeSignInMethod: String, Codable, Sendable, CaseIterable {
+    case company
     case google
     case apple
     case emailCode = "email_code"
@@ -20,12 +21,14 @@ public struct NativeSignInAPI: Sendable {
                   url.scheme == "https", let host = url.host, !host.isEmpty,
                   url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
                   url.path.isEmpty || url.path == "/" else { return nil }
-            url.path = "/sign-in"
+            url.path = method == .company ? "/account/sign-in/company" : "/sign-in"
             url.queryItems = [
                 URLQueryItem(name: "return", value: "app"),
-                URLQueryItem(name: "transaction", value: reference),
-                URLQueryItem(name: "method", value: method.rawValue)
+                URLQueryItem(name: "transaction", value: reference)
             ]
+            if method != .company {
+                url.queryItems?.append(URLQueryItem(name: "method", value: method.rawValue))
+            }
             url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
             return url.url
         }

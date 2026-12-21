@@ -887,7 +887,7 @@
           "id": "more-room-above-acknowledge",
           "symbol": "arrow.up.and.down",
           "title": "More room above Acknowledge",
-          "detail": "There is more space between a message\u2019s text and the Seen, Acknowledge or choice buttons below it."
+          "detail": "There is more space between a message’s text and the Seen, Acknowledge or choice buttons below it."
         },
         {
           "id": "links-in-messages",
@@ -1398,6 +1398,12 @@
           "symbol": "checkmark",
           "title": "Answered threads stay together in Replied",
           "detail": "Once every message in a thread is answered or acknowledged, open one Replied entry to see the full thread."
+        },
+        {
+          "id": "hosted-company-sign-in",
+          "symbol": "building.2",
+          "title": "Sign in with your company",
+          "detail": "When Hosted offers company sign-in, use your company’s sign-in link and return to the app."
         }
       ]
     }

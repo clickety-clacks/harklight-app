@@ -11,6 +11,25 @@ final class HarklightUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
+    func testCompanyOfferRequiresAdvertisedMethodAndKeepsExistingSignInOptions() async throws {
+        for enabled in [false, true] {
+            let host = try SignInLoopbackHost(personID: "company-offer-person", captureMethods: true,
+                                             companyEnabled: enabled)
+            defer { host.close() }
+            let app = try await launchSignup(host)
+            defer { app.terminate() }
+            // Passkey visibility establishes that capability discovery finished.
+            XCTAssertTrue(app.buttons["Use a passkey"].waitForExistence(timeout: 15))
+            XCTAssertEqual(app.buttons["sign-in-company"].exists, enabled)
+            XCTAssertTrue(app.textFields["sign-in-email"].exists)
+            XCTAssertTrue(app.buttons["Email me a code"].exists)
+            XCTAssertTrue(app.buttons["Sign in to a Server"].exists)
+            XCTAssertTrue(app.buttons["Sign in with an invite"].exists)
+            attachScreenshot(enabled ? "Company offer enabled" : "Company offer absent", from: app)
+            app.terminate()
+        }
+    }
+
     /// Opt-in visual evidence for the approved sign-in flow; uses only the local TLS fixture.
     func testCaptureApprovedSignInScreens() async throws {
         guard ProcessInfo.processInfo.environment["HARKLIGHT_CAPTURE_SIGNIN"] == "1" else {
@@ -192,6 +211,7 @@ final class HarklightUITests: XCTestCase {
         app.terminate()
         let firstFeedCount = host.feedCursors.count
         app.launch()
+        revealSignedInInbox(in: app)
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
         assertSavedFYI()
         let resumedFeed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -501,6 +521,34 @@ final class HarklightUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["Continue previous sign-in"].waitForExistence(timeout: 10), app.debugDescription)
         return app
+    }
+
+    /// The existing browser coordinator supplies the local provider and exact callback.
+    func testHostedCompanySignInAndColdRelaunchAgainstIsolatedStack() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let origin = environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"],
+              let attempt = environment["HARKLIGHT_E2E_SIGNUP_ATTEMPT"] else {
+            throw XCTSkip("Requires the isolated Hosted company browser fixture and redirect coordinator.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-real-sign-in", "--harklight-test-no-apns",
+                               "--harklight-test-signup-handoff"]
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = "Harklight.company-ui." + UUID().uuidString
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = origin
+        app.launchEnvironment["HARKLIGHT_E2E_SIGNUP_ATTEMPT"] = attempt
+        app.launch()
+        defer { app.terminate() }
+        let company = app.buttons["sign-in-company"]
+        XCTAssertTrue(company.waitForExistence(timeout: 20), "The isolated Hosted service must advertise company sign-in.")
+        company.tap()
+        // Provider routing, callback transaction and intended principal are verified
+        // by the existing external browser coordinator against the real stack.
+        saveAccountName(in: app, timeout: 180)
+        verifyHostedInbox(in: app, question: environment["HARKLIGHT_HOSTED_FIXTURE_QUESTION"])
+        verifyHostedColdRelaunch(in: app)
+        if testRun?.totalFailureCount == 0 {
+            print("Hosted company handoff receipt: native-company-assertions")
+        }
     }
 
     func testHostedEmailCodeAndColdRelaunchAgainstIsolatedStack() async throws {
@@ -854,6 +902,7 @@ final class HarklightUITests: XCTestCase {
     private func verifyHostedColdRelaunch(in app: XCUIApplication) {
         app.terminate()
         app.launch()
+        revealSignedInInbox(in: app)
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 25), app.debugDescription)
         XCTAssertFalse(app.textFields["sign-in-email"].exists)
     }
@@ -1520,6 +1569,7 @@ final class HarklightUITests: XCTestCase {
         if let name { replaceText(in: field, with: name) }
         app.buttons["account-name-save"].tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 10), app.debugDescription)
+        revealSignedInInbox(in: app)
         return name ?? offered
     }
 
@@ -1533,9 +1583,19 @@ final class HarklightUITests: XCTestCase {
         field.typeText(text)
     }
 
+    private func revealSignedInInbox(in app: XCUIApplication) {
+        guard !workspaceTab("Inbox", in: app).waitForExistence(timeout: 2) else { return }
+        let sidebar = app.buttons["Show Sidebar"].firstMatch
+        if sidebar.waitForExistence(timeout: 5) { sidebar.tap() }
+    }
+
     private func signInJourneySettings(in app: XCUIApplication) -> XCUIElement {
         let settings = app.buttons["inbox-settings"]
         if !settings.waitForExistence(timeout: 2) {
+            // Regular-width account opening can leave the Inbox sidebar collapsed.
+            let sidebar = app.buttons["Show Sidebar"].firstMatch
+            if sidebar.exists { sidebar.tap() }
+            if settings.waitForExistence(timeout: 2) { return settings }
             let overflow = app.buttons["OverflowBarButtonItem"]
             if overflow.waitForExistence(timeout: 10) { overflow.tap() }
             if app.buttons["Settings"].exists { return app.buttons["Settings"] }
@@ -2657,6 +2717,7 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     private let email: String?
     private let deviceID: String
     private let captureMethods: Bool
+    private let companyEnabled: Bool
     private let offersAccountChoice: Bool
     private let interruptFirstRedemption: Bool
     private let signupMode: Int?
@@ -2712,10 +2773,11 @@ private final class SignInLoopbackHost: @unchecked Sendable {
 
     init(personID: String, displayName: String? = nil, email: String? = nil, deviceID: String = "ui-device",
          offersAccountChoice: Bool = false, interruptFirstRedemption: Bool = false, signupMode: Int? = nil, captureMethods: Bool = false,
-         inboxTitle: String? = nil, unseenCount: Int? = nil) throws {
+         companyEnabled: Bool = false, inboxTitle: String? = nil, unseenCount: Int? = nil) throws {
         self.inboxTitle = inboxTitle
         self.unseenCount = unseenCount
         self.captureMethods = captureMethods
+        self.companyEnabled = companyEnabled
         self.signupMode = signupMode
         self.personID = personID
         self.displayName = displayName
@@ -2830,7 +2892,7 @@ private final class SignInLoopbackHost: @unchecked Sendable {
             replyJSON(connection, status: "200 OK", response: ["page": "Hosted account deletion fixture"])
             return
         case "/v2/auth/methods" where captureMethods:
-            response = ["methods": ["email_code", "owner_code", "passkey"]]
+            response = ["methods": ["email_code", "owner_code", "passkey"] + (companyEnabled ? ["company"] : [])]
         case "/v2/auth/transactions":
             let reference = lock.withLock {
                 if signupMode != nil {
