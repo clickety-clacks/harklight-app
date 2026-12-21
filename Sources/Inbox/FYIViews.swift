@@ -637,9 +637,9 @@ struct FYIList: View {
 
 /// The outgoing row already fades and scales. Report its size during that
 /// same animation so List lays out the following rows before removing it.
-private struct FYIDigestRowHeight<Content: View>: View {
+private struct FYIDigestRowHeight<RowContent: View>: View {
     let collapsing: Bool
-    @ViewBuilder let content: () -> Content
+    @ViewBuilder let content: () -> RowContent
     @State private var naturalHeight: CGFloat = 0
 
     var body: some View {
