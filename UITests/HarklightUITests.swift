@@ -43,7 +43,8 @@ final class HarklightUITests: XCTestCase {
         defer { app.terminate() }
         func message(_ title: String) -> XCUIElement {
             app.descendants(matching: .any).matching(NSPredicate(
-                format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "request-row-", title)).firstMatch
+                format: "(identifier BEGINSWITH %@ OR identifier BEGINSWITH %@ OR identifier IN %@) AND label CONTAINS %@",
+                "request-row-", "progress-row-", ["inbox-fyi", "replied-fyi"], title)).firstMatch
         }
         func coldLaunch() {
             app.terminate()
