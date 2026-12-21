@@ -33,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: e219d2593e5f7708674f7b40222ac9ab66e23923
+          ref: 93307f395e0077f2af142230b9b75a92d0e25447
       - name: Record source revision
         run: git rev-parse HEAD
       - run: brew install xcodegen
