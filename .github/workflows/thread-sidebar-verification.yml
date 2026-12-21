@@ -24,6 +24,7 @@ jobs:
               HarklightUITests/InboxThreadNavigationUITests/testIPadReopensOverlayAfterAnswersAndMailboxSwitches
               HarklightUITests/InboxThreadNavigationUITests/testCompletedThreadInReplied
               HarklightUITests/InboxThreadNavigationUITests/testRepliedThreadGathersAfterCachedAcknowledgmentRefreshes
+              HarklightUITests/InboxThreadNavigationUITests/testIPadKeepsLongInboxPositionAcrossColumnChanges
           - device: DuoViewport
             tests: >-
               HarklightUITests/InboxThreadNavigationUITests/testDuoStandaloneReopensInboxOnFirstNativeAction
@@ -33,7 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 1332ebedda2a55c3fc49064d833f6ea8a3f391aa
+          ref: 18ea21250896ce5607d04bc280568b388ed3c752
       - name: Record source revision
         run: git rev-parse HEAD
       - run: brew install xcodegen
