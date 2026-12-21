@@ -41,7 +41,9 @@ selector or native-only assertion is not joined company sign-in proof.
 After company redemption, the receipt requires the active enrollment, live
 presentation and running native profile to match the returned person/device.
 The receipt belongs to the initiating task and is emitted synchronously when
-that activation generation publishes the live profile. Cancellation before that
+that activation generation publishes the live profile. Its receipt token binds
+once to the first activation generation, so an inheriting replacement task cannot
+claim it. Cancellation before that
 publication or a superseded generation produces no receipt, including when a
 replacement opens the same profile. Normal dismissal after publication keeps the
 successful receipt. The opted-in Debug

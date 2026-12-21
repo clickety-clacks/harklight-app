@@ -9,9 +9,16 @@ import UIKit
 import UserNotifications
 
 #if DEBUG && targetEnvironment(simulator)
-private struct NativeCompanySignInReceipt: Sendable {
+@MainActor
+private final class NativeCompanySignInReceipt {
     let origin: URL
     let result: NativeSignInAPI.Result
+    var initiatingGeneration: UUID?
+
+    init(origin: URL, result: NativeSignInAPI.Result) {
+        self.origin = origin
+        self.result = result
+    }
 }
 
 private enum NativeCompanySignInReceiptContext {
@@ -1152,6 +1159,9 @@ final class NativeAppLaunch {
         let generation = UUID()
 #if DEBUG && targetEnvironment(simulator)
         let companyReceipt = NativeCompanySignInReceiptContext.receipt
+        if companyReceipt?.initiatingGeneration == nil {
+            companyReceipt?.initiatingGeneration = generation
+        }
 #endif
         activationGeneration = generation
         pendingNotificationRetry = nil
@@ -1251,7 +1261,7 @@ final class NativeAppLaunch {
         // This synchronous publication belongs to this activation generation.
         // A later normal sign-in-view dismissal cannot erase its successful outcome.
         if let receipt = companyReceipt, !companyReceiptWasCancelled, !Task.isCancelled,
-           activationGeneration == generation,
+           receipt.initiatingGeneration == generation, activationGeneration == generation,
            receipt.result.method == .company, SignupBrowserFixtureTransport.signupEnabled,
            let active = activeEnrollmentRecord,
            active.isSameAccount(origin: receipt.origin, personID: receipt.result.personID),
