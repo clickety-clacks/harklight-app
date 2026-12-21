@@ -839,7 +839,7 @@
           "id": "fyi-digest-row-collapse",
           "symbol": "list.bullet",
           "title": "FYIs close up smoothly",
-          "detail": "When an item fades out of the FYI digest, the items below it slide up smoothly."
+          "detail": "When you acknowledge an item in the FYI digest, it fades out and the items below it slide up smoothly."
         },
         {
           "id": "thread-heading-readable",

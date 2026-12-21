@@ -428,6 +428,7 @@ struct FYIList: View {
     @AppStorage(FYIList.compressionPreferenceKey) private var compressMessages = false
     @State private var confirmsMarkAllSeen = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.defaultMinListRowHeight) private var defaultMinRowHeight
 
     private var allUnseenFYIsAreWaiting: Bool {
         let unseen = items.filter(\.isUnseenFYI)
@@ -447,12 +448,11 @@ struct FYIList: View {
         let palette = HarklightDesignSystem.palette(for: colorScheme)
         let disabledReason = acknowledges ? nil : markAllDisabledReason
         AnimatedInboxRows(rows: projection.sorted(order), rollbackKeys: projection.rollbackKeys,
-                          requestKeys: { [$0.id] }) { shown, shrinking, _ in
+                          requestKeys: { [$0.id] }) { shown, phases, _ in
             List(shown) { item in
                 fyiRow(item, foregroundColor: isReplied ? palette.secondary : palette.text,
-                       shrinking: shrinking.contains(item.id))
+                       phase: phases[item.id])
             }
-            .environment(\.defaultMinListRowHeight, 0)
             .harklightListSurface()
         }
         .overlay {
@@ -525,11 +525,20 @@ struct FYIList: View {
         .inList(item.key, projection.sorted(order), order: order)
     }
 
-    private func fyiRow(_ item: InboxRequestRow, foregroundColor: Color, shrinking: Bool) -> some View {
+    private func fyiRow(_ item: InboxRequestRow, foregroundColor: Color, phase: InboxRowAnimationPhase?) -> some View {
         let actions = item.fyiRowActions(isLive: activeFYIsOnly, isReplied: isReplied)
-        return FYIDigestRowHeight(fraction: shrinking ? 0 : 1) {
-            fyiRowContent(item, foregroundColor: foregroundColor)
+        let canCollapse = acknowledges && !isReplied && item.informationalSeenStatus != nil && !item.usesSeenFlag
+        let collapsing = canCollapse && phase == .removingPendingAction
+        return Group {
+            if canCollapse {
+                FYIDigestRowHeight(fraction: collapsing ? 0 : 1) {
+                    fyiRowContent(item, foregroundColor: foregroundColor)
+                }
+            } else {
+                fyiRowContent(item, foregroundColor: foregroundColor)
+            }
         }
+        .environment(\.defaultMinListRowHeight, collapsing ? 0 : defaultMinRowHeight)
         .accessibilityAction { open(item.key, place(of: item)) }
         .accessibilityIdentifier("fyi-row-\(item.key.messageID.rawValue)")
         .swipeActions(edge: .leading, allowsFullSwipe: markViewed != nil) {
@@ -548,7 +557,7 @@ struct FYIList: View {
         .swipeActions(edge: .trailing, allowsFullSwipe: markViewed != nil) {
             fyiActions(actions, for: item)
         }
-        .inboxRowMotion(shrinking: shrinking)
+        .inboxRowMotion(shrinking: phase != nil)
     }
 
     private func fyiRowContent(_ item: InboxRequestRow, foregroundColor: Color) -> some View {
@@ -628,11 +637,16 @@ private nonisolated struct FYIDigestRowHeight: Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        if fraction == 1 { return subviews[0].sizeThatFits(proposal) }
         let natural = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
         return CGSize(width: natural.width, height: natural.height * fraction)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        if fraction == 1 {
+            subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: proposal)
+            return
+        }
         subviews[0].place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
                           proposal: ProposedViewSize(width: bounds.width, height: nil))
     }
