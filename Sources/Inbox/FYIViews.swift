@@ -449,10 +449,15 @@ struct FYIList: View {
         let disabledReason = acknowledges ? nil : markAllDisabledReason
         AnimatedInboxRows(rows: projection.sorted(order), rollbackKeys: projection.rollbackKeys,
                           requestKeys: { [$0.id] }) { shown, phases, _ in
+            let isCollapsing = shown.contains { item in
+                canCollapse(item) && phases[item.id] == .removingPendingAction
+            }
             List(shown) { item in
                 fyiRow(item, foregroundColor: isReplied ? palette.secondary : palette.text,
                        phase: phases[item.id])
             }
+            // List owns the minimum cell height, even when its content is zero.
+            .environment(\.defaultMinListRowHeight, isCollapsing ? 0 : defaultMinRowHeight)
             .harklightListSurface()
         }
         .overlay {
@@ -525,20 +530,24 @@ struct FYIList: View {
         .inList(item.key, projection.sorted(order), order: order)
     }
 
+    private func canCollapse(_ item: InboxRequestRow) -> Bool {
+        acknowledges && !isReplied && item.informationalSeenStatus != nil && !item.usesSeenFlag
+    }
+
     private func fyiRow(_ item: InboxRequestRow, foregroundColor: Color, phase: InboxRowAnimationPhase?) -> some View {
         let actions = item.fyiRowActions(isLive: activeFYIsOnly, isReplied: isReplied)
-        let canCollapse = acknowledges && !isReplied && item.informationalSeenStatus != nil && !item.usesSeenFlag
-        let collapsing = canCollapse && phase == .removingPendingAction
+        let supportsCollapse = canCollapse(item)
+        let collapsing = supportsCollapse && phase == .removingPendingAction
         return Group {
-            if canCollapse {
-                FYIDigestRowHeight(fraction: collapsing ? 0 : 1) {
+            if supportsCollapse {
+                FYIDigestRowHeight(collapsing: collapsing) {
                     fyiRowContent(item, foregroundColor: foregroundColor)
                 }
             } else {
                 fyiRowContent(item, foregroundColor: foregroundColor)
             }
         }
-        .environment(\.defaultMinListRowHeight, collapsing ? 0 : defaultMinRowHeight)
+        .listRowInsets(.vertical, collapsing ? 0 : nil)
         .accessibilityAction { open(item.key, place(of: item)) }
         .accessibilityIdentifier("fyi-row-\(item.key.messageID.rawValue)")
         .swipeActions(edge: .leading, allowsFullSwipe: markViewed != nil) {
@@ -628,27 +637,31 @@ struct FYIList: View {
 
 /// The outgoing row already fades and scales. Report its size during that
 /// same animation so List lays out the following rows before removing it.
-private nonisolated struct FYIDigestRowHeight: Layout {
-    var fraction: CGFloat
+private struct FYIDigestRowHeight<Content: View>: View {
+    let collapsing: Bool
+    @ViewBuilder let content: () -> Content
+    @State private var naturalHeight: CGFloat = 0
 
-    var animatableData: CGFloat {
-        get { fraction }
-        set { fraction = newValue }
+    var body: some View {
+        content()
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { naturalHeight = $0 }
+            .modifier(CollapseHeight(height: collapsing ? 0 : naturalHeight, active: collapsing))
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        if fraction == 1 { return subviews[0].sizeThatFits(proposal) }
-        let natural = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
-        return CGSize(width: natural.width, height: natural.height * fraction)
-    }
+    // Drive the frame on every interpolated value, as the density control does.
+    private nonisolated struct CollapseHeight: AnimatableModifier {
+        var height: CGFloat
+        let active: Bool
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        if fraction == 1 {
-            subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: proposal)
-            return
+        var animatableData: CGFloat {
+            get { height }
+            set { height = newValue }
         }
-        subviews[0].place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
-                          proposal: ProposedViewSize(width: bounds.width, height: nil))
+
+        func body(content: Content) -> some View {
+            content.frame(height: active ? height : nil)
+        }
     }
 }
 
