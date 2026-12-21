@@ -2427,15 +2427,27 @@ final class LivePresentationStore {
            ProcessInfo.processInfo.arguments.contains("--harklight-test-settle-thread-answer") {
             Task { [weak self] in
                 guard let self else { return }
-                let snapshot = try attentionStore.snapshot(context: profileContext)
-                guard let answer = snapshot.intents[intentID], answer.isNoComment else { return }
-                let sequence = snapshot.cursor + 1
-                try attentionStore.recordAcceptedOperation(intentID, operationID: answer.operationID,
-                                                           terminalSequence: sequence, context: profileContext)
-                _ = try attentionStore.apply(RelayEvent(sequence: sequence,
-                    body: .terminal(request, .noComment, nil), accountAnswerOutcome: .noComment),
-                    context: profileContext)
-                try refreshFromDurableStore()
+                var step = "snapshot"
+                do {
+                    let snapshot = try attentionStore.snapshot(context: profileContext)
+                    guard let answer = snapshot.intents[intentID] else {
+                        self.actionError = "SETTLE_DIAG no intent \(intentID) intents=\(snapshot.intents.count)"; return
+                    }
+                    guard answer.isNoComment else { self.actionError = "SETTLE_DIAG not noComment \(answer)"; return }
+                    let sequence = snapshot.cursor + 1
+                    step = "recordAccepted seq=\(sequence)"
+                    try attentionStore.recordAcceptedOperation(intentID, operationID: answer.operationID,
+                                                               terminalSequence: sequence, context: profileContext)
+                    step = "apply seq=\(sequence)"
+                    _ = try attentionStore.apply(RelayEvent(sequence: sequence,
+                        body: .terminal(request, .noComment, nil), accountAnswerOutcome: .noComment),
+                        context: profileContext)
+                    step = "refresh"
+                    try refreshFromDurableStore()
+                    self.actionError = "SETTLE_DIAG ok"
+                } catch {
+                    self.actionError = "SETTLE_DIAG failed at \(step): \(error)"
+                }
             }
             return
         }

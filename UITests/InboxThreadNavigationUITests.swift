@@ -189,6 +189,10 @@ final class InboxThreadNavigationUITests: XCTestCase {
             app.buttons["request-finish"].tap()
             let accepted = app.descendants(matching: .any)["request-answered"].firstMatch
             capture("ipad-overlay-after-answer-" + id)
+            sleep(2)
+            let diag = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "SETTLE_DIAG")).firstMatch
+            print("SETTLE_DIAG_TEST \(id) exists=\(diag.exists) label=\(diag.exists ? diag.label : "none")")
+            print("SETTLE_DIAG_TREE " + app.debugDescription.split(separator: "\n").filter { $0.contains("SETTLE_DIAG") || $0.contains("request-") }.joined(separator: " | "))
             XCTAssertTrue(accepted.waitForExistence(timeout: 5), app.debugDescription)
 
             showSidebar(in: app)
