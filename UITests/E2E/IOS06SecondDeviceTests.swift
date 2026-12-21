@@ -86,7 +86,7 @@ final class IOS06SecondDeviceTests: XCTestCase {
         let app = phone.app
 
         // The trailing swipe sends the FYI answer (Acknowledge, or Seen on older Servers).
-        let swiped = try fyiRow(bySwipe, phone)
+        let swiped = phone.fyiRow(bySwipe)
         swiped.swipeLeft()
         let trailingAction = app.buttons.matching(NSPredicate(format: "label IN %@",
                                                               ["Acknowledge", "Seen"])).firstMatch
@@ -98,7 +98,7 @@ final class IOS06SecondDeviceTests: XCTestCase {
             try other.fyiAnswerRecorded(bySwipe, kind: answer)
         }
 
-        let row = try fyiRow(byToolbar, phone)
+        let row = phone.fyiRow(byToolbar)
         let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.34, dy: 0.5))
         let distance = min(0.31, 112 / row.frame.width)
         let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.34 + distance, dy: 0.5))
@@ -113,14 +113,14 @@ final class IOS06SecondDeviceTests: XCTestCase {
             row.tap()  // closes the swipe menu without sending
         }
         XCTAssertFalse(try other.fyiAnswerRecorded(byToolbar, kind: answer), "the right swipe does not send an answer")
-        phone.tapScrolling(try fyiRow(byToolbar, phone))
+        phone.tapScrolling(phone.fyiRow(byToolbar))
         let toolbarAnswer = app.buttons["request-finish-seen"].firstMatch
         XCTAssertTrue(toolbarAnswer.waitForExistence(timeout: 10), "the toolbar offers the FYI answer")
         phone.tapScrolling(toolbarAnswer)
         try eventually("the other device reads the toolbar answer") {
             try other.fyiAnswerRecorded(byToolbar, kind: answer)
         }
-        phone.tapScrolling(try fyiRow(byToolbar, phone, tab: "Replied"))
+        phone.tapScrolling(phone.fyiRow(byToolbar, tab: "Replied"))
         try eventually("Replied shows Seen as confirmed", timeout: E2EApp.timeout) {
             phone.showsCompletedSeen(acknowledges: usesAcknowledgement)
         }
@@ -193,26 +193,6 @@ final class IOS06SecondDeviceTests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
     }
 
-
-    /// Open the digest by its control identifier, then locate the exact FYI.
-    /// The generated digest summary can omit words from the message title.
-    private func fyiRow(_ sent: E2EUIAgent.Sent, _ phone: E2EApp, tab: String = "Inbox") throws -> XCUIElement {
-        phone.goBack()
-        let app = phone.app
-        let target = workspaceTab(tab, in: app)
-        XCTAssertTrue(target.waitForExistence(timeout: 10), app.debugDescription)
-        if !target.isSelected { target.tap() }
-
-        let digest = app.buttons[tab == "Replied" ? "replied-fyi" : "inbox-fyi"]
-        XCTAssertTrue(digest.waitForExistence(timeout: E2EApp.timeout), app.debugDescription)
-        phone.tapScrolling(digest)
-
-        let row = app.collectionViews["fyi-list"].descendants(matching: .any)
-            .matching(identifier: "fyi-row-\(sent.itemID)")
-            .matching(NSPredicate(format: "label CONTAINS %@", sent.title)).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: E2EApp.timeout), "the FYI list shows \(sent.title)")
-        return row
-    }
 
     private func finish(_ phone: E2EApp) throws {
         let send = phone.app.buttons["request-finish"]

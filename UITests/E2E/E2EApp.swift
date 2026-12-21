@@ -292,6 +292,25 @@ struct E2EApp {
         return nil
     }
 
+    /// Open the digest by its control identifier, then locate the exact FYI.
+    /// The generated digest summary can omit words from the message title.
+    func fyiRow(_ sent: E2EUIAgent.Sent, tab: String = "Inbox") -> XCUIElement {
+        goBack()
+        let target = workspaceTab(tab, in: app)
+        XCTAssertTrue(target.waitForExistence(timeout: 10), app.debugDescription)
+        if !target.isSelected { target.tap() }
+
+        let digest = app.buttons[tab == "Replied" ? "replied-fyi" : "inbox-fyi"]
+        XCTAssertTrue(digest.waitForExistence(timeout: E2EApp.timeout), app.debugDescription)
+        tapScrolling(digest)
+
+        let row = app.collectionViews["fyi-list"].descendants(matching: .any)
+            .matching(identifier: "fyi-row-\(sent.itemID)")
+            .matching(NSPredicate(format: "label CONTAINS %@", sent.title)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: E2EApp.timeout), "the FYI list shows \(sent.title)")
+        return row
+    }
+
     /// Opens a message by title and waits for its detail.
     func open(titled title: String, tab: String = "Inbox") throws {
         guard let row = row(titled: title, tab: tab) else {
