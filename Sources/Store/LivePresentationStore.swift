@@ -200,6 +200,7 @@ final class LivePresentationStore {
     private var localViewed: [RequestKey: UInt64] = [:]
     #if DEBUG
     var rejectFYIOpenInUITest = false
+    var usesAcknowledgementInUITest = false
     var refreshCompletedThreadFixture: (@MainActor () throws -> Void)?
     #endif
 
@@ -1755,7 +1756,10 @@ final class LivePresentationStore {
     }
 
     var usesAcknowledgement: Bool {
-        NativeRelayLifecycle.shared.usesAcknowledgement(expected: profileContext)
+        #if DEBUG
+        if usesAcknowledgementInUITest { return true }
+        #endif
+        return NativeRelayLifecycle.shared.usesAcknowledgement(expected: profileContext)
     }
 
     var supportsMarkUnseen: Bool {
