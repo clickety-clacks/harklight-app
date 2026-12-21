@@ -2552,6 +2552,7 @@ extension NativeAppLaunch {
 
     private enum InboxSortTestScenario: String {
         case thread = "--harklight-test-inbox-sort-thread"
+        case completedThread = "--harklight-test-completed-thread"
         case threadNavigation = "--harklight-test-thread-navigation"
         case reply = "--harklight-test-inbox-sort-reply"
         case dates = "--harklight-test-inbox-sort-dates"
@@ -2567,6 +2568,18 @@ extension NativeAppLaunch {
         typealias Fixture = (id: String, title: String, time: UInt64, thread: ExactText?)
         var fixtures: [Fixture]
         switch scenario {
+        case .completedThread:
+            let completed = ExactText("Thread view test")
+            let mixed = ExactText("Mixed workshop thread")
+            fixtures = [
+                ("done-followup", "Thread view test — follow-up", 1_700_000_004_000, completed),
+                ("done-color", "Thread view test — choose a color", 1_700_000_003_000, completed),
+                ("done-second", "Thread view test — second note", 1_700_000_002_000, completed),
+                ("done-first", "Thread view test — first note", 1_700_000_001_000, completed),
+                ("done-mixed-open", "Workshop question", 1_700_000_000_900, mixed),
+                ("done-mixed-answered", "Workshop answer", 1_700_000_000_800, mixed),
+                ("done-standalone", "Standalone answer", 1_700_000_000_700, nil)
+            ]
         case .threadNavigation:
             fixtures = [
                 ("thread-open", "Workshop update", 1_700_000_003_000, syntheticThread),
@@ -2607,15 +2620,27 @@ extension NativeAppLaunch {
         let items = try fixtures.enumerated().map { index, fixture in
             let ask: String
             switch fixture.id {
+            case "done-first", "done-second":
+                ask = #","ask":"Show me a few related messages.""#
+            case "done-color", "done-followup":
+                ask = #","ask":"Show me a choice and a follow-up.""#
             case "thread-open", "thread-next", "thread-answered":
                 ask = #","ask":"Plan the workshop.""#
             default:
                 ask = ""
             }
+            let isFYI = ["done-first", "done-second", "done-followup"].contains(fixture.id)
+            let type = isFYI ? #""message_type":"fyi","# : ""
             let state: String
             switch fixture.id {
             case _ where fixture.id.hasPrefix("withdrawn-"):
                 state = #","terminal":{"state":"retracted","at_ms":\#(retractedAt)}"#
+            case _ where isFYI:
+                state = #","terminal":{"state":"answered","at_ms":1700000005000,"answer":{"kind":"seen"}}"#
+            case "done-color":
+                state = #","terminal":{"state":"answered","at_ms":1700000005000,"answer":{"kind":"choice","id":"blue","label":"Blue"}}"#
+            case "done-mixed-answered", "done-standalone":
+                state = #","terminal":{"state":"answered","at_ms":1700000005000,"answer":{"kind":"reply","text":"Confirmed"}}"#
             case "thread-seen":
                 state = #","terminal":{"state":"answered","at_ms":1700000004000,"answer":{"kind":"seen"}}"#
             case "thread-answered", _ where scenario == .dates:
@@ -2625,14 +2650,14 @@ extension NativeAppLaunch {
             }
             return try APIItem(json: JSONValue.parse(Data(#"""
             {"item_id":"\#(fixture.id)","rev":1,"sender":"fixture:sort","request_revision":1,
-             "created_at_ms":\#(fixture.time),"seen":false,"message":{"title":"\#(fixture.title)"\#(authored)\#(ask)},
+             "created_at_ms":\#(fixture.time),"seen":\#(isFYI),"message":{\#(type)"title":"\#(fixture.title)"\#(authored)\#(ask)},
              "files":[],"chat":{"started":false},"rank":{"key":"\#(100 + index)","section":"current"}\#(state)}
             """#.utf8)))
         }
         try model.rebaseline(items: items, counts: APICounts(unresolved: fixtures.count), position: 1)
 
         let replyID = ExactText("cached-reply")
-        let includesReply = scenario != .thread && scenario != .threadNavigation
+        let includesReply = scenario != .thread && scenario != .threadNavigation && scenario != .completedThread
         if includesReply {
             let page = try APIEntriesPage(json: JSONValue.parse(Data(#"""
             {"rev":1,"older":false,"entries":[
@@ -2646,7 +2671,8 @@ extension NativeAppLaunch {
         let entries = fixtures.map { fixture in
             let key = ServerModelV2Projection.key(for: ExactText(fixture.id),
                 sender: ExactText("fixture:sort"), identity: identity)
-            return InboxViewEntry(key: key, thread: fixture.thread, itemCreatedAtMilliseconds: fixture.time)
+            return InboxViewEntry(key: key, thread: fixture.thread, itemCreatedAtMilliseconds: fixture.time,
+                                  itemSeen: ["done-first", "done-second", "done-followup"].contains(fixture.id) ? true : nil)
         }
         let section: InboxFreeSection? = scenario == .dates ? .init(state: .history, group: .common) : nil
         var references = entries.map { InboxViewListItem(kind: .message, key: $0.key, freeSection: section) }

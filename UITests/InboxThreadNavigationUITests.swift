@@ -104,9 +104,49 @@ final class InboxThreadNavigationUITests: XCTestCase {
         capture(isPad ? "ipad-thread-dark" : "iphone-thread-dark")
     }
 
-    private func launch(appearance: String = "light") -> XCUIApplication {
+    func testCompletedThreadInReplied() {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
+        let app = launch(scenario: "--harklight-test-completed-thread")
+        defer { app.terminate() }
+
+        workspaceTab("Replied", in: app).tap()
+        XCTAssertTrue(app.buttons["replied-fyi"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(row("done-color", in: app).exists)
+        capture(isPad ? "ipad-done-baseline" : "iphone-done-baseline")
+
+        open("done-color", in: app)
+        assertMessage("Thread view test — choose a color", in: app)
+        if !isPad { goBack(in: app) }
+        let thread = threadList(in: app)
+        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        assertCompletedTimeline(in: thread)
+        capture(isPad ? "ipad-done-baseline-timeline" : "iphone-done-baseline-timeline")
+    }
+
+    private func assertCompletedTimeline(in thread: XCUIElement) {
+        let asks = thread.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ AND label != %@", "inbox-thread-ask", ""
+        )).allElementsBoundByIndex
+        XCTAssertEqual(asks.map(\.label), ["Show me a choice and a follow-up.", "Show me a few related messages."])
+        let positions = ["done-followup", "done-color", "done-second", "done-first"].map { id in
+            let member = row(id, in: thread)
+            XCTAssertTrue(member.exists, id)
+            return member.frame.minY
+        }
+        for (newer, older) in zip(positions, positions.dropFirst()) {
+            XCTAssertLessThan(newer, older)
+        }
+        guard asks.count == 2 else { return }
+        XCTAssertLessThan(asks[0].frame.minY, positions[0])
+        XCTAssertLessThan(positions[1], asks[1].frame.minY)
+        XCTAssertLessThan(asks[1].frame.minY, positions[2])
+    }
+
+    private func launch(appearance: String = "light",
+                        scenario: String = "--harklight-test-thread-navigation") -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-thread-navigation",
+        app.launchArguments = ["--harklight-test-fyi-list", scenario,
                                "--harklight-message-kind-acceptance"]
         app.launchEnvironment["HARKLIGHT_MESSAGE_KIND_TEST_APPEARANCE"] = appearance
         app.launch()
