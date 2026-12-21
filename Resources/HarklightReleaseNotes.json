@@ -1406,6 +1406,12 @@
           "detail": "On iPad, open a threaded message to see its thread beside it. On iPhone, go back from the message to see its thread. Threads include messages you’ve already answered or acknowledged."
         },
         {
+          "id": "padded-thread-message-rows",
+          "symbol": "text.alignleft",
+          "title": "Scan messages in a thread",
+          "detail": "Thread rows show the sender, time, message type and a text preview. Larger gaps separate each ask."
+        },
+        {
           "id": "answered-threads-in-replied",
           "symbol": "checkmark",
           "title": "Answered threads stay together in Replied",

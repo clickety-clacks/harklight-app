@@ -146,13 +146,17 @@ struct InboxThreadList: View {
         let count = timeline?.messageCount ?? 0
         List {
             Section {
-                ForEach(entries) { entry in
+                ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                    let gap = entryGap(for: entry, after: index > 0 ? entries[index - 1] : nil)
+                    let anchor: CGFloat = entry.isAsk ? 10 : 24
                     entryContent(entry)
+                        .padding(.top, gap)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.leading, 16)
                         .background(alignment: .leading) {
                             SequenceLine(first: entry.id == entries.first?.id,
                                          last: entry.id == entries.last?.id,
+                                         anchor: gap + anchor,
                                          color: palette.label.opacity(0.46))
                         }
                         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 12))
@@ -190,6 +194,12 @@ struct InboxThreadList: View {
         .accessibilityIdentifier("inbox-thread-list")
     }
 
+    private func entryGap(for entry: InboxThreadTimeline.Entry, after previous: InboxThreadTimeline.Entry?) -> CGFloat {
+        guard let previous else { return 0 }
+        if entry.isAsk { return 18 }
+        return previous.isAsk ? 0 : HarklightDesignSystem.shape(.rowStackSpacing)
+    }
+
     @ViewBuilder
     private func entryContent(_ entry: InboxThreadTimeline.Entry) -> some View {
         switch entry {
@@ -197,12 +207,11 @@ struct InboxThreadList: View {
             Text(verbatim: ask.rawValue)
                 .harklightType(.sectionHeading)
                 .foregroundStyle(palette.text)
-                .padding(.top, 12)
-                .padding(.bottom, 4)
+                .padding(.bottom, 9)
                 .overlay(alignment: .topLeading) {
                     Circle().fill(palette.text)
                         .frame(width: 6, height: 6)
-                        .offset(x: -18.5, y: 15)
+                        .offset(x: -18.5, y: 7)
                         .accessibilityHidden(true)
                 }
                 .accessibilityAddTraits(.isHeader)
@@ -217,11 +226,12 @@ struct InboxThreadList: View {
     private struct SequenceLine: View {
         let first: Bool
         let last: Bool
+        let anchor: CGFloat
         let color: Color
 
         var body: some View {
             VStack(spacing: 0) {
-                Rectangle().fill(first ? .clear : color).frame(height: 18)
+                Rectangle().fill(first ? .clear : color).frame(height: anchor)
                 Rectangle().fill(last ? .clear : color)
             }
             .frame(width: 1)
@@ -230,40 +240,59 @@ struct InboxThreadList: View {
     }
 }
 
+private extension InboxThreadTimeline.Entry {
+    var isAsk: Bool {
+        if case .ask = self { return true }
+        return false
+    }
+}
+
 private struct InboxThreadMessageRow: View {
     let row: InboxRequestRow
     let isCurrent: Bool
     let open: () -> Void
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption) private var accessoryScale: CGFloat = 1
 
     private var palette: HarklightDesignSource.Appearance {
         HarklightDesignSystem.palette(for: colorScheme)
     }
 
+    private var tintType: HarklightMessageType {
+        row.isCompletedThreadMember ? .done : row.resolvedMessageType
+    }
+
+    private var iconRole: MessageIconRole {
+        if row.isCompletedThreadMember { return .answered }
+        return row.messageMetadata.iconRole(for: row.resolvedMessageType)
+    }
+
+    private var titleColor: Color { isCurrent ? palette.onAccent : palette.text }
+    private var secondaryColor: Color { isCurrent ? palette.onAccent : palette.secondary }
+
     var body: some View {
         Button(action: open) {
-            HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: row.title)
-                        .harklightType(.rowBody)
-                        .foregroundStyle(isCurrent ? palette.onAccent : palette.text)
-                    Text(verbatim: statusLine)
-                        .harklightType(.newStatus)
-                        .foregroundStyle(isCurrent ? palette.onAccent : palette.label)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if let postedAt = row.postedAt {
-                    Text(postedAt, format: .dateTime.hour().minute())
-                        .harklightType(.rowTime)
-                        .foregroundStyle(isCurrent ? palette.onAccent : palette.label)
-                        .monospacedDigit()
+            VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.rowStackSpacing)) {
+                byline
+                HStack(alignment: .firstTextBaseline, spacing: HarklightDesignSystem.shape(.rowTypeColumnGap)) {
+                    Image(systemName: iconRole.token.sfSymbol)
+                        .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowTypeSymbolSize),
+                                                  weight: .regular, relativeTo: .caption)
+                        .foregroundStyle(isCurrent ? palette.onAccent : palette.typeColor(tintType))
+                        .frame(width: HarklightDesignSystem.shape(.rowTypeColumnWidth) * accessoryScale)
+                        .alignmentGuide(.firstTextBaseline) {
+                            $0[VerticalAlignment.center] + HarklightDesignSystem.shape(.rowTypeBaselineOffset)
+                        }
+                        .accessibilityHidden(true)
+                    content
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
-            .background {
-                if isCurrent { RoundedRectangle(cornerRadius: 7).fill(palette.accentFill) }
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, HarklightDesignSystem.shape(.rowHorizontalPadding))
+            .padding(.vertical, HarklightDesignSystem.shape(.rowVerticalPadding))
+            .background(isCurrent ? palette.accentFill : palette.typeTint(tintType),
+                        in: RoundedRectangle(cornerRadius: isCurrent ? 7 : 0))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -272,13 +301,69 @@ private struct InboxThreadMessageRow: View {
             if row.threadAsk != nil {
                 Rectangle()
                     .fill(isCurrent ? palette.accentFill : palette.label.opacity(0.46))
-                    .frame(width: 23, height: isCurrent ? 2 : 1)
-                    .offset(x: -16, y: 18)
+                    .frame(width: 16, height: isCurrent ? 2 : 1)
+                    .offset(x: -16, y: 24)
                     .accessibilityHidden(true)
             }
         }
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
         .accessibilityIdentifier("request-row-" + row.key.messageID.rawValue)
+    }
+
+    private var byline: some View {
+        let gap = HarklightDesignSystem.shape(.rowBylineGap)
+        let initialsSize = HarklightDesignSystem.shape(.rowInitials) * accessoryScale
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: gap))
+            : AnyLayout(HStackLayout(spacing: gap))
+        return HStack(alignment: .top, spacing: gap) {
+            Text(verbatim: row.displayInitials)
+                .harklightScaledSystemFont(size: HarklightDesignSystem.shape(.rowInitialsTextSize),
+                                          weight: .regular, relativeTo: .caption)
+                .foregroundStyle(palette.label)
+                .frame(width: initialsSize, height: initialsSize)
+                .background(isCurrent ? palette.panel : palette.field, in: Circle())
+                .overlay(Circle().strokeBorder(palette.line, lineWidth: 1))
+                .accessibilityHidden(true)
+            layout {
+                Text(verbatim: row.senderLine)
+                    .harklightType(.rowByline)
+                    .foregroundStyle(secondaryColor)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                if !dynamicTypeSize.isAccessibilitySize {
+                    Spacer(minLength: HarklightDesignSystem.shape(.rowTimeMinimumGap))
+                }
+                if let postedAt = row.postedAt {
+                    Text(postedAt, format: .dateTime.hour().minute())
+                        .harklightType(.rowTime)
+                        .foregroundStyle(secondaryColor)
+                        .monospacedDigit()
+                }
+            }
+            .frame(minHeight: initialsSize)
+        }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.rowContentSpacing)) {
+            let title = Text(MessageMarkdown.title(row.title))
+            title
+                .harklightType(.inboxMessageTitle, scalesWithMessageText: true)
+                .foregroundStyle(titleColor)
+                .tint(titleColor)
+                .accessibilityLabel(row.messageMetadata.accessibilityTitle(title))
+            if let body = row.bodyText, !body.isEmpty {
+                Text(MessageMarkdown.attributed(body))
+                    .harklightType(.rowBody, scalesWithMessageText: true)
+                    .foregroundStyle(secondaryColor)
+                    .tint(secondaryColor)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+            }
+            Text(verbatim: statusLine)
+                .harklightType(.newStatus)
+                .foregroundStyle(secondaryColor)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var statusLine: String {
