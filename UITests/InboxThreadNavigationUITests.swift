@@ -2,6 +2,8 @@ import XCTest
 
 @MainActor
 final class InboxThreadNavigationUITests: XCTestCase {
+    private var app: XCUIApplication?
+
     override func setUpWithError() throws {
         continueAfterFailure = false
     }
@@ -104,6 +106,69 @@ final class InboxThreadNavigationUITests: XCTestCase {
         assertThreadOrder(in: thread)
         assertCurrent("thread-open", in: thread)
         capture(isPad ? "ipad-thread-dark" : "iphone-thread-dark")
+    }
+
+    func testThreadHeadingFollowsTheOpaqueIDRule() {
+        // Opaque values give way to the oldest message's title; anything else is shown as-is.
+        let hidden = ["3f2b8c1e-9a4d-4e7b-8c15-0d6a7e2f9b34", "3F2B8C1E-9A4D-4E7B-8C15-0D6A7E2F9B34",
+                      "a1b2-c3d4-e5f6-0718", "a1b2c3d4e5f60718ab"]
+        let shown = ["abc-def-1234", "release-2026", "ＡＢＣＤＥＦ１２３４５６７８９０"]
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        for value in hidden + shown {
+            let thread = openThread(extraArguments: ["--harklight-test-thread-name=" + value])
+            let summary = thread.descendants(matching: .any)["inbox-thread-summary"].firstMatch
+            XCTAssertTrue(summary.waitForExistence(timeout: 5), thread.debugDescription)
+            let expected = hidden.contains(value) ? "Workshop confirmation" : value
+            let heading = thread.staticTexts[expected].firstMatch
+            XCTAssertTrue(heading.exists, "\(value): \(thread.debugDescription)")
+            XCTAssertLessThanOrEqual(heading.frame.maxY, summary.frame.minY + 1, value)
+            if hidden.contains(value) {
+                XCTAssertFalse(thread.staticTexts[value].exists, "An ID thread name is never the heading.")
+                XCTAssertFalse(thread.staticTexts["Workshop plans"].exists)
+            }
+            if value == hidden[0] { capture(isPad ? "ipad-thread-id-heading" : "iphone-thread-id-heading") }
+            if value == shown[1] { capture(isPad ? "ipad-thread-readable-heading" : "iphone-thread-readable-heading") }
+            app?.terminate()
+        }
+    }
+
+    func testCompletedThreadRowShowsNewestTitleAndPaneShowsOldest() {
+        let uuid = "3f2b8c1e-9a4d-4e7b-8c15-0d6a7e2f9b34"
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
+        let app = launch(scenario: "--harklight-test-completed-thread",
+                         extraArguments: ["--harklight-test-thread-name=" + uuid])
+        defer { app.terminate() }
+        workspaceTab("Replied", in: app).tap()
+        let group = app.descendants(matching: .any).matching(identifier: "replied-thread-row").firstMatch
+        XCTAssertTrue(group.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(group.label.contains("Thread view test — follow-up"), group.label)
+        XCTAssertFalse(group.label.contains(uuid), group.label)
+        XCTAssertTrue(group.label.contains("4 messages"))
+        capture(isPad ? "ipad-done-row-newest-title" : "iphone-done-row-newest-title")
+        group.tap()
+        if !isPad { goBack(in: app) }
+        let thread = threadList(in: app)
+        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        let summary = thread.descendants(matching: .any)["inbox-thread-summary"].firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout: 5))
+        let heading = thread.staticTexts["Thread view test — first note"].firstMatch
+        XCTAssertTrue(heading.exists, thread.debugDescription)
+        XCTAssertLessThanOrEqual(heading.frame.maxY, summary.frame.minY + 1, "The pane heading is the oldest title.")
+        XCTAssertFalse(thread.staticTexts[uuid].exists)
+    }
+
+    private func openThread(extraArguments: [String]) -> XCUIElement {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
+        let app = launch(extraArguments: extraArguments)
+        self.app = app
+        open("thread-open", in: app)
+        assertMessage("Workshop update", in: app)
+        if !isPad { goBack(in: app) }
+        let thread = threadList(in: app)
+        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        return thread
     }
 
     func testIPhoneReopensInboxFromRepeatedThreadVisits() throws {
@@ -505,7 +570,7 @@ final class InboxThreadNavigationUITests: XCTestCase {
         let group = groups.firstMatch
         XCTAssertTrue(group.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(groups.count, 1)
-        XCTAssertTrue(group.label.contains("Thread view test"))
+        XCTAssertTrue(group.label.contains("Thread view test — follow-up"), "The row shows the newest message's title.")
         XCTAssertTrue(group.label.contains("4 messages"))
         XCTAssertFalse(app.buttons["replied-fyi"].exists)
         XCTAssertFalse(row("done-color", in: app).exists)

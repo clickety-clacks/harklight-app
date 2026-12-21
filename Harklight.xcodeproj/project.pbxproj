@@ -91,6 +91,7 @@
 		4A2AC6D82151B98D67038AAB /* HarklightBuildProvenance.plist in Resources */ = {isa = PBXBuildFile; fileRef = 1E47211C3CC07D39F1EF3FBF /* HarklightBuildProvenance.plist */; };
 		4B06047B37C597023BA94175 /* NativeGuidedJoin.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFAD8343BC6B04735955C91E /* NativeGuidedJoin.swift */; };
 		4C0707FAE2ACA47D12D8AF04 /* InboxThread.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2EDDEB34143E59327518AC4 /* InboxThread.swift */; };
+		5A1D0C3E7B2F4A6D8E9C0B11 /* InboxThreadHeading.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1D0C3E7B2F4A6D8E9C0B13 /* InboxThreadHeading.swift */; };
 		4C2FECF89B2A209A3D6527B4 /* attention-client-m2-fixtures.json in Resources */ = {isa = PBXBuildFile; fileRef = EDE096CBD69169053E255190 /* attention-client-m2-fixtures.json */; };
 		4CC926C3FAC3B3B1234F5C4A /* WorkspaceLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E5FC865A496A4E3AAE08D5B /* WorkspaceLayout.swift */; };
 		4FDE0BB79BFA2964B9F4172B /* attention-client-ui1-conformance-v3.json in Resources */ = {isa = PBXBuildFile; fileRef = DEEE7C53134517618EB95752 /* attention-client-ui1-conformance-v3.json */; };
@@ -152,6 +153,7 @@
 		7DA7B682FD923D8F75A83965 /* V2PushPermissionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B743FFF5F4E93E8F328FFC6 /* V2PushPermissionTests.swift */; };
 		801C70FC5A3979C22857C2AE /* AnswerMorph.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B980DD662F14BC21D16530A /* AnswerMorph.swift */; };
 		804CD306C1BF0B2EA5BB984F /* InboxThread.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2EDDEB34143E59327518AC4 /* InboxThread.swift */; };
+		5A1D0C3E7B2F4A6D8E9C0B12 /* InboxThreadHeading.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1D0C3E7B2F4A6D8E9C0B13 /* InboxThreadHeading.swift */; };
 		837DC622A94C56EF142A283B /* InboxSubmissionProgressTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE9B55978FE5F97CC3B9A535 /* InboxSubmissionProgressTests.swift */; };
 		83CA8F46BBF1402E385ADBB3 /* FeatureCatalogue.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD7B2937E79897906C6A6E24 /* FeatureCatalogue.swift */; };
 		843E3AFB1BD02FEC405438C0 /* MessageMetadataPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2289126C589FCD4A3067908 /* MessageMetadataPresentation.swift */; };
@@ -482,6 +484,7 @@
 		9ED26A646F6AA8DA27E84067 /* NativeJoinInvitation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeJoinInvitation.swift; sourceTree = "<group>"; };
 		A1AA13CA9652D73D33F60634 /* ExactTextTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExactTextTests.swift; sourceTree = "<group>"; };
 		A2EDDEB34143E59327518AC4 /* InboxThread.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxThread.swift; sourceTree = "<group>"; };
+		5A1D0C3E7B2F4A6D8E9C0B13 /* InboxThreadHeading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxThreadHeading.swift; sourceTree = "<group>"; };
 		A4526F283C58D09D5DA3C52E /* SenderPictureCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SenderPictureCacheTests.swift; sourceTree = "<group>"; };
 		A535B54D8F4374D0170AD5B4 /* InboxBadgeCountTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxBadgeCountTests.swift; sourceTree = "<group>"; };
 		A5FE9F2374AAF482931D8085 /* SenderPictureLoadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SenderPictureLoadTests.swift; sourceTree = "<group>"; };
@@ -804,6 +807,7 @@
 				BAA0CBE531989BB9BAEADB55 /* InboxSearchChrome.swift */,
 				5D5A004A5724AD5682EC608E /* InboxSettingsViews.swift */,
 				A2EDDEB34143E59327518AC4 /* InboxThread.swift */,
+				5A1D0C3E7B2F4A6D8E9C0B13 /* InboxThreadHeading.swift */,
 				56BF6338EA56FBB600475747 /* InboxWorkspaceSupport.swift */,
 				1E5FC865A496A4E3AAE08D5B /* WorkspaceLayout.swift */,
 				2C423E8F14B07C0993684405 /* WorkspaceViewportFixture.swift */,
@@ -1302,6 +1306,7 @@
 				F5DFDA08A3D0AE451D3A1E94 /* InboxSettingsViews.swift in Sources */,
 				6542336B781188726BE9B06B /* InboxSubmissionProgress.swift in Sources */,
 				4C0707FAE2ACA47D12D8AF04 /* InboxThread.swift in Sources */,
+				5A1D0C3E7B2F4A6D8E9C0B11 /* InboxThreadHeading.swift in Sources */,
 				3423F76502DFA829E622666A /* InboxWorkspaceSupport.swift in Sources */,
 				9731F052215382A3DE705514 /* LiveAnswerControls.swift in Sources */,
 				17E285A14661DC9A0908B92E /* LiveContentView.swift in Sources */,
@@ -1430,6 +1435,7 @@
 				3140D8FEC19D18E54E9BDCCA /* InboxSettingsViews.swift in Sources */,
 				176B5D33819DCA54822128A9 /* InboxSubmissionProgress.swift in Sources */,
 				804CD306C1BF0B2EA5BB984F /* InboxThread.swift in Sources */,
+				5A1D0C3E7B2F4A6D8E9C0B12 /* InboxThreadHeading.swift in Sources */,
 				70BC777F7BE383EC9C420B43 /* InboxWorkspaceSupport.swift in Sources */,
 				8B85539F0DF366A59DF4F166 /* LiveAnswerControls.swift in Sources */,
 				EB333D9B495F2EC061A71158 /* LiveContentView.swift in Sources */,
