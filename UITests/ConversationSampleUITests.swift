@@ -2385,10 +2385,17 @@ final class ConversationSampleUITests: XCTestCase {
     }
 
     func testRetractedItemKeepsItsSelectedChoiceHistoryAndUnsentDiscussion() {
-        XCUIDevice.shared.orientation = .portrait
+        // iPad shows its Inbox list beside the detail in landscape.
+        XCUIDevice.shared.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
         let app = XCUIApplication()
+        startFromInboxOnLaunch(app)
         app.launch()
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
+        // The iPad Inbox list has no settings button; its mailbox switch is the ready signal.
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 10), app.debugDescription)
+        } else {
+            XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
+        }
         workspaceTab("Inbox", in: app).tap()
         enterSearch("Archive", in: app)
         let retracted = app.buttons["inbox-retracted-section"]

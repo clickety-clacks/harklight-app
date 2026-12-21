@@ -139,6 +139,18 @@ struct ConversationPanel: View {
 
     private var thread: ConversationThread? { store.conversation(for: key) }
     private var revision: UInt64 { thread?.currentRevision ?? 1 }
+    private var draft: ConversationDraft { store.conversationDraft(for: key, revision: revision) }
+    /// Discussion that was never sent. Closure marks a saved draft rejected
+    /// without an operation; a draft that was sent shows as a pending submission.
+    private var closedChatUnsentDraft: ConversationDraft? {
+        let draft = draft
+        guard draft.operationID == nil,
+              !draft.text.rawValue.isEmpty || !draft.files.isEmpty else { return nil }
+        switch draft.disposition {
+        case .saved, .rejected: return draft
+        case .submitting, .outcomeUnknown, .acceptedPendingReplay: return nil
+        }
+    }
     private var composerEdgeInset: CGFloat {
         if verticalSizeClass == .compact { return 4 }
         return usesPresentationCorners ? 16 : 12
@@ -218,6 +230,8 @@ struct ConversationPanel: View {
                         thread.isRetracted ? store.retractionLabel(key) : "Request \($0.rawValue)"
                     },
                     hasNotAcceptedCardForRetainedAnswer: hasNotAcceptedCard,
+                    retractedUnsentDraft: !showsSavedHistoryOnly && thread.isRetracted && !thread.isComposerOpen
+                        ? closedChatUnsentDraft : nil,
                     initialScrollTarget: initialScrollTarget,
                     historyLoaded: store.isLocalExample || store.isReadOnly || loadedHistoryKey == key,
                     dynamicTypeSize: dynamicTypeSize,
@@ -563,6 +577,9 @@ private struct ConversationHistoryContent: View, Equatable {
     let local: Bool
     let terminalLabel: String?
     let hasNotAcceptedCardForRetainedAnswer: Bool
+    /// Chat messaging spec R4: a retracted request's never-sent discussion,
+    /// read-only, in the same scrolling history as everything else.
+    let retractedUnsentDraft: ConversationDraft?
     let initialScrollTarget: ConversationScrollTarget?
     let historyLoaded: Bool
     let dynamicTypeSize: DynamicTypeSize
@@ -649,6 +666,7 @@ private struct ConversationHistoryContent: View, Equatable {
         lhs.local == rhs.local &&
         lhs.terminalLabel == rhs.terminalLabel &&
         lhs.hasNotAcceptedCardForRetainedAnswer == rhs.hasNotAcceptedCardForRetainedAnswer &&
+        lhs.retractedUnsentDraft == rhs.retractedUnsentDraft &&
         lhs.initialScrollTarget == rhs.initialScrollTarget &&
         lhs.historyLoaded == rhs.historyLoaded &&
         lhs.dynamicTypeSize == rhs.dynamicTypeSize &&
@@ -795,6 +813,12 @@ private struct ConversationHistoryContent: View, Equatable {
                             .frame(maxWidth: .infinity)
                             .accessibilityIdentifier("conversation-terminal-status")
                             .id(ConversationHistoryAnchor.terminalStatus)
+                    }
+                    if let unsent = retractedUnsentDraft {
+                        ReadOnlyConversationDraftView(
+                            draft: unsent,
+                            note: "This chat is closed. Its saved discussion cannot be edited or sent."
+                        ) { file in inspect(file, revision) }
                     }
                 }
                 .scrollTargetLayout()
@@ -1334,6 +1358,35 @@ private final class ConversationTranscriptMemo {
             }
         }
         return files.map { ConversationTranscriptAttachment(id: $0.id, file: $0, preview: $0) }
+    }
+}
+
+@MainActor
+private struct ReadOnlyConversationDraftView: View {
+    let draft: ConversationDraft
+    let note: LocalizedStringResource
+    let inspect: (ConversationFile) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Saved discussion draft", systemImage: "lock")
+                .font(.caption).foregroundStyle(.hkSecondary)
+            if !draft.text.rawValue.isEmpty {
+                Text(draft.text.rawValue)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            ForEach(draft.files) { file in
+                Button { inspect(file) } label: {
+                    Label(file.name.rawValue, systemImage: "paperclip")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+            }
+            Text(note)
+                .font(.caption2).foregroundStyle(.hkSecondary)
+        }
+        .accessibilityIdentifier("read-only-conversation-draft")
     }
 }
 
