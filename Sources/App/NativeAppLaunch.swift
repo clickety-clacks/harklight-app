@@ -2498,6 +2498,15 @@ extension NativeAppLaunch {
         let museumBody = digestCompression
             ? #"Five reference lines Second Third Fourth Fifth"#
             : "The museum is open late on Fridays. Visit the sculpture gallery before 8 p.m. and pick up a free map in the foyer. Details at https://example.org."
+        // Two title-only neighbors make any change in the first survivor's
+        // native cell height visible as a change in the distance between them.
+        let museumBodyField = acknowledgesFYIs ? "" : #","body":"\#(museumBody)""#
+        let libraryNeighbor = acknowledgesFYIs ? #"""
+            ,{"item_id":"fyi-library","rev":2,"sender":"fixture:community",
+              "request_revision":1,"created_at_ms":1700000002000,"seen":false,
+              "message":{"message_type":"fyi","title":"Library schedule"},
+              "files":[],"chat":{"started":false},"rank":{"key":"c","score":0.3,"section":"current"}}
+            """# : ""
         // Separate pages with opaque server and legacy-shaped identifiers. The
         // sender label in the payload does not determine the stored request key.
         var pages = [
@@ -2511,12 +2520,12 @@ extension NativeAppLaunch {
             ]}
             """#,
             #"""
-            {"rev":2,"counts":{"unresolved":2},"items":[
+            {"rev":2,"counts":{"unresolved":\#(acknowledgesFYIs ? 3 : 2)},"items":[
                 {"item_id":"i-204","rev":2,"sender":"fixture:community",
                  "request_revision":1,"created_at_ms":1700000001000,"seen":\#(museumSeen),
-                 "message":{"message_type":"fyi",\#(museumKind)"title":"Museum hours",
-                            "body":"\#(museumBody)"},
+                 "message":{"message_type":"fyi",\#(museumKind)"title":"Museum hours"\#(museumBodyField)},
                  "files":[],"chat":{"started":false},"rank":{"key":"b","score":0.5,"section":"current"}}
+                \#(libraryNeighbor)
             ]}
             """#
         ]

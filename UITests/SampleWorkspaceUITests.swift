@@ -904,10 +904,14 @@ final class SampleWorkspaceUITests: XCTestCase {
         let list = app.collectionViews["fyi-list"]
         let garden = fyiHeading("Community garden", in: list)
         let museum = fyiHeading("Museum hours", in: list)
+        let library = fyiHeading("Library schedule", in: list)
         XCTAssertTrue(garden.waitForExistence(timeout: 5))
         XCTAssertTrue(museum.exists)
+        XCTAssertTrue(library.exists)
         let firstPosition = garden.frame.minY
         XCTAssertGreaterThan(museum.frame.minY, firstPosition)
+        let survivingRowHeight = library.frame.minY - museum.frame.minY
+        XCTAssertGreaterThan(survivingRowHeight, 0)
         capture("FYI digest before Acknowledge", app)
 
         fyiGardenBody(in: app).swipeLeft()
@@ -919,6 +923,8 @@ final class SampleWorkspaceUITests: XCTestCase {
             !garden.exists && museum.exists && abs(museum.frame.minY - firstPosition) <= 2
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed, app.debugDescription)
+        XCTAssertTrue(library.exists)
+        XCTAssertEqual(library.frame.minY - museum.frame.minY, survivingRowHeight, accuracy: 2)
         capture("FYI digest after Acknowledge", app)
     }
 
