@@ -82,6 +82,7 @@ final class V2PushPermissionTests: XCTestCase {
         var visibility: (ProfileIdentity, Bool)?
         lifecycle.onCompanyMessageVisibilityChanged = { visibility = ($0, $1) }
         await transport.setMeResponse(#"{"server":{"id":"server-a"},"principal":{"person_id":"person","device_id":"device"},"account":{"state":"paused","company_locked":true},"features":{},"limits":{}}"#)
+        _ = try await reopened.refreshMe() // Cache the accepted hold before inactive recovery.
         try await lifecycle.reconcileInactivePush(held, model: reopened.model, allowed: false) { transport }
         XCTAssertEqual(visibility?.0, identity)
         XCTAssertEqual(visibility?.1, true)
@@ -90,6 +91,21 @@ final class V2PushPermissionTests: XCTestCase {
         try await lifecycle.reconcileInactivePush(held, model: reopened.model, allowed: false) { transport }
         XCTAssertEqual(visibility?.1, false)
         XCTAssertNotEqual(reopened.model.snapshot.companyMessagesHidden, true)
+        XCTAssertEqual(reopened.model.snapshot.companyMessagesHidden, false)
+        // Inactive reads do not replace ordinary cached discovery. Its old hold
+        // must not override the newer persisted recovery at first publication.
+        let oldHold = try XCTUnwrap(ClientAPIv2Connection.savedMe(in: directory,
+            matching: identity, model: reopened.model.snapshot))
+        XCTAssertEqual(oldHold.companyLock(for: identity, expectedServerID: ExactText("server-a")), true)
+        let offline = try ClientAPIv2Connection(transport: transport, repository: repository,
+            context: context, directory: directory, errors: NoopErrorLog())
+        XCTAssertFalse(offline.access.companyMessagesHidden, "Cold open publishes confirmed recovery before networking.")
+        let archiveModel = ClientAPIv2Connection.loadModel(in: directory)
+        let archiveMe = ClientAPIv2Connection.savedMe(in: directory, matching: identity, model: archiveModel.snapshot)
+        XCTAssertFalse(archiveModel.snapshot.restoredCompanyMessagesHidden(cachedCompanyLocked:
+            archiveMe?.companyLock(for: identity, expectedServerID: archiveModel.snapshot.companyAccessPrincipal?.serverID)),
+            "The archive publication uses the same durable recovery with older discovery.")
+        XCTAssertEqual(oldHold.pushPrincipal?.serverID, ExactText("server-a"))
         XCTAssertEqual(try enrollment.load(), selected, "The unrelated selected account is unchanged.")
     }
 

@@ -19,7 +19,10 @@ Server binding or saved `/v2/me` used on cold/archive reopening. Company-access
 identity is persisted independently of ordinary push registration metadata, so
 inactive push reconciliation or removal cannot replace it. Existing inactive
 authenticated reads can also update that profile's known visibility without an
-additional request. Incomplete older discovery responses remain usable for
+additional request. A persisted confirmed recovery takes precedence over an older
+cached hold on offline cold or archive opening; only a cache without a persisted
+visibility decision may seed its first known hold from bound discovery.
+Incomplete older discovery responses remain usable for
 legacy view hydration, but never establish or clear company visibility. Existing authenticated-read ordering excludes stale
 responses. Omission alone never clears a known hide. Failed refresh and an independent
 remaining pause keep it hidden. Visibility returns after fresh matching authenticated `account.state: "active"`

@@ -25,6 +25,11 @@ public struct ServerModelV2: Equatable, Codable, Sendable {
     public internal(set) var companyMessagesHidden: Bool?
     /// Accepted enrolled identity for company access; ordinary push updates cannot replace it.
     public internal(set) var companyAccessPrincipal: APIPushPrincipal?
+    /// A persisted decision includes confirmed recovery; older discovery cannot undo it.
+    /// Only caches without a decision may seed a known hold from bound discovery.
+    public func restoredCompanyMessagesHidden(cachedCompanyLocked: Bool?) -> Bool {
+        companyMessagesHidden ?? (cachedCompanyLocked == true)
+    }
     public internal(set) var gate = RevGate()
     /// Items whose entries were read (the person opened them). Feed entries
     /// of other items are not kept; opening an item reads its entries.

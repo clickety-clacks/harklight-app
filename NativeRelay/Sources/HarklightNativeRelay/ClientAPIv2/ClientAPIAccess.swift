@@ -89,11 +89,12 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
         lock.withLock {
             self.model = model
             self.errors = errors
-            messagesHiddenForCompanyLock = model.snapshot.companyMessagesHidden == true
+            messagesHiddenForCompanyLock = model.snapshot.restoredCompanyMessagesHidden(cachedCompanyLocked: savedCompanyLocked)
             companyAccessPrincipal = model.snapshot.companyAccessPrincipal
         }
         let paused = model.snapshot.accountPaused == true || savedMePaused
-        update(paused ? .paused : nil, companyMessagesHidden: savedCompanyLocked == true ? true : nil,
+        update(paused ? .paused : nil, companyMessagesHidden: model.snapshot.restoredCompanyMessagesHidden(
+                   cachedCompanyLocked: savedCompanyLocked),
                acceptedCompanyPrincipal: savedCompanyPrincipal)
     }
 

@@ -1058,9 +1058,9 @@ final class NativeAppLaunch {
         }
         let presentation = try LivePresentationStore(disconnectedStore: store, context: context,
                                                      replyItemAreaDefaults: .standard)
-        presentation.companyMessagesHidden = model.snapshot.companyMessagesHidden == true ||
-            savedMe?.companyLock(for: context.identity,
-                expectedServerID: model.snapshot.companyAccessPrincipal?.serverID) == true
+        presentation.companyMessagesHidden = model.snapshot.restoredCompanyMessagesHidden(
+            cachedCompanyLocked: savedMe?.companyLock(for: context.identity,
+                expectedServerID: model.snapshot.companyAccessPrincipal?.serverID))
         return presentation
     }
 
@@ -1214,9 +1214,9 @@ final class NativeAppLaunch {
             try store.migratePendingItemActionsToClientAPI(context: context)
             // Only read the model here. Connection setup still owns model writes and publication.
             let model = ClientAPIv2Connection.loadModel(in: directory)
-            let hidden = model.snapshot.companyMessagesHidden == true ||
+            let hidden = model.snapshot.restoredCompanyMessagesHidden(cachedCompanyLocked:
                 ClientAPIv2Connection.savedMe(in: directory, matching: context.identity, model: model.snapshot)?
-                    .companyLock(for: context.identity, expectedServerID: model.snapshot.companyAccessPrincipal?.serverID) == true
+                    .companyLock(for: context.identity, expectedServerID: model.snapshot.companyAccessPrincipal?.serverID))
             return (store, fileStorage, model, hidden)
         }.value
         guard activationGeneration == generation else { return }
