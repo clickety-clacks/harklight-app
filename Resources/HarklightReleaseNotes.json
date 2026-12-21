@@ -1410,6 +1410,12 @@
           "symbol": "lock",
           "title": "Saved messages while company access is locked",
           "detail": "When your Server confirms a company lock, saved messages are hidden but kept on this device, even after reopening the app. They reappear after access is confirmed for the same enrolled account."
+        },
+        {
+          "id": "company-lock-help-contact",
+          "symbol": "person.crop.circle.badge.questionmark",
+          "title": "Company sign-in help",
+          "detail": "A locked company account shows its configured sign-in contact when available, or directs you to your company’s sign-in administrator."
         }
       ]
     }

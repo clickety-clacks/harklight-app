@@ -246,3 +246,16 @@ and the external phase coordinator described in
 normal email-code enrollment. Preserve per-stage UI, retained-model and Server
 principal evidence separately, including setup failures; run iPhone and iPad
 serially against shared phase controls.
+
+### Locked company contact help
+
+`HarklightUITests/testCompanyContactHelpFollowsOnlyItsProfileAcrossEditsRemovalAndColdLaunch`
+uses the existing native email-code/TLS fixture to exercise configured help,
+name-only/email-only, removal/blank fallback, failed-refresh cold retention,
+independent held profiles, switching and confirmed recovery. Contact is display
+metadata from the same authenticated Me, not an access decision. The real-mode
+acceptance route additionally needs exact Server and Hosted contact producers:
+run both device families against isolated Hosted and self-hosted fixtures,
+including contact edits/removal and company sign-in Off with an existing hold.
+Keep fixture, source and simulator results distinct; no real-provider or physical
+device evidence is implied by the local contract peer.

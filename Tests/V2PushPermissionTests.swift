@@ -149,6 +149,73 @@ final class V2PushPermissionTests: XCTestCase {
     }
 
     @MainActor
+    func testInactiveCompanyContactEditAndRemovalSurviveColdReopenWithoutCrossingProfiles() async throws {
+        let (enrollment, record, cleanup) = try saveEnrollment()
+        defer { cleanup() }
+        var sibling = record; sibling.personID = "selected-person"
+        try enrollment.retainAccount(sibling)
+        let identity = try XCTUnwrap(record.accountIdentity)
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let transport = V2PermissionTransport()
+        func me(_ contact: [String: String]?, server: String = "server-a") throws -> String {
+            var account: [String: Any] = ["state": "paused", "company_locked": true]
+            if let contact { account["company_sign_in_contact"] = contact }
+            return String(decoding: try JSONSerialization.data(withJSONObject: ["server": ["id": server],
+                "principal": ["person_id": "person", "device_id": "device"],
+                "account": account, "features": [:], "limits": [:]]), as: UTF8.self)
+        }
+        await transport.setMeResponse(try me(["name": "North help", "email": "help@north.example.test"]))
+        let active = try ClientAPIv2Connection(transport: transport, repository: repository,
+            context: context, directory: directory, errors: NoopErrorLog())
+        _ = try await active.refreshMe()
+        let originalMe = try Data(contentsOf: directory.appendingPathComponent("me-v2.json"))
+        let lifecycle = NativeRelayLifecycle(enrollment: enrollment)
+        var observed: (ProfileIdentity, APICompanySignInContact)?
+        lifecycle.onCompanySignInContactChanged = { observed = ($0, $1) }
+        await transport.setMeResponse(try me(["name": "North edited"]))
+        try await lifecycle.reconcileInactivePush(record, model: active.model, allowed: false) { transport }
+        XCTAssertEqual(observed?.0, identity)
+        XCTAssertEqual(observed?.1, APICompanySignInContact(name: "North edited"))
+        let cold = try ClientAPIv2Connection(transport: transport, repository: repository,
+            context: context, directory: directory, errors: NoopErrorLog())
+        XCTAssertEqual(cold.access.companySignInContact, APICompanySignInContact(name: "North edited"))
+        await transport.setMeResponse(try me(nil))
+        try await lifecycle.reconcileInactivePush(record, model: active.model, allowed: false) { transport }
+        XCTAssertEqual(observed?.1, APICompanySignInContact())
+        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("me-v2.json")), originalMe,
+                       "The existing inactive path does not replace ordinary discovery.")
+        let removed = try ClientAPIv2Connection(transport: transport, repository: repository,
+            context: context, directory: directory, errors: NoopErrorLog())
+        XCTAssertTrue(removed.access.companySignInContact.isEmpty, "Old cached contact must not revive after accepted removal.")
+        let archived = ClientAPIv2Connection.loadModel(in: directory)
+        let cached = ClientAPIv2Connection.savedMe(in: directory, matching: identity, model: archived.snapshot)
+        XCTAssertTrue(archived.snapshot.restoredCompanySignInContact(cachedContact:
+            cached?.companySignInContact(for: identity, expectedServerID: archived.snapshot.companyAccessPrincipal?.serverID)).isEmpty)
+        observed = nil
+        await transport.setMeResponse(try me(["name": "Wrong company"], server: "server-b"))
+        try await lifecycle.reconcileInactivePush(record, model: active.model, allowed: false) { transport }
+        XCTAssertNil(observed)
+        XCTAssertEqual(active.model.snapshot.companySignInContact, APICompanySignInContact())
+        await transport.setMeResponse(try me(["name": "Unsaved edit"]))
+        let file = directory.appendingPathComponent("server-model-v2.json")
+        let previous = try Data(contentsOf: file)
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        do {
+            try await lifecycle.reconcileInactivePush(record, model: active.model, allowed: false) { transport }
+            XCTFail("Expected the blocked model save to fail.")
+        } catch { }
+        XCTAssertNil(observed)
+        XCTAssertEqual(active.model.snapshot.companySignInContact, APICompanySignInContact())
+        try FileManager.default.removeItem(at: file); try previous.write(to: file)
+        XCTAssertEqual(try enrollment.load(), sibling)
+        XCTAssertTrue(active.access.companyMessagesHidden)
+    }
+
+    @MainActor
     func testInactivePushTokenUpdatesOnlyTheAuthenticatedAccount() async throws {
         let (enrollment, inactive, cleanup) = try saveEnrollment()
         defer { cleanup() }

@@ -78,3 +78,12 @@ archive display; a recorded empty contact takes precedence over older cached
 contact values. Existing reads update it without a new timer or recovery step.
 The Hosted and self-hosted contact producers are delivered separately; absent
 support uses the administrator fallback.
+
+The contact increment is a separate branch based on reviewed #785
+`12d5ab70cdef7a10f14853b8fc509f910d3c35f9` until that mask dependency is integrated.
+It does not amend the mask or self-hosted sign-in PR. Empty accepted contact
+metadata is retained explicitly to prevent an older cached name/email returning
+after removal; incomplete or foreign enrollment replies cannot update it.
+Contact-only edits use ordinary accepted metadata publication and do not emit a
+runtime access change. Functional normal-connection and inactive lifecycle tests
+cover these cases alongside the locked-screen UI journey.

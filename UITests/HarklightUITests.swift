@@ -110,6 +110,95 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(message("Unrelated saved message").waitForExistence(timeout: 20))
     }
 
+    func testCompanyContactHelpFollowsOnlyItsProfileAcrossEditsRemovalAndColdLaunch() async throws {
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let namespace = "Harklight.company-help." + UUID().uuidString
+        let target = try SignInLoopbackHost(personID: namespace, inboxTitle: "North saved message")
+        let sibling = try SignInLoopbackHost(personID: namespace + ".sibling", deviceID: "south-device",
+                                             inboxTitle: "South saved message")
+        defer { target.close(); sibling.close() }
+        let port = try await target.start(); let otherPort = try await sibling.start()
+        let app = signInWithCode(namespace: namespace, port: port, addAccountPort: otherPort,
+            additionalArguments: ["--harklight-test-no-apns"], accountName: "North account")
+        defer { app.terminate() }
+        let locked = app.descendants(matching: .any).matching(identifier: "company-account-locked").firstMatch
+        let fallback = app.staticTexts["company-sign-in-help-fallback"]
+        let name = app.staticTexts["company-sign-in-help-name"]
+        let email = app.descendants(matching: .any).matching(identifier: "company-sign-in-help-email").firstMatch
+        func coldLaunch() { app.terminate(); app.launch(); revealSignedInInbox(in: app) }
+        func refresh() { XCUIDevice.shared.press(.home); app.activate() }
+        func assertContact(_ expectedName: String?, _ expectedEmail: String?) {
+            XCTAssertTrue(locked.waitForExistence(timeout: 25), app.debugDescription)
+            if let expectedName {
+                let matchingName = app.staticTexts.matching(identifier: "company-sign-in-help-name")
+                    .matching(NSPredicate(format: "label CONTAINS %@", expectedName)).firstMatch
+                XCTAssertTrue(matchingName.waitForExistence(timeout: 20), app.debugDescription)
+            } else { XCTAssertTrue(name.waitForNonExistence(timeout: 20), app.debugDescription) }
+            if let expectedEmail {
+                let matchingEmail = app.descendants(matching: .any).matching(identifier: "company-sign-in-help-email")
+                    .matching(NSPredicate(format: "label == %@", expectedEmail)).firstMatch
+                XCTAssertTrue(matchingEmail.waitForExistence(timeout: 20), app.debugDescription)
+            } else { XCTAssertTrue(email.waitForNonExistence(timeout: 20), app.debugDescription) }
+            if expectedName == nil && expectedEmail == nil {
+                XCTAssertTrue(fallback.waitForExistence(timeout: 15), app.debugDescription)
+                XCTAssertEqual(fallback.label, "For sign-in help, contact your company's sign-in administrator.")
+            } else { XCTAssertFalse(fallback.exists) }
+            XCTAssertTrue(app.staticTexts["Saved messages are hidden on this device. Their local copy is kept."].exists)
+            XCTAssertTrue(app.buttons["company-account-locked-settings"].exists)
+        }
+        target.setCompanyContact(name: "North help", email: "help@north.example.test")
+        target.setCompanyAccess(locked: true, paused: true)
+        refresh()
+        assertContact("North help", "help@north.example.test")
+        attachScreenshot("Configured company help", from: app)
+        target.setMeUnavailable(true)
+        coldLaunch()
+        assertContact("North help", "help@north.example.test")
+        target.setMeUnavailable(false)
+        target.setCompanyContact(name: "North name only")
+        coldLaunch()
+        assertContact("North name only", nil)
+        target.setCompanyContact(email: "email-only@north.example.test")
+        coldLaunch()
+        assertContact(nil, "email-only@north.example.test")
+        target.setCompanyContact()
+        coldLaunch()
+        assertContact(nil, nil)
+        attachScreenshot("Company help administrator fallback after removal", from: app)
+        target.setCompanyContact(name: "  ", email: " ")
+        coldLaunch()
+        assertContact(nil, nil)
+        app.buttons["company-account-locked-settings"].tap()
+        XCTAssertTrue(app.buttons["Sign in to another account"].waitForExistence(timeout: 10))
+        app.buttons["Sign in to another account"].tap()
+        enterSignInCode(in: app, finishEditingBeforeTap: app.otherElements["PopoverDismissRegion"].firstMatch.exists)
+        saveAccountName(in: app, renameTo: "South account")
+        XCTAssertFalse(locked.exists)
+        XCTAssertFalse(name.exists)
+        sibling.setCompanyContact(name: "South help", email: "help@south.example.test")
+        sibling.setCompanyAccess(locked: true, paused: true)
+        refresh()
+        assertContact("South help", "help@south.example.test")
+        app.buttons["company-account-locked-settings"].tap()
+        XCTAssertTrue(app.buttons["North account"].waitForExistence(timeout: 10))
+        app.buttons["North account"].tap()
+        assertContact(nil, nil)
+        target.setCompanyContact(name: "North edited", email: "edited@north.example.test")
+        coldLaunch()
+        assertContact("North edited", "edited@north.example.test")
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "South help")).firstMatch.exists)
+        target.setCompanyAccess(locked: false, paused: false)
+        coldLaunch()
+        XCTAssertTrue(locked.waitForNonExistence(timeout: 25), app.debugDescription)
+        XCTAssertFalse(name.exists)
+        XCTAssertTrue(signInJourneySettings(in: app).waitForExistence(timeout: 15), app.debugDescription)
+        signInJourneySettings(in: app).tap()
+        XCTAssertTrue(app.buttons["South account"].waitForExistence(timeout: 10))
+        app.buttons["South account"].tap()
+        assertContact("South help", "help@south.example.test")
+    }
+
     /// Opt-in joined journey: the external fixture controls real holds; the app uses normal native APIs.
     func testGenuineCompanyLockRetainsSavedMessagesAndRecoversAlongsideAnotherAccount() async throws {
         let environment = ProcessInfo.processInfo.environment
@@ -2931,6 +3020,15 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     private let unseenCount: Int?
     private var baselineRequests = 0
     private var companyLock: Bool?
+    private var companyContact: [String: String]?
+    func setCompanyContact(name: String? = nil, email: String? = nil) {
+        lock.withLock {
+            var fields: [String: String] = [:]
+            if let name { fields["name"] = name }
+            if let email { fields["email"] = email }
+            companyContact = fields.isEmpty ? nil : fields
+        }
+    }
     private var accountPaused = false
     private var meUnavailable = false
     private var companyAccessReads = 0
@@ -3188,6 +3286,7 @@ private final class SignInLoopbackHost: @unchecked Sendable {
                 guard !meUnavailable else { return nil }
                 var value: [String: Any] = ["state": accountPaused ? "paused" : "active"]
                 if let companyLock { value["company_locked"] = companyLock }
+                if companyLock == true, let companyContact { value["company_sign_in_contact"] = companyContact }
                 return value
             }
             guard let account else {
