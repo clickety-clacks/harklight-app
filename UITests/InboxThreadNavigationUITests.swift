@@ -414,16 +414,21 @@ final class InboxThreadNavigationUITests: XCTestCase {
         assertMessage("Workshop update", in: app)
         resizeDuoViewport(to: 669, in: app)
         assertMessage("Workshop update", in: app)
-        revealInboxThroughThread(standalone, threadRow: "thread-open", in: app, name: "iphone-duo-unfolded-reopen")
+        revealInboxBeneathThread(standalone, threadRow: "thread-open", in: app, name: "iphone-duo-unfolded-reopen")
         recordInboxWidth(inbox, step: "unfolded-reopen")
 
         let next = row("thread-next", in: inbox)
         XCTAssertTrue(next.isHittable, app.debugDescription)
         next.tap()
         assertMessage("Workshop agenda", in: app)
-        closeThreadOverlay(showing: "thread-next", in: app,
-                           tapping: app.descendants(matching: .any)["workspace-test-viewport"].firstMatch,
-                           name: "iphone-duo-unfolded-pick-from-inbox")
+        // Picking a thread member from Inbox opens its thread over Inbox in the
+        // same column. If that column is still over the message, tap the message.
+        capture("iphone-duo-unfolded-pick-from-inbox")
+        if row("thread-next", in: threadList(in: app)).isHittable {
+            closeThreadOverlay(showing: "thread-next", in: app,
+                               tapping: app.descendants(matching: .any)["workspace-test-viewport"].firstMatch,
+                               name: "iphone-duo-unfolded-pick-from-inbox")
+        }
         let noComment = app.buttons["request-no-comment"]
         // Wait until the closing sidebar overlay no longer covers the answer controls.
         XCTAssertTrue(noComment.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
@@ -433,7 +438,7 @@ final class InboxThreadNavigationUITests: XCTestCase {
         app.buttons["request-finish"].tap()
         assertNoCommentCompleted(in: app)
 
-        revealInboxThroughThread(standalone, threadRow: "thread-next", in: app, name: "iphone-duo-unfolded-after-answer")
+        revealInboxBeneathThread(standalone, threadRow: "thread-next", in: app, name: "iphone-duo-unfolded-after-answer")
         XCTAssertFalse(next.isHittable)
         workspaceTab("Replied", in: app).tap()
         let replied = app.collectionViews.containing(.any, identifier: "request-row-thread-answered").firstMatch
@@ -526,6 +531,36 @@ final class InboxThreadNavigationUITests: XCTestCase {
         tapHittableShowSidebar(in: app)
         XCTAssertTrue(inboxRow.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         capture(name + "-inbox")
+    }
+
+    /// On a phone the thread opens over Inbox in the same column. The first
+    /// native reveal shows the thread; its Back shows Inbox beneath it.
+    private func revealInboxBeneathThread(_ inboxRow: XCUIElement, threadRow id: String,
+                                          in app: XCUIApplication, name: String) {
+        let member = row(id, in: threadList(in: app))
+        if !member.isHittable {
+            XCTAssertFalse(inboxRow.isHittable, app.debugDescription)
+            tapHittableShowSidebar(in: app)
+        }
+        XCTAssertTrue(member.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        XCTAssertFalse(inboxRow.isHittable, "The first native reveal shows the thread.")
+        recordThreadColumn(step: name)
+        capture(name + "-thread")
+        let back = app.navigationBars.buttons.matching(NSPredicate(format: "identifier == 'BackButton' OR label == 'Back' OR label == 'Harklight'")).allElementsBoundByIndex
+            .first { $0.isHittable && $0.frame.minX < threadList(in: app).frame.maxX }
+        XCTAssertNotNil(back, "The thread column has its own Back to Inbox. \(app.debugDescription)")
+        back?.tap()
+        XCTAssertTrue(inboxRow.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        capture(name + "-inbox")
+    }
+
+    private func recordThreadColumn(step: String) {
+        let frame = threadList(in: XCUIApplication()).frame
+        print("DUO_THREAD_COLUMN \(step) \(frame)")
+        let attachment = XCTAttachment(string: "Thread column at \(step): \(frame)")
+        attachment.name = "duo-thread-column-" + step
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     private func tapHittableShowSidebar(in app: XCUIApplication) {
