@@ -172,7 +172,7 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
             companyVisibilityDecision = decision
             companyAccessPrincipal = principal
             companyContact = contact
-            generation += 1
+            if accessChanged { generation += 1 }
             return (true, accessChanged, nil, errors)
         }
         if let error = result.saveError {

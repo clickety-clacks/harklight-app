@@ -84,6 +84,6 @@ The contact increment is a separate branch based on reviewed #785
 It does not amend the mask or self-hosted sign-in PR. Empty accepted contact
 metadata is retained explicitly to prevent an older cached name/email returning
 after removal; incomplete or foreign enrollment replies cannot update it.
-Contact-only edits use ordinary accepted metadata publication and do not emit a
-runtime access change. Functional normal-connection and inactive lifecycle tests
+Contact-only edits use ordinary Me request-number ordering and accepted metadata
+publication without advancing the access generation or emitting an access change. Functional normal-connection and inactive lifecycle tests
 cover these cases alongside the locked-screen UI journey.

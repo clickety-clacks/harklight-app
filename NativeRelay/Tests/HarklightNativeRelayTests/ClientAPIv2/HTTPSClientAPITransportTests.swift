@@ -80,6 +80,31 @@ private final class EnteringFocusTransport: ClientAPITransport, @unchecked Senda
     func changeBatch(after: Rev) async throws -> FeedBatch { try await https.changeBatch(after: after) }
 }
 
+/// Releases ordinary matching Me requests in either completion order.
+private actor OverlappingCompanyMeTransport: ClientAPITransport {
+    let bodies: [Data]
+    let entered: [XCTestExpectation]
+    let gates: [AsyncGate]
+    private var reads = 0
+
+    init(bodies: [Data], entered: [XCTestExpectation], gates: [AsyncGate]) {
+        self.bodies = bodies; self.entered = entered; self.gates = gates
+    }
+    func send(_ request: APIRequest) async throws -> APIResponse {
+        guard request.path == "/v2/me", reads < bodies.count else { throw URLError(.unsupportedURL) }
+        let index = reads; reads += 1
+        if index > 0 {
+            entered[index - 1].fulfill()
+            await gates[index - 1].wait()
+        }
+        return APIResponse(status: 200, requestID: nil, body: bodies[index])
+    }
+    nonisolated func changeFeed(after: Rev) -> AsyncThrowingStream<FeedEvent, any Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+    func changeBatch(after: Rev) async throws -> FeedBatch { throw URLError(.unsupportedURL) }
+}
+
 /// Hands decoded HTTPS events to Sync with the burst already queued.
 private struct QueuedHTTPSFeedFixture: ClientAPITransport {
     let https: HTTPSClientAPITransport
@@ -272,6 +297,63 @@ final class HTTPSClientAPITransportTests: XCTestCase {
         try apply("active", company: nil)
         XCTAssertFalse(access.companyMessagesHidden,
                        "Fresh matching active access establishes recovery even when the optional field is absent.")
+    }
+
+    func testOverlappingContactEditDoesNotFenceCurrentHoldOrRecovery() async throws {
+        func body(name: String?, active: Bool = false) throws -> Data {
+            var account: [String: Any] = ["state": active ? "active" : "paused", "company_locked": !active]
+            if let name { account["company_sign_in_contact"] = ["name": name] }
+            return try JSONSerialization.data(withJSONObject: ["server": ["id": "server-a"],
+                "principal": ["person_id": "person", "device_id": "device"],
+                "account": account, "features": [:], "limits": [:]])
+        }
+        for recovered in [false, true] {
+            for contactCompletesFirst in [true, false] {
+                let firstEntered = expectation(description: "earlier contact request entered")
+                let laterEntered = expectation(description: "later access request entered")
+                let gates = [AsyncGate(), AsyncGate()]
+                defer { gates.forEach { $0.release() } }
+                let laterBody = try body(name: recovered ? nil : "Current company help", active: recovered)
+                let transport = OverlappingCompanyMeTransport(
+                    bodies: try [body(name: "Original help"), body(name: "Edited help"), laterBody],
+                    entered: [firstEntered, laterEntered], gates: gates)
+                let identity = ProfileIdentity(trustedRelayAuthority: ExactText("https://company.example.test"),
+                                               personID: ExactText("person"), deviceID: ExactText("device"))
+                let context = ProfileContext(identity: identity, transportMode: .relay)
+                let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+                let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: directory) }
+                let connection = try ClientAPIv2Connection(transport: transport, repository: repository,
+                    context: context, directory: directory, errors: NoopErrorLog())
+                _ = try await connection.refreshMe()
+                let earlier = Task { try await connection.refreshMe() }
+                await fulfillment(of: [firstEntered], timeout: 5)
+                let later = Task { try await connection.refreshMe() }
+                await fulfillment(of: [laterEntered], timeout: 5)
+                if contactCompletesFirst {
+                    gates[0].release()
+                    _ = try await earlier.value
+                    XCTAssertEqual(connection.access.companySignInContact, APICompanySignInContact(name: "Edited help"))
+                    XCTAssertTrue(connection.access.companyMessagesHidden)
+                    gates[1].release()
+                    _ = try await later.value
+                } else {
+                    gates[1].release()
+                    _ = try await later.value
+                    gates[0].release()
+                    _ = try await earlier.value
+                }
+                let expected = APICompanySignInContact(name: recovered ? nil : "Current company help")
+                XCTAssertEqual(connection.access.companyMessagesHidden, !recovered)
+                XCTAssertEqual(connection.access.companySignInContact, expected)
+                XCTAssertEqual(connection.model.snapshot.companySignInContact, expected)
+                let saved = try XCTUnwrap(ClientAPIv2Connection.savedMe(in: directory,
+                    matching: identity, model: connection.model.snapshot))
+                XCTAssertEqual(saved.accountState, recovered ? "active" : "paused")
+                XCTAssertEqual(saved.companySignInContact, expected,
+                               "Older metadata cannot replace the later matching response.")
+            }
+        }
     }
 
     func testCompanyContactEditsAreBoundToAcceptedMeWithoutChangingAccess() async throws {
