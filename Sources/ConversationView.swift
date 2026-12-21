@@ -591,6 +591,8 @@ private struct ConversationHistoryContent: View, Equatable {
     @State private var focusScrollSampling = NativeFocusScrollSampling()
     @State private var scrollPosition = ScrollPosition(idType: ExactText.self)
     @State private var isAwayFromBottom = false
+    /// A message arrived while the reader was further up; the arrow carries a dot.
+    @State private var hasUnreadBelow = false
     @State private var timestampDay = Date.now
     @ScaledMetric(relativeTo: .body) private var jumpLabelSize: CGFloat = 30
     @State private var openingPosition = ConversationOpeningPosition()
@@ -834,8 +836,10 @@ private struct ConversationHistoryContent: View, Equatable {
             .modifier(ConversationBottomControls(
                 scrollPosition: $scrollPosition,
                 isAwayFromBottom: isAwayFromBottom && !arrivalMotion.isMakingRoom,
+                hasUnreadBelow: hasUnreadBelow,
                 jumpLabelSize: jumpLabelSize,
                 jumpToBottom: {
+                    hasUnreadBelow = false
                     openingPosition.movedByUser()
                     arrivalMotion.stopFollowing()
                     activatePassivePushContent()
@@ -976,7 +980,10 @@ private struct ConversationHistoryContent: View, Equatable {
                 }
                 // A message that arrives while the person reads further up leaves them there.
                 if case .newest = move, previous.loaded, !arrivalMotion.readerIsAtBottom,
-                   arrivalMotion.arrivalTop == nil, scrollPosition.edge != .bottom { return }
+                   arrivalMotion.arrivalTop == nil, scrollPosition.edge != .bottom {
+                    hasUnreadBelow = true
+                    return
+                }
                 // So does one that arrives while their finger is on the history.
                 if case .newest = move, arrivalMotion.readerIsScrolling { return }
                 // A message that joins the open chat makes the history glide up;
@@ -987,6 +994,9 @@ private struct ConversationHistoryContent: View, Equatable {
                     glideToArrival(firstArrival(after: previous, in: current))
                 default: applyPosition(move, proxy: proxy)
                 }
+            }
+            .onChange(of: isAwayFromBottom) { _, away in
+                if !away { hasUnreadBelow = false }
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { saveViewingPosition(in: turnIDs) }
@@ -1206,6 +1216,7 @@ private extension ScrollGeometry {
 private struct ConversationBottomControls: ViewModifier {
     @Binding var scrollPosition: ScrollPosition
     let isAwayFromBottom: Bool
+    let hasUnreadBelow: Bool
     let jumpLabelSize: CGFloat
     let jumpToBottom: () -> Void
 
@@ -1229,7 +1240,15 @@ private struct ConversationBottomControls: ViewModifier {
                     .buttonStyle(.glass)
                     .buttonBorderShape(.circle)
                     .controlSize(.regular)
+                    .overlay(alignment: .topTrailing) {
+                        if hasUnreadBelow {
+                            // The amber that marks unread Chat elsewhere in the app.
+                            Circle().fill(.hkAmber).frame(width: 10, height: 10)
+                                .accessibilityIdentifier("chat-unread-dot")
+                        }
+                    }
                     .accessibilityLabel("Scroll to bottom")
+                    .accessibilityValue(hasUnreadBelow ? "New message" : "")
                     .padding(.trailing, 16)
                     .padding(.bottom, 6)
                 }
