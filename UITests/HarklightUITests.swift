@@ -1583,6 +1583,10 @@ final class HarklightUITests: XCTestCase {
     private func signInJourneySettings(in app: XCUIApplication) -> XCUIElement {
         let settings = app.buttons["inbox-settings"]
         if !settings.waitForExistence(timeout: 2) {
+            // Regular-width account opening can leave the Inbox sidebar collapsed.
+            let sidebar = app.buttons["Show Sidebar"].firstMatch
+            if sidebar.exists { sidebar.tap() }
+            if settings.waitForExistence(timeout: 2) { return settings }
             let overflow = app.buttons["OverflowBarButtonItem"]
             if overflow.waitForExistence(timeout: 10) { overflow.tap() }
             if app.buttons["Settings"].exists { return app.buttons["Settings"] }
