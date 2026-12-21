@@ -21,14 +21,16 @@ jobs:
               HarklightUITests/InboxThreadNavigationUITests/testIPadThreadAndStandaloneMessage
               HarklightUITests/InboxThreadNavigationUITests/testIPadReopensInboxWithSidebarButtonAndEdgeSwipe
               HarklightUITests/InboxThreadNavigationUITests/testIPadReopensOverlayAfterAnswersAndMailboxSwitches
-          - device: Duo
+          - device: DuoViewport
             tests: >-
               HarklightUITests/InboxThreadNavigationUITests/testDuoStandaloneReopensInboxOnFirstNativeAction
               HarklightUITests/InboxThreadNavigationUITests/testDuoReopensInboxAcrossWidthChangesWithAThreadOpen
+              HarklightUITests/WorkspaceLayoutUITests/testDuoStandaloneFoldLayoutAndBrand
+              HarklightUITests/WorkspaceLayoutUITests/testDuoThreadFoldLayoutAndBrand
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a0f163017fc80373d111ad80245349ea833fff00
+          ref: 80861b80d7965d939fe9b9306b29a46ce506ba0c
       - name: Record source revision
         run: git rev-parse HEAD
       - run: brew install xcodegen
@@ -39,6 +41,7 @@ jobs:
           xcrun simctl list devices available --json | python3 -c '
           import json, os, re, sys
           family = os.environ["DEVICE_FAMILY"]
+          family = "iPad" if family == "DuoViewport" else family
           devices = []
           for runtime, entries in json.load(sys.stdin)["devices"].items():
               version = re.search(r"iOS-(\d+)(?:-(\d+))?", runtime)
@@ -46,8 +49,8 @@ jobs:
                   continue
               for device in entries:
                   name = device["name"]
-                  if device["isAvailable"] and name.startswith("iPhone" if family == "Duo" else family):
-                      devices.append(((name == "iPhone Duo") == (family == "Duo"), int(version.group(1)),
+                  if device["isAvailable"] and name.startswith(family):
+                      devices.append((name != "iPhone Duo", int(version.group(1)),
                                       int(version.group(2) or 0), "Pro" in name, name, device["udid"]))
           if not devices:
               sys.exit("No eligible simulator for " + family)
