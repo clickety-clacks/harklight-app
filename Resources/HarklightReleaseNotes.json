@@ -839,7 +839,7 @@
           "id": "thread-heading-readable",
           "symbol": "text.alignleft",
           "title": "Readable thread headings",
-          "detail": "A thread whose name is just an ID now shows the title of its first message at the top instead, or Thread if that has no title."
+          "detail": "A thread whose name is just an ID now shows the title of its first message at the top instead, or Thread if that has no title. A finished thread in Replied now shows its newest message's title."
         },
         {
           "id": "reopen-inbox-from-standalone-message",
