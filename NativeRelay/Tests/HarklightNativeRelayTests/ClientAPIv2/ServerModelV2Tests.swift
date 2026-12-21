@@ -49,6 +49,9 @@ final class ServerModelV2Tests: XCTestCase {
         let store = ServerModelV2Store(fileURL: url)
         let item = try APIItem(json: V2Fixture.json(V2Fixture.item("held", rev: 2, rankKey: "a")))
         try store.rebaseline(items: [item], counts: APICounts(unresolved: 1), position: 10)
+        try store.apply(APIEntriesPage(json: V2Fixture.json(
+            #"{"rev":3,"older":false,"entries":[\#(V2Fixture.entry("saved-chat", item: "held", rev: 3, position: 1))]}"#)),
+            of: ExactText("held"))
         let held = store.snapshot
 
         try store.saveCompanyMessageVisibility(hidden: true)
