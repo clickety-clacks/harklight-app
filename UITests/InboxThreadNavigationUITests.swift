@@ -196,7 +196,8 @@ final class InboxThreadNavigationUITests: XCTestCase {
         }
         XCTAssertFalse(top.isHittable, "The Inbox is scrolled away from its first rows.")
         XCTAssertTrue(member.isHittable, app.debugDescription)
-        guard let standalone = fillers.first(where: \.isHittable) else {
+        // The first visible row can sit under the status bar; use the last one, fully in view.
+        guard let standalone = fillers.last(where: \.isHittable) else {
             return XCTFail("No standalone message is visible after scrolling. \(app.debugDescription)")
         }
 
@@ -292,8 +293,8 @@ final class InboxThreadNavigationUITests: XCTestCase {
             completed.tap()
             assertMessage(opened.1, in: app)
             if gathered {
-                // Opening another member of the open thread from the Replied overlay leaves
-                // the mailbox and thread over the message; tapping the message closes them.
+                // Replied restores its remembered thread-open selection, which the gathered row
+                // also opens, so the unchanged selection leaves the overlays; tapping the message closes them.
                 capture("ipad-overlay-replied-gathered-over-message")
                 app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
                 XCTAssertTrue(completed.wait(for: \.isHittable, toEqual: false, timeout: 5), app.debugDescription)
