@@ -1,7 +1,7 @@
 name: Verify build 660 thread sidebar
 on:
   push:
-    branches: [tmp-thread-sidebar-duo-660]
+    branches: [tmp-thread-sidebar-standalone-660]
 permissions:
   contents: read
 jobs:
@@ -44,7 +44,7 @@ jobs:
       - run: Scripts/verify.sh build
       - name: Test thread sidebar navigation
         env:
-          HARKLIGHT_ONLY_TESTING: HarklightUITests/InboxThreadNavigationUITests/testDuoReopensInboxAcrossWidthChangesWithAThreadOpen
+          HARKLIGHT_ONLY_TESTING: HarklightUITests/InboxThreadNavigationUITests/testDuoStandaloneReopensInboxOnFirstNativeAction
         run: Scripts/verify.sh test
       - name: Export test screenshots
         if: always()

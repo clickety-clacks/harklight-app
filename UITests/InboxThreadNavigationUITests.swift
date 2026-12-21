@@ -291,6 +291,59 @@ final class InboxThreadNavigationUITests: XCTestCase {
         capture("iphone-duo-unfolded-inbox-after-replied")
     }
 
+    func testDuoStandaloneReopensInboxOnFirstNativeAction() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Requires an iPhone window.") }
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(extraArguments: ["--harklight-ui-diagnostics", "--harklight-test-fold=rotation"])
+        defer { app.terminate() }
+
+        let diagnostics = app.descendants(matching: .any)["inbox-ui-diagnostics"].firstMatch
+        assertWidth(.portrait, regular: true, diagnostics: diagnostics, in: app)
+        let standalone = row("standalone", in: app)
+        if !standalone.isHittable {
+            showSidebar(in: app)
+            if !standalone.wait(for: \.isHittable, toEqual: true, timeout: 2) { showSidebar(in: app) }
+        }
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        standalone.tap()
+        assertMessage("Visitor hours", in: app)
+        XCTAssertFalse(threadList(in: app).isHittable)
+
+        var neededSecondAction: [String] = []
+        for action in ["button", "edge"] {
+            if standalone.isHittable {
+                let hide = app.buttons.matching(identifier: "Hide Sidebar").allElementsBoundByIndex.first(where: \.isHittable)
+                let control = try XCTUnwrap(hide, app.debugDescription)
+                control.tap()
+            }
+            XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: false, timeout: 5), app.debugDescription)
+            capture("iphone-duo-standalone-before-" + action)
+            let reveal = {
+                if action == "button" {
+                    self.showSidebar(in: app)
+                } else {
+                    let window = app.windows.firstMatch
+                    let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.44))
+                        .withOffset(CGVector(dx: 2, dy: 0))
+                    let end = window.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.44))
+                    start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+                }
+            }
+            reveal()
+            let visibleOnFirst = standalone.wait(for: \.isHittable, toEqual: true, timeout: 3)
+            capture("iphone-duo-standalone-first-" + action)
+            if !visibleOnFirst {
+                neededSecondAction.append(action)
+                reveal()
+                let visibleOnSecond = standalone.wait(for: \.isHittable, toEqual: true, timeout: 5)
+                capture("iphone-duo-standalone-second-" + action)
+                XCTAssertTrue(visibleOnSecond, app.debugDescription)
+            }
+            assertMessage("Visitor hours", in: app)
+        }
+        XCTAssertEqual(neededSecondAction, [], "The Inbox must open on the first native action.")
+    }
+
     private func assertWidth(_ orientation: UIDeviceOrientation, regular: Bool,
                              diagnostics: XCUIElement, in app: XCUIApplication) {
         XCUIDevice.shared.orientation = orientation
