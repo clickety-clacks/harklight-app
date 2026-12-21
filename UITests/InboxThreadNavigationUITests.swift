@@ -731,13 +731,7 @@ final class InboxThreadRowStylingUITests: XCTestCase {
             XCTAssertTrue(viewport.wait(for: \.frame.size.width, toEqual: 669, timeout: 5))
         }
         let initial = row("style-request", in: app)
-        if !initial.isHittable, duoViewport {
-            let sidebars = app.buttons.matching(identifier: "Show Sidebar")
-            guard let sidebar = sidebars.allElementsBoundByIndex.first(where: \.isHittable) else {
-                return XCTFail("No visible control to open the Duo viewport Inbox. \(app.debugDescription)")
-            }
-            sidebar.tap()
-        }
+        if !initial.isHittable, duoViewport { showSidebar(in: app) }
         XCTAssertTrue(initial.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         initial.tap()
         assertDetail("Confirm the schedule", in: app)
@@ -746,7 +740,7 @@ final class InboxThreadRowStylingUITests: XCTestCase {
         let request = row("style-request", in: thread)
         let note = row("style-note", in: thread)
         let confirmation = row("style-confirmation", in: thread)
-        revealThread(ifNeeded: request, in: app)
+        revealThread(ifNeeded: request, in: app, duoViewport: duoViewport)
         XCTAssertTrue(request.isSelected)
         XCTAssertFalse(note.isSelected)
         XCTAssertTrue(request.label.contains("Can we start at ten?"), request.label)
@@ -767,19 +761,32 @@ final class InboxThreadRowStylingUITests: XCTestCase {
 
         note.tap()
         assertDetail("Workshop setup", in: app)
-        revealThread(ifNeeded: note, in: app)
+        revealThread(ifNeeded: note, in: app, duoViewport: duoViewport)
         XCTAssertTrue(note.isSelected)
         XCTAssertFalse(request.isSelected)
         capture("\(capturePrefix)-\(appearance)-selected-fyi", in: app)
     }
 
-    private func revealThread(ifNeeded item: XCUIElement, in app: XCUIApplication) {
+    private func revealThread(ifNeeded item: XCUIElement, in app: XCUIApplication, duoViewport: Bool) {
         if !item.isHittable {
-            let back = workspaceBackButton(in: app)
-            XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
-            back.tap()
+            if duoViewport {
+                showSidebar(in: app)
+            } else {
+                let back = workspaceBackButton(in: app)
+                XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
+                back.tap()
+            }
         }
-        XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+    }
+
+    private func showSidebar(in app: XCUIApplication) {
+        let buttons = app.buttons.matching(identifier: "Show Sidebar")
+        XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        guard let control = buttons.allElementsBoundByIndex.first(where: \.isHittable) else {
+            return XCTFail("No visible Show Sidebar control. \(app.debugDescription)")
+        }
+        control.tap()
     }
 
     private func row(_ id: String, in container: XCUIElement) -> XCUIElement {
