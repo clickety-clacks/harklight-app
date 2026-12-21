@@ -1138,7 +1138,15 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(fyiHeading("Community garden", in: list).waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Mark All Seen"].exists)
         if isPad {
-            workspaceTab("Inbox", in: app).tap()
+            // A restored FYI page can start with the sidebar hidden in portrait.
+            if !workspaceTab("Inbox", in: app).isHittable {
+                let showSidebar = app.buttons["Show Sidebar"].firstMatch
+                XCTAssertTrue(showSidebar.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+                showSidebar.tap()
+            }
+            let inbox = workspaceTab("Inbox", in: app)
+            XCTAssertTrue(inbox.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+            inbox.tap()
             XCTAssertTrue(fyiHeading("Museum hours", in: list).waitForExistence(timeout: 5))
             XCTAssertTrue(app.buttons["Mark All Seen"].exists)
             XCTAssertFalse(fyiHeading("Community garden", in: list).exists)
