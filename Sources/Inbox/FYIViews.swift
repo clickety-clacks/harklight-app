@@ -449,9 +449,10 @@ struct FYIList: View {
         AnimatedInboxRows(rows: projection.sorted(order), rollbackKeys: projection.rollbackKeys,
                           requestKeys: { [$0.id] }) { shown, shrinking, _ in
             List(shown) { item in
-                fyiRow(item, foregroundColor: isReplied ? palette.secondary : palette.text)
-                    .inboxRowMotion(shrinking: shrinking.contains(item.id))
+                fyiRow(item, foregroundColor: isReplied ? palette.secondary : palette.text,
+                       shrinking: shrinking.contains(item.id))
             }
+            .environment(\.defaultMinListRowHeight, 0)
             .harklightListSurface()
         }
         .overlay {
@@ -524,9 +525,34 @@ struct FYIList: View {
         .inList(item.key, projection.sorted(order), order: order)
     }
 
-    private func fyiRow(_ item: InboxRequestRow, foregroundColor: Color) -> some View {
+    private func fyiRow(_ item: InboxRequestRow, foregroundColor: Color, shrinking: Bool) -> some View {
         let actions = item.fyiRowActions(isLive: activeFYIsOnly, isReplied: isReplied)
-        return VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.fyiListRowSpacing)) {
+        return FYIDigestRowHeight(fraction: shrinking ? 0 : 1) {
+            fyiRowContent(item, foregroundColor: foregroundColor)
+        }
+        .accessibilityAction { open(item.key, place(of: item)) }
+        .accessibilityIdentifier("fyi-row-\(item.key.messageID.rawValue)")
+        .swipeActions(edge: .leading, allowsFullSwipe: markViewed != nil) {
+            if acknowledges {
+                if !item.isRetracted {
+                    if item.viewed == true, let markItemUnviewed {
+                        PersonSeenSwipeAction(seen: true) { markItemUnviewed(item) }
+                    } else if item.canMarkViewed, let markItemViewed {
+                        PersonSeenSwipeAction(seen: false) { markItemViewed(item) }
+                    }
+                }
+            } else {
+                fyiActions(actions, for: item)
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: markViewed != nil) {
+            fyiActions(actions, for: item)
+        }
+        .inboxRowMotion(shrinking: shrinking)
+    }
+
+    private func fyiRowContent(_ item: InboxRequestRow, foregroundColor: Color) -> some View {
+        VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.fyiListRowSpacing)) {
             HStack(alignment: .top) {
                 MessageHeading(sender: item.senderLine, initials: item.displayInitials,
                                title: item.title, createdAt: item.postedAt,
@@ -578,24 +604,6 @@ struct FYIList: View {
         }
         .foregroundStyle(foregroundColor)
         .tint(isReplied ? foregroundColor : HarklightDesignSystem.palette(for: colorScheme).link)
-        .accessibilityAction { open(item.key, place(of: item)) }
-        .accessibilityIdentifier("fyi-row-\(item.key.messageID.rawValue)")
-        .swipeActions(edge: .leading, allowsFullSwipe: markViewed != nil) {
-            if acknowledges {
-                if !item.isRetracted {
-                    if item.viewed == true, let markItemUnviewed {
-                        PersonSeenSwipeAction(seen: true) { markItemUnviewed(item) }
-                    } else if item.canMarkViewed, let markItemViewed {
-                        PersonSeenSwipeAction(seen: false) { markItemViewed(item) }
-                    }
-                }
-            } else {
-                fyiActions(actions, for: item)
-            }
-        }
-        .swipeActions(edge: .trailing, allowsFullSwipe: markViewed != nil) {
-            fyiActions(actions, for: item)
-        }
     }
 
     private func fyiActions(_ actions: [InboxRowAction], for item: InboxRequestRow) -> some View {
@@ -606,6 +614,27 @@ struct FYIList: View {
             clearActionError()
             retrySeen(item)
         }, acknowledges: acknowledges)
+    }
+}
+
+/// The outgoing row already fades and scales. Report its size during that
+/// same animation so List lays out the following rows before removing it.
+private nonisolated struct FYIDigestRowHeight: Layout {
+    var fraction: CGFloat
+
+    var animatableData: CGFloat {
+        get { fraction }
+        set { fraction = newValue }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let natural = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: natural.width, height: natural.height * fraction)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
+                          proposal: ProposedViewSize(width: bounds.width, height: nil))
     }
 }
 

@@ -313,7 +313,8 @@ final class NativeAppLaunch {
                 includeBulkReplied: arguments.contains("--harklight-test-fyi-bulk-replied"),
                 includeInboxSortRows: arguments.contains("--harklight-test-inbox-sort"),
                 typingLoad: arguments.contains("--harklight-test-typing-load"),
-                digestCompression: arguments.contains("--harklight-test-digest-compression")) {
+                digestCompression: arguments.contains("--harklight-test-digest-compression"),
+                acknowledgesFYIs: arguments.contains("--harklight-test-fyi-acknowledgement")) {
                 if arguments.contains("--harklight-test-reset-digest-compression") {
                     UserDefaults.standard.removeObject(forKey: FYIList.compressionPreferenceKey)
                 }
@@ -2474,7 +2475,8 @@ extension NativeAppLaunch {
                                  includeBulkReplied: Bool = false,
                                  includeInboxSortRows: Bool = false,
                                  typingLoad: Bool = false,
-                                 digestCompression: Bool = false) throws -> LivePresentationStore {
+                                 digestCompression: Bool = false,
+                                 acknowledgesFYIs: Bool = false) throws -> LivePresentationStore {
         // Typing load: the bulk Inbox, one open Chat with a long history, and
         // the saved-actions file on disk, so typing exercises real saves.
         let includeBulk = includeBulk || typingLoad
@@ -2488,6 +2490,7 @@ extension NativeAppLaunch {
         let model = ServerModelV2Store(fileURL: nil)
         let gardenKind = messageKindFixture == nil ? "" : #""message_kind":"success","#
         let museumKind = messageKindFixture == nil ? "" : #""message_kind":"blocker","#
+        let acknowledgement = acknowledgesFYIs ? #""answer_ui":{"schema":"attention-client.actions/1","actions":[{"id":"seen","label":"Acknowledge","kind":"value","value":{"acknowledgment":"seen"}}]},"# : ""
         let gardenBody = "The community garden reopened after repairs." + (digestCompression
             ? " [Garden guide](https://example.org)." + String(repeating: " Volunteers will help visitors find the new beds and share tips for the growing season.", count: 7)
             : "")
@@ -2501,7 +2504,7 @@ extension NativeAppLaunch {
             {"rev":1,"counts":{"unresolved":1},"items":[
                 {"item_id":"legacy/fyi-garden","rev":1,"sender":"app:fixture/community",
                  "request_revision":1,"created_at_ms":1700000000000,"seen":\#(gardenSeen),
-                 "message":{"message_type":"fyi",\#(gardenKind)"title":"Community garden",
+                 "message":{"message_type":"fyi",\#(gardenKind)\#(acknowledgement)"title":"Community garden",
                             "body":"\#(gardenBody)"},
                  "files":[],"chat":{"started":false},"rank":{"key":"a","score":0.9,"section":"current"}}
             ]}
@@ -2583,7 +2586,9 @@ extension NativeAppLaunch {
             : MemoryPendingActionPersistence()
         let repo = try ClientRepository(context: context, persistence: persistence)
         try repo.restoreCachedServerState(cached, context: context)
-        return try LivePresentationStore(store: repo, context: context)
+        let store = try LivePresentationStore(store: repo, context: context)
+        store.usesAcknowledgementInUITest = acknowledgesFYIs
+        return store
     }
 
     static func fyiBulkTestChanges(indices: Range<Int>, firstRevision: Int,

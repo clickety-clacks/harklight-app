@@ -883,6 +883,45 @@ final class SampleWorkspaceUITests: XCTestCase {
         assertBatchedListMotion(reduceMotion: true, expected: "ARB:;IBA:")
     }
 
+    func testAcknowledgingAnFYIClosesTheDigestGap() {
+        assertFYIAcknowledgementClosesGap(reduceMotion: false)
+    }
+
+    func testAcknowledgingAnFYIClosesTheDigestGapWithReduceMotion() {
+        assertFYIAcknowledgementClosesGap(reduceMotion: true)
+    }
+
+    private func assertFYIAcknowledgementClosesGap(reduceMotion: Bool) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-acknowledgement",
+                               reduceMotion ? "--harklight-test-reduce-motion-on"
+                                            : "--harklight-test-reduce-motion-off"]
+        app.launch()
+        defer { app.terminate() }
+        openFYIListIfNeeded(app)
+
+        let list = app.collectionViews["fyi-list"]
+        let garden = fyiHeading("Community garden", in: list)
+        let museum = fyiHeading("Museum hours", in: list)
+        XCTAssertTrue(garden.waitForExistence(timeout: 5))
+        XCTAssertTrue(museum.exists)
+        let firstPosition = garden.frame.minY
+        XCTAssertGreaterThan(museum.frame.minY, firstPosition)
+        capture("FYI digest before Acknowledge", app)
+
+        fyiGardenBody(in: app).swipeLeft()
+        let acknowledge = app.buttons["Acknowledge"].firstMatch
+        XCTAssertTrue(acknowledge.waitForExistence(timeout: 5), app.debugDescription)
+        acknowledge.tap()
+
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            !garden.exists && museum.exists && abs(museum.frame.minY - firstPosition) <= 2
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed, app.debugDescription)
+        capture("FYI digest after Acknowledge", app)
+    }
+
     private func assertBatchedListMotion(reduceMotion: Bool, expected: String) {
         let app = XCUIApplication()
         app.launchArguments = ["--attention-fixture", "--harklight-test-list-motion",
