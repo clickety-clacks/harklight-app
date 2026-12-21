@@ -24,6 +24,8 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     private let context: ProfileContext
     private let errors: any ErrorLogging
     private let meURL: URL?
+    /// Established only by an accepted enrolled read, never by a conflicting refresh.
+    private var establishedMeServerID: ExactText?
     private let onAnswerFailureDiagnostic: @MainActor @Sendable (NativeClientDiagnosticEvent) -> Void
     private let onPublished: @Sendable () -> Void
     private let onMe: @Sendable (APIMe) -> Void
@@ -93,7 +95,12 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         // If the save fails, the next launch tries again.
         _ = try? model.configureAPIVersion(HarklightAPIVersion.pin)
         meURL = directory?.appendingPathComponent("me-v2.json")
-        let savedMe = directory.flatMap(Self.savedMe(in:))
+        let savedMe = directory.flatMap {
+            Self.savedMe(in: $0, matching: context.identity, model: model.snapshot)
+        }
+        establishedMeServerID = model.snapshot.pushPrincipal.flatMap {
+            $0.personID == context.identity.personID && $0.deviceID == context.identity.deviceID ? $0.serverID : nil
+        } ?? savedMe?.pushPrincipal?.serverID
         Self.saveHandoffCaptionFeature(savedMe?.handoffCaptionsEnabled == true, model: model, errors: errors)
         let access = (transport as? ClientAPIAccess) ?? ClientAPIAccess(transport: transport)
         self.access = access
@@ -320,6 +327,20 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         return try? APIMe(json: json)
     }
 
+    /// Retain the last accepted identity for cold/archive reads as well as live refreshes.
+    public static func savedMe(in directory: URL, matching identity: ProfileIdentity,
+                               model: ServerModelV2) -> APIMe? {
+        guard let me = savedMe(in: directory) else { return nil }
+        let expectedServerID = model.pushPrincipal.flatMap {
+            $0.personID == identity.personID && $0.deviceID == identity.deviceID ? $0.serverID : nil
+        }
+        if expectedServerID != nil || model.companyMessagesHidden == true || me.pushPrincipal != nil {
+            return me.matchesEnrollment(identity, expectedServerID: expectedServerID) ? me : nil
+        }
+        // Older unbound discovery-only caches retain their ordinary behavior.
+        return me
+    }
+
     public func refreshMe(userInitiated: Bool = false) async throws -> APIMe {
         let id = UUID()
         try lock.withLock {
@@ -347,10 +368,13 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         try Task.checkCancellation()
         let me = try APIMe(json: JSONValue.parse(response.body))
         let update: (editingEnabled: Bool, resumed: Bool, scopeChanged: Bool, progressKindChanged: Bool)? = try lock.withLock {
+            let principal = me.matchesEnrollment(context.identity, expectedServerID: establishedMeServerID)
+                ? me.pushPrincipal : nil
+            guard establishedMeServerID == nil || principal != nil else { return nil }
             let wasPaused = access.state == .paused
             let previousProgressKind = access.progressKindEnabled
             guard access.applyMe(me, check: check, identity: context.identity,
-                                 expectedServerID: model.snapshot.pushPrincipal?.serverID) else { return nil }
+                                 expectedServerID: establishedMeServerID) else { return nil }
             let progressKindChanged = previousProgressKind != access.progressKindEnabled
             let sharedServerID = me.pushPrincipal?.personID == context.identity.personID
                 ? me.sharedMessagesServerID : nil
@@ -361,16 +385,16 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
                 pausedMeRead = nil
                 errors.resolve(concern: .snapshot, operation: "me")
             }
-            let principal = me.pushPrincipal.flatMap {
-                $0.personID == context.identity.personID && $0.deviceID == context.identity.deviceID ? $0 : nil
-            }
-            do {
-                try model.savePushPrincipal(principal)
-                errors.resolve(concern: .snapshot, operation: "push_identity")
-            } catch {
-                errors.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
-                    operation: "push_identity", phase: "save", reason: .api(error),
-                    initiator: .unknown, retryable: true, correlation: .request(response.requestID)))
+            if let principal {
+                establishedMeServerID = principal.serverID
+                do {
+                    try model.savePushPrincipal(principal)
+                    errors.resolve(concern: .snapshot, operation: "push_identity")
+                } catch {
+                    errors.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
+                        operation: "push_identity", phase: "save", reason: .api(error),
+                        initiator: .unknown, retryable: true, correlation: .request(response.requestID)))
+                }
             }
             if let meURL {
                 do {

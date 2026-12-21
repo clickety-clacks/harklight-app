@@ -40,7 +40,8 @@ public actor ChangeFeedSync {
         case paused(ErrorLogInitiator)
         /// The device lost access; Sync stops until it is enrolled again.
         case stopped
-        /// The account is paused; Sync stops and the held model stays readable.
+        /// The account is paused; Sync stops and the held model is retained.
+        /// Company-message visibility follows the authenticated account read.
         case accountPaused
     }
 

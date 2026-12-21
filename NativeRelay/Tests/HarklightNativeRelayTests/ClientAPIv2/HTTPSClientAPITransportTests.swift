@@ -274,6 +274,72 @@ final class HTTPSClientAPITransportTests: XCTestCase {
                        "Fresh matching active access establishes recovery even when the optional field is absent.")
     }
 
+    func testConnectionPreservesEstablishedEnrollmentAcrossSuccessiveUnmatchedMeReadsAndReopen() async throws {
+        func body(server: String?, person: String = "person", device: String = "device",
+                  state: String = "active", company: Bool? = false) throws -> Data {
+            var account: [String: Any] = ["state": state]
+            if let company { account["company_locked"] = company }
+            var value: [String: Any] = ["account": account, "features": [:], "limits": [:]]
+            if let server {
+                value["server"] = ["id": server]
+                value["principal"] = ["person_id": person, "device_id": device]
+            }
+            return try JSONSerialization.data(withJSONObject: value)
+        }
+        let replies = try [
+            body(server: "server-a", state: "paused", company: true),
+            body(server: "server-b"), body(server: "server-b", company: nil),
+            body(server: nil), body(server: "server-a", person: "different"),
+            body(server: "server-a", device: "different"),
+            body(server: "sibling-server", person: "sibling", device: "sibling-device"),
+            body(server: "server-a", company: nil)
+        ]
+        let api = transport { request in
+            let count = StubURLProtocol.seen.filter { $0.url?.path == "/v2/me" }.count
+            return .init(status: 200, chunks: [replies[min(count - 1, replies.count - 1)]])
+        }
+        defer { api.close() }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("account.example"),
+                                       personID: ExactText("person"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let connection = try ClientAPIv2Connection(transport: api, repository: repository,
+            context: context, directory: directory, errors: NoopErrorLog())
+        _ = try await connection.refreshMe()
+        let saved = try Data(contentsOf: directory.appendingPathComponent("me-v2.json"))
+        for _ in 0..<5 {
+            _ = try await connection.refreshMe()
+            XCTAssertTrue(connection.access.companyMessagesHidden)
+            XCTAssertEqual(connection.access.state, .paused)
+            XCTAssertEqual(connection.model.snapshot.pushPrincipal?.serverID, ExactText("server-a"))
+            XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("me-v2.json")), saved)
+            let cold = ClientAPIv2Connection.loadModel(in: directory).snapshot
+            XCTAssertEqual(cold.companyMessagesHidden, true)
+            XCTAssertEqual(ClientAPIv2Connection.savedMe(in: directory, matching: identity, model: cold)?
+                .pushPrincipal?.serverID, ExactText("server-a"))
+        }
+        let siblingIdentity = ProfileIdentity(trustedRelayAuthority: ExactText("sibling.example"),
+            personID: ExactText("sibling"), deviceID: ExactText("sibling-device"))
+        let siblingContext = ProfileContext(identity: siblingIdentity, transportMode: .relay)
+        let siblingRepository = try ClientRepository(context: siblingContext, persistence: MemoryPendingActionPersistence())
+        let sibling = try ClientAPIv2Connection(transport: api, repository: siblingRepository,
+            context: siblingContext, directory: directory.appendingPathComponent("sibling"), errors: NoopErrorLog())
+        _ = try await sibling.refreshMe()
+        XCTAssertFalse(sibling.access.companyMessagesHidden)
+        XCTAssertTrue(connection.access.companyMessagesHidden)
+
+        let reopened = try ClientAPIv2Connection(transport: api, repository: repository,
+            context: context, directory: directory, errors: NoopErrorLog())
+        XCTAssertTrue(reopened.access.companyMessagesHidden)
+        _ = try await reopened.refreshMe()
+        XCTAssertFalse(reopened.access.companyMessagesHidden,
+                       "Fresh matching active access restores after reopening without requiring an explicit false.")
+        XCTAssertEqual(reopened.model.snapshot.pushPrincipal?.serverID, ExactText("server-a"))
+        XCTAssertEqual(sibling.model.snapshot.pushPrincipal?.serverID, ExactText("sibling-server"))
+    }
+
     func testSharedRequestsAndBothFeedTransportsCarryTheirScope() async throws {
         let api = transport { request in
             if request.value(forHTTPHeaderField: "Accept") == "text/event-stream" {

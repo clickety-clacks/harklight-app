@@ -1050,7 +1050,8 @@ final class NativeAppLaunch {
         let (store, context) = try reopenArchivedStore(for: departure.record)
         let directory = try NativeRelayLifecycle.v2Directory(for: context.identity)
         let model = ServerModelV2Store(fileURL: directory.appendingPathComponent("server-model-v2.json"))
-        if let me = ClientAPIv2Connection.savedMe(in: directory) {
+        let savedMe = ClientAPIv2Connection.savedMe(in: directory, matching: context.identity, model: model.snapshot)
+        if let me = savedMe {
             let presentation = ServerModelV2Presentation(savedMe: me)
             let cached = try presentation.cachedState(model.snapshot, identity: context.identity)
             try store.restoreCachedServerState(cached, context: context)
@@ -1058,7 +1059,7 @@ final class NativeAppLaunch {
         let presentation = try LivePresentationStore(disconnectedStore: store, context: context,
                                                      replyItemAreaDefaults: .standard)
         presentation.companyMessagesHidden = model.snapshot.companyMessagesHidden == true ||
-            ClientAPIv2Connection.savedMe(in: directory)?.companyLock(for: context.identity,
+            savedMe?.companyLock(for: context.identity,
                 expectedServerID: model.snapshot.pushPrincipal?.serverID) == true
         return presentation
     }
@@ -1214,8 +1215,8 @@ final class NativeAppLaunch {
             // Only read the model here. Connection setup still owns model writes and publication.
             let model = ClientAPIv2Connection.loadModel(in: directory)
             let hidden = model.snapshot.companyMessagesHidden == true ||
-                ClientAPIv2Connection.savedMe(in: directory)?.companyLock(for: context.identity,
-                    expectedServerID: model.snapshot.pushPrincipal?.serverID) == true
+                ClientAPIv2Connection.savedMe(in: directory, matching: context.identity, model: model.snapshot)?
+                    .companyLock(for: context.identity, expectedServerID: model.snapshot.pushPrincipal?.serverID) == true
             return (store, fileStorage, model, hidden)
         }.value
         guard activationGeneration == generation else { return }
