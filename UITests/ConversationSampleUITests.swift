@@ -1879,6 +1879,7 @@ final class ConversationSampleUITests: XCTestCase {
     func testSendButtonAndReturnClearAcceptedLocalDiscussion() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
+        startFromInboxOnLaunch(app)
         app.launch()
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10), app.debugDescription)
         enterSearch("Thursday", in: app)
@@ -1913,6 +1914,7 @@ final class ConversationSampleUITests: XCTestCase {
     func testOrdinaryConversationSharesAdaptivePanelWithoutLiveServices() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
+        startFromInboxOnLaunch(app)
         app.launch()
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10), app.debugDescription)
         enterSearch("Thursday", in: app)
@@ -1965,6 +1967,7 @@ final class ConversationSampleUITests: XCTestCase {
     func testNoChatStateExplainsMissingThreadAndKeepsMessageActionAvailable() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
+        startFromInboxOnLaunch(app)
         app.launch()
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10), app.debugDescription)
         enterSearch("Thursday", in: app)
@@ -2011,6 +2014,7 @@ final class ConversationSampleUITests: XCTestCase {
     func testChatPanelRemovesRedundantRowsAndKeepsComposerControlsAlignedAsPromptGrows() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
+        startFromInboxOnLaunch(app)
         app.launch()
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10), app.debugDescription)
         enterSearch("Thursday", in: app)
@@ -2071,6 +2075,7 @@ final class ConversationSampleUITests: XCTestCase {
     func testAttachmentMenuOffersPhotosCameraAndFilesAndPastedImageBecomesAttachment() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
+        startFromInboxOnLaunch(app)
         app.launch()
         enterSearch("Thursday", in: app)
         let row = app.descendants(matching: .any)["request-row-sample-information-0"]
@@ -2119,6 +2124,7 @@ final class ConversationSampleUITests: XCTestCase {
     func testChatHistoryKeepsKeyboardUntilDownwardSwipe() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
+        startFromInboxOnLaunch(app)
         app.launch()
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10), app.debugDescription)
         enterSearch("Thursday", in: app)
@@ -2236,6 +2242,7 @@ final class ConversationSampleUITests: XCTestCase {
     func testCompactBackLeavesMessageButClosingChatDoesNotAbandonItsUpload() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
+        startFromInboxOnLaunch(app)
         app.launch()
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
         enterSearch("welcome", in: app)
@@ -2409,6 +2416,7 @@ final class ConversationSampleUITests: XCTestCase {
     func testConversationRevisionFileFactsAndClosureUseTheOrdinaryApp() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
+        startFromInboxOnLaunch(app)
         func open(_ id: String, search: String, closed: Bool = false) {
             app.terminate()
             app.launch()
@@ -2539,6 +2547,12 @@ final class ConversationSampleUITests: XCTestCase {
         attachment.name = "diagnostics-\(step)"
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    private func startFromInboxOnLaunch(_ app: XCUIApplication) {
+        // Debug launches with a fixture argument do not restore a message
+        // saved by an earlier journey. These cases navigate from the Inbox.
+        app.launchArguments.append("--harklight-test-fresh-workspace")
     }
 
     private func enterSearch(_ query: String, in app: XCUIApplication) {
