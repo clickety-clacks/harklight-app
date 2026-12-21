@@ -321,7 +321,7 @@ public final class ServerModelV2Store: @unchecked Sendable {
                                   companyAccessPrincipal: APIPushPrincipal? = nil) throws {
         try mutate {
             $0.accountPaused = paused ? true : nil
-            $0.companyMessagesHidden = companyMessagesHidden ? true : nil
+            $0.companyMessagesHidden = companyMessagesHidden
             if let companyAccessPrincipal { $0.companyAccessPrincipal = companyAccessPrincipal }
         }
     }
@@ -333,17 +333,17 @@ public final class ServerModelV2Store: @unchecked Sendable {
             guard me.matchesEnrollment(identity, expectedServerID: expectedServerID),
                   let principal = me.pushPrincipal else { return false }
             let hidden = me.companyMessageVisibilityHidden(for: identity, expectedServerID: expectedServerID)
-                ?? (model.companyMessagesHidden == true)
+                ?? model.companyMessagesHidden
             try mutateLocked(cursor: nil, replacingCursor: false) {
                 $0.companyAccessPrincipal = principal
-                $0.companyMessagesHidden = hidden ? true : nil
+                $0.companyMessagesHidden = hidden
             }
             return true
         }
     }
 
     public func saveCompanyMessageVisibility(hidden: Bool) throws {
-        try mutate { $0.companyMessagesHidden = hidden ? true : nil }
+        try mutate { $0.companyMessagesHidden = hidden }
     }
     public var heldCursor: UInt64? { lock.withLock { cursor } }
 
