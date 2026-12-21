@@ -631,7 +631,7 @@ struct FYIList: View {
         }, retrySeen: {
             clearActionError()
             retrySeen(item)
-        }, acknowledges: acknowledges)
+        }, acknowledges: acknowledges, removesRow: activeFYIsOnly && canCollapse(item))
     }
 }
 
@@ -671,12 +671,15 @@ struct InboxRowActionButtons: View {
     let retrySeen: () -> Void
     var dismiss: (() -> Void)? = nil
     var acknowledges = false
+    /// The row leaves this list when acknowledged. The destructive role lets
+    /// the native swipe container release the cell, so the collapse animates.
+    var removesRow = false
 
     var body: some View {
         ForEach(actions, id: \.self) { action in
             switch action {
             case .seen:
-                Button(action: markSeen) {
+                Button(role: removesRow ? .destructive : nil, action: markSeen) {
                     Label(acknowledges ? "Acknowledge" : "Seen",
                           systemImage: acknowledges ? "checkmark" : "eye")
                 }
