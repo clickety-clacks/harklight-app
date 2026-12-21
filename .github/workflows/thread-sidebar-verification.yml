@@ -16,11 +16,14 @@ jobs:
             tests: >-
               HarklightUITests/InboxThreadNavigationUITests/testIPhoneBackThroughThreadAndInbox
               HarklightUITests/InboxThreadNavigationUITests/testIPhoneReopensInboxFromRepeatedThreadVisits
+              HarklightUITests/InboxThreadNavigationUITests/testCompletedThreadInReplied
           - device: iPad
             tests: >-
               HarklightUITests/InboxThreadNavigationUITests/testIPadThreadAndStandaloneMessage
               HarklightUITests/InboxThreadNavigationUITests/testIPadReopensInboxWithSidebarButtonAndEdgeSwipe
               HarklightUITests/InboxThreadNavigationUITests/testIPadReopensOverlayAfterAnswersAndMailboxSwitches
+              HarklightUITests/InboxThreadNavigationUITests/testCompletedThreadInReplied
+              HarklightUITests/InboxThreadNavigationUITests/testRepliedThreadGathersAfterCachedAcknowledgmentRefreshes
           - device: DuoViewport
             tests: >-
               HarklightUITests/InboxThreadNavigationUITests/testDuoStandaloneReopensInboxOnFirstNativeAction
@@ -30,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 9074117e9a752ce8cc91517053ae4bdf9a893d58
+          ref: 010d211fad0962733e2a9ebafb98b8502f1f8053
       - name: Record source revision
         run: git rev-parse HEAD
       - run: brew install xcodegen
