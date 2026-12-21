@@ -307,7 +307,8 @@ final class HTTPSClientAPITransportTests: XCTestCase {
                 "principal": ["person_id": "person", "device_id": "device"],
                 "account": account, "features": [:], "limits": [:]])
         }
-        for recovered in [false, true] {
+        // Active -> held, held contact edit, and held -> active, in either completion order.
+        for (initiallyActive, recovered) in [(true, false), (false, false), (false, true)] {
             for contactCompletesFirst in [true, false] {
                 let firstEntered = expectation(description: "earlier contact request entered")
                 let laterEntered = expectation(description: "later access request entered")
@@ -315,7 +316,8 @@ final class HTTPSClientAPITransportTests: XCTestCase {
                 defer { gates.forEach { $0.release() } }
                 let laterBody = try body(name: recovered ? nil : "Current company help", active: recovered)
                 let transport = OverlappingCompanyMeTransport(
-                    bodies: try [body(name: "Original help"), body(name: "Edited help"), laterBody],
+                    bodies: try [body(name: initiallyActive ? nil : "Original help", active: initiallyActive),
+                                 body(name: initiallyActive ? nil : "Edited help", active: initiallyActive), laterBody],
                     entered: [firstEntered, laterEntered], gates: gates)
                 let identity = ProfileIdentity(trustedRelayAuthority: ExactText("https://company.example.test"),
                                                personID: ExactText("person"), deviceID: ExactText("device"))
@@ -333,8 +335,9 @@ final class HTTPSClientAPITransportTests: XCTestCase {
                 if contactCompletesFirst {
                     gates[0].release()
                     _ = try await earlier.value
-                    XCTAssertEqual(connection.access.companySignInContact, APICompanySignInContact(name: "Edited help"))
-                    XCTAssertTrue(connection.access.companyMessagesHidden)
+                    XCTAssertEqual(connection.access.companySignInContact,
+                                   APICompanySignInContact(name: initiallyActive ? nil : "Edited help"))
+                    XCTAssertEqual(connection.access.companyMessagesHidden, !initiallyActive)
                     gates[1].release()
                     _ = try await later.value
                 } else {
@@ -347,9 +350,11 @@ final class HTTPSClientAPITransportTests: XCTestCase {
                 XCTAssertEqual(connection.access.companyMessagesHidden, !recovered)
                 XCTAssertEqual(connection.access.companySignInContact, expected)
                 XCTAssertEqual(connection.model.snapshot.companySignInContact, expected)
+                XCTAssertEqual(connection.model.snapshot.companyMessagesHidden, !recovered)
                 let saved = try XCTUnwrap(ClientAPIv2Connection.savedMe(in: directory,
                     matching: identity, model: connection.model.snapshot))
                 XCTAssertEqual(saved.accountState, recovered ? "active" : "paused")
+                XCTAssertEqual(saved.companyLocked, !recovered)
                 XCTAssertEqual(saved.companySignInContact, expected,
                                "Older metadata cannot replace the later matching response.")
             }
