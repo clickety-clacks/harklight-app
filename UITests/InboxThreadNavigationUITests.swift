@@ -110,18 +110,50 @@ final class InboxThreadNavigationUITests: XCTestCase {
         let app = launch(scenario: "--harklight-test-completed-thread")
         defer { app.terminate() }
 
-        workspaceTab("Replied", in: app).tap()
-        XCTAssertTrue(app.buttons["replied-fyi"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(row("done-color", in: app).exists)
-        capture(isPad ? "ipad-done-baseline" : "iphone-done-baseline")
+        let groups = app.descendants(matching: .any).matching(identifier: "replied-thread-row")
+        XCTAssertTrue(row("done-mixed-open", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(groups.firstMatch.exists)
 
-        open("done-color", in: app)
-        assertMessage("Thread view test — choose a color", in: app)
+        workspaceTab("Replied", in: app).tap()
+        let group = groups.firstMatch
+        XCTAssertTrue(group.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertTrue(group.label.contains("Thread view test"))
+        XCTAssertTrue(group.label.contains("4 messages"))
+        XCTAssertFalse(app.buttons["replied-fyi"].exists)
+        XCTAssertFalse(row("done-color", in: app).exists)
+        XCTAssertTrue(row("done-standalone", in: app).exists)
+        XCTAssertTrue(row("done-mixed-answered", in: app).exists)
+        capture(isPad ? "ipad-done-grouped" : "iphone-done-grouped")
+
+        group.tap()
+        assertMessage("Thread view test — follow-up", in: app)
         if !isPad { goBack(in: app) }
         let thread = threadList(in: app)
         XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
         assertCompletedTimeline(in: thread)
-        capture(isPad ? "ipad-done-baseline-timeline" : "iphone-done-baseline-timeline")
+        assertCurrent("done-followup", in: thread)
+        capture(isPad ? "ipad-done-grouped-timeline" : "iphone-done-grouped-timeline")
+
+        for (id, title) in [("done-color", "choose a color"), ("done-second", "second note"), ("done-first", "first note")] {
+            row(id, in: thread).tap()
+            assertMessage("Thread view test — " + title, in: app)
+            if !isPad { goBack(in: app) }
+            XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+            assertCurrent(id, in: thread)
+        }
+
+        if isPad { showSidebar(in: app) } else { goBack(in: app) }
+        XCTAssertTrue(group.waitForExistence(timeout: 5))
+        XCTAssertTrue(group.isHittable)
+        open("done-standalone", in: app)
+        assertMessage("Standalone answer", in: app)
+        if !isPad { goBack(in: app) }
+        XCTAssertFalse(thread.isHittable)
+        open("done-mixed-answered", in: app)
+        assertMessage("Workshop answer", in: app)
+        if !isPad { goBack(in: app) }
+        XCTAssertTrue(row("done-mixed-open", in: thread).waitForExistence(timeout: 5))
     }
 
     private func assertCompletedTimeline(in thread: XCUIElement) {
