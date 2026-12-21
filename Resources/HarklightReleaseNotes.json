@@ -845,7 +845,7 @@
           "id": "reopen-inbox-from-standalone-message",
           "symbol": "sidebar.left",
           "title": "Reopen Inbox from a message on a wide screen",
-          "detail": "When a message has no thread, the sidebar button opens Inbox directly. On a large iPad in landscape, a threaded message shows Inbox, its thread and the message together, and the sidebar button hides or shows Inbox. On a narrower wide screen, such as an unfolded phone, a threaded message opens full width and its thread opens in the Inbox column: the sidebar button shows the thread, and Back shows Inbox. The message and thread stay open when you fold or unfold."
+          "detail": "When a message has no thread, the sidebar button opens Inbox directly. On a large iPad in landscape, a threaded message shows Inbox, its thread and the message together, and the sidebar button hides or shows Inbox. On a narrower wide screen, such as an unfolded phone, a threaded message opens full width and its thread opens in the Inbox column: the sidebar button shows the thread, and Back shows Inbox."
         },
         {
           "id": "retracted-chat-unsent-discussion",
