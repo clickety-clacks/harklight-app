@@ -1,7 +1,7 @@
 name: Verify build 660 thread sidebar
 on:
   push:
-    branches: [tmp-thread-sidebar-660]
+    branches: [tmp-thread-sidebar-answer-660]
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        device: [iPhone, iPad]
+        device: [iPad]
     steps:
       - uses: actions/checkout@v4
       - name: Record source revision
@@ -43,9 +43,7 @@ jobs:
       - run: Scripts/verify.sh build
       - name: Test thread sidebar navigation
         env:
-          HARKLIGHT_ONLY_TESTING: >-
-            HarklightUITests/InboxThreadNavigationUITests/testIPhoneReopensInboxFromRepeatedThreadVisits
-            HarklightUITests/InboxThreadNavigationUITests/testIPadReopensInboxWithSidebarButtonAndEdgeSwipe
+          HARKLIGHT_ONLY_TESTING: HarklightUITests/InboxThreadNavigationUITests/testIPadReopensOverlayAfterAnswersAndMailboxSwitches
         run: Scripts/verify.sh test
       - name: Export test screenshots
         if: always()

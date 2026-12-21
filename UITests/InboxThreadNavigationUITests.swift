@@ -168,10 +168,54 @@ final class InboxThreadNavigationUITests: XCTestCase {
         assertMessage("Visitor hours", in: app)
     }
 
-    private func launch(appearance: String = "light") -> XCUIApplication {
+    func testIPadReopensOverlayAfterAnswersAndMailboxSwitches() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Requires iPad.") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch(extraArguments: ["--harklight-ui-diagnostics", "--harklight-test-overlay",
+                                          "--harklight-test-settle-thread-answer"])
+        defer { app.terminate() }
+        let sidebar = app.collectionViews.containing(.any, identifier: "request-row-standalone").firstMatch
+        let standalone = row("standalone", in: sidebar)
+
+        for (id, title) in [("thread-open", "Workshop update"), ("thread-next", "Workshop agenda")] {
+            if !standalone.isHittable { showSidebar(in: app) }
+            let source = row(id, in: sidebar)
+            XCTAssertTrue(source.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+            source.tap()
+            assertMessage(title, in: app)
+            let noComment = app.buttons["request-no-comment"]
+            XCTAssertTrue(noComment.waitForExistence(timeout: 5), app.debugDescription)
+            noComment.tap()
+            app.buttons["request-finish"].tap()
+            let accepted = app.descendants(matching: .any)["request-answered"].firstMatch
+            capture("ipad-overlay-after-answer-" + id)
+            XCTAssertTrue(accepted.waitForExistence(timeout: 5), app.debugDescription)
+
+            showSidebar(in: app)
+            capture("ipad-overlay-reopened-" + id)
+            XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+            XCTAssertFalse(source.isHittable)
+
+            workspaceTab("Replied", in: app).tap()
+            let replied = app.collectionViews.containing(.any, identifier: "request-row-thread-answered").firstMatch
+            let completed = row(id, in: replied)
+            XCTAssertTrue(completed.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+            completed.tap()
+            assertMessage(title, in: app)
+            showSidebar(in: app)
+            capture("ipad-overlay-reopened-replied-" + id)
+            XCTAssertTrue(completed.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+
+            workspaceTab("Inbox", in: app).tap()
+            if !standalone.isHittable { showSidebar(in: app) }
+            XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        }
+    }
+
+    private func launch(appearance: String = "light", extraArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-thread-navigation",
-                               "--harklight-message-kind-acceptance"]
+                               "--harklight-message-kind-acceptance"] + extraArguments
         app.launchEnvironment["HARKLIGHT_MESSAGE_KIND_TEST_APPEARANCE"] = appearance
         app.launch()
         return app
