@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "retracted-chat-unsent-discussion",
+          "symbol": "bubble.left",
+          "title": "Read your unsent Chat note after a retraction",
+          "detail": "When an agent retracts a message, a Chat note you hadn't sent stays readable in its closed Chat. It can't be edited or sent."
+        },
+        {
           "id": "short-supersedes-links",
           "symbol": "link",
           "title": "Short Supersedes links",
