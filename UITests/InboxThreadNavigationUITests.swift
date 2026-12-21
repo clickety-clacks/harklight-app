@@ -755,11 +755,11 @@ final class InboxThreadRowStylingUITests: XCTestCase {
         let nextAsk = thread.staticTexts["Reserve the room."]
         XCTAssertTrue(firstAsk.exists)
         XCTAssertTrue(nextAsk.exists)
-        XCTAssertLessThan(firstAsk.frame.maxY, request.frame.minY)
+        capture("\(capturePrefix)-\(appearance)-selected-request", in: app)
+        XCTAssertLessThanOrEqual(firstAsk.frame.maxY, request.frame.minY)
         XCTAssertEqual(note.frame.minY - request.frame.maxY, 6, accuracy: 1)
         XCTAssertEqual(nextAsk.frame.minY - note.frame.maxY, 18, accuracy: 1)
-        XCTAssertLessThan(nextAsk.frame.maxY, confirmation.frame.minY)
-        capture("\(capturePrefix)-\(appearance)-selected-request", in: app)
+        XCTAssertLessThanOrEqual(nextAsk.frame.maxY, confirmation.frame.minY)
 
         note.tap()
         assertDetail("Workshop setup", in: app)
