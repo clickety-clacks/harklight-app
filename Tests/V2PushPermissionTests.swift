@@ -55,6 +55,29 @@ final class V2PushPermissionTests: XCTestCase {
         await transport.setMeResponse(#"{"server":{"id":"server-a"},"principal":{"person_id":"person","device_id":"device"},"account":{"state":"paused","company_locked":true},"features":{},"limits":{}}"#)
         let connection = try ClientAPIv2Connection(transport: transport, repository: repository,
             context: context, directory: directory, errors: NoopErrorLog())
+        await transport.setInboxPaused(true)
+        do { _ = try await connection.access.send(.get("/v2/inbox")); XCTFail("Expected ordinary pause") }
+        catch let error as APIError { XCTAssertEqual(error.token, .accountPaused) }
+        XCTAssertNil(connection.model.snapshot.companyMessagesHidden, "An ordinary legacy pause preserves unknown.")
+        await transport.setInboxPaused(false)
+        for company in ["", ",\"company_locked\":false"] {
+            await transport.setMeResponse("{\"server\":{\"id\":\"server-a\"},\"principal\":{\"person_id\":\"person\",\"device_id\":\"device\"},\"account\":{\"state\":\"paused\"" + company + "},\"features\":{},\"limits\":{}}")
+            _ = try await connection.refreshMe()
+            XCTAssertNil(connection.model.snapshot.companyMessagesHidden, "Omitted or false without active is no visibility decision.")
+        }
+        let previousMe = try Data(contentsOf: directory.appendingPathComponent("me-v2.json"))
+        let modelURL = directory.appendingPathComponent("server-model-v2.json")
+        let previousModel = try Data(contentsOf: modelURL)
+        try FileManager.default.removeItem(at: modelURL)
+        try FileManager.default.createDirectory(at: modelURL, withIntermediateDirectories: false)
+        await transport.setMeResponse(#"{"server":{"id":"server-a"},"principal":{"person_id":"person","device_id":"device"},"account":{"state":"paused","company_locked":true},"features":{},"limits":{}}"#)
+        _ = try await connection.refreshMe()
+        XCTAssertNil(connection.model.snapshot.companyMessagesHidden, "A failed durable write leaves the prior model decision intact.")
+        XCTAssertFalse(connection.access.companyMessagesHidden)
+        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("me-v2.json")), previousMe,
+                       "Discovery is not published ahead of the failed durable access decision.")
+        try FileManager.default.removeItem(at: modelURL)
+        try previousModel.write(to: modelURL)
         _ = try await connection.refreshMe()
         XCTAssertEqual(connection.model.snapshot.companyAccessPrincipal?.serverID, ExactText("server-a"))
         XCTAssertTrue(connection.access.companyMessagesHidden)
@@ -477,12 +500,17 @@ private actor V2PermissionTransport: ClientAPITransport {
     }
 
     private var meResponse: String?
+    private var inboxPaused = false
+    func setInboxPaused(_ value: Bool) { inboxPaused = value }
     func setMeResponse(_ response: String) { meResponse = response }
 
     func send(_ request: APIRequest) async throws -> APIResponse {
         if request.path == "/v2/me" {
             if let meResponse { return reply(meResponse) }
             return reply(#"{"account":{"state":"active"},"features":{},"limits":{},"server":{"id":"server"},"principal":{"person_id":"person","device_id":"device"}}"#)
+        }
+        if request.path == "/v2/inbox", inboxPaused {
+            throw APIError(status: 403, token: .accountPaused, retryable: false, requestID: nil)
         }
         if request.path == "/v2/inbox" { return reply(#"{"rev":0,"items":[],"counts":{"unresolved":0}}"#) }
         if request.path == "/v2/settings" { settingsReads += 1 }

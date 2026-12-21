@@ -16,7 +16,7 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
     private let lock = NSLock()
     private var updateRequired = false
     private var current: ClientAPIAccessState = .available
-    private var messagesHiddenForCompanyLock = false
+    private var companyVisibilityDecision: Bool?
     private var companyAccessPrincipal: APIPushPrincipal?
     private var closed = false
     private var generation = 0
@@ -40,7 +40,7 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
     }
 
     public var state: ClientAPIAccessState { lock.withLock { current } }
-    public var companyMessagesHidden: Bool { lock.withLock { messagesHiddenForCompanyLock } }
+    public var companyMessagesHidden: Bool { lock.withLock { companyVisibilityDecision == true } }
     public var requiresAppUpdate: Bool { lock.withLock { updateRequired } }
 
     private static func requiresAppUpdate(minimum: Int?) -> Bool {
@@ -89,12 +89,12 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
         lock.withLock {
             self.model = model
             self.errors = errors
-            messagesHiddenForCompanyLock = model.snapshot.restoredCompanyMessagesHidden(cachedCompanyLocked: savedCompanyLocked)
+            companyVisibilityDecision = model.snapshot.companyMessagesHidden
+                ?? (savedCompanyLocked == true ? true : nil)
             companyAccessPrincipal = model.snapshot.companyAccessPrincipal
         }
         let paused = model.snapshot.accountPaused == true || savedMePaused
-        update(paused ? .paused : nil, companyMessagesHidden: model.snapshot.restoredCompanyMessagesHidden(
-                   cachedCompanyLocked: savedCompanyLocked),
+        update(paused ? .paused : nil,
                acceptedCompanyPrincipal: savedCompanyPrincipal)
     }
 
@@ -133,29 +133,31 @@ public final class ClientAPIAccess: ClientAPITransport, @unchecked Sendable {
                     return (false, false, nil, errors)
                 }
                 latestMeCheck = meCheck.number
+            }
+            let next = next ?? current
+            let decision = companyMessagesHidden ?? companyVisibilityDecision
+            let principal = acceptedCompanyPrincipal ?? companyAccessPrincipal
+            let changed = current != next || decision != companyVisibilityDecision || principal != companyAccessPrincipal
+            if changed, next != .revoked {
+                do {
+                    try model?.saveAccountAccess(paused: next == .paused, companyMessagesHidden: decision,
+                                                 companyAccessPrincipal: principal)
+                } catch {
+                    // Do not accept discovery or publish a decision the model did not retain.
+                    return (false, false, error, errors)
+                }
+            }
+            if meCheck != nil {
                 if let progressKindEnabled { progressKind = progressKindEnabled }
                 appUpdateChanged = updateRequired != requiresAppUpdate
                 updateRequired = requiresAppUpdate
             }
-            let next = next ?? current
-            let hidden = companyMessagesHidden ?? messagesHiddenForCompanyLock
-            let principal = acceptedCompanyPrincipal ?? companyAccessPrincipal
-            guard current != next || hidden != messagesHiddenForCompanyLock || principal != companyAccessPrincipal else {
-                return (true, false, nil, errors)
-            }
+            guard changed else { return (true, false, nil, errors) }
             current = next
-            messagesHiddenForCompanyLock = hidden
+            companyVisibilityDecision = decision
             companyAccessPrincipal = principal
             generation += 1
-            do {
-                if next != .revoked {
-                    try model?.saveAccountAccess(paused: next == .paused, companyMessagesHidden: hidden,
-                                                 companyAccessPrincipal: principal)
-                }
-                return (true, true, nil, errors)
-            } catch {
-                return (true, true, error, errors)
-            }
+            return (true, true, nil, errors)
         }
         if let error = result.saveError {
             result.errors.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,

@@ -317,7 +317,7 @@ public final class ServerModelV2Store: @unchecked Sendable {
     public func saveAccountPause(_ paused: Bool) throws {
         try mutate { $0.accountPaused = paused ? true : nil }
     }
-    public func saveAccountAccess(paused: Bool, companyMessagesHidden: Bool,
+    public func saveAccountAccess(paused: Bool, companyMessagesHidden: Bool?,
                                   companyAccessPrincipal: APIPushPrincipal? = nil) throws {
         try mutate {
             $0.accountPaused = paused ? true : nil
