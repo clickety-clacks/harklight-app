@@ -30,6 +30,37 @@ final class HarklightUITests: XCTestCase {
         }
     }
 
+    func testSelectedServerCompanyOfferKeepsOwnerCodeConditional() async throws {
+        for (company, ownerCode) in [(false, true), (true, true), (true, false)] {
+            let host = try SignInLoopbackHost(personID: "server-company-person", captureMethods: true,
+                                             companyEnabled: company, ownerCodeEnabled: ownerCode)
+            defer { host.close() }
+            let app = try await launchSignup(host)
+            defer { app.terminate() }
+            try selectServer("https://localhost:\(host.portForCapture)", in: app)
+            XCTAssertTrue(app.descendants(matching: .any)["sign-in-server-destination"].firstMatch.waitForExistence(timeout: 15), app.debugDescription)
+            XCTAssertEqual(app.buttons["sign-in-server-company"].exists, company)
+            XCTAssertEqual(app.secureTextFields["sign-in-code"].exists, ownerCode)
+            XCTAssertFalse(app.buttons["hosted-sign-up"].exists)
+            app.buttons["Change server"].tap()
+            XCTAssertTrue(app.textFields["sign-in-server"].waitForExistence(timeout: 10))
+            XCTAssertFalse(app.buttons["sign-in-server-company"].exists)
+            app.buttons["Sign-in options"].tap()
+            XCTAssertTrue(app.buttons["Sign in with an invite"].waitForExistence(timeout: 10))
+        }
+    }
+
+    private func selectServer(_ origin: String, in app: XCUIApplication) throws {
+        let entry = app.buttons["Sign in to a Server"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 15), app.debugDescription)
+        entry.tap()
+        let address = app.textFields["sign-in-server"]
+        XCTAssertTrue(address.waitForExistence(timeout: 10), app.debugDescription)
+        address.tap()
+        address.typeText(origin)
+        app.buttons["Continue"].tap()
+    }
+
     /// Opt-in visual evidence for the approved sign-in flow; uses only the local TLS fixture.
     func testCaptureApprovedSignInScreens() async throws {
         guard ProcessInfo.processInfo.environment["HARKLIGHT_CAPTURE_SIGNIN"] == "1" else {
@@ -549,6 +580,55 @@ final class HarklightUITests: XCTestCase {
         if testRun?.totalFailureCount == 0 {
             print("Hosted company handoff receipt: native-company-assertions")
         }
+    }
+
+    func testServerCompanySignInAndColdRelaunchAgainstIsolatedStack() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let origin = environment["HARKLIGHT_SERVER_FIXTURE_ORIGIN"],
+              let attempt = environment["HARKLIGHT_E2E_SIGNUP_ATTEMPT"] else {
+            throw XCTSkip("Requires the isolated packaged Server and company browser coordinator.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-real-sign-in", "--harklight-test-no-apns",
+                               "--harklight-test-signup-handoff"]
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = "Harklight.server-company-ui." + UUID().uuidString
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = origin
+        app.launchEnvironment["HARKLIGHT_E2E_SIGNUP_ATTEMPT"] = attempt
+        app.launch()
+        defer { app.terminate() }
+        try selectServer(origin, in: app)
+        let company = app.buttons["sign-in-server-company"]
+        XCTAssertTrue(company.waitForExistence(timeout: 20), "The selected Server must advertise company sign-in.")
+        company.tap()
+        // The external coordinator verifies the exact selected origin, original
+        // transaction, provider return and intended real Server person/device.
+        saveAccountName(in: app, timeout: 180)
+        verifyHostedInbox(in: app, question: environment["HARKLIGHT_SERVER_FIXTURE_QUESTION"])
+        verifyHostedColdRelaunch(in: app)
+    }
+
+    func testServerOwnerCodeAndColdRelaunchAgainstIsolatedStack() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let origin = environment["HARKLIGHT_SERVER_FIXTURE_ORIGIN"],
+              let ownerCode = environment["HARKLIGHT_SERVER_FIXTURE_OWNER_CODE"] else {
+            throw XCTSkip("Requires the isolated packaged Server with company sign-in off and a synthetic owner code.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-real-sign-in", "--harklight-test-no-apns"]
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = "Harklight.server-code-ui." + UUID().uuidString
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = origin
+        app.launch()
+        defer { app.terminate() }
+        try selectServer(origin, in: app)
+        let code = app.secureTextFields["sign-in-code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(app.buttons["sign-in-server-company"].exists)
+        code.tap()
+        code.typeText(ownerCode)
+        app.buttons["Sign in"].tap()
+        saveAccountName(in: app, timeout: 60)
+        verifyHostedInbox(in: app, question: environment["HARKLIGHT_SERVER_FIXTURE_QUESTION"])
+        verifyHostedColdRelaunch(in: app)
     }
 
     func testHostedEmailCodeAndColdRelaunchAgainstIsolatedStack() async throws {
@@ -2718,6 +2798,7 @@ private final class SignInLoopbackHost: @unchecked Sendable {
     private let deviceID: String
     private let captureMethods: Bool
     private let companyEnabled: Bool
+    private let ownerCodeEnabled: Bool
     private let offersAccountChoice: Bool
     private let interruptFirstRedemption: Bool
     private let signupMode: Int?
@@ -2773,11 +2854,12 @@ private final class SignInLoopbackHost: @unchecked Sendable {
 
     init(personID: String, displayName: String? = nil, email: String? = nil, deviceID: String = "ui-device",
          offersAccountChoice: Bool = false, interruptFirstRedemption: Bool = false, signupMode: Int? = nil, captureMethods: Bool = false,
-         companyEnabled: Bool = false, inboxTitle: String? = nil, unseenCount: Int? = nil) throws {
+         companyEnabled: Bool = false, ownerCodeEnabled: Bool = true, inboxTitle: String? = nil, unseenCount: Int? = nil) throws {
         self.inboxTitle = inboxTitle
         self.unseenCount = unseenCount
         self.captureMethods = captureMethods
         self.companyEnabled = companyEnabled
+        self.ownerCodeEnabled = ownerCodeEnabled
         self.signupMode = signupMode
         self.personID = personID
         self.displayName = displayName
@@ -2892,7 +2974,7 @@ private final class SignInLoopbackHost: @unchecked Sendable {
             replyJSON(connection, status: "200 OK", response: ["page": "Hosted account deletion fixture"])
             return
         case "/v2/auth/methods" where captureMethods:
-            response = ["methods": ["email_code", "owner_code", "passkey"] + (companyEnabled ? ["company"] : [])]
+            response = ["methods": ["email_code", "passkey"] + (ownerCodeEnabled ? ["owner_code"] : []) + (companyEnabled ? ["company"] : [])]
         case "/v2/auth/transactions":
             let reference = lock.withLock {
                 if signupMode != nil {
