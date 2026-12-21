@@ -2490,7 +2490,8 @@ extension NativeAppLaunch {
         let model = ServerModelV2Store(fileURL: nil)
         let gardenKind = messageKindFixture == nil ? "" : #""message_kind":"success","#
         let museumKind = messageKindFixture == nil ? "" : #""message_kind":"blocker","#
-        let acknowledgement = acknowledgesFYIs ? #""answer_ui":{"schema":"attention-client.actions/1","actions":[{"id":"seen","label":"Acknowledge","kind":"value","value":{"acknowledgment":"seen"}}]},"# : ""
+        // The wire action remains Seen. The negotiated API presents it as Acknowledge.
+        let acknowledgement = acknowledgesFYIs ? #""answer_ui":{"schema":"attention-client.actions/1","actions":[{"id":"seen","label":"Seen","kind":"value","value":{"acknowledgment":"seen"}}]},"# : ""
         let gardenBody = "The community garden reopened after repairs." + (digestCompression
             ? " [Garden guide](https://example.org)." + String(repeating: " Volunteers will help visitors find the new beds and share tips for the growing season.", count: 7)
             : "")
