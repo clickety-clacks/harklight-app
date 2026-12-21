@@ -5,18 +5,23 @@ import AttentionDomain
 /// often an opaque ID, which is never shown.
 enum InboxThreadHeading {
     static func text(name: ExactText, timeline: InboxThreadTimeline?) -> String? {
-        if !isOpaqueID(name.rawValue) { return name.rawValue }
+        if !name.rawValue.isEmpty, !isOpaqueID(name.rawValue) { return name.rawValue }
         return oldestTitle(in: timeline)
     }
 
-    /// A UUID, or a run of 16 or more hex characters with dashes allowed.
+    /// A UUID (any case), or only hex digits and dashes with at least 16 hex
+    /// digits. Surrounding whitespace is ignored for the test, as on Web.
     static func isOpaqueID(_ value: String) -> Bool {
-        let hex = Set("0123456789abcdefABCDEF")
-        let uuid = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
-        if value.wholeMatch(of: uuid) != nil { return true }
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isHexRun = !trimmed.isEmpty && trimmed.allSatisfy { $0 == "-" || hex.contains($0) }
-        return isHexRun && trimmed.filter { $0 != "-" }.count >= 16
+        let id = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hexDigits = id.filter { $0 != "-" }
+        guard hexDigits.count >= 16 else { return false }
+        return id.allSatisfy { $0 == "-" || $0.isHexDigit }
+    }
+
+    /// The completed-thread row shows its newest message's title, never the
+    /// thread value. Web's row shows "Message" when there is no title.
+    static func rowTitle(newest: InboxRequestRow) -> String {
+        newest.title.isEmpty ? String(localized: "Message") : newest.title
     }
 
     /// Entries run newest first, so the oldest message is the last one.

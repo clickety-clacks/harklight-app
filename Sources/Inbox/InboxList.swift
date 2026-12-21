@@ -398,7 +398,7 @@ private struct CompletedThreadRow: View {
         let palette = HarklightDesignSystem.palette(for: colorScheme)
         NavigationLink(value: group.selection) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: group.id.name.rawValue)
+                Text(verbatim: InboxThreadHeading.rowTitle(newest: group.newest))
                     .harklightType(.rowTitle, scalesWithMessageText: true)
                 Group {
                     if group.members.count == 1 {
