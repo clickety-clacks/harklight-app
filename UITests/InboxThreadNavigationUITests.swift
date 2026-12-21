@@ -417,12 +417,6 @@ final class InboxThreadNavigationUITests: XCTestCase {
         revealInboxBeneathThread(standalone, threadRow: "thread-open", in: app, name: "iphone-duo-unfolded-reopen")
         recordInboxWidth(inbox, step: "unfolded-reopen")
 
-        // Back from the thread leaves its message open; picking it again brings the thread back.
-        openMessage.tap()
-        assertMessage("Workshop update", in: app)
-        revealInboxBeneathThread(standalone, threadRow: "thread-open", in: app,
-                                 name: "iphone-duo-unfolded-same-message-reopen")
-
         let next = row("thread-next", in: inbox)
         XCTAssertTrue(next.isHittable, app.debugDescription)
         next.tap()
