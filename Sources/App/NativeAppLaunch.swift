@@ -1049,14 +1049,16 @@ final class NativeAppLaunch {
     private func makeDisconnectedPresentation(for departure: NativeAccountDeparture) throws -> LivePresentationStore {
         let (store, context) = try reopenArchivedStore(for: departure.record)
         let directory = try NativeRelayLifecycle.v2Directory(for: context.identity)
+        let model = ServerModelV2Store(fileURL: directory.appendingPathComponent("server-model-v2.json"))
         if let me = ClientAPIv2Connection.savedMe(in: directory) {
-            let model = ServerModelV2Store(fileURL: directory.appendingPathComponent("server-model-v2.json"))
             let presentation = ServerModelV2Presentation(savedMe: me)
             let cached = try presentation.cachedState(model.snapshot, identity: context.identity)
             try store.restoreCachedServerState(cached, context: context)
         }
-        return try LivePresentationStore(disconnectedStore: store, context: context,
-                                        replyItemAreaDefaults: .standard)
+        let presentation = try LivePresentationStore(disconnectedStore: store, context: context,
+                                                     replyItemAreaDefaults: .standard)
+        presentation.companyMessagesHidden = model.snapshot.companyMessagesHidden == true
+        return presentation
     }
 
     private func reopenArchivedStore(for record: NativeEnrollmentRecord) throws -> (ClientRepository, ProfileContext) {
@@ -1218,6 +1220,7 @@ final class NativeAppLaunch {
             replyItemAreaDefaults: .standard, conversationFiles: fileStorage)
         guard activationGeneration == generation else { return }
         let presentation = activation.presentation
+        presentation.companyMessagesHidden = initialModel.snapshot.companyMessagesHidden == true
         let log = ErrorLogStore(fileURL: directory.appendingPathComponent("error-log-v2.json"),
                                 build: Self.errorLogBuild())
         let accountLabel = activeEnrollmentRecord?.errorLogAccountLabel(among: signedInAccounts)

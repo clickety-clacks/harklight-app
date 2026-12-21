@@ -43,6 +43,30 @@ extension ServerModelV2Store {
 }
 
 final class ServerModelV2Tests: XCTestCase {
+    func testCompanyVisibilityRetainsSavedContentAndCursorAcrossReopen() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = ServerModelV2Store(fileURL: url)
+        let item = try APIItem(json: V2Fixture.json(V2Fixture.item("held", rev: 2, rankKey: "a")))
+        try store.rebaseline(items: [item], counts: APICounts(unresolved: 1), position: 10)
+        let held = store.snapshot
+
+        try store.saveCompanyMessageVisibility(hidden: true)
+        let reopened = ServerModelV2Store(fileURL: url)
+        XCTAssertEqual(reopened.snapshot.companyMessagesHidden, true)
+        XCTAssertEqual(reopened.snapshot.items, held.items)
+        XCTAssertEqual(reopened.snapshot.entries, held.entries)
+        XCTAssertEqual(reopened.heldCursor, 10)
+
+        try reopened.saveCompanyMessageVisibility(hidden: false)
+        let restored = ServerModelV2Store(fileURL: url)
+        XCTAssertNotEqual(restored.snapshot.companyMessagesHidden, true)
+        XCTAssertEqual(restored.snapshot.items, held.items)
+        XCTAssertEqual(restored.heldCursor, 10)
+        XCTAssertNotEqual(ServerModelV2Store(fileURL: nil).snapshot.companyMessagesHidden, true,
+                          "Another profile has independent visibility state.")
+    }
+
     func testAnotherAPIVersionReadsTheInboxAfreshOnce() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

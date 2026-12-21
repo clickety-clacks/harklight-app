@@ -20,6 +20,9 @@ public struct ServerModelV2: Equatable, Codable, Sendable {
         pushRoutingDisabled == true ? nil : settings?.push?.bindingID
     }
     public internal(set) var accountPaused: Bool?
+    /// A known company restriction hides presentation, without removing held data.
+    /// Nil preserves the behavior of caches predating the company access contract.
+    public internal(set) var companyMessagesHidden: Bool?
     public internal(set) var gate = RevGate()
     /// Items whose entries were read (the person opened them). Feed entries
     /// of other items are not kept; opening an item reads its entries.
@@ -306,6 +309,9 @@ public final class ServerModelV2Store: @unchecked Sendable {
 
     public func saveAccountPause(_ paused: Bool) throws {
         try mutate { $0.accountPaused = paused ? true : nil }
+    }
+    public func saveCompanyMessageVisibility(hidden: Bool) throws {
+        try mutate { $0.companyMessagesHidden = hidden ? true : nil }
     }
     public var heldCursor: UInt64? { lock.withLock { cursor } }
 

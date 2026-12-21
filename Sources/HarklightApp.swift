@@ -202,6 +202,7 @@ private struct InboxIconBadgeSync: View {
     /// a whole-app local example badges its own inbox. No inbox means no badge.
     private var count: Int {
         if let store = launch.inboxPresentation {
+            guard !store.companyMessagesHidden else { return 0 }
             return InboxBadge.count(requests: store.inboxRows, samples: samples,
                                     showsLocalExamples: loadsSampleMessages && !store.isReadOnly)
         }
