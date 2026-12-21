@@ -230,6 +230,8 @@ struct ConversationPanel: View {
                         thread.isRetracted ? store.retractionLabel(key) : "Request \($0.rawValue)"
                     },
                     hasNotAcceptedCardForRetainedAnswer: hasNotAcceptedCard,
+                    retractedUnsentDraft: !showsSavedHistoryOnly && thread.isRetracted && !thread.isComposerOpen
+                        ? closedChatUnsentDraft : nil,
                     initialScrollTarget: initialScrollTarget,
                     historyLoaded: store.isLocalExample || store.isReadOnly || loadedHistoryKey == key,
                     dynamicTypeSize: dynamicTypeSize,
@@ -250,19 +252,6 @@ struct ConversationPanel: View {
                         .font(.caption).foregroundStyle(.hkSecondary)
                         .padding(.horizontal, 16).padding(.vertical, 8)
                         .accessibilityIdentifier("conversation-availability")
-                }
-                // A closed chat offers no composer, so its never-sent discussion
-                // stays readable here instead (chat messaging spec R4).
-                if !showsSavedHistoryOnly && !thread.isComposerOpen, let unsent = closedChatUnsentDraft {
-                    ReadOnlyConversationDraftView(
-                        draft: unsent,
-                        note: "This chat is closed. Its saved discussion cannot be edited or sent."
-                    ) { file in
-                        fileError = nil
-                        inspectedFile = file
-                        inspectedFileRevision = revision
-                    }
-                    .padding(verticalSizeClass == .compact ? 4 : 12)
                 }
                 if !showsSavedHistoryOnly && thread.isComposerOpen && !store.isReadOnly {
                     if let message = store.conversationUnavailableMessage {
@@ -588,6 +577,9 @@ private struct ConversationHistoryContent: View, Equatable {
     let local: Bool
     let terminalLabel: String?
     let hasNotAcceptedCardForRetainedAnswer: Bool
+    /// Chat messaging spec R4: a retracted request's never-sent discussion,
+    /// read-only, in the same scrolling history as everything else.
+    let retractedUnsentDraft: ConversationDraft?
     let initialScrollTarget: ConversationScrollTarget?
     let historyLoaded: Bool
     let dynamicTypeSize: DynamicTypeSize
@@ -674,6 +666,7 @@ private struct ConversationHistoryContent: View, Equatable {
         lhs.local == rhs.local &&
         lhs.terminalLabel == rhs.terminalLabel &&
         lhs.hasNotAcceptedCardForRetainedAnswer == rhs.hasNotAcceptedCardForRetainedAnswer &&
+        lhs.retractedUnsentDraft == rhs.retractedUnsentDraft &&
         lhs.initialScrollTarget == rhs.initialScrollTarget &&
         lhs.historyLoaded == rhs.historyLoaded &&
         lhs.dynamicTypeSize == rhs.dynamicTypeSize &&
@@ -820,6 +813,12 @@ private struct ConversationHistoryContent: View, Equatable {
                             .frame(maxWidth: .infinity)
                             .accessibilityIdentifier("conversation-terminal-status")
                             .id(ConversationHistoryAnchor.terminalStatus)
+                    }
+                    if let unsent = retractedUnsentDraft {
+                        ReadOnlyConversationDraftView(
+                            draft: unsent,
+                            note: "This chat is closed. Its saved discussion cannot be edited or sent."
+                        ) { file in inspect(file, revision) }
                     }
                 }
                 .scrollTargetLayout()
@@ -1387,7 +1386,6 @@ private struct ReadOnlyConversationDraftView: View {
             Text(note)
                 .font(.caption2).foregroundStyle(.hkSecondary)
         }
-        .padding(.horizontal)
         .accessibilityIdentifier("read-only-conversation-draft")
     }
 }
