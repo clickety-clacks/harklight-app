@@ -694,6 +694,7 @@ struct InboxList: View {
     /// With the Progress page, the list shows one Progress entry instead of its Progress section.
     var showsProgressPage = false
     var activeFYIsOnly = false
+    var completedThreads: CompletedInboxThreads? = nil
     var inboxOrder: Binding<InboxOrder>? = nil
     var showsBasicOrderMarker = false
     var isRefreshing = false
