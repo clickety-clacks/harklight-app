@@ -190,11 +190,6 @@ final class InboxThreadNavigationUITests: XCTestCase {
             XCTAssertTrue(source.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
             source.tap()
             assertMessage(title, in: app)
-            if id == "thread-next" {
-                // This thread's split is already open, so its thread stays over the message.
-                closeThreadOverlay(showing: id, in: app, tapping: app.windows.firstMatch,
-                                   name: "ipad-overlay-pick-from-inbox")
-            }
             let noComment = app.buttons["request-no-comment"]
             // Wait until the closing sidebar overlay no longer covers the answer controls.
             XCTAssertTrue(noComment.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
