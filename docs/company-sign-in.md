@@ -25,3 +25,15 @@ discovery with company absent or present, and the Hosted company transaction URL
 and callback. Those fixture tests do not establish a real provider or physical
 iPhone/iPad completion; simulator browser continuation requires the isolated
 Hosted fixture and stand-in identity provider.
+
+The normal simulator UI selector
+`HarklightUITests/HarklightUITests/testHostedCompanySignInAndColdRelaunchAgainstIsolatedStack`
+uses the existing Debug simulator redirect coordinator. Supply the isolated
+`HARKLIGHT_HOSTED_FIXTURE_ORIGIN` and a fresh `HARKLIGHT_E2E_SIGNUP_ATTEMPT`;
+optionally supply `HARKLIGHT_HOSTED_FIXTURE_QUESTION` to check a message in the
+intended account. The coordinator follows the App-owned `launch.url`, enters the
+generated same-origin company link and the local provider, verifies the original
+transaction and intended person/device on the real Server, then supplies the
+matching callback. The test checks native account opening and cold relaunch.
+Retain the coordinator's matching result alongside the XCTest result; a skipped
+selector or native-only assertion is not joined company sign-in proof.

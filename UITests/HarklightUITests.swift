@@ -522,6 +522,34 @@ final class HarklightUITests: XCTestCase {
         return app
     }
 
+    /// The existing browser coordinator supplies the local provider and exact callback.
+    func testHostedCompanySignInAndColdRelaunchAgainstIsolatedStack() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let origin = environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"],
+              let attempt = environment["HARKLIGHT_E2E_SIGNUP_ATTEMPT"] else {
+            throw XCTSkip("Requires the isolated Hosted company browser fixture and redirect coordinator.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-real-sign-in", "--harklight-test-no-apns",
+                               "--harklight-test-signup-handoff"]
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = "Harklight.company-ui." + UUID().uuidString
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = origin
+        app.launchEnvironment["HARKLIGHT_E2E_SIGNUP_ATTEMPT"] = attempt
+        app.launch()
+        defer { app.terminate() }
+        let company = app.buttons["sign-in-company"]
+        XCTAssertTrue(company.waitForExistence(timeout: 20), "The isolated Hosted service must advertise company sign-in.")
+        company.tap()
+        // Provider routing, callback transaction and intended principal are verified
+        // by the existing external browser coordinator against the real stack.
+        saveAccountName(in: app, timeout: 180)
+        verifyHostedInbox(in: app, question: environment["HARKLIGHT_HOSTED_FIXTURE_QUESTION"])
+        verifyHostedColdRelaunch(in: app)
+        if testRun?.totalFailureCount == 0 {
+            print("Hosted company handoff receipt: native-company-assertions")
+        }
+    }
+
     func testHostedEmailCodeAndColdRelaunchAgainstIsolatedStack() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let origin = environment["HARKLIGHT_HOSTED_FIXTURE_ORIGIN"],
