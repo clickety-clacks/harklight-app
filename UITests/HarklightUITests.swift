@@ -110,6 +110,113 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(message("Unrelated saved message").waitForExistence(timeout: 20))
     }
 
+    /// Opt-in joined journey: the external fixture controls real holds; the app uses normal native APIs.
+    func testGenuineCompanyLockRetainsSavedMessagesAndRecoversAlongsideAnotherAccount() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let origin = environment["HARKLIGHT_COMPANY_CACHE_ORIGIN"],
+              let control = environment["HARKLIGHT_COMPANY_CACHE_CONTROL"].flatMap(URL.init(string:)) else {
+            throw XCTSkip("Requires the isolated company-lock Server fixture and phase coordinator.")
+        }
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { XCUIDevice.shared.orientation = .portrait }
+        func command(_ value: [String: Any]) async throws -> Any {
+            var request = URLRequest(url: control)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: value)
+            request.timeoutInterval = 90
+            let (data, response) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "Fixture operation failed.")
+            return try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+        }
+        func phase(_ name: String) async throws { _ = try await command(["op": "phase", "name": name]) }
+        func observe(_ profile: String, _ stage: String, hidden: Bool) async throws {
+            _ = try await command(["op": "observe", "profile": profile, "stage": stage, "hidden": hidden])
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-real-sign-in", "--harklight-test-no-apns"]
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_NAMESPACE"] = "Harklight.company-cache-joined." + UUID().uuidString
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ORIGIN"] = origin
+        app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ADD_ORIGIN"] = origin
+        func signIn(_ profile: String, email address: String, name: String) async throws {
+            let mark = try await command(["op": "mail-mark", "profile": profile])
+            let email = app.textFields["sign-in-email"]
+            XCTAssertTrue(email.waitForExistence(timeout: 15), app.debugDescription)
+            email.tap(); email.typeText(address)
+            if app.otherElements["PopoverDismissRegion"].firstMatch.exists { email.typeText("\n") }
+            app.buttons["Email me a code"].tap()
+            let code = app.secureTextFields["sign-in-code"]
+            XCTAssertTrue(code.waitForExistence(timeout: 20))
+            let delivered = try await command(["op": "mail-code", "profile": profile, "mark": mark])
+            let value = try XCTUnwrap(delivered as? String)
+            code.tap(); code.typeText(value)
+            if app.otherElements["PopoverDismissRegion"].firstMatch.exists { code.typeText("\n") }
+            app.buttons["Sign in"].tap()
+            saveAccountName(in: app, renameTo: name)
+        }
+        func message(_ title: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(
+                format: "(identifier BEGINSWITH %@ OR identifier BEGINSWITH %@ OR identifier IN %@) AND label CONTAINS %@",
+                "request-row-", "progress-row-", ["inbox-fyi", "replied-fyi"], title)).firstMatch
+        }
+        func coldLaunch() { app.terminate(); app.launch(); revealSignedInInbox(in: app) }
+        func refresh() { XCUIDevice.shared.press(.home); app.activate() }
+        let title = "i1029 saved target message"
+        let siblingTitle = "i1029 unrelated message"
+        let locked = app.descendants(matching: .any).matching(identifier: "company-account-locked").firstMatch
+        try await phase("baseline")
+        app.launch()
+        defer { app.terminate() }
+        try await signIn("target", email: "sam@company.e2e.test", name: "Company fixture")
+        XCTAssertTrue(message(title).waitForExistence(timeout: 30), app.debugDescription)
+        try await observe("target", "saved", hidden: false)
+        attachScreenshot("Joined target saved message before hold", from: app)
+        try await phase("administrator-hold")
+        coldLaunch()
+        XCTAssertTrue(message(title).waitForExistence(timeout: 25), "Administrator-only pause retains ordinary saved visibility.")
+        try await observe("target", "administrator-only", hidden: false)
+        try await phase("administrator-release")
+        coldLaunch()
+        XCTAssertTrue(message(title).waitForExistence(timeout: 25))
+        message(title).tap()
+        try await phase("company-hold")
+        refresh()
+        XCTAssertTrue(locked.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertFalse(message(title).exists)
+        try await observe("target", "hidden", hidden: true)
+        coldLaunch()
+        XCTAssertTrue(locked.waitForExistence(timeout: 25))
+        XCTAssertFalse(message(title).exists)
+        try await observe("target", "cold-hidden", hidden: true)
+        attachScreenshot("Joined target hidden after cold launch", from: app)
+        app.buttons["company-account-locked-settings"].tap()
+        XCTAssertTrue(app.buttons["Sign in to another account"].waitForExistence(timeout: 10))
+        app.buttons["Sign in to another account"].tap()
+        try await signIn("sibling", email: "i1029-unrelated@e2e.test", name: "Unrelated fixture")
+        XCTAssertTrue(message(siblingTitle).waitForExistence(timeout: 30), app.debugDescription)
+        try await observe("sibling", "usable-during-company-hold", hidden: false)
+        signInJourneySettings(in: app).tap()
+        XCTAssertTrue(app.buttons["Company fixture"].waitForExistence(timeout: 10))
+        app.buttons["Company fixture"].tap()
+        XCTAssertTrue(locked.waitForExistence(timeout: 20))
+        try await phase("independent-hold")
+        try await phase("fresh-company-proof")
+        coldLaunch()
+        XCTAssertTrue(locked.waitForExistence(timeout: 25))
+        try await observe("target", "independent-pause", hidden: true)
+        try await phase("final-release")
+        coldLaunch()
+        XCTAssertTrue(message(title).waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertFalse(locked.exists)
+        try await observe("target", "recovered", hidden: false)
+        attachScreenshot("Joined target message after confirmed recovery", from: app)
+        signInJourneySettings(in: app).tap()
+        XCTAssertTrue(app.buttons["Unrelated fixture"].waitForExistence(timeout: 10))
+        app.buttons["Unrelated fixture"].tap()
+        XCTAssertTrue(message(siblingTitle).waitForExistence(timeout: 25))
+        try await observe("sibling", "usable-after-recovery", hidden: false)
+    }
+
     /// Opt-in visual evidence for the approved sign-in flow; uses only the local TLS fixture.
     func testCaptureApprovedSignInScreens() async throws {
         guard ProcessInfo.processInfo.environment["HARKLIGHT_CAPTURE_SIGNIN"] == "1" else {
