@@ -2616,6 +2616,7 @@ extension NativeAppLaunch {
         case thread = "--harklight-test-inbox-sort-thread"
         case completedThread = "--harklight-test-completed-thread"
         case threadNavigation = "--harklight-test-thread-navigation"
+        case threadRowStyling = "--harklight-test-thread-row-styling"
         case reply = "--harklight-test-inbox-sort-reply"
         case dates = "--harklight-test-inbox-sort-dates"
         case mixedRetractions = "--harklight-test-inbox-sort-retractions"
@@ -2649,6 +2650,13 @@ extension NativeAppLaunch {
                 ("standalone", "Visitor hours", 1_700_000_002_000, nil),
                 ("thread-seen", "Workshop reminder", 1_700_000_001_000, syntheticThread),
                 ("thread-answered", "Workshop confirmation", 1_700_000_000_000, syntheticThread)
+            ]
+        case .threadRowStyling:
+            let workshop = ExactText("Workshop previews")
+            fixtures = [
+                ("style-request", "Confirm the schedule", 1_700_000_006_000, workshop),
+                ("style-note", "Workshop setup", 1_700_000_005_000, workshop),
+                ("style-confirmation", "Room reserved", 1_700_000_004_000, workshop)
             ]
         case .thread:
             fixtures = (1...18).map { index in
@@ -2688,11 +2696,22 @@ extension NativeAppLaunch {
                 ask = #","ask":"Show me a choice and a follow-up.""#
             case "thread-open", "thread-next", "thread-answered":
                 ask = #","ask":"Plan the workshop.""#
+            case "style-request", "style-note":
+                ask = #","ask":"Prepare for the workshop.""#
+            case "style-confirmation":
+                ask = #","ask":"Reserve the room.""#
             default:
                 ask = ""
             }
             let isFYI = ["done-first", "done-second", "done-followup"].contains(fixture.id)
-            let type = isFYI ? #""message_type":"fyi","# : ""
+            let type = isFYI || fixture.id == "style-note" ? #""message_type":"fyi","# : ""
+            let body: String
+            switch fixture.id {
+            case "style-request": body = #","body":"Can we start at ten? The visiting speakers arrive at nine.""#
+            case "style-note": body = #","body":"The handouts are printed and the projector is ready.""#
+            case "style-confirmation": body = #","body":"The room is reserved for the morning workshop.""#
+            default: body = ""
+            }
             let state: String
             switch fixture.id {
             case _ where fixture.id.hasPrefix("withdrawn-"):
@@ -2705,21 +2724,22 @@ extension NativeAppLaunch {
                 state = #","terminal":{"state":"answered","at_ms":1700000005000,"answer":{"kind":"reply","text":"Confirmed"}}"#
             case "thread-seen":
                 state = #","terminal":{"state":"answered","at_ms":1700000004000,"answer":{"kind":"seen"}}"#
-            case "thread-answered", _ where scenario == .dates:
+            case "thread-answered", "style-confirmation", _ where scenario == .dates:
                 state = #","terminal":{"state":"answered","at_ms":1700345600001,"answer":{"kind":"reply","text":"Confirmed"}}"#
             default:
                 state = ""
             }
             return try APIItem(json: JSONValue.parse(Data(#"""
             {"item_id":"\#(fixture.id)","rev":1,"sender":"fixture:sort","request_revision":1,
-             "created_at_ms":\#(fixture.time),"seen":\#(isFYI),"message":{\#(type)"title":"\#(fixture.title)"\#(authored)\#(ask)},
+             "created_at_ms":\#(fixture.time),"seen":\#(isFYI),"message":{\#(type)"title":"\#(fixture.title)"\#(authored)\#(ask)\#(body)},
              "files":[],"chat":{"started":false},"rank":{"key":"\#(100 + index)","section":"current"}\#(state)}
             """#.utf8)))
         }
         try model.rebaseline(items: items, counts: APICounts(unresolved: fixtures.count), position: 1)
 
         let replyID = ExactText("cached-reply")
-        let includesReply = scenario != .thread && scenario != .threadNavigation && scenario != .completedThread
+        let includesReply = scenario != .thread && scenario != .threadNavigation &&
+            scenario != .threadRowStyling && scenario != .completedThread
         if includesReply {
             let page = try APIEntriesPage(json: JSONValue.parse(Data(#"""
             {"rev":1,"older":false,"entries":[

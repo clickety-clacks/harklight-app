@@ -690,3 +690,119 @@ final class InboxThreadNavigationUITests: XCTestCase {
         add(attachment)
     }
 }
+
+@MainActor
+final class InboxThreadRowStylingUITests: XCTestCase {
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+    }
+
+    func testPaddedThreadRowsInLightAndDusk() {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
+        for appearance in ["light", "dark"] {
+            verifyRows(appearance: appearance, capturePrefix: isPad ? "ipad" : "iphone")
+        }
+    }
+
+    func testPaddedThreadRowsInDuoViewportInLightAndDusk() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("Requires a simulator large enough to host the Duo viewport.")
+        }
+        XCUIDevice.shared.orientation = .portrait
+        for appearance in ["light", "dark"] {
+            verifyRows(appearance: appearance, capturePrefix: "duo-viewport", duoViewport: true)
+        }
+    }
+
+    private func verifyRows(appearance: String, capturePrefix: String, duoViewport: Bool = false) {
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-thread-row-styling",
+                               "--harklight-message-kind-acceptance"]
+        if duoViewport {
+            app.launchArguments += ["--harklight-ui-diagnostics", "--harklight-test-viewport=duo-unfolded-portrait"]
+        }
+        app.launchEnvironment["HARKLIGHT_MESSAGE_KIND_TEST_APPEARANCE"] = appearance
+        app.launch()
+        defer { app.terminate() }
+
+        if duoViewport {
+            let viewport = app.descendants(matching: .any)["workspace-test-viewport"].firstMatch
+            XCTAssertTrue(viewport.wait(for: \.frame.size.width, toEqual: 669, timeout: 5))
+        }
+        let initial = row("style-request", in: app)
+        if !initial.isHittable, duoViewport { showSidebar(in: app) }
+        XCTAssertTrue(initial.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        initial.tap()
+        assertDetail("Confirm the schedule", in: app)
+
+        let thread = app.collectionViews["inbox-thread-list"]
+        let request = row("style-request", in: thread)
+        let note = row("style-note", in: thread)
+        let confirmation = row("style-confirmation", in: thread)
+        revealThread(ifNeeded: request, in: app, duoViewport: duoViewport)
+        XCTAssertTrue(request.isSelected)
+        XCTAssertFalse(note.isSelected)
+        XCTAssertTrue(request.label.contains("Can we start at ten?"), request.label)
+        XCTAssertTrue(note.label.contains("The handouts are printed"), note.label)
+        XCTAssertTrue(confirmation.label.contains("The room is reserved"), confirmation.label)
+
+        let firstAsk = thread.staticTexts["Prepare for the workshop."]
+        let nextAsk = thread.staticTexts["Reserve the room."]
+        XCTAssertTrue(firstAsk.exists)
+        XCTAssertTrue(nextAsk.exists)
+        capture("\(capturePrefix)-\(appearance)-selected-request", in: app)
+        XCTAssertLessThanOrEqual(firstAsk.frame.maxY, request.frame.minY)
+        // List accessibility frames include layout padding. Viewport captures
+        // measure the visible gaps, while these frames establish the entry order.
+        XCTAssertLessThan(request.frame.minY, note.frame.minY)
+        XCTAssertLessThan(note.frame.minY, nextAsk.frame.minY)
+        XCTAssertLessThanOrEqual(nextAsk.frame.maxY, confirmation.frame.minY)
+
+        note.tap()
+        assertDetail("Workshop setup", in: app)
+        revealThread(ifNeeded: note, in: app, duoViewport: duoViewport)
+        XCTAssertTrue(note.isSelected)
+        XCTAssertFalse(request.isSelected)
+        capture("\(capturePrefix)-\(appearance)-selected-fyi", in: app)
+    }
+
+    private func revealThread(ifNeeded item: XCUIElement, in app: XCUIApplication, duoViewport: Bool) {
+        if !item.isHittable {
+            if duoViewport {
+                showSidebar(in: app)
+            } else {
+                let back = workspaceBackButton(in: app)
+                XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
+                back.tap()
+            }
+        }
+        XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+    }
+
+    private func showSidebar(in app: XCUIApplication) {
+        let buttons = app.buttons.matching(identifier: "Show Sidebar")
+        XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        guard let control = buttons.allElementsBoundByIndex.first(where: \.isHittable) else {
+            return XCTFail("No visible Show Sidebar control. \(app.debugDescription)")
+        }
+        control.tap()
+    }
+
+    private func row(_ id: String, in container: XCUIElement) -> XCUIElement {
+        container.descendants(matching: .any)["request-row-" + id].firstMatch
+    }
+
+    private func assertDetail(_ title: String, in app: XCUIApplication) {
+        let heading = app.buttons["request-heading"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        XCTAssertTrue(heading.label.contains(title), heading.label)
+    }
+
+    private func capture(_ title: String, in app: XCUIApplication) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = title
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
