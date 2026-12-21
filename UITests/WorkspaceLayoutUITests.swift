@@ -344,9 +344,14 @@ final class WorkspaceLayoutUITests: XCTestCase {
             XCTAssertTrue(heading.label.contains(title), app.debugDescription)
         }
 
-        if !item.isHittable {
+        // The system may already show the thread column over the message after unfolding.
+        let threadRow = app.collectionViews["inbox-thread-list"].firstMatch
+            .descendants(matching: .any)["request-row-" + message].firstMatch
+        if !item.isHittable, !(label == "threaded" && threadRow.isHittable) {
             XCTAssertTrue(toggle.waitForExistence(timeout: 5), app.debugDescription)
             toggle.tap()
+        } else {
+            record("unfolded-column-already-shown")
         }
         if label == "threaded" {
             // The thread opens over Inbox in the same column; the column's Back shows Inbox.
