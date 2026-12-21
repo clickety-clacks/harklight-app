@@ -1066,7 +1066,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             } detail: {
                 inboxDetail(for: tab, inlineChat: inlineChat, layout: layout)
             }
-            .modifier(InboxSplitStyle(balancesThread: layout.compatibility.usesPortraitOverlayChrome))
+            .modifier(InboxSplitStyle())
         } else {
             NavigationSplitView(columnVisibility: $navigation.standaloneColumnVisibility,
                                 preferredCompactColumn: $navigation.preferredCompactColumn) {
@@ -1412,8 +1412,6 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
 }
 
 private struct InboxSplitStyle: ViewModifier {
-    var balancesThread = false
-
     @ViewBuilder
     func body(content: Content) -> some View {
         // Exercise a native overlay even on simulator sizes where the
@@ -1421,9 +1419,6 @@ private struct InboxSplitStyle: ViewModifier {
         if UIDiagnostics.shared.enabled &&
             ProcessInfo.processInfo.arguments.contains("--harklight-test-overlay") {
             content.navigationSplitViewStyle(.prominentDetail)
-        } else if balancesThread {
-            // Reserve room for the thread beside the message on a wide phone.
-            content.navigationSplitViewStyle(.balanced)
         } else {
             content
         }
