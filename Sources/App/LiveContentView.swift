@@ -185,6 +185,22 @@ struct LiveContentView: View {
                 userOpenedMessage: { launch?.userOpenedMessage() },
                 testNotificationRouter: testNotificationRouter,
                 firstAgentLaunch: store.isReadOnly || store.isLocalExample ? nil : launch)
+            #if DEBUG
+            .overlay(alignment: .top) {
+                if let refresh = store.refreshCompletedThreadFixture {
+                    Button("Refresh thread fixture") {
+                        do {
+                            try refresh()
+                            store.refreshCompletedThreadFixture = nil
+                        } catch {
+                            store.connectionWarning = "The thread fixture could not refresh."
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("replied-thread-fixture-refresh")
+                }
+            }
+            #endif
             .environment(\.errorLogModel, launch?.errorLogModel)
             .alert("Connection needs attention", isPresented: failureAlertPresented,
                    presenting: diagnostic) { diagnostic in
