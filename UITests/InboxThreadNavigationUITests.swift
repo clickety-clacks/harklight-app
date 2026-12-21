@@ -22,25 +22,27 @@ final class InboxThreadNavigationUITests: XCTestCase {
         capture("ipad-individual-inbox-rows")
         second.tap()
         assertMessage("Workshop agenda", in: app)
-        showSidebar(in: app)
-
-        XCTAssertTrue(first.isHittable, app.debugDescription)
+        // A large landscape iPad keeps Inbox beside the thread and message.
+        XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         first.tap()
         assertMessage("Workshop update", in: app)
         let thread = threadList(in: app)
         XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
         assertThreadOrder(in: thread)
         let standalone = row("standalone", in: app)
-        XCTAssertFalse(standalone.isHittable, "Opening a thread should slide the inbox away.")
+        XCTAssertTrue(standalone.isHittable, "A large landscape iPad shows Inbox, thread and message together.")
         capture("ipad-thread-and-message")
 
         row("thread-answered", in: thread).tap()
         assertMessage("Workshop confirmation", in: app)
         capture("ipad-answered-message")
 
+        hideSidebar(in: app)
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: false, timeout: 5), app.debugDescription)
+        XCTAssertTrue(thread.isHittable, app.debugDescription)
+        capture("ipad-inbox-hidden")
         showSidebar(in: app)
-        XCTAssertTrue(standalone.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(standalone.isHittable)
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         capture("ipad-inbox-revealed")
 
         standalone.tap()
@@ -140,7 +142,10 @@ final class InboxThreadNavigationUITests: XCTestCase {
         open("thread-open", in: app)
         assertMessage("Workshop update", in: app)
         XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(standalone.isHittable)
+        // A large landscape iPad shows Inbox, thread and message together.
+        XCTAssertTrue(standalone.isHittable, app.debugDescription)
+        hideSidebar(in: app)
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: false, timeout: 5), app.debugDescription)
         capture("ipad-thread-reopen-before-button")
         showSidebar(in: app)
         capture("ipad-thread-reopen-after-button")
@@ -149,6 +154,8 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertTrue(second.isHittable)
         second.tap()
         assertMessage("Workshop agenda", in: app)
+        XCTAssertTrue(standalone.isHittable, app.debugDescription)
+        hideSidebar(in: app)
         XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: false, timeout: 5), app.debugDescription)
 
         capture("ipad-thread-reopen-before-edge")
@@ -547,6 +554,15 @@ final class InboxThreadNavigationUITests: XCTestCase {
         let back = workspaceBackButton(in: app)
         XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
         back.tap()
+    }
+
+    private func hideSidebar(in app: XCUIApplication) {
+        let buttons = app.buttons.matching(identifier: "Hide Sidebar")
+        XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        guard let control = buttons.allElementsBoundByIndex.first(where: \.isHittable) else {
+            return XCTFail("No hittable Hide Sidebar button. \(app.debugDescription)")
+        }
+        control.tap()
     }
 
     private func showSidebar(in app: XCUIApplication) {
