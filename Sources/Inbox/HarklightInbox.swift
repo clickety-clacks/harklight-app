@@ -668,6 +668,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             guard next != selection else { return }
             if next != nil {
                 splitPresentation.dismissOverlay()
+                if threadID(for: next) != nil { navigation.threadColumnVisibility = .doubleColumn }
             }
             if case let .request(key)? = next {
                 navigate(to: next, openedFrom: listPlace(of: key))
@@ -1281,7 +1282,9 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     navigation.compactThreadCurrentMessage = thread == nil ? nil : next
                 }
                 if navigation.openThread != thread {
-                    if thread == nil {
+                    if thread != nil {
+                        navigation.threadColumnVisibility = .doubleColumn
+                    } else {
                         navigation.standaloneColumnVisibility = navigation.threadColumnVisibility == .all
                             ? .all : .detailOnly
                     }
