@@ -5,6 +5,9 @@ import SwiftUI
 struct WorkspaceLayoutCompatibility: Equatable {
     let supportsInlineChat: Bool
     let usesPortraitOverlayChrome: Bool
+    /// iPad shows a thread as its own column beside Inbox. A phone keeps
+    /// one two-column split and opens the thread over Inbox in its column.
+    var showsThreadColumn: Bool { supportsInlineChat }
 
     @MainActor
     static var current: Self {

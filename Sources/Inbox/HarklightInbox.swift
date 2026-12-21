@@ -1036,10 +1036,12 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     private func inboxSplitView(for tab: InboxWorkspaceTab, inlineChat: Bool,
                                 layout: WorkspaceLayout) -> some View {
         Group {
-            if layout.horizontalSizeClass == .compact {
+            if usesThreadStack(layout) {
                 // Keep the existing direct sidebar-to-detail route for standalone
-                // messages. A thread lives on the sidebar's own Back stack.
-                NavigationSplitView(preferredCompactColumn: $navigation.preferredCompactColumn) {
+                // messages. A thread lives on the sidebar's own Back stack, so it
+                // slides in over Inbox and keeps the same two columns.
+                NavigationSplitView(columnVisibility: $navigation.standaloneColumnVisibility,
+                                    preferredCompactColumn: $navigation.preferredCompactColumn) {
                     NavigationStack(path: $navigation.compactThreadPath) {
                         inboxSidebar(for: tab, layout: layout)
                             .navigationDestination(for: InboxThreadID.self) { thread in
@@ -1055,6 +1057,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
         .scrollBounceBehavior(.always, axes: .vertical)
         .background { splitBackground.ignoresSafeArea() }
+    }
+
+    private func usesThreadStack(_ layout: WorkspaceLayout) -> Bool {
+        layout.horizontalSizeClass == .compact || !layout.compatibility.showsThreadColumn
     }
 
     @ViewBuilder
@@ -1276,11 +1282,11 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             rememberOpenMessage()
             if let next {
                 let thread = threadID(for: next)
-                if layout.horizontalSizeClass == .compact {
+                if usesThreadStack(layout) {
                     navigation.compactThreadPath = thread.map { [$0] } ?? []
                     navigation.compactThreadCurrentMessage = thread == nil ? nil : next
-                }
-                if navigation.openThread != thread {
+                    navigation.openThread = thread
+                } else if navigation.openThread != thread {
                     if thread == nil {
                         navigation.standaloneColumnVisibility = navigation.threadColumnVisibility == .all
                             ? .all : .detailOnly
