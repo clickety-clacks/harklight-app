@@ -1,7 +1,7 @@
 name: Compare Duo fold layout
 on:
   push:
-    branches: [tmp-duo-layout-660]
+    branches: [tmp-duo-layout-660-compact-start]
 permissions:
   contents: read
 jobs:

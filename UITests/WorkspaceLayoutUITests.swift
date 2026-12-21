@@ -293,8 +293,8 @@ final class WorkspaceLayoutUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-fyi-list", scenario, "--harklight-ui-diagnostics",
-                               "--harklight-test-viewport=duo-unfolded-portrait",
-                               "--harklight-test-resize-to=duo-folded-portrait"]
+                               "--harklight-test-viewport=duo-folded-portrait",
+                               "--harklight-test-resize-to=duo-unfolded-portrait"]
         app.launch()
         defer { app.terminate() }
         let viewport = app.descendants(matching: .any)["workspace-test-viewport"].firstMatch
@@ -321,15 +321,18 @@ final class WorkspaceLayoutUITests: XCTestCase {
             add(attachment)
         }
 
-        XCTAssertTrue(viewport.wait(for: \.frame.size.width, toEqual: 669, timeout: 5), app.debugDescription)
-        if !item.isHittable, toggle.waitForExistence(timeout: 3) { toggle.tap() }
-        record("unfolded-inbox")
+        XCTAssertTrue(viewport.wait(for: \.frame.size.width, toEqual: 466, timeout: 5), app.debugDescription)
+        record("folded-inbox")
         XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         XCTAssertTrue(brand.isHittable, app.debugDescription)
         item.tap()
         XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(heading.label.contains(title), app.debugDescription)
+        resize.tap()
+        XCTAssertTrue(viewport.wait(for: \.frame.size.width, toEqual: 669, timeout: 5), app.debugDescription)
         record("unfolded-selected")
+        XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(heading.label.contains(title), app.debugDescription)
 
         for pass in 1...2 {
             resize.tap()
@@ -349,8 +352,14 @@ final class WorkspaceLayoutUITests: XCTestCase {
             XCTAssertTrue(toggle.waitForExistence(timeout: 5), app.debugDescription)
             toggle.tap()
         }
-        record("unfolded-reopened")
-        XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        let firstTapRevealedInbox = item.wait(for: \.isHittable, toEqual: true, timeout: 3)
+        record("unfolded-first-reopen")
+        if !firstTapRevealedInbox, toggle.waitForExistence(timeout: 3) {
+            toggle.tap()
+            _ = item.wait(for: \.isHittable, toEqual: true, timeout: 3)
+            record("unfolded-second-reopen")
+        }
+        XCTAssertTrue(firstTapRevealedInbox, app.debugDescription)
         XCTAssertTrue(brand.isHittable, app.debugDescription)
     }
 
