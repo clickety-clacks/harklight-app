@@ -413,14 +413,16 @@ final class ConversationSampleUITests: XCTestCase {
                 let app = openArrivalChat(arguments: ["--harklight-test-chat-status-" + (appearance == "dusk" ? "dark" : "light")])
                 let history = app.scrollViews["conversation-history-scroll"].firstMatch
                 let arrow = app.buttons["Scroll to bottom"]
-                let dot = app.descendants(matching: .any)["chat-unread-dot"].firstMatch
+                let unreadDots = app.descendants(matching: .any).matching(
+                    NSPredicate(format: "label == %@", "New message"))
+                let dot = unreadDots.firstMatch
                 history.swipeDown()
                 XCTAssertTrue(arrow.waitForExistence(timeout: 5), app.debugDescription)
                 XCTAssertFalse(dot.exists, "No dot before anything arrives.")
                 app.buttons["receive-scroll-reply"].tap()
                 waitForDiagnostics("chat-arrival-diagnostics", "begun=1 finished=1 last=fade", app)
                 XCTAssertTrue(dot.waitForExistence(timeout: 5), app.debugDescription)
-                XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "chat-unread-dot").count, 1)
+                XCTAssertEqual(unreadDots.count, 1)
                 if tapsArrow { capture("chat-unread-dot-\(appearance)", app) }
                 if tapsArrow {
                     arrow.tap()

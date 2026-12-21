@@ -1232,23 +1232,25 @@ private struct ConversationBottomControls: ViewModifier {
                             for: .scrollContent)
             .overlay(alignment: .bottomTrailing) {
                 if showsArrow {
-                    Button(action: jumpToBottom) {
-                        Image(systemName: "arrow.down")
-                            .font(.body.weight(.semibold))
-                            .frame(minWidth: max(30, jumpLabelSize), minHeight: max(30, jumpLabelSize))
-                    }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.regular)
-                    .overlay(alignment: .topTrailing) {
+                    ZStack(alignment: .topTrailing) {
+                        Button(action: jumpToBottom) {
+                            Image(systemName: "arrow.down")
+                                .font(.body.weight(.semibold))
+                                .frame(minWidth: max(30, jumpLabelSize), minHeight: max(30, jumpLabelSize))
+                        }
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.circle)
+                        .controlSize(.regular)
+                        .accessibilityLabel("Scroll to bottom")
                         if hasUnreadBelow {
                             // The amber that marks unread Chat elsewhere in the app.
-                            Circle().fill(.hkAmber).frame(width: 10, height: 10)
-                                .accessibilityIdentifier("chat-unread-dot")
+                            Image(systemName: "circle.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.hkAmber)
+                                .allowsHitTesting(false)
+                                .accessibilityLabel("New message")
                         }
                     }
-                    .accessibilityLabel("Scroll to bottom")
-                    .accessibilityValue(hasUnreadBelow ? "New message" : "")
                     .padding(.trailing, 16)
                     .padding(.bottom, 6)
                 }
