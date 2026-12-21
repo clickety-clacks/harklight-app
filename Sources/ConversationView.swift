@@ -980,10 +980,7 @@ private struct ConversationHistoryContent: View, Equatable {
                 }
                 // A message that arrives while the person reads further up leaves them there.
                 if case .newest = move, previous.loaded, !arrivalMotion.readerIsAtBottom,
-                   arrivalMotion.arrivalTop == nil, scrollPosition.edge != .bottom {
-                    hasUnreadBelow = true
-                    return
-                }
+                   arrivalMotion.arrivalTop == nil, scrollPosition.edge != .bottom { return }
                 // So does one that arrives while their finger is on the history.
                 if case .newest = move, arrivalMotion.readerIsScrolling { return }
                 // A message that joins the open chat makes the history glide up;
@@ -995,6 +992,9 @@ private struct ConversationHistoryContent: View, Equatable {
                 default: applyPosition(move, proxy: proxy)
                 }
             }
+            .onChange(of: thread.turns) { previous, current in
+                markUnreadIfIncomingReplyArrived(from: previous, to: current)
+            }
             .onChange(of: isAwayFromBottom) { _, away in
                 if !away { hasUnreadBelow = false }
             }
@@ -1005,6 +1005,19 @@ private struct ConversationHistoryContent: View, Equatable {
                 saveViewingPosition(in: turnIDs)
             }
         }
+    }
+
+    /// An incoming reply that joins the end of the history while the arrow is
+    /// showing leaves a dot on it. Older pages prepended, revision and result
+    /// entries, receipts and the person's own messages are not replies; a first
+    /// snapshot is the baseline, not an arrival.
+    private func markUnreadIfIncomingReplyArrived(from previous: [ConversationTurn],
+                                                  to current: [ConversationTurn]) {
+        guard isAwayFromBottom, !arrivalMotion.isMakingRoom, scrollPosition.edge != .bottom,
+              let tail = previous.last,
+              let index = current.lastIndex(where: { $0.id == tail.id }),
+              current[(index + 1)...].contains(where: \.isIncomingReply) else { return }
+        hasUnreadBelow = true
     }
 
     /// Brings the message the person just sent into view.

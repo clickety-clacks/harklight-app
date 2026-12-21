@@ -194,6 +194,9 @@ final class IOS03ChatTests: XCTestCase {
         XCTAssertTrue(anchoredMessage.isHittable)
         XCTAssertEqual(anchoredMessage.frame.minY, original.minY, accuracy: 2,
                        "Older history must not move the selected message")
+        XCTAssertEqual(app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@", "New message")).count, 0,
+            "Hydrating older history is not an incoming reply and leaves the arrow unmarked")
         device.attachScreen("chat-all-pages-position-retained")
         let oldest = history.staticTexts.matching(NSPredicate(format: "label == %@", "History 1 \(driver.run)")).firstMatch
         for _ in 0..<80 {
@@ -282,6 +285,10 @@ final class IOS03ChatTests: XCTestCase {
         device.attachScreen("chat-live-entry-older-held")
         XCTAssertTrue(anchor.isHittable)
         XCTAssertEqual(anchor.frame.minY, original.minY, accuracy: 2, "Live arrival preserves the person's read position")
+        let unreadDot = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "New message"))
+        XCTAssertTrue(unreadDot.firstMatch.waitForExistence(timeout: E2EApp.timeout),
+                      "A live reply while older history is still held marks the arrow")
+        XCTAssertEqual(unreadDot.count, 1)
         release.tap()
         try eventually("older history completes") { try driver.chatState(itemID: request.itemID).loaded }
         let completed = try driver.chatState(itemID: request.itemID)
@@ -296,6 +303,7 @@ final class IOS03ChatTests: XCTestCase {
         XCTAssertTrue(held.entryIDs.contains(entryID), "The live entry is retained while history is still incomplete")
         XCTAssertTrue(anchor.isHittable)
         XCTAssertEqual(anchor.frame.minY, original.minY, accuracy: 2, "Older history preserves the same read position")
+        XCTAssertEqual(unreadDot.count, 1, "Completing older history neither adds nor clears the marker")
         device.closeChat()
         device.tapScrolling(app.buttons["Chat"].firstMatch)
         // Reopen restores a saved turn, not its former intra-row pixel offset.
