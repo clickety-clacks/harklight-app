@@ -301,7 +301,8 @@ private struct InboxThreadMessageRow: View {
             if row.threadAsk != nil {
                 Rectangle()
                     .fill(isCurrent ? palette.accentFill : palette.label.opacity(0.46))
-                    .frame(width: 16, height: isCurrent ? 2 : 1)
+                    // Cross the timeline gutter and the additional ask-group indent.
+                    .frame(width: 32, height: isCurrent ? 2 : 1)
                     .offset(x: -16, y: 24)
                     .accessibilityHidden(true)
             }

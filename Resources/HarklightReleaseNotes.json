@@ -1409,7 +1409,7 @@
           "id": "padded-thread-message-rows",
           "symbol": "text.alignleft",
           "title": "Scan messages in a thread",
-          "detail": "Thread rows show the sender, time, message type and a text preview. Larger gaps separate each ask."
+          "detail": "Thread rows show the sender, time, message type and a text preview. The open message is highlighted, and a larger gap marks the next ask."
         },
         {
           "id": "answered-threads-in-replied",
