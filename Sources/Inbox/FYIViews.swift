@@ -429,6 +429,9 @@ struct FYIList: View {
     @State private var confirmsMarkAllSeen = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.defaultMinListRowHeight) private var defaultMinRowHeight
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
+    private var reduceMotion: Bool { reduceMotionOverride ?? systemReduceMotion }
 
     private var allUnseenFYIsAreWaiting: Bool {
         let unseen = items.filter(\.isUnseenFYI)
@@ -631,7 +634,9 @@ struct FYIList: View {
         }, retrySeen: {
             clearActionError()
             retrySeen(item)
-        }, acknowledges: acknowledges, removesRow: activeFYIsOnly && canCollapse(item))
+        }, acknowledges: acknowledges,
+           // With Reduce Motion the row leaves at once, as AnimatedInboxRows does.
+           removesRow: activeFYIsOnly && canCollapse(item) && !reduceMotion)
     }
 }
 
