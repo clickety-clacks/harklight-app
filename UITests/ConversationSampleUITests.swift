@@ -2377,6 +2377,7 @@ final class ConversationSampleUITests: XCTestCase {
     func testRetractedItemKeepsItsSelectedChoiceHistoryAndUnsentDiscussion() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
+        startFromInboxOnLaunch(app)
         app.launch()
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
         workspaceTab("Inbox", in: app).tap()

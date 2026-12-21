@@ -139,6 +139,18 @@ struct ConversationPanel: View {
 
     private var thread: ConversationThread? { store.conversation(for: key) }
     private var revision: UInt64 { thread?.currentRevision ?? 1 }
+    private var draft: ConversationDraft { store.conversationDraft(for: key, revision: revision) }
+    /// Discussion that was never sent. Closure marks a saved draft rejected
+    /// without an operation; a draft that was sent shows as a pending submission.
+    private var closedChatUnsentDraft: ConversationDraft? {
+        let draft = draft
+        guard draft.operationID == nil,
+              !draft.text.rawValue.isEmpty || !draft.files.isEmpty else { return nil }
+        switch draft.disposition {
+        case .saved, .rejected: return draft
+        case .submitting, .outcomeUnknown, .acceptedPendingReplay: return nil
+        }
+    }
     private var composerEdgeInset: CGFloat {
         if verticalSizeClass == .compact { return 4 }
         return usesPresentationCorners ? 16 : 12
@@ -238,6 +250,19 @@ struct ConversationPanel: View {
                         .font(.caption).foregroundStyle(.hkSecondary)
                         .padding(.horizontal, 16).padding(.vertical, 8)
                         .accessibilityIdentifier("conversation-availability")
+                }
+                // A closed chat offers no composer, so its never-sent discussion
+                // stays readable here instead (chat messaging spec R4).
+                if !showsSavedHistoryOnly && !thread.isComposerOpen, let unsent = closedChatUnsentDraft {
+                    ReadOnlyConversationDraftView(
+                        draft: unsent,
+                        note: "This chat is closed. Its saved discussion cannot be edited or sent."
+                    ) { file in
+                        fileError = nil
+                        inspectedFile = file
+                        inspectedFileRevision = revision
+                    }
+                    .padding(verticalSizeClass == .compact ? 4 : 12)
                 }
                 if !showsSavedHistoryOnly && thread.isComposerOpen && !store.isReadOnly {
                     if let message = store.conversationUnavailableMessage {
@@ -1334,6 +1359,36 @@ private final class ConversationTranscriptMemo {
             }
         }
         return files.map { ConversationTranscriptAttachment(id: $0.id, file: $0, preview: $0) }
+    }
+}
+
+@MainActor
+private struct ReadOnlyConversationDraftView: View {
+    let draft: ConversationDraft
+    let note: LocalizedStringResource
+    let inspect: (ConversationFile) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Saved discussion draft", systemImage: "lock")
+                .font(.caption).foregroundStyle(.hkSecondary)
+            if !draft.text.rawValue.isEmpty {
+                Text(draft.text.rawValue)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            ForEach(draft.files) { file in
+                Button { inspect(file) } label: {
+                    Label(file.name.rawValue, systemImage: "paperclip")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+            }
+            Text(note)
+                .font(.caption2).foregroundStyle(.hkSecondary)
+        }
+        .padding(.horizontal)
+        .accessibilityIdentifier("read-only-conversation-draft")
     }
 }
 
