@@ -1,7 +1,7 @@
-name: Verify Replied thread reproduction
+name: Verify Replied thread grouping
 on:
   push:
-    branches: [tmp-done-build-660]
+    branches: [tmp-replied-thread-verification]
 permissions:
   contents: read
 jobs:
@@ -14,6 +14,8 @@ jobs:
         device: [iPhone, iPad]
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 76037f004aa4505c21005e017a277c43ac03db02
       - name: Record source revision
         run: git rev-parse HEAD
       - run: brew install xcodegen
@@ -43,7 +45,9 @@ jobs:
       - run: Scripts/verify.sh build
       - name: Test completed thread
         env:
-          HARKLIGHT_ONLY_TESTING: HarklightUITests/InboxThreadNavigationUITests/testCompletedThreadInReplied
+          HARKLIGHT_ONLY_TESTING: >-
+            HarklightUITests/InboxThreadNavigationUITests
+            HarklightUITests/SampleWorkspaceUITests/testRepliedFYIsHaveTheirOwnListAndControls
         run: Scripts/verify.sh test
       - name: Export test screenshots
         if: always()
