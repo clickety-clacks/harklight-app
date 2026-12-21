@@ -237,7 +237,10 @@ final class ConversationSampleUITests: XCTestCase {
         capture("chat-insets-queued-existing-immediate", app)
         let viewport = app.popovers.firstMatch.exists
             ? app.popovers.firstMatch.frame : app.windows.firstMatch.frame
-        XCTAssertEqual(existing.frame.minX - viewport.minX, 28, accuracy: 1)
+        let existingCard = history.otherElements["conversation-card-margin-existing"]
+        let existingHeading = existingCard.staticTexts["conversation-message-heading"].firstMatch
+        XCTAssertTrue(existingHeading.exists, app.debugDescription)
+        XCTAssertEqual(existingHeading.frame.minX - viewport.minX, 28, accuracy: 1)
         let composer = app.textViews["sample-chat-composer"].firstMatch
         XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
         composer.tap()
@@ -246,12 +249,17 @@ final class ConversationSampleUITests: XCTestCase {
         let pending = history.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "conversation-pending-")).firstMatch
         XCTAssertTrue(pending.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(pending.staticTexts["Sending"].exists, app.debugDescription)
+        XCTAssertTrue(pending.staticTexts["Waiting to send"].exists, app.debugDescription)
         capture("chat-insets-pending-send-immediate", app)
-        // Selectable text can extend a container's AX frame beyond its drawn
-        // leading edge. The nonselectable status starts 12 points inside it.
-        assertChatInsets(leading: pending.staticTexts["Sending"].frame.minX - viewport.minX - 12,
-                         trailing: viewport.maxX - pending.frame.maxX)
+        let sentText = history.staticTexts["A pending message keeps its margins immediately."]
+        XCTAssertTrue(sentText.exists, app.debugDescription)
+        let card = history.otherElements.containing(.staticText, identifier: sentText.identifier).firstMatch
+        let heading = card.staticTexts["conversation-message-heading"].firstMatch
+        XCTAssertTrue(heading.exists, app.debugDescription)
+        // Selectable text widens the accessible frame on the leading side.
+        // The fixed heading starts 12 points inside the card.
+        assertChatInsets(leading: heading.frame.minX - viewport.minX - 12,
+                         trailing: viewport.maxX - card.frame.maxX)
     }
 
     /// Sending a chat morphs the input field into the new message's bubble:
@@ -461,7 +469,10 @@ final class ConversationSampleUITests: XCTestCase {
         let viewport = app.popovers.firstMatch.exists
             ? app.popovers.firstMatch.frame : app.windows.firstMatch.frame
         capture("chat-insets-saved-opening-immediate", app)
-        XCTAssertEqual(text.frame.minX - viewport.minX, 28, accuracy: 1)
+        let card = history.otherElements["conversation-card-margin-existing"]
+        let heading = card.staticTexts["conversation-message-heading"].firstMatch
+        XCTAssertTrue(heading.exists, app.debugDescription)
+        XCTAssertEqual(heading.frame.minX - viewport.minX, 28, accuracy: 1)
     }
 
     private func assertChatInsets(leading: CGFloat, trailing: CGFloat,
@@ -2443,9 +2454,13 @@ final class ConversationSampleUITests: XCTestCase {
         capture("conversation-archived-answer", app)
         app.buttons["Done"].tap()
         open("sample-information-2", search: "Thursday")
-        XCTAssertTrue(app.staticTexts["Example · Your agent couldn’t open it: Fictional unsupported format"].exists)
+        let history = app.scrollViews["conversation-history-scroll"]
+        XCTAssertTrue(history.staticTexts["Example · Agent couldn’t open this file: Fictional unsupported format"].exists,
+                      app.debugDescription)
         capture("conversation-distinct-file-facts", app)
-        app.buttons["example.txt"].tap()
+        let attachment = history.buttons["conversation-attachment-example.txt"]
+        XCTAssertTrue(attachment.isHittable, app.debugDescription)
+        attachment.tap()
         XCTAssertTrue(app.staticTexts["Original bytes"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Open file"].exists, "Local examples cannot fetch from a real service")
         capture("conversation-file-metadata", app)
