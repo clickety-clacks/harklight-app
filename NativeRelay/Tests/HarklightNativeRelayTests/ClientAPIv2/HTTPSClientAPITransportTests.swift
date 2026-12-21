@@ -435,7 +435,9 @@ final class HTTPSClientAPITransportTests: XCTestCase {
         for (status, body, expected) in [
             (404, #"{"error":"not_found","retryable":false}"#, [NativeSignInMethod]()),
             (200, #"{"methods":[]}"#, []),
-            (200, #"{"methods":["email_code"]}"#, [.emailCode])
+            (200, #"{"methods":["email_code"]}"#, [.emailCode]),
+            (200, #"{"methods":["email_code","company","passkey","apple","google","owner_code","link_token"]}"#,
+             [.emailCode, .company, .passkey, .apple, .google, .ownerCode])
         ] {
             let client = transport { request in
                 XCTAssertEqual(request.url?.path, "/v2/auth/methods")
@@ -505,6 +507,41 @@ final class HTTPSClientAPITransportTests: XCTestCase {
             "harklight://join?transaction=test%2Bref"
         ] {
             XCTAssertFalse(transaction.matchesCallback(try XCTUnwrap(URL(string: rejected))))
+        }
+    }
+
+    func testCompanySheetKeepsOriginalTransactionAndUsesHostedCompanyIdentification() throws {
+        let transaction = NativeSignInAPI.Transaction(reference: "company+transaction", verifier: "fixture")
+        let origin = try XCTUnwrap(URL(string: "https://hosted.example.test"))
+        let url = try XCTUnwrap(transaction.sheetURL(origin: origin, method: .company))
+        let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(components.path, "/account/sign-in/company")
+        XCTAssertEqual(components.queryItems, [
+            URLQueryItem(name: "return", value: "app"),
+            URLQueryItem(name: "transaction", value: transaction.reference)
+        ])
+        XCTAssertTrue(transaction.matchesCallback(try XCTUnwrap(
+            URL(string: "harklight://sign-in?transaction=company%2Btransaction"))))
+        XCTAssertFalse(transaction.matchesCallback(try XCTUnwrap(
+            URL(string: "harklight://sign-in?transaction=another"))))
+    }
+
+    func testTransactionRedemptionAcceptsCompanyAndEveryExistingMethod() async throws {
+        for method in NativeSignInMethod.allCases {
+            let client = transport { request in
+                XCTAssertEqual(request.url?.path, "/v2/auth/sign-in")
+                return .init(status: 200, chunks: [Data(
+                    "{\"person_id\":\"company-person\",\"device_id\":\"company-device\",\"duplicate\":false,\"method\":\"\(method.rawValue)\"}".utf8
+                )])
+            }
+            defer { client.close() }
+            let pending = try NativeSessionRedemption(
+                credential: .transaction(reference: "original", verifier: "fixture-verifier"),
+                label: "Fixture device", proof: NativeSessionProof())
+            let result = try await NativeSignInAPI(transport: client).redeem(pending)
+            XCTAssertEqual(result.method, method)
+            XCTAssertEqual(result.personID, "company-person")
+            XCTAssertEqual(result.deviceID, "company-device")
         }
     }
 

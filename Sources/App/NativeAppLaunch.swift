@@ -8,6 +8,24 @@ import Security
 import UIKit
 import UserNotifications
 
+#if DEBUG && targetEnvironment(simulator)
+@MainActor
+private final class NativeCompanySignInReceipt {
+    let origin: URL
+    let result: NativeSignInAPI.Result
+    var initiatingGeneration: UUID?
+
+    init(origin: URL, result: NativeSignInAPI.Result) {
+        self.origin = origin
+        self.result = result
+    }
+}
+
+private enum NativeCompanySignInReceiptContext {
+    @TaskLocal static var receipt: NativeCompanySignInReceipt?
+}
+#endif
+
 struct NativeFirstAgentScope: Equatable {
     let context: ProfileContext
     let attempt: UUID
@@ -1139,6 +1157,12 @@ final class NativeAppLaunch {
             isOpeningAccount = false
         }
         let generation = UUID()
+#if DEBUG && targetEnvironment(simulator)
+        let companyReceipt = NativeCompanySignInReceiptContext.receipt
+        if companyReceipt?.initiatingGeneration == nil {
+            companyReceipt?.initiatingGeneration = generation
+        }
+#endif
         activationGeneration = generation
         pendingNotificationRetry = nil
         notificationNavigation = nil
@@ -1229,7 +1253,28 @@ final class NativeAppLaunch {
             Task { await lifecycle.sendV2QueuedReply(message, expected: context) }
         }
         presentation.startObserving()
+#if DEBUG && targetEnvironment(simulator)
+        let companyReceiptWasCancelled = Task.isCancelled
+#endif
         state = .live(presentation)
+#if DEBUG && targetEnvironment(simulator)
+        // This synchronous publication belongs to this activation generation.
+        // A later normal sign-in-view dismissal cannot erase its successful outcome.
+        if let receipt = companyReceipt, !companyReceiptWasCancelled, !Task.isCancelled,
+           receipt.initiatingGeneration == generation, activationGeneration == generation,
+           receipt.result.method == .company, SignupBrowserFixtureTransport.signupEnabled,
+           let active = activeEnrollmentRecord,
+           active.isSameAccount(origin: receipt.origin, personID: receipt.result.personID),
+           active.deviceID == receipt.result.deviceID,
+           case let .live(current) = state, current === presentation,
+           !current.isReadOnly, !current.isLocalExample,
+           current.notificationContext.identity == context.identity,
+           context.identity.personID == ExactText(receipt.result.personID),
+           context.identity.deviceID == ExactText(receipt.result.deviceID),
+           lifecycle.isActive(for: context) {
+            SignupBrowserFixtureTransport.shared.recordCompanyRedemption(receipt.result)
+        }
+#endif
         if let access = lifecycle.v2AccountAccess {
             applyV2AccountAccess(access, for: context)
             guard activationGeneration == generation else { return }
@@ -1824,10 +1869,10 @@ final class NativeAppLaunch {
         try await connectSignedInSession(record)
     }
 
-    func hostedPasskeyAvailable(origin: URL) async throws -> Bool {
+    func hostedSignInMethods(origin: URL) async throws -> [NativeSignInMethod] {
         let transport = try signInTransport(origin, nil)
         defer { transport.close() }
-        return try await NativeSignInAPI(transport: transport).methods().contains(.passkey)
+        return try await NativeSignInAPI(transport: transport).methods()
     }
 
     func beginSharedSignIn(origin: URL, rememberMethod: Bool, allowsLegacyRecovery: Bool,
@@ -1901,7 +1946,24 @@ final class NativeAppLaunch {
             UserDefaults.standard.set(method.rawValue, forKey: Self.methodPreferenceKey(pending.origin))
         }
         try enrollment.clearPendingSignIn()
+#if DEBUG && targetEnvironment(simulator)
+        if result.method == .company, SignupBrowserFixtureTransport.signupEnabled {
+            try Task.checkCancellation()
+            let receipt = NativeCompanySignInReceipt(origin: pending.origin, result: result)
+            // The accepted Debug activation owns its outcome; replacing the sign-in
+            // view during normal navigation must not cancel this receipt's task.
+            let activation = Task { @MainActor in
+                try await NativeCompanySignInReceiptContext.$receipt.withValue(receipt) {
+                    try await connectSignedInSession(record)
+                }
+            }
+            try await activation.value
+        } else {
+            try await connectSignedInSession(record)
+        }
+#else
         try await connectSignedInSession(record)
+#endif
     }
 
     /// Signing in again as a saved account leaves one entry for that person.

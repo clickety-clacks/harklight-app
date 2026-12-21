@@ -86,7 +86,7 @@ final class IOS06SecondDeviceTests: XCTestCase {
         let app = phone.app
 
         // The trailing swipe sends the FYI answer (Acknowledge, or Seen on older Servers).
-        let swiped = try fyiRow(bySwipe, phone, digestTitle: byToolbar.title)
+        let swiped = phone.fyiRow(bySwipe)
         swiped.swipeLeft()
         let trailingAction = app.buttons.matching(NSPredicate(format: "label IN %@",
                                                               ["Acknowledge", "Seen"])).firstMatch
@@ -98,7 +98,7 @@ final class IOS06SecondDeviceTests: XCTestCase {
             try other.fyiAnswerRecorded(bySwipe, kind: answer)
         }
 
-        let row = try fyiRow(byToolbar, phone, digestTitle: byToolbar.title)
+        let row = phone.fyiRow(byToolbar)
         let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.34, dy: 0.5))
         let distance = min(0.31, 112 / row.frame.width)
         let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.34 + distance, dy: 0.5))
@@ -113,14 +113,14 @@ final class IOS06SecondDeviceTests: XCTestCase {
             row.tap()  // closes the swipe menu without sending
         }
         XCTAssertFalse(try other.fyiAnswerRecorded(byToolbar, kind: answer), "the right swipe does not send an answer")
-        try phone.open(titled: byToolbar.title)
+        phone.tapScrolling(phone.fyiRow(byToolbar))
         let toolbarAnswer = app.buttons["request-finish-seen"].firstMatch
         XCTAssertTrue(toolbarAnswer.waitForExistence(timeout: 10), "the toolbar offers the FYI answer")
         phone.tapScrolling(toolbarAnswer)
         try eventually("the other device reads the toolbar answer") {
             try other.fyiAnswerRecorded(byToolbar, kind: answer)
         }
-        try phone.open(titled: byToolbar.title, tab: "Replied")
+        phone.tapScrolling(phone.fyiRow(byToolbar, tab: "Replied"))
         try eventually("Replied shows Seen as confirmed", timeout: E2EApp.timeout) {
             phone.showsCompletedSeen(acknowledges: usesAcknowledgement)
         }
@@ -193,17 +193,6 @@ final class IOS06SecondDeviceTests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
     }
 
-
-    /// The FYI's own row in the FYI list, reached through the digest, which is
-    /// labelled with `digestTitle` (its latest FYI).
-    private func fyiRow(_ sent: E2EUIAgent.Sent, _ phone: E2EApp, digestTitle: String) throws -> XCUIElement {
-        let digest = try XCTUnwrap(phone.row(titled: digestTitle), "\(sent.title) arrives")
-        phone.tapScrolling(digest)
-        let row = phone.app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "fyi-row-", sent.title)).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 10), "the FYI list shows \(sent.title)")
-        return row
-    }
 
     private func finish(_ phone: E2EApp) throws {
         let send = phone.app.buttons["request-finish"]
