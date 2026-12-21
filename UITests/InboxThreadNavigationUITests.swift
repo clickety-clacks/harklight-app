@@ -212,6 +212,99 @@ final class InboxThreadNavigationUITests: XCTestCase {
         }
     }
 
+    func testDuoReopensInboxAcrossWidthChangesWithAThreadOpen() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Requires an iPhone window.") }
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(extraArguments: ["--harklight-ui-diagnostics", "--harklight-test-overlay",
+                                          "--harklight-test-fold=rotation", "--harklight-test-settle-thread-answer"])
+        defer {
+            XCUIDevice.shared.orientation = .portrait
+            app.terminate()
+        }
+
+        let inbox = app.collectionViews.containing(.any, identifier: "request-row-standalone").firstMatch
+        let standalone = row("standalone", in: inbox)
+        let thread = threadList(in: app)
+        let diagnostics = app.descendants(matching: .any)["inbox-ui-diagnostics"].firstMatch
+        assertWidth(.portrait, regular: true, diagnostics: diagnostics, in: app)
+        if !standalone.isHittable { showSidebar(in: app) }
+        let openMessage = row("thread-open", in: inbox)
+        XCTAssertTrue(openMessage.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        openMessage.tap()
+        assertMessage("Workshop update", in: app)
+        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        capture("iphone-duo-unfolded-thread-open")
+
+        assertWidth(.landscapeLeft, regular: false, diagnostics: diagnostics, in: app)
+        assertMessage("Workshop update", in: app)
+        goBack(in: app)
+        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        capture("iphone-duo-folded-thread-back")
+        goBack(in: app)
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        capture("iphone-duo-folded-inbox-back")
+
+        openMessage.tap()
+        assertMessage("Workshop update", in: app)
+        assertWidth(.portrait, regular: true, diagnostics: diagnostics, in: app)
+        assertMessage("Workshop update", in: app)
+        showSidebar(in: app)
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        capture("iphone-duo-unfolded-inbox-reopened")
+
+        let next = row("thread-next", in: inbox)
+        XCTAssertTrue(next.isHittable, app.debugDescription)
+        next.tap()
+        assertMessage("Workshop agenda", in: app)
+        let noComment = app.buttons["request-no-comment"]
+        XCTAssertTrue(noComment.waitForExistence(timeout: 5), app.debugDescription)
+        noComment.tap()
+        app.buttons["request-finish"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["request-answered"].firstMatch.waitForExistence(timeout: 5),
+                      app.debugDescription)
+
+        showSidebar(in: app)
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        XCTAssertFalse(next.isHittable)
+        workspaceTab("Replied", in: app).tap()
+        let replied = app.collectionViews.containing(.any, identifier: "request-row-thread-answered").firstMatch
+        let answered = row("thread-next", in: replied)
+        if !answered.isHittable { showSidebar(in: app) }
+        XCTAssertTrue(answered.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        answered.tap()
+        assertMessage("Workshop agenda", in: app)
+        capture("iphone-duo-unfolded-replied-message")
+
+        assertWidth(.landscapeRight, regular: false, diagnostics: diagnostics, in: app)
+        assertMessage("Workshop agenda", in: app)
+        goBack(in: app)
+        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        goBack(in: app)
+        XCTAssertTrue(answered.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        capture("iphone-duo-folded-replied-back")
+        assertWidth(.portrait, regular: true, diagnostics: diagnostics, in: app)
+        if !answered.isHittable { showSidebar(in: app) }
+        XCTAssertTrue(answered.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        workspaceTab("Inbox", in: app).tap()
+        if !standalone.isHittable { showSidebar(in: app) }
+        XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        capture("iphone-duo-unfolded-inbox-after-replied")
+    }
+
+    private func assertWidth(_ orientation: UIDeviceOrientation, regular: Bool,
+                             diagnostics: XCUIElement, in app: XCUIApplication) {
+        XCUIDevice.shared.orientation = orientation
+        let width = regular ? "sizeClass=Optional(SwiftUI.UserInterfaceSizeClass.regular)" :
+            "sizeClass=Optional(SwiftUI.UserInterfaceSizeClass.compact)"
+        let compactLabel = regular ? "sizeClass=regular" : "sizeClass=compact"
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard diagnostics.exists else { return false }
+            return (diagnostics.label.contains(width) || diagnostics.label.contains(compactLabel)) &&
+                diagnostics.label.contains("landscape=\(orientation.isLandscape)")
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 10), .completed, app.debugDescription)
+    }
+
     private func launch(appearance: String = "light", extraArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-thread-navigation",

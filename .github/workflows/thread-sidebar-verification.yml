@@ -1,7 +1,7 @@
 name: Verify build 660 thread sidebar
 on:
   push:
-    branches: [tmp-thread-sidebar-answer-660]
+    branches: [tmp-thread-sidebar-duo-660]
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        device: [iPad]
+        device: [iPhone]
     steps:
       - uses: actions/checkout@v4
       - name: Record source revision
@@ -33,9 +33,10 @@ jobs:
                   name = device["name"]
                   if device["isAvailable"] and name.startswith(family):
                       devices.append((int(version.group(1)), int(version.group(2) or 0),
-                                      "Pro" in name, name, device["udid"]))
+                                      name == "iPhone Duo", "Pro" in name, name, device["udid"]))
           if not devices:
               sys.exit("No eligible simulator for " + family)
+          print("Simulator:", max(devices)[-2])
           with open(os.environ["GITHUB_ENV"], "a") as env:
               print("HARKLIGHT_SIMULATOR_ID=" + max(devices)[-1], file=env)
           '
@@ -43,7 +44,7 @@ jobs:
       - run: Scripts/verify.sh build
       - name: Test thread sidebar navigation
         env:
-          HARKLIGHT_ONLY_TESTING: HarklightUITests/InboxThreadNavigationUITests/testIPadReopensOverlayAfterAnswersAndMailboxSwitches
+          HARKLIGHT_ONLY_TESTING: HarklightUITests/InboxThreadNavigationUITests/testDuoReopensInboxAcrossWidthChangesWithAThreadOpen
         run: Scripts/verify.sh test
       - name: Export test screenshots
         if: always()
