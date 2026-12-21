@@ -175,6 +175,64 @@ final class InboxThreadNavigationUITests: XCTestCase {
         assertMessage("Visitor hours", in: app)
     }
 
+    func testIPadKeepsLongInboxPositionAcrossColumnChanges() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Requires iPad.") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch(scenario: "--harklight-test-inbox-sort-thread")
+        defer { app.terminate() }
+        let list = app.collectionViews.matching(NSPredicate(format: "identifier != %@", "inbox-thread-list"))
+            .firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5), app.debugDescription)
+        let fillers = (1...18).map { list.buttons["request-row-filler-\($0)"] }
+        let member = list.buttons["request-row-thread-6"]
+        XCTAssertTrue(member.waitForExistence(timeout: 5), app.debugDescription)
+        guard let top = fillers.first(where: \.isHittable) else {
+            return XCTFail("No Inbox message is visible. \(app.debugDescription)")
+        }
+        // Scroll the long Inbox until its first visible row is gone and a thread member is in view.
+        for _ in 0..<8 where top.isHittable || !member.isHittable {
+            list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+                .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
+        }
+        XCTAssertFalse(top.isHittable, "The Inbox is scrolled away from its first rows.")
+        XCTAssertTrue(member.isHittable, app.debugDescription)
+        guard let standalone = fillers.first(where: \.isHittable) else {
+            return XCTFail("No standalone message is visible after scrolling. \(app.debugDescription)")
+        }
+
+        func record(_ step: String) -> CGFloat {
+            let note = "step=\(step) member.minY=\(member.frame.minY) "
+                + "standalone=\(standalone.identifier) standalone.minY=\(standalone.frame.minY) list=\(list.frame)"
+            print("INBOX_POSITION " + note)
+            let attachment = XCTAttachment(string: note)
+            attachment.name = "inbox-position-" + step
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            capture("ipad-long-inbox-" + step)
+            return member.frame.minY
+        }
+
+        standalone.tap()
+        assertMessage("Inbox message", in: app)
+        let start = record("standalone")
+        member.tap()
+        assertMessage("Thread message 6", in: app)
+        XCTAssertTrue(threadList(in: app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(member.wait(for: \.isHittable, toEqual: true, timeout: 5),
+                      "The Inbox keeps its scrolled rows when the thread column appears.")
+        XCTAssertTrue(standalone.isHittable)
+        XCTAssertFalse(top.isHittable)
+        let threaded = record("thread")
+        standalone.tap()
+        assertMessage("Inbox message", in: app)
+        XCTAssertTrue(member.wait(for: \.isHittable, toEqual: true, timeout: 5),
+                      "The Inbox keeps its scrolled rows when the thread column closes.")
+        XCTAssertTrue(standalone.isHittable)
+        XCTAssertFalse(top.isHittable)
+        let back = record("standalone-again")
+        print("INBOX_POSITION offsets thread=\(threaded - start) back=\(back - start)")
+    }
+
     func testIPadReopensOverlayAfterAnswersAndMailboxSwitches() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Requires iPad.") }
         XCUIDevice.shared.orientation = .landscapeLeft
