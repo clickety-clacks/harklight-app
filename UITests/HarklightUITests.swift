@@ -1280,8 +1280,9 @@ final class HarklightUITests: XCTestCase {
         let list = app.collectionViews.firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: 5), app.debugDescription)
         let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 310)),
-                    withVelocity: .slow, thenHoldForDuration: 0.3)
+        // A full-length pull. A slow 310 pt drag stops short of the native
+        // refresh threshold on iPhone, so the refresh never starts.
+        start.press(forDuration: 0.01, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 500)))
         XCTAssertTrue(title.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertEqual(title.label, "Update Harklight to keep using Studio")
         XCTAssertEqual(host.versionRefusals, 0)
@@ -2466,6 +2467,12 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(replied.isSelected, app.debugDescription)
         XCTAssertTrue(facilities.waitForExistence(timeout: 5),
                       "The answered request appears in Replied after the user switches tabs.\n\(app.debugDescription)")
+        // Switching mailbox clears the selection; Inbox's column and its
+        // mailbox picker must stay on screen, including in iPad portrait.
+        XCTAssertTrue(inbox.isHittable && replied.isHittable,
+                      "Switching to Replied keeps the mailbox picker on screen.\n\(app.debugDescription)")
+        XCTAssertTrue(facilities.isHittable,
+                      "Switching to Replied keeps its list on screen.\n\(app.debugDescription)")
         attachScreenshot("Answered request in Replied", from: app)
 
         facilities.tap()
@@ -2485,7 +2492,9 @@ final class HarklightUITests: XCTestCase {
 
         let heading = app.buttons["request-heading"]
         let answeredHeading = heading.label
-        workspaceBackButton(in: app).tap()
+        // With Inbox beside the message (iPad), there is no Back to press.
+        let backToReplied = workspaceBackButton(in: app)
+        if backToReplied.exists { backToReplied.tap() }
         let notification = app.buttons["harklight-test-notification"]
         let list = app.collectionViews.firstMatch
         for _ in 0..<4 where !notification.isHittable { list.swipeUp() }
