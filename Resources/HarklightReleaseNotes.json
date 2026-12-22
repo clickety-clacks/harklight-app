@@ -1446,6 +1446,12 @@
           "symbol": "building.2",
           "title": "Sign in with your company",
           "detail": "When Hosted offers company sign-in, use your company’s sign-in link and return to the app."
+        },
+        {
+          "id": "answer-returns-to-list",
+          "symbol": "arrow.uturn.backward",
+          "title": "Answering returns you to the list again",
+          "detail": "On iPhone, after you answer or acknowledge a message, it shows your answer briefly and then returns to the list, even if you had opened that message before."
         }
       ]
     }

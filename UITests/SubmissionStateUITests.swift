@@ -49,6 +49,52 @@ final class SubmissionStateUITests: XCTestCase {
         capture("03-choice-confirmed-reduced-motion", app)
     }
 
+    /// The answer returns an iPhone to the list once its card has morphed in,
+    /// even for a message opened, closed with Back and opened again. A wide
+    /// screen keeps the message and its card open.
+    func testReopenedMessageReturnsToTheListOnceItsAnswerCardShows() {
+        XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--reset-attention-fixture", "--harklight-ui-diagnostics"]
+        app.launch()
+        openMessage(app)
+        let card = app.scrollViews["message-card-scroll"]
+        let back = workspaceBackButton(in: app)
+        let singlePane = back.exists && back.isHittable
+        if singlePane {
+            back.tap()
+            XCTAssertTrue(card.waitForNonExistence(timeout: 5), app.debugDescription)
+        } else {
+            // Side by side, open another message so the first one opens again.
+            element("request-row-facilities-01", in: app).tap()
+            XCTAssertTrue(app.buttons["Cover A"].waitForNonExistence(timeout: 5), app.debugDescription)
+        }
+        openMessage(app)
+        let choice = app.buttons["Cover A"]
+        XCTAssertTrue(choice.waitForExistence(timeout: 5), app.debugDescription)
+        choice.tap()
+        let finish = app.buttons["request-finish"]
+        XCTAssertTrue(finish.waitForExistence(timeout: 5))
+        XCTAssertTrue(finish.isEnabled, app.debugDescription)
+        finish.tap()
+
+        let diagnostics = element("inbox-ui-diagnostics", in: app)
+        let morphCompleted = NSPredicate(format: "label CONTAINS %@",
+                                         "detail.answerMorphCompleted returnsToList=\(singlePane)")
+        let completion = XCTNSPredicateExpectation(predicate: morphCompleted, object: diagnostics)
+        XCTAssertEqual(XCTWaiter.wait(for: [completion], timeout: 5), .completed,
+                       "The answer card morphs in. \(diagnostics.label)")
+        if singlePane {
+            XCTAssertTrue(card.waitForNonExistence(timeout: 5),
+                          "Once the card has shown, the reopened message returns to the list.")
+            XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        } else {
+            XCTAssertTrue(element("request-answer-sending", in: app).waitForExistence(timeout: 5),
+                          app.debugDescription)
+            XCTAssertTrue(card.exists, "A wide screen keeps the answered message open.")
+        }
+    }
+
     func testFailedChoiceShowsRetryInThePickedChoice() {
         // A real definitively failed answer (Cover A), seeded through the store.
         let app = launchSeeded("--harklight-test-relay-failed-choice")
