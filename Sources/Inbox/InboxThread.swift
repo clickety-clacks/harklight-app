@@ -136,8 +136,6 @@ struct InboxThreadList: View {
     let selected: InboxSelection?
     let open: (RequestKey) -> Void
     @Environment(\.colorScheme) private var colorScheme
-    /// Half the ask heading's 25 point line at the default size.
-    @ScaledMetric(relativeTo: .title3) private var askLineCenter: CGFloat = 12.5
 
     private var palette: HarklightDesignSource.Appearance {
         HarklightDesignSystem.palette(for: colorScheme)
@@ -159,7 +157,7 @@ struct InboxThreadList: View {
             Section {
                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                     let gap = entryGap(for: entry, after: index > 0 ? entries[index - 1] : nil)
-                    let anchor: CGFloat = entry.isAsk ? askLineCenter : 24
+                    let anchor: CGFloat = entry.isAsk ? 10 : 24
                     entryContent(entry)
                         .padding(.top, gap)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -220,10 +218,9 @@ struct InboxThreadList: View {
                 .foregroundStyle(palette.text)
                 .padding(.bottom, 9)
                 .overlay(alignment: .topLeading) {
-                    // The dot sits on the middle of the heading's first line.
                     Circle().fill(palette.text)
                         .frame(width: 6, height: 6)
-                        .offset(x: -18.5, y: askLineCenter - 3)
+                        .offset(x: -18.5, y: 7)
                         .accessibilityHidden(true)
                 }
                 .accessibilityAddTraits(.isHeader)
