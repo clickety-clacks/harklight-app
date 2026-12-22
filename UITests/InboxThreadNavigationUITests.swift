@@ -300,15 +300,18 @@ final class InboxThreadNavigationUITests: XCTestCase {
 
         // After both replacements, the Inbox's native search still takes focus and keyboard input.
         let field = app.searchFields.firstMatch
-        if !field.isHittable {
+        if field.isHittable {
+            field.tap()
+        } else {
             let searchButton = app.buttons.matching(
                 NSPredicate(format: "label IN %@", ["Search", "Search messages"])).firstMatch
-            XCTAssertTrue(searchButton.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(searchButton.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
             searchButton.tap()
         }
-        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
-        if !app.keyboards.firstMatch.exists { field.tap() }
+        // The minimized Search button opens and focuses the field. Verify the
+        // keyboard presentation before querying the expanded toolbar.
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         field.typeText("Thread message 6")
         XCTAssertTrue(member.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(standalone.exists, "Search filters the Inbox to the typed message.")
