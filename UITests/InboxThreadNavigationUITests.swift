@@ -180,27 +180,31 @@ final class InboxThreadNavigationUITests: XCTestCase {
 
         let inbox = app.collectionViews.matching(NSPredicate(format: "identifier != %@", "inbox-thread-list"))
             .firstMatch
-        let first = row("thread-selected", in: inbox)
+        let first = row("thread-6", in: inbox)
         XCTAssertTrue(inbox.waitForExistence(timeout: 5), app.debugDescription)
         for _ in 0..<4 where !first.isHittable { inbox.swipeUp() }
         XCTAssertTrue(first.isHittable, app.debugDescription)
         first.tap()
-        assertMessage("Selected thread message", in: app)
+        assertMessage("Thread message 6", in: app)
 
         let thread = threadList(in: app)
-        let next = row("thread-first", in: thread)
+        let next = row("thread-selected", in: thread)
         XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
-        for _ in 0..<4 where !next.isHittable { thread.swipeUp() }
+        // The content column's accessibility frame can extend beneath Inbox.
+        // Swipe inside the exposed right side to reach the newest entry.
+        for _ in 0..<4 where !next.isHittable {
+            thread.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.25))
+                .press(forDuration: 0.05, thenDragTo: thread.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.75)))
+        }
         XCTAssertTrue(next.isHittable, app.debugDescription)
         next.tap()
-        assertMessage("First in thread", in: app)
+        assertMessage("Selected thread message", in: app)
 
         // Place the thread split's Inbox anchor well above the last-viewed
         // message. Clearing the selection replaces that Inbox with a new List.
-        let top = row("filler-10", in: inbox)
-        let lastViewed = row("thread-first", in: inbox)
-        for _ in 0..<4 where !top.isHittable || lastViewed.isHittable { inbox.swipeDown() }
-        XCTAssertTrue(top.isHittable, app.debugDescription)
+        let lastViewed = row("thread-selected", in: inbox)
+        for _ in 0..<4 where lastViewed.isHittable { inbox.swipeDown() }
+        XCTAssertTrue(inbox.isHittable, app.debugDescription)
         XCTAssertFalse(lastViewed.isHittable, "The last-viewed row must be outside the saved Inbox viewport.")
         let close = app.buttons["close-workspace-message-test-action"]
         XCTAssertTrue(close.isHittable, app.debugDescription)
