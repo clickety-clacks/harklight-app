@@ -1045,8 +1045,7 @@ final class SampleWorkspaceUITests: XCTestCase {
                                "--harklight-test-fyi-plain-seen"]
         app.launch()
         defer { app.terminate() }
-        let row = showProgressFYIBar(in: app)
-        row.tap()
+        showProgressFYIBar(in: app).tap()
         let seen = app.buttons["request-seen-action"]
         XCTAssertTrue(seen.waitForExistence(timeout: 5))
         let pill = app.buttons["copy-message-id"]
@@ -1061,14 +1060,20 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertEqual(seen.value as? String, "Sending")
         XCTAssertFalse(seen.isEnabled)
         XCTAssertFalse(app.staticTexts["Seen pending confirmation"].exists)
+
+        // The finished bar stays on the Progress page while Seen is pending,
+        // and the page offers no second Seen.
         let pending = showProgressFYIBar(in: app)
-        // DECISION NEEDED: the Inbox Progress row exposed its pending Seen as
-        // its value; Progress page bars carry no value (ProgressPageBar).
-        XCTAssertEqual(pending.value as? String, "Sending")
-        // Progress page bars have no swipe actions, so no Seen can appear.
-        row.swipeLeft()
         XCTAssertFalse(app.buttons["Seen"].exists)
-        capture("Finished Progress stays in Inbox while Seen is pending", app)
+        capture("Finished Progress stays on the Progress page while Seen is pending", app)
+
+        // Reopened, its detail still shows the pending Seen and offers no other.
+        pending.tap()
+        XCTAssertTrue(app.scrollViews["progress.detail"].waitForExistence(timeout: 5))
+        XCTAssertTrue(seen.waitForExistence(timeout: 5))
+        XCTAssertEqual(seen.label, "Seen")
+        XCTAssertEqual(seen.value as? String, "Sending")
+        XCTAssertFalse(seen.isEnabled)
     }
 
     func testProgressItemIDFromInboxAndNotificationNavigation() {
@@ -1131,7 +1136,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         capture("Empty FYIs and disabled Mark All Seen", app)
     }
 
-    func testEndedFYIProgressOpensReadableDetailFromReplied() {
+    func testEndedFYIProgressOpensReadableDetailFromProgressPage() {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-ended-progress",
                                "--harklight-test-fyi-plain-seen"]
@@ -1140,9 +1145,9 @@ final class SampleWorkspaceUITests: XCTestCase {
         revealInboxIfHidden(in: app)
 
         XCTAssertFalse(app.descendants(matching: .any)["inbox-fyi"].firstMatch.exists)
-        XCTAssertFalse(progressFYIRow(in: app).exists)
-        workspaceTab("Replied", in: app).tap()
-        showProgressFYIRow(in: app).tap()
+        XCTAssertFalse(app.descendants(matching: .any)["progress-row-progress-fyi"].firstMatch.exists)
+        // Ended Progress stays on the Progress page with the running bars.
+        showProgressFYIBar(in: app).tap()
         let heading = app.buttons["request-heading"]
         XCTAssertTrue(heading.waitForExistence(timeout: 5))
         XCTAssertTrue(heading.label.contains("Progress with a Seen response"))
@@ -1384,23 +1389,29 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Mark All Seen"].isEnabled, "The gesture alone leaves the FYI unseen.")
     }
 
-    func testPendingRunningProgressOffersRetryFromSwipeWithoutAnotherSeen() {
+    func testRefusedRunningProgressSeenOffersRetryFromDetailWithoutAnotherSeen() {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-running-progress",
-                               "--harklight-test-fyi-plain-seen"]
+                               "--harklight-test-fyi-plain-seen", "--harklight-test-fyi-seen-refusal"]
         app.launch()
         defer { app.terminate() }
-        let progress = showProgressFYIBar(in: app)
-        // DECISION NEEDED: Progress page bars have no swipe actions
-        // (ProgressPageBar), so neither Seen nor Retry Seen can be swiped open.
-        progress.swipeLeft()
-        let seen = app.buttons["Seen"].firstMatch
+        showProgressFYIBar(in: app).tap()
+        XCTAssertTrue(app.scrollViews["progress.detail"].waitForExistence(timeout: 5))
+        let seen = app.buttons["request-seen-action"]
         XCTAssertTrue(seen.waitForExistence(timeout: 5))
+        XCTAssertEqual(seen.label, "Seen")
         seen.tap()
 
-        XCTAssertTrue(progress.waitForExistence(timeout: 5))
-        progress.swipeRight()
-        XCTAssertTrue(app.buttons["fyi-swipe-retry-seen"].waitForExistence(timeout: 5))
+        // While Seen is pending the detail offers neither another Seen nor Retry.
+        let sending = XCTNSPredicateExpectation(predicate: NSPredicate(
+            format: "label == %@ AND value == %@ AND enabled == false", "Seen", "Sending"), object: seen)
+        XCTAssertEqual(XCTWaiter.wait(for: [sending], timeout: 5), .completed, app.debugDescription)
+
+        // Once the Seen does not send, the detail offers Retry Seen in its place.
+        let retry = XCTNSPredicateExpectation(predicate: NSPredicate(
+            format: "label == %@ AND enabled == true", "Retry Seen"), object: seen)
+        XCTAssertEqual(XCTWaiter.wait(for: [retry], timeout: 12), .completed, app.debugDescription)
+        XCTAssertEqual(seen.value as? String, "Did not send")
         XCTAssertFalse(app.buttons["Seen"].exists)
     }
 
@@ -1483,10 +1494,6 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(progress.label.contains("1 unseen"), "Mark All Seen leaves Progress unseen.")
     }
 
-    private func progressFYIRow(in app: XCUIApplication) -> XCUIElement {
-        app.descendants(matching: .any)["progress-row-progress-fyi"].firstMatch
-    }
-
     private func progressFYIBar(in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any)["progress-bar-progress-fyi"].firstMatch
     }
@@ -1505,13 +1512,6 @@ final class SampleWorkspaceUITests: XCTestCase {
         }
         XCTAssertTrue(bar.waitForExistence(timeout: 5), app.debugDescription)
         return bar
-    }
-
-    @discardableResult
-    private func showProgressFYIRow(in app: XCUIApplication) -> XCUIElement {
-        let row = progressFYIRow(in: app)
-        showInboxElement(row, in: app)
-        return row
     }
 
     private func showInboxElement(_ element: XCUIElement, in app: XCUIApplication) {
@@ -1605,16 +1605,8 @@ final class SampleWorkspaceUITests: XCTestCase {
                                    "--harklight-test-fyi-finished-progress"]
             if kind == "Success" { app.launchArguments.append("--harklight-test-fyi-progress-success") }
             app.launch()
-            let progressRow = showProgressFYIBar(in: app)
-            guard progressRow.exists else {
-                app.terminate()
-                continue
-            }
-            // DECISION NEEDED: the Inbox Progress row announced "Progress, <kind>";
-            // a Progress page bar announces no kind (ProgressPageBar), and the
-            // Inbox entry reads "Progress, 1 unseen".
-            XCTAssertTrue(progressRow.label.contains("Progress, \(kind)"), progressRow.label)
-            progressRow.tap()
+            // The bar opens the detail, whose heading announces the kind.
+            showProgressFYIBar(in: app).tap()
             assertTypedProgressDetail(in: app, kind: kind)
 
             capture("Typed Progress detail \(kind)", app)
