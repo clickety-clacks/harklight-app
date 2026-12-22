@@ -975,7 +975,7 @@ struct InboxList: View {
     }
 
     private func restoreLastViewed(using proxy: ScrollViewProxy, in tab: InboxWorkspaceTab) {
-        guard restoreLastViewed else { return }
+        guard restoreLastViewed, didMountSidebar || normalListEntries.isEmpty else { return }
         let requestedReplyTarget: RequestKey? = if case let .request(key)? = lastViewedSelection,
                                                      lastViewedReplyTarget == key {
             key
@@ -1416,7 +1416,11 @@ struct InboxList: View {
                             // a viewport. Restore its saved anchor before recording
                             // the replacement's initial, unscrolled position.
                             didMountSidebar = true
-                            if !restoreLastViewed, let anchor = sidebarState.scrollAnchors[tab],
+                            if restoreLastViewed {
+                                restoreLastViewed(using: proxy, in: tab)
+                                return
+                            }
+                            if let anchor = sidebarState.scrollAnchors[tab],
                                normalEntries.contains(where: { $0.id == anchor }) {
                                 proxy.scrollTo(anchor, anchor: .top)
                                 return
@@ -1488,9 +1492,6 @@ struct InboxList: View {
         .toolbarMinimizationRestoration(.automatic, for: .navigationBar)
         .onAppear {
             guard workspaceTab == tab else { return }
-            // An explicit restore can complete before the first visibility
-            // callback. It still takes precedence over the old viewport anchor.
-            if restoreLastViewed { didMountSidebar = true }
             restoreLastViewed(using: proxy, in: tab)
         }
         .onChange(of: workspaceTab) { _, activeTab in

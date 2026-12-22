@@ -175,7 +175,7 @@ final class InboxThreadNavigationUITests: XCTestCase {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Requires iPad.") }
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = launch(scenario: "--harklight-test-inbox-sort-thread",
-                         extraArguments: ["--harklight-test-close-workspace-message"])
+                         extraArguments: ["--harklight-test-close-workspace-message", "--harklight-ui-diagnostics"])
         defer { app.terminate() }
 
         let inbox = app.collectionViews.matching(NSPredicate(format: "identifier != %@", "inbox-thread-list"))

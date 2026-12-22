@@ -921,7 +921,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
     }
 
-    private func inboxSidebar(for tab: InboxWorkspaceTab, layout: WorkspaceLayout) -> some View {
+    private func inboxSidebar(for tab: InboxWorkspaceTab, layout: WorkspaceLayout,
+                              allowsLastViewedRestore: Bool = true) -> some View {
         // iPad places native Search in the top toolbar, which already reads well.
         // Only phones (Duo unfolded) push it against the overlay edge.
         // A phone with a regular width in portrait (unfolded Duo) shows this
@@ -949,7 +950,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                   search: $navigation.search,
                   sidebarState: navigation.sidebarState,
                   lastViewedSelection: completedThreads?.group(for: lastViewedSelection)?.selection ?? lastViewedSelection,
-                  restoreLastViewed: workspaceTab == tab && lastViewedRestore.isActive(in: tab),
+                  restoreLastViewed: allowsLastViewedRestore && workspaceTab == tab && lastViewedRestore.isActive(in: tab),
                   didRestoreLastViewed: { lastViewedRestore.cancel() },
                   showSettings: { dismissPendingNotification(); settings = true },
                   markSeen: markSeen,
@@ -1076,8 +1077,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         if let thread = navigation.openThread {
             NavigationSplitView(columnVisibility: $navigation.threadColumnVisibility,
                                 preferredCompactColumn: $navigation.preferredCompactColumn) {
-                // Match the two-column Inbox width; the system may still adjust it.
-                inboxSidebar(for: tab, layout: layout)
+                // A return from this split restores in the incoming Inbox.
+                inboxSidebar(for: tab, layout: layout, allowsLastViewedRestore: false)
                     .navigationSplitViewColumnWidth(ideal: 320)
             } content: {
                 inboxThread(thread, currentMessage: selection)
