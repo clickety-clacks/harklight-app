@@ -1291,8 +1291,9 @@ final class HarklightUITests: XCTestCase {
         let list = app.collectionViews.firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: 5), app.debugDescription)
         let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 310)),
-                    withVelocity: .slow, thenHoldForDuration: 0.3)
+        // A full-length pull. A slow 310 pt drag stops short of the native
+        // refresh threshold on iPhone, so the refresh never starts.
+        start.press(forDuration: 0.01, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 500)))
         XCTAssertTrue(title.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertEqual(title.label, "Update Harklight to keep using Studio")
         XCTAssertEqual(host.versionRefusals, 0)
