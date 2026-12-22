@@ -1435,7 +1435,17 @@ final class SampleWorkspaceUITests: XCTestCase {
             format: "label == %@ AND value == %@ AND enabled == false", "Seen", "Sending"), object: seen)
         XCTAssertEqual(XCTWaiter.wait(for: [sending], timeout: 5), .completed, app.debugDescription)
 
-        // Once the Seen does not send, the detail offers Retry Seen in its place.
+        // Back on the Progress page while the Seen is pending, the same running
+        // bar is still there and the page offers no second Seen.
+        let bar = showProgressFYIBar(in: app)
+        XCTAssertEqual(bar.identifier, "progress-bar-progress-fyi")
+        XCTAssertFalse(app.buttons["Seen"].exists, app.debugDescription)
+        capture("Running Progress stays on the Progress page while Seen is pending", app)
+
+        // Reopened, once the Seen does not send, the detail offers Retry Seen in its place.
+        bar.tap()
+        XCTAssertTrue(app.scrollViews["progress.detail"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(seen.waitForExistence(timeout: 5), app.debugDescription)
         let retry = XCTNSPredicateExpectation(predicate: NSPredicate(
             format: "label == %@ AND enabled == true", "Retry Seen"), object: seen)
         XCTAssertEqual(XCTWaiter.wait(for: [retry], timeout: 12), .completed, app.debugDescription)
