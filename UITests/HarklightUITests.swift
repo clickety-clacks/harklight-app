@@ -2476,7 +2476,9 @@ final class HarklightUITests: XCTestCase {
 
         let heading = app.buttons["request-heading"]
         let answeredHeading = heading.label
-        workspaceBackButton(in: app).tap()
+        // With Inbox beside the message (iPad), there is no Back to press.
+        let backToReplied = workspaceBackButton(in: app)
+        if backToReplied.exists { backToReplied.tap() }
         let notification = app.buttons["harklight-test-notification"]
         let list = app.collectionViews.firstMatch
         for _ in 0..<4 where !notification.isHittable { list.swipeUp() }
