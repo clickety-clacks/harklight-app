@@ -32,8 +32,9 @@ struct LiveRequestDetail: View {
     @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
     /// Shared by the control the person picks and the answered card it becomes.
     @Namespace private var answerMorphNamespace
-    /// The answer stage on screen. Nil shows the current stage as it is, so a
-    /// reopened or already answered detail neither animates nor returns.
+    /// The answer stage on screen. It starts as the current stage when the
+    /// detail shows, so a reopened or already answered detail neither
+    /// animates nor returns; until then the current stage shows.
     @State private var displayedMorphStage: [AnswerMorph.Stage]?
     /// Set when a single-pane send or Acknowledge returns to the list once
     /// its morph has played.
@@ -1278,7 +1279,13 @@ struct LiveRequestDetail: View {
             .environment(\.harklightAnswerMorphNamespace, reduceMotion ? nil : answerMorphNamespace)
             .animation(AnswerMorph.animation(reduceMotion: reduceMotion), value: answerMorphStage)
         }
-        .onChange(of: answerMorphStage) { _, next in showMorphStage(next) }
+        .onChange(of: answerMorphStage, initial: true) { _, next in
+            guard displayedMorphStage != nil else {
+                displayedMorphStage = next
+                return
+            }
+            showMorphStage(next)
+        }
         .toolbar {
             if skippedMessageWarning != nil, failedResponseWarning != nil {
                 ToolbarItem(placement: .topBarTrailing) {
