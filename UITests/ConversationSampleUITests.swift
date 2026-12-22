@@ -694,7 +694,12 @@ final class ConversationSampleUITests: XCTestCase {
         // The composer controls are 12 points inside the inline panel. The
         // card text is 16 points inside the panel plus its own 12-point inset.
         let panelLeading = app.buttons["sample-chat-add-attachment"].frame.minX - 12
-        XCTAssertEqual(sentText.frame.minX - panelLeading, 28, accuracy: 1,
+        // The accessibility element for the sent text spans its whole card, so
+        // measure the card's heading, which sits on the card's content inset.
+        let sentHeading = history.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ AND label BEGINSWITH %@", "conversation-message-heading", "You")).firstMatch
+        XCTAssertTrue(sentHeading.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(sentHeading.frame.minX - panelLeading, 28, accuracy: 1,
                        "The inline message must retain its leading margin immediately after Send.")
         capture("chat-insets-landscape-inline-send-immediate", app)
         // The landscape Chat action keeps the inline panel open. Portrait uses the popover path.
