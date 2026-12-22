@@ -100,6 +100,7 @@ final class OpenMessagePersistenceUITests: XCTestCase {
         // The FYI list reopens at launch if an earlier run left it open.
         let back = workspaceBackButton(in: app)
         if app.buttons["fyi-sort"].waitForExistence(timeout: 3), back.exists, back.isHittable { back.tap() }
+        revealInboxIfHidden(in: app)
         let entry = app.buttons["inbox-progress"].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 10), app.debugDescription)
         entry.tap()
@@ -196,6 +197,7 @@ final class OpenMessagePersistenceUITests: XCTestCase {
     private func openFYIList(in app: XCUIApplication) {
         let sort = app.buttons["fyi-sort"]
         if sort.exists { return }
+        revealInboxIfHidden(in: app)
         let digest = app.descendants(matching: .any)["inbox-fyi"].firstMatch
         XCTAssertTrue(digest.waitForExistence(timeout: 10), app.debugDescription)
         digest.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.2)).tap()
@@ -203,6 +205,7 @@ final class OpenMessagePersistenceUITests: XCTestCase {
     }
 
     private func openMessage(_ rowID: String, in app: XCUIApplication) {
+        revealInboxIfHidden(in: app)
         let row = app.descendants(matching: .any)[rowID]
         XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
         row.tap()

@@ -21,7 +21,13 @@ final class ChoiceNotesUITests: XCTestCase {
     }
 
     private func openChoicesRequest(in app: XCUIApplication) {
+        // Landscape, regular width and iPad portrait may start with the native sidebar hidden.
+        revealInboxIfHidden(in: app)
         let row = app.descendants(matching: .any)["request-row-choices-01"]
+        // A short landscape sidebar can leave the row below the fold, where the list has not loaded it.
+        let list = app.collectionViews.firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 10), app.debugDescription)
+        for _ in 0..<4 where !row.exists { list.swipeUp() }
         XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
         row.tap()
         XCTAssertTrue(app.scrollViews["message-card-scroll"].waitForExistence(timeout: 5), app.debugDescription)
@@ -83,6 +89,8 @@ final class ChoiceNotesUITests: XCTestCase {
         // Return to the list when it is a separate screen, then open the answered request.
         let back = workspaceBackButton(in: app)
         if back.exists && back.isHittable { back.tap() }
+        // Where the split shows the message alone, reopen its list.
+        revealInboxIfHidden(in: app)
         let replied = workspaceTab("Replied", in: app)
         XCTAssertTrue(replied.waitForExistence(timeout: 5), app.debugDescription)
         if !replied.isSelected { replied.tap() }

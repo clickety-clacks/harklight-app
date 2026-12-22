@@ -8,10 +8,135 @@ func workspaceTab(_ title: String, in app: XCUIApplication) -> XCUIElement {
     return app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
 }
 
-/// Search belongs to the list: a field, or a search button that raises it.
+/// The native split may start with its sidebar hidden (iPad portrait, wide
+/// iPhone landscape) behind a "Show Sidebar" control. Opens it when hidden and
+/// waits for the Inbox list column; where the list already shows (compact
+/// iPhone portrait) nothing is tapped. Call it where the list is expected:
+/// after launch, or when a message closed and the split hid its sidebar again.
 @MainActor
-func workspaceSearchField(in app: XCUIApplication) -> XCUIElement {
+func revealInboxIfHidden(in app: XCUIApplication,
+                         file: StaticString = #filePath, line: UInt = #line) {
+    // A collapsed split is one stack with no sidebar to reveal; the list may
+    // be covered by search or a pushed page there, which callers handle.
+    let split = app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
+    if split.exists, split.value as? String == "presentation=compact" { return }
+    // The mailbox picker lives in the list column's own bottom bar, so it is
+    // present only while that column is; the detail can hold lists of its own.
+    let picker = app.segmentedControls.matching(NSPredicate(
+        format: "identifier IN %@", ["inbox-mailbox-picker", "inbox-mailbox-picker-icons"])).firstMatch
+    let showSidebar = app.buttons.matching(identifier: "Show Sidebar")
+    let hideSidebar = app.buttons.matching(identifier: "Hide Sidebar")
+    let window = app.windows.firstMatch
+    // The split's own display mode says when the list column is shown, over
+    // or beside the message; the overlay panel need not show the picker.
+    let columnShown = {
+        split.exists && ["presentation=overlay", "presentation=sideBySide"].contains(split.value as? String ?? "")
+    }
+    // A covered column can keep its frame. Use geometry only when the native
+    // split also presents its control for hiding the sidebar.
+    let inboxIsVisible = {
+        columnShown() || picker.isHittable || (picker.exists && window.frame.intersects(picker.frame) &&
+            hideSidebar.allElementsBoundByIndex.contains { window.frame.intersects($0.frame) })
+    }
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        inboxIsVisible() || showSidebar.allElementsBoundByIndex.contains(where: \.isHittable)
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed,
+                   "Expected the Inbox list or the native Show Sidebar control. \(app.debugDescription)",
+                   file: file, line: line)
+    if !inboxIsVisible(), let sidebar = showSidebar.allElementsBoundByIndex.first(where: \.isHittable) {
+        sidebar.tap()
+    }
+    let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in inboxIsVisible() }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 10), .completed,
+                   "Expected the Inbox list to show. \(app.debugDescription)", file: file, line: line)
+}
+
+/// Whether a control in the Inbox list's top bar is on screen in front. In a
+/// side-by-side split the message column's navigation bar spans the whole
+/// window behind the list column, and the accessibility hit test answers
+/// with that bar at points the list's own bar covers, so `isHittable` is
+/// false although a tap reaches the control. There the control counts when it
+/// lies inside the list's own top bar on screen.
+@MainActor
+func isInboxTopBarControlInFront(_ control: XCUIElement, in app: XCUIApplication) -> Bool {
+    if control.isHittable { return true }
+    let split = app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
+    guard control.exists, split.exists, split.value as? String == "presentation=sideBySide" else { return false }
+    let bar = app.navigationBars["Harklight"].firstMatch
+    return bar.exists && app.windows.firstMatch.frame.contains(bar.frame) && bar.frame.contains(control.frame)
+}
+
+/// The system More button of the Inbox list's top bar. In the iPad sidebar the
+/// 320 pt bar holds the brand, Settings, Search and Hide Sidebar, and UIKit
+/// folds Settings into this overflow; compact iPhone and the unfolded-Duo
+/// overlay show Settings directly and have no overflow here.
+@MainActor
+func inboxTopBarOverflow(in app: XCUIApplication) -> XCUIElement {
+    app.navigationBars["Harklight"].buttons["OverflowBarButtonItem"].firstMatch
+}
+
+/// Waits until the Inbox toolbar is ready: Settings shows directly, or the
+/// sidebar's More overflow that holds it does. Use it as the launch readiness
+/// signal instead of waiting for `inbox-settings` alone.
+@MainActor
+func waitForInboxToolbar(in app: XCUIApplication, timeout: TimeInterval = 10) -> Bool {
+    let settings = app.buttons["inbox-settings"].firstMatch
+    let overflow = inboxTopBarOverflow(in: app)
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        settings.exists || overflow.exists
+    }, object: nil)
+    return XCTWaiter.wait(for: [ready], timeout: timeout) == .completed
+}
+
+/// The top-bar control through which Settings is reached: Settings itself
+/// where it shows directly, otherwise the More overflow that holds it (the
+/// iPad sidebar). Resolve it after `waitForInboxToolbar` succeeds.
+@MainActor
+func inboxTopBarSettingsControl(in app: XCUIApplication) -> XCUIElement {
+    let settings = app.buttons["inbox-settings"].firstMatch
+    return settings.exists ? settings : inboxTopBarOverflow(in: app)
+}
+
+/// Opens Settings from the Inbox list: reveals a hidden sidebar, then taps
+/// Settings where it shows directly, or opens the top bar's More overflow and
+/// chooses Settings there (the iPad sidebar).
+@MainActor
+func openInboxSettings(in app: XCUIApplication,
+                       file: StaticString = #filePath, line: UInt = #line) {
+    revealInboxIfHidden(in: app, file: file, line: line)
+    let settings = app.buttons["inbox-settings"].firstMatch
+    let overflow = inboxTopBarOverflow(in: app)
+    let reachable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        settings.isHittable || overflow.isHittable
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [reachable], timeout: 10), .completed,
+                   "Expected Settings in the Inbox top bar or its More overflow. \(app.debugDescription)",
+                   file: file, line: line)
+    if settings.isHittable {
+        settings.tap()
+        return
+    }
+    guard overflow.isHittable else { return }
+    overflow.tap()
+    let items = app.buttons.matching(NSPredicate(
+        format: "label == %@ OR identifier == %@", "Settings", "inbox-settings"))
+    let item = { items.allElementsBoundByIndex.first(where: \.isHittable) }
+    let shown = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in item() != nil }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 5), .completed,
+                   "Expected Settings in the More overflow menu. \(app.debugDescription)",
+                   file: file, line: line)
+    item()?.tap()
+}
+
+/// Search belongs to the list: a field, or a search button that raises it.
+/// A hidden sidebar is opened first, since its search control lives there.
+@MainActor
+func workspaceSearchField(in app: XCUIApplication,
+                          file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
     let field = app.searchFields.firstMatch
+    if field.exists { return field }
+    revealInboxIfHidden(in: app, file: file, line: line)
     if field.exists { return field }
     let searchTab = app.tabBars.buttons["Search"]
     if searchTab.exists {

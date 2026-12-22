@@ -28,9 +28,7 @@ final class ReleaseNotesUITests: XCTestCase {
                        "A fresh install does not show highlights from an earlier release.")
 
         app.buttons["Done"].tap()
-        let settings = app.buttons["inbox-settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 10), app.debugDescription)
-        settings.tap()
+        openInboxSettings(in: app)
         assertSettingsHistoryOpens(in: app)
     }
 
@@ -56,9 +54,7 @@ final class ReleaseNotesUITests: XCTestCase {
                        "A later installed build must not relabel the historical update.")
 
         app.buttons["Done"].tap()
-        let settings = app.buttons["inbox-settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 10), app.debugDescription)
-        settings.tap()
+        openInboxSettings(in: app)
         assertSettingsHistoryOpens(in: app)
     }
 
@@ -102,9 +98,7 @@ final class ReleaseNotesUITests: XCTestCase {
         attachScreenshot("release-notes-update-sheet", from: app)
 
         app.buttons["Done"].tap()
-        let settings = app.buttons["inbox-settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 10), app.debugDescription)
-        settings.tap()
+        openInboxSettings(in: app)
 
         assertSettingsHistoryOpens(in: app)
     }
