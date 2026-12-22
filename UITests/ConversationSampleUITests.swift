@@ -694,7 +694,15 @@ final class ConversationSampleUITests: XCTestCase {
         // The composer controls are 12 points inside the inline panel. The
         // card text is 16 points inside the panel plus its own 12-point inset.
         let panelLeading = app.buttons["sample-chat-add-attachment"].frame.minX - 12
-        XCTAssertEqual(sentText.frame.minX - panelLeading, 28, accuracy: 1,
+        // The accessibility element for the sent text spans its whole card, so
+        // measure the heading of the sent card itself (an earlier own-person card
+        // also reads "You"), which sits on the card's content inset.
+        let turnPrefix = "conversation-turn-"
+        XCTAssertTrue(sentText.identifier.hasPrefix(turnPrefix), "Expected a Chat turn, found \(sentText.identifier).")
+        let card = history.otherElements["conversation-card-" + String(sentText.identifier.dropFirst(turnPrefix.count))]
+        let sentHeading = card.staticTexts["conversation-message-heading"].firstMatch
+        XCTAssertTrue(sentHeading.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(sentHeading.frame.minX - panelLeading, 28, accuracy: 1,
                        "The inline message must retain its leading margin immediately after Send.")
         capture("chat-insets-landscape-inline-send-immediate", app)
         // The landscape Chat action keeps the inline panel open. Portrait uses the popover path.
