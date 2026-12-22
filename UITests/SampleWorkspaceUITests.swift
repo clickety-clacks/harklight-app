@@ -1417,6 +1417,39 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Mark All Seen"].isEnabled, "The gesture alone leaves the FYI unseen.")
     }
 
+    func testPendingRunningProgressSeenKeepsTheBarOnTheProgressPage() {
+        let app = XCUIApplication()
+        // Without the refusal fixture the explicit Seen stays pending.
+        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-running-progress",
+                               "--harklight-test-fyi-plain-seen"]
+        app.launch()
+        defer { app.terminate() }
+        let bar = showProgressFYIBar(in: app)
+        bar.tap()
+        XCTAssertTrue(app.scrollViews["progress.detail"].waitForExistence(timeout: 5))
+        let seen = app.buttons["request-seen-action"]
+        XCTAssertTrue(seen.waitForExistence(timeout: 5))
+        XCTAssertEqual(seen.label, "Seen")
+        seen.tap()
+        let sending = XCTNSPredicateExpectation(predicate: NSPredicate(
+            format: "label == %@ AND value == %@ AND enabled == false", "Seen", "Sending"), object: seen)
+        XCTAssertEqual(XCTWaiter.wait(for: [sending], timeout: 5), .completed, app.debugDescription)
+
+        // Back on the Progress page while the Seen is pending, the same running
+        // bar is still there and the page offers no second Seen.
+        XCTAssertEqual(showProgressFYIBar(in: app).identifier, "progress-bar-progress-fyi")
+        XCTAssertFalse(app.buttons["Seen"].exists, app.debugDescription)
+        capture("Running Progress stays on the Progress page while Seen is pending", app)
+
+        // Reopened, its detail still shows the pending Seen and offers no Retry.
+        bar.tap()
+        XCTAssertTrue(app.scrollViews["progress.detail"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(seen.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(seen.label, "Seen")
+        XCTAssertEqual(seen.value as? String, "Sending")
+        XCTAssertFalse(seen.isEnabled)
+    }
+
     func testRefusedRunningProgressSeenOffersRetryFromDetailWithoutAnotherSeen() {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-running-progress",
@@ -1435,17 +1468,7 @@ final class SampleWorkspaceUITests: XCTestCase {
             format: "label == %@ AND value == %@ AND enabled == false", "Seen", "Sending"), object: seen)
         XCTAssertEqual(XCTWaiter.wait(for: [sending], timeout: 5), .completed, app.debugDescription)
 
-        // Back on the Progress page while the Seen is pending, the same running
-        // bar is still there and the page offers no second Seen.
-        let bar = showProgressFYIBar(in: app)
-        XCTAssertEqual(bar.identifier, "progress-bar-progress-fyi")
-        XCTAssertFalse(app.buttons["Seen"].exists, app.debugDescription)
-        capture("Running Progress stays on the Progress page while Seen is pending", app)
-
-        // Reopened, once the Seen does not send, the detail offers Retry Seen in its place.
-        bar.tap()
-        XCTAssertTrue(app.scrollViews["progress.detail"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(seen.waitForExistence(timeout: 5), app.debugDescription)
+        // Once the Seen does not send, the detail offers Retry Seen in its place.
         let retry = XCTNSPredicateExpectation(predicate: NSPredicate(
             format: "label == %@ AND enabled == true", "Retry Seen"), object: seen)
         XCTAssertEqual(XCTWaiter.wait(for: [retry], timeout: 12), .completed, app.debugDescription)
