@@ -1893,11 +1893,12 @@ final class SampleWorkspaceUITests: XCTestCase {
         original.tap()
         XCTAssertTrue(app.scrollViews["message-card-scroll"].waitForExistence(timeout: 5),
                       app.debugDescription)
-        // The sent choice carries the sending spinner, so its label ends with the choice.
-        let submitted = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "Cover A")).firstMatch
+        // A sent choice is shown as its answer card while it sends.
+        let sendingCard = app.descendants(matching: .any)["request-answer-sending"]
+        let submitted = sendingCard.staticTexts["request-account-answer"]
         XCTAssertTrue(submitted.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(submitted.isSelected,
-                      "The submitted ordinary answer remains visible after the local example.")
+        XCTAssertEqual(submitted.label, "Cover A",
+                       "The submitted ordinary answer remains visible after the local example.")
     }
 
     func testNoCommentIsAnUnsentLastChoiceOnMultipleChoiceRequest() {
