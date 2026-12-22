@@ -27,10 +27,15 @@ func revealInboxIfHidden(in app: XCUIApplication,
     let showSidebar = app.buttons.matching(identifier: "Show Sidebar")
     let hideSidebar = app.buttons.matching(identifier: "Hide Sidebar")
     let window = app.windows.firstMatch
+    // The split's own display mode says when the list column is shown, over
+    // or beside the message; the overlay panel need not show the picker.
+    let columnShown = {
+        split.exists && ["presentation=overlay", "presentation=sideBySide"].contains(split.value as? String ?? "")
+    }
     // A covered column can keep its frame. Use geometry only when the native
     // split also presents its control for hiding the sidebar.
     let inboxIsVisible = {
-        picker.isHittable || (picker.exists && window.frame.intersects(picker.frame) &&
+        columnShown() || picker.isHittable || (picker.exists && window.frame.intersects(picker.frame) &&
             hideSidebar.allElementsBoundByIndex.contains { window.frame.intersects($0.frame) })
     }
     let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -45,6 +50,21 @@ func revealInboxIfHidden(in app: XCUIApplication,
     let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in inboxIsVisible() }, object: nil)
     XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 10), .completed,
                    "Expected the Inbox list to show. \(app.debugDescription)", file: file, line: line)
+}
+
+/// Whether a control in the Inbox list's top bar is on screen in front. In a
+/// side-by-side split the message column's navigation bar spans the whole
+/// window behind the list column, and the accessibility hit test answers
+/// with that bar at points the list's own bar covers, so `isHittable` is
+/// false although a tap reaches the control. There the control counts when it
+/// lies inside the list's own top bar on screen.
+@MainActor
+func isInboxTopBarControlInFront(_ control: XCUIElement, in app: XCUIApplication) -> Bool {
+    if control.isHittable { return true }
+    let split = app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
+    guard control.exists, split.exists, split.value as? String == "presentation=sideBySide" else { return false }
+    let bar = app.navigationBars["Harklight"].firstMatch
+    return bar.exists && app.windows.firstMatch.frame.contains(bar.frame) && bar.frame.contains(control.frame)
 }
 
 /// The system More button of the Inbox list's top bar. In the iPad sidebar the

@@ -293,6 +293,8 @@ struct LiveContentView: View {
                 for operation in ErrorLogDisplay.liveConnectionOperations {
                     launch.errorLog.resolve(concern: .sync, operation: operation)
                 }
+                // An earlier profile-failure fixture can leave its snapshot record behind.
+                launch.errorLog.resolve(concern: .snapshot, operation: "me")
                 // A push for another saved account is logged but is not a live-updates failure.
                 launch.errorLog.report(ErrorLogReport(concern: .sync, connectionRole: .request,
                     operation: "push_wake", phase: "match", reason: .app("push_identity_mismatch"),

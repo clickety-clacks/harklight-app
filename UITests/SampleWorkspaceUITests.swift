@@ -320,7 +320,7 @@ final class SampleWorkspaceUITests: XCTestCase {
             capture("Inbox toolbar \(state) before Settings", app)
             // A minimized toolbar comes back when the person scrolls up, as
             // it does in the app; Settings is then tapped like any other time.
-            for _ in 0..<3 where !settingsControl.isHittable { list.swipeDown() }
+            for _ in 0..<3 where !isInboxTopBarControlInFront(settingsControl, in: app) { list.swipeDown() }
         } else {
             capture("Inbox toolbar \(state) before Settings", app)
         }
@@ -336,7 +336,7 @@ final class SampleWorkspaceUITests: XCTestCase {
                            "Settings is tapped from the reopened overlay panel. \(app.debugDescription)",
                            file: file, line: line)
         }
-        XCTAssertTrue(settingsControl.isHittable, app.debugDescription, file: file, line: line)
+        XCTAssertTrue(isInboxTopBarControlInFront(settingsControl, in: app), app.debugDescription, file: file, line: line)
         if settingsInOverflow {
             // Sort stays out of More: the menu offers Settings, not Priority or Posted.
             settingsControl.tap()
