@@ -32,9 +32,12 @@ struct LiveRequestDetail: View {
     @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
     /// Shared by the control the person picks and the answered card it becomes.
     @Namespace private var answerMorphNamespace
-    /// Set when a single-pane send waits for the answer morph to settle
-    /// before returning to the list.
-    @State private var morphReturnToken: UUID?
+    /// The answer stage on screen. Nil shows the current stage as it is, so a
+    /// reopened or already answered detail neither animates nor returns.
+    @State private var displayedMorphStage: [AnswerMorph.Stage]?
+    /// Set when a single-pane send or Acknowledge returns to the list once
+    /// its morph has played.
+    @State private var returnsAfterMorph = false
     private struct DetailPresentationState {
         var chatPresented: Bool = false
         /// The detail's push has finished and its toolbar is in the window.
@@ -612,10 +615,27 @@ struct LiveRequestDetail: View {
     private var reduceMotion: Bool { reduceMotionOverride ?? systemReduceMotion }
 
     /// On a single pane, a send that morphs into the answered card stays on
-    /// screen until the morph settles, then returns to the list as before.
+    /// screen until the morph completes, then returns to the list as before.
     private func returnToListAfterMorph() {
         guard isSinglePanePresentation else { return }
-        morphReturnToken = UUID()
+        returnsAfterMorph = true
+    }
+
+    private var shownMorphStage: [AnswerMorph.Stage] { displayedMorphStage ?? answerMorphStage }
+
+    /// Shows the new stage with the morph. The list returns when the morph
+    /// into a card completes, never when a failed send morphs back.
+    private func showMorphStage(_ next: [AnswerMorph.Stage]) {
+        let current = shownMorphStage
+        let forward = AnswerMorph.becomesCard(from: current, to: next)
+        let returns = returnsAfterMorph && forward
+        if forward || AnswerMorph.becomesCard(from: next, to: current) { returnsAfterMorph = false }
+        withAnimation(AnswerMorph.animation(reduceMotion: reduceMotion), completionCriteria: .logicallyComplete) {
+            displayedMorphStage = next
+        } completion: {
+            UIDiagnostics.shared.record("detail.answerMorphCompleted returnsToList=\(returns)")
+            if returns { returnToListIfSinglePane() }
+        }
     }
 
     /// Acknowledge morphs into its card; a plain Seen has no card to show.
@@ -1123,7 +1143,7 @@ struct LiveRequestDetail: View {
                 if let earlierText = localReplySession?.earlierDraftText {
                     RevisedAnswerDraftNotice(text: earlierText)
                 }
-                if let answerConfirmation {
+                if let answerConfirmation, shownMorphStage[0] == .card {
                     answerConfirmation
                         .answerMorph()
                     if showsAnsweredConfirmation || showsNoCommentConfirmation { closingScene }
@@ -1144,6 +1164,7 @@ struct LiveRequestDetail: View {
                             finishSeenAction(action.id, returnToList: returnToListAfterSeenMorph)
                         })
                     .environment(\.harklightSubmissionDisplay, submissionDisplay)
+                    .environment(\.harklightDisplayedSeenStage, shownMorphStage[1])
                 } else {
                     if let reason = submissionDisplay.reasonLine {
                         submissionReasonLine(reason)
@@ -1172,6 +1193,7 @@ struct LiveRequestDetail: View {
                         },
                         enlargePicture: { enlargedPicture = $0 })
                     .environment(\.harklightSubmissionDisplay, submissionDisplay)
+                    .environment(\.harklightDisplayedSeenStage, shownMorphStage[1])
                     // While one answer is sending, the other controls step back.
                     .disabled(submissionDisplay.isSendingAny)
                 }
@@ -1250,17 +1272,13 @@ struct LiveRequestDetail: View {
             .tint(detailColors.text)
             // The picked control and its card share this namespace; the
             // stage change that swaps them runs on the morph spring, and the
-            // content below follows on the same curve.
+            // content below follows on the same curve. A failed send's
+            // card is gone with its store state, so the morph back to the
+            // controls runs here rather than in showMorphStage.
             .environment(\.harklightAnswerMorphNamespace, reduceMotion ? nil : answerMorphNamespace)
             .animation(AnswerMorph.animation(reduceMotion: reduceMotion), value: answerMorphStage)
         }
-        .task(id: morphReturnToken) {
-            guard morphReturnToken != nil else { return }
-            try? await Task.sleep(for: AnswerMorph.settleDuration(reduceMotion: reduceMotion))
-            guard !Task.isCancelled else { return }
-            morphReturnToken = nil
-            returnToListIfSinglePane()
-        }
+        .onChange(of: answerMorphStage) { _, next in showMorphStage(next) }
         .toolbar {
             if skippedMessageWarning != nil, failedResponseWarning != nil {
                 ToolbarItem(placement: .topBarTrailing) {

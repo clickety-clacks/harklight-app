@@ -691,6 +691,7 @@ struct InformationalSeenControl: View {
     let onSeen: () -> Void
 
     @Environment(\.harklightSubmissionDisplay) private var submission
+    @Environment(\.harklightDisplayedSeenStage) private var displayedStage
     @Environment(\.colorScheme) private var colorScheme
 
     private var seenActionPresentation: SeenActionPresentation {
@@ -734,7 +735,7 @@ struct InformationalSeenControl: View {
     }
 
     private var stage: AnswerMorph.Stage {
-        Self.stage(status: status, locallyCompleted: locallyCompleted, acknowledges: acknowledges,
+        displayedStage ?? Self.stage(status: status, locallyCompleted: locallyCompleted, acknowledges: acknowledges,
                    sending: submission.isSending(.seen),
                    failed: submission.isFailed(.seen))
     }
