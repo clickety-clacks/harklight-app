@@ -1219,10 +1219,10 @@ final class HarklightUITests: XCTestCase {
         saveAccountName(in: app, renameTo: "Home")
         app.terminate()
         app.launch()
-        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(waitForSignedInInboxToolbar(in: app, timeout: 20), app.debugDescription)
 
         host.setMinimum(installedBuild + 1, refuseRequests: false)
-        inboxSettings.tap()
+        openInboxSettings(in: app)
         let studioAccount = app.buttons["Studio"]
         XCTAssertTrue(studioAccount.waitForExistence(timeout: 10), app.debugDescription)
         studioAccount.tap()
@@ -1239,7 +1239,7 @@ final class HarklightUITests: XCTestCase {
         homeAccount.tap()
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertFalse(title.exists)
-        inboxSettings.tap()
+        openInboxSettings(in: app)
         XCTAssertTrue(studioAccount.waitForExistence(timeout: 10), app.debugDescription)
         studioAccount.tap()
         XCTAssertTrue(title.waitForExistence(timeout: 20), app.debugDescription)
