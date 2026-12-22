@@ -9,6 +9,8 @@ import XCTest
 final class ChoiceNotesUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
+        // Start upright: a failed landscape test must not leave the next one in landscape.
+        XCUIDevice.shared.orientation = .portrait
     }
 
     private func launch(notes: Bool = true) -> XCUIApplication {
@@ -87,9 +89,12 @@ final class ChoiceNotesUITests: XCTestCase {
         let row = app.descendants(matching: .any)["request-row-choices-01"]
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
         row.tap()
-        let selected = app.buttons["request-choice-approve"]
-        XCTAssertTrue(selected.waitForExistence(timeout: 5))
-        XCTAssertEqual(selected.value as? String, "Sending")
+        // While it sends, the picked choice is the answer card, spinning (#751).
+        let sending = app.descendants(matching: .any)["request-answer-sending"]
+        XCTAssertTrue(sending.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(sending.value as? String, "Sending")
+        XCTAssertEqual(app.staticTexts["request-account-answer"].label, "Approve")
+        XCTAssertFalse(app.buttons["request-choice-approve"].exists, "The picked choice became the card.")
         XCTAssertFalse(app.staticTexts["Sending"].exists)
         capture("choice-with-note-sending")
 
@@ -112,7 +117,8 @@ final class ChoiceNotesUITests: XCTestCase {
     /// The same open request in landscape, for the layout screenshots (iPhone landscape; iPad).
     func testChoicesAndNoteFitInLandscape() {
         XCUIDevice.shared.orientation = .landscapeLeft
-        defer { XCUIDevice.shared.orientation = .portrait }
+        // A teardown block runs even when a failed assertion stops the test; a defer may not.
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
         let app = launch()
         openChoicesRequest(in: app)
         let approve = app.buttons["Approve"]

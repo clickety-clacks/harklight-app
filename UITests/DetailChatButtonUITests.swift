@@ -884,13 +884,31 @@ final class DetailChatButtonUITests: XCTestCase {
         let history = popover.scrollViews["conversation-history-scroll"]
         let lastMessage = history.staticTexts["Could you check whether this message reached anyone?"]
         let composer = popover.otherElements["sample-chat-input-surface"]
+        let window = XCUIApplication().windows.firstMatch
+        // The point here is that the keyboard never covers the last message, so the
+        // message must sit vertically inside the history. Horizontally, the message
+        // cards' accessibility frames start 4 pt left of the history ScrollView while
+        // their drawn border sits on its edge (screenshots show nothing is clipped),
+        // so the text is checked to lie within the window and the Chat surface, ending
+        // inside the history and centred within it, rather than inside its exact frame.
+        func lastMessageIsVisible() -> Bool {
+            guard lastMessage.exists else { return false }
+            let message = lastMessage.frame
+            let visible = history.frame
+            return message.minY >= visible.minY && message.maxY <= visible.maxY
+                && message.minX >= window.frame.minX && message.maxX <= window.frame.maxX
+                && message.minX >= popover.frame.minX && message.maxX <= popover.frame.maxX
+                && message.midX >= visible.minX && message.maxX <= visible.maxX
+        }
         for _ in 0..<4 {
-            if lastMessage.exists && history.frame.contains(lastMessage.frame) { break }
+            if lastMessageIsVisible() { break }
             history.swipeUp(velocity: .fast)
         }
         XCTAssertTrue(lastMessage.isHittable)
-        XCTAssertTrue(history.frame.contains(lastMessage.frame),
-                      "The last message is fully visible with the keyboard \(keyboard).")
+        XCTAssertTrue(lastMessageIsVisible(),
+                      "The last message is fully visible with the keyboard \(keyboard). "
+                      + "history \(history.frame), message \(lastMessage.frame), "
+                      + "window \(window.frame)\n\(popover.debugDescription)")
         XCTAssertLessThan(lastMessage.frame.maxY, composer.frame.minY,
                           "The last message is clear of the composer with the keyboard \(keyboard).")
         attachScreenshot("chat-last-message-keyboard-\(keyboard)")
