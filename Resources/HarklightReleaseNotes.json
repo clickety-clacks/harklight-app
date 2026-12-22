@@ -1427,7 +1427,7 @@
           "id": "ipad-thread-inbox-position",
           "symbol": "list.bullet",
           "title": "Keep your place in the iPad Inbox",
-          "detail": "The Inbox keeps its place when you open or close a thread column on iPad."
+          "detail": "When you open or close the thread column on iPad, the Inbox keeps the messages you were looking at in view."
         },
         {
           "id": "answered-threads-in-replied",
