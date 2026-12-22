@@ -373,9 +373,11 @@ final class WorkspaceLayoutUITests: XCTestCase {
                                    file: StaticString = #filePath, line: UInt = #line) {
         let list = app.collectionViews.firstMatch
         let buttons = app.buttons.matching(identifier: "Show Sidebar")
-        let requestRows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "request-row-"))
+        let window = app.windows.firstMatch
+        // A native split can expose the Inbox without a reliable hit
+        // point on its collection. The caller verifies its next interaction.
         let inboxIsVisible = {
-            list.isHittable || requestRows.allElementsBoundByIndex.contains(where: \.isHittable)
+            list.exists && window.frame.intersects(list.frame)
         }
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             inboxIsVisible() || buttons.allElementsBoundByIndex.contains(where: \.isHittable)
