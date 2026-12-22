@@ -171,40 +171,45 @@ final class InboxThreadNavigationUITests: XCTestCase {
         return thread
     }
 
-    func testIPhoneBackFromThreadRevealsTheLastViewedMessage() throws {
-        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Requires iPhone.") }
-        XCUIDevice.shared.orientation = .portrait
-        let app = launch(scenario: "--harklight-test-inbox-sort-thread")
+    func testIPadLastViewedRestoreWinsWhenThreadSplitCloses() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Requires iPad.") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch(scenario: "--harklight-test-inbox-sort-thread",
+                         extraArguments: ["--harklight-test-close-workspace-message"])
         defer { app.terminate() }
 
         let inbox = app.collectionViews.matching(NSPredicate(format: "identifier != %@", "inbox-thread-list"))
             .firstMatch
-        let first = row("thread-6", in: inbox)
-        let last = row("thread-selected", in: inbox)
+        let first = row("thread-selected", in: inbox)
         XCTAssertTrue(inbox.waitForExistence(timeout: 5), app.debugDescription)
-        for _ in 0..<12 where !first.isHittable {
-            inbox.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
-                .press(forDuration: 0.05, thenDragTo: inbox.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
-        }
+        for _ in 0..<4 where !first.isHittable { inbox.swipeUp() }
         XCTAssertTrue(first.isHittable, app.debugDescription)
-        XCTAssertFalse(last.isHittable, "The last-viewed row must start outside the Inbox viewport.")
         first.tap()
-        assertMessage("Thread message 6", in: app)
-        goBack(in: app)
+        assertMessage("Selected thread message", in: app)
 
         let thread = threadList(in: app)
-        let next = row("thread-selected", in: thread)
+        let next = row("thread-first", in: thread)
         XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
-        for _ in 0..<4 where !next.isHittable { thread.swipeDown() }
+        for _ in 0..<4 where !next.isHittable { thread.swipeUp() }
         XCTAssertTrue(next.isHittable, app.debugDescription)
         next.tap()
-        assertMessage("Selected thread message", in: app)
-        goBack(in: app)
-        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
-        goBack(in: app)
+        assertMessage("First in thread", in: app)
 
-        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 5),
-                      "The explicit last-viewed restore must reveal the newly selected row. \(app.debugDescription)")
+        // Place the thread split's Inbox anchor well above the last-viewed
+        // message. Clearing the selection replaces that Inbox with a new List.
+        let top = row("filler-10", in: inbox)
+        let lastViewed = row("thread-first", in: inbox)
+        for _ in 0..<4 where !top.isHittable || lastViewed.isHittable { inbox.swipeDown() }
+        XCTAssertTrue(top.isHittable, app.debugDescription)
+        XCTAssertFalse(lastViewed.isHittable, "The last-viewed row must be outside the saved Inbox viewport.")
+        let close = app.buttons["close-workspace-message-test-action"]
+        XCTAssertTrue(close.isHittable, app.debugDescription)
+        close.tap()
+
+        XCTAssertTrue(app.staticTexts["Select a message"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(thread.isHittable)
+        XCTAssertTrue(lastViewed.wait(for: \.isHittable, toEqual: true, timeout: 5),
+                      "The replacement Inbox must reveal the last-viewed row. \(app.debugDescription)")
     }
 
     func testIPhoneReopensInboxFromRepeatedThreadVisits() throws {

@@ -1022,6 +1022,19 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         NavigationStack(path: $navigation.relatedMessageNavigationPath) {
             detailContent(for: selection, tab: tab, inlineChat: inlineChat,
                           inlineChatWidth: layout.inlineChatWidth)
+                #if DEBUG
+                .toolbar {
+                    // Drive the actual close action from a regular split in UI tests.
+                    if selection != nil,
+                       ProcessInfo.processInfo.arguments.contains("--harklight-test-close-workspace-message") {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Close message", systemImage: "xmark", action: closeDetailToList)
+                                .labelStyle(.iconOnly)
+                                .accessibilityIdentifier("close-workspace-message-test-action")
+                        }
+                    }
+                }
+                #endif
         }
     }
 
