@@ -344,20 +344,26 @@ final class WorkspaceLayoutUITests: XCTestCase {
             XCTAssertTrue(heading.label.contains(title), app.debugDescription)
         }
 
-        if !item.isHittable {
+        // The system may already show the thread column over the message after unfolding.
+        let threadRow = app.collectionViews["inbox-thread-list"].firstMatch
+            .descendants(matching: .any)["request-row-" + message].firstMatch
+        if !item.isHittable, !(label == "threaded" && threadRow.isHittable) {
             XCTAssertTrue(toggle.waitForExistence(timeout: 5), app.debugDescription)
             toggle.tap()
+        } else {
+            record("unfolded-column-already-shown")
         }
         if label == "threaded" {
-            // The thread opens full width here; the system shows the thread first, then Inbox.
+            // The thread opens over Inbox in the same column; the column's Back shows Inbox.
             let thread = app.collectionViews["inbox-thread-list"].firstMatch
             XCTAssertTrue(thread.descendants(matching: .any)["request-row-" + message].firstMatch
                 .wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
             XCTAssertFalse(item.isHittable, app.debugDescription)
             record("unfolded-reopened-thread")
-            let shown = app.buttons.matching(identifier: "Show Sidebar").allElementsBoundByIndex.first(where: \.isHittable)
-            XCTAssertNotNil(shown, app.debugDescription)
-            shown?.tap()
+            let back = app.navigationBars.buttons.matching(NSPredicate(format: "identifier == 'BackButton' OR label == 'Back' OR label == 'Harklight'")).allElementsBoundByIndex
+                .first { $0.isHittable && $0.frame.minX < thread.frame.maxX }
+            XCTAssertNotNil(back, app.debugDescription)
+            back?.tap()
         }
         record("unfolded-reopened")
         XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
