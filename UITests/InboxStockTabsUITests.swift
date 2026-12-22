@@ -7,10 +7,7 @@ final class InboxStockTabsUITests: XCTestCase {
         app.launchArguments = ["--harklight-test-relay-failed-choice"]
         app.launch()
         defer { app.terminate() }
-        revealInboxIfHidden(in: app)
-        let settings = app.buttons["inbox-settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 10))
-        settings.tap()
+        openInboxSettings(in: app)
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["settings-alerts"].exists)
         openAlertsFeature(in: app)
@@ -25,10 +22,7 @@ final class InboxStockTabsUITests: XCTestCase {
             let app = XCUIApplication()
             app.launchArguments = ["--harklight-test-relay-failed-choice", "--harklight-test-alerts-settings"]
             app.launch()
-            revealInboxIfHidden(in: app)
-            let settings = app.buttons["inbox-settings"]
-            XCTAssertTrue(settings.waitForExistence(timeout: 10))
-            settings.tap()
+            openInboxSettings(in: app)
             let row = app.descendants(matching: .any)["settings-alerts"].firstMatch
             if row.waitForExistence(timeout: 5) {
                 XCTAssertTrue(app.staticTexts["Other messages arrive quietly. They still appear in your Inbox and on the badge."].exists)
@@ -131,10 +125,11 @@ final class InboxStockTabsUITests: XCTestCase {
         revealInboxIfHidden(in: app)
 
         let brand = app.descendants(matching: .any)["inbox-brand"]
-        let settings = app.buttons["inbox-settings"]
         let firstRow = app.descendants(matching: .any)["request-row-unknown-01"]
         XCTAssertTrue(brand.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 5), app.debugDescription)
+        // Settings, or the More overflow that holds it in the iPad sidebar.
+        let settings = inboxTopBarSettingsControl(in: app)
         XCTAssertTrue(firstRow.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(brand.isHittable, "The native title is visible at the list top.")
         attachScreenshot("Native header at top", from: app)
@@ -533,9 +528,10 @@ final class InboxStockTabsUITests: XCTestCase {
         let brand = app.descendants(matching: .any)["inbox-brand"]
         XCTAssertTrue(brand.waitForExistence(timeout: 5), app.debugDescription,
                       file: file, line: line)
-        let settings = app.buttons["inbox-settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription,
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 5), app.debugDescription,
                       file: file, line: line)
+        // Settings, or the More overflow that holds it in the iPad sidebar.
+        let settings = inboxTopBarSettingsControl(in: app)
         XCTAssertTrue(brand.isHittable,
                       "The native title is reachable when Search is inactive.",
                       file: file, line: line)

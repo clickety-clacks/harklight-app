@@ -1465,8 +1465,11 @@ struct InboxList: View {
                 brandAndStatusHeader
             }
             .sharedBackgroundVisibility(.hidden)
-            // Settings stands alone in the top bar, as before Sort was added;
-            // the owner places Inbox Sort in the bottom bar.
+            // Settings is the only app control in the top bar; the owner places
+            // Inbox Sort in the bottom bar. In the iPad sidebar the 320 pt bar
+            // also holds the brand, Search and Hide Sidebar, so UIKit folds
+            // Settings into its More overflow and it opens from there. Compact
+            // iPhone and the unfolded-Duo overlay show it directly.
             ToolbarItem(placement: .topBarTrailing) {
                 settingsButton
             }

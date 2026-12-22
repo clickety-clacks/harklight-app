@@ -239,10 +239,10 @@ final class IsolatedRelayActionUITests: XCTestCase {
         let back = workspaceBackButton(in: app)
         if back.exists && back.isHittable { back.tap() }
         leaveWorkspaceSearch(in: app)
-        if requireSettings && !app.buttons["inbox-settings"].exists {
+        if requireSettings && !inboxTopBarSettingsControl(in: app).exists {
             try tap(workspaceTab("Inbox", in: app), stage: "expand-inbox", in: app)
         }
-        guard !requireSettings || app.buttons["inbox-settings"].waitForExistence(timeout: observationTimeout) else {
+        guard !requireSettings || waitForInboxToolbar(in: app, timeout: observationTimeout) else {
             // Do not capture an enrollment screen: invitation custody is
             // separate, and the diagnostic never enrolls or resets an account.
             throw Failure.missing("accepted signed-in inbox")
@@ -314,19 +314,19 @@ final class IsolatedRelayActionUITests: XCTestCase {
     }
 
     private func collectJournal(_ app: XCUIApplication) {
-        guard app.buttons["inbox-settings"].exists else { return }
+        guard inboxTopBarSettingsControl(in: app).exists else { return }
         snapshot("before-diagnostics-navigation", app)
         if app.alerts["Connection needs attention"].exists {
             app.alerts["Connection needs attention"].buttons["Dismiss"].tap()
         }
         let back = workspaceBackButton(in: app)
         if back.exists && back.isHittable { back.tap() }
-        let settings = app.buttons["inbox-settings"]
-        guard settings.isHittable else {
+        // Settings, or the More that holds it in the iPad sidebar.
+        guard inboxTopBarSettingsControl(in: app).isHittable else {
             XCTFail("Diagnostics settings unreachable; preserve the pre-navigation evidence.")
             return
         }
-        settings.tap()
+        openInboxSettings(in: app)
         let share = app.buttons["client-diagnostics-share"]
         guard share.waitForExistence(timeout: 5), share.isHittable else {
             snapshot("journal-unavailable", app)

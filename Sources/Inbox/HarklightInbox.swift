@@ -973,9 +973,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             }
             .sharedBackgroundVisibility(.hidden)
             // Sort sits beside the mailbox picker, not in the top bar. With
-            // Sort beside Settings, a crowded top bar (for example the iPad
-            // sidebar, where Search is a top-bar button) folded both into one
-            // More menu that hid Settings.
+            // Sort beside Settings, a crowded top bar folded both into one More
+            // menu whose Settings entry only held Sort. Settings itself can
+            // still fold into the system More overflow where the top bar is
+            // narrow (the iPad sidebar, where Search is a top-bar button).
             if tab == .inbox, search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 ToolbarSpacer(.fixed, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) {

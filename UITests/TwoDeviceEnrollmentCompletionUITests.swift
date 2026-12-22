@@ -23,7 +23,7 @@ final class TwoDeviceEnrollmentCompletionUITests: XCTestCase {
             throw SetupFailure.notificationChoiceMissing
         }
         decline.tap()
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 30))
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 30))
     }
     private enum SetupFailure: Error { case connectionNotConfirmed, notificationChoiceMissing }
 }

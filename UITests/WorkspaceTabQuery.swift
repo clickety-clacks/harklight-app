@@ -47,6 +47,68 @@ func revealInboxIfHidden(in app: XCUIApplication,
                    "Expected the Inbox list to show. \(app.debugDescription)", file: file, line: line)
 }
 
+/// The system More button of the Inbox list's top bar. In the iPad sidebar the
+/// 320 pt bar holds the brand, Settings, Search and Hide Sidebar, and UIKit
+/// folds Settings into this overflow; compact iPhone and the unfolded-Duo
+/// overlay show Settings directly and have no overflow here.
+@MainActor
+func inboxTopBarOverflow(in app: XCUIApplication) -> XCUIElement {
+    app.navigationBars["Harklight"].buttons["OverflowBarButtonItem"].firstMatch
+}
+
+/// Waits until the Inbox toolbar is ready: Settings shows directly, or the
+/// sidebar's More overflow that holds it does. Use it as the launch readiness
+/// signal instead of waiting for `inbox-settings` alone.
+@MainActor
+func waitForInboxToolbar(in app: XCUIApplication, timeout: TimeInterval = 10) -> Bool {
+    let settings = app.buttons["inbox-settings"].firstMatch
+    let overflow = inboxTopBarOverflow(in: app)
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        settings.exists || overflow.exists
+    }, object: nil)
+    return XCTWaiter.wait(for: [ready], timeout: timeout) == .completed
+}
+
+/// The top-bar control through which Settings is reached: Settings itself
+/// where it shows directly, otherwise the More overflow that holds it (the
+/// iPad sidebar). Resolve it after `waitForInboxToolbar` succeeds.
+@MainActor
+func inboxTopBarSettingsControl(in app: XCUIApplication) -> XCUIElement {
+    let settings = app.buttons["inbox-settings"].firstMatch
+    return settings.exists ? settings : inboxTopBarOverflow(in: app)
+}
+
+/// Opens Settings from the Inbox list: reveals a hidden sidebar, then taps
+/// Settings where it shows directly, or opens the top bar's More overflow and
+/// chooses Settings there (the iPad sidebar).
+@MainActor
+func openInboxSettings(in app: XCUIApplication,
+                       file: StaticString = #filePath, line: UInt = #line) {
+    revealInboxIfHidden(in: app, file: file, line: line)
+    let settings = app.buttons["inbox-settings"].firstMatch
+    let overflow = inboxTopBarOverflow(in: app)
+    let reachable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        settings.isHittable || overflow.isHittable
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [reachable], timeout: 10), .completed,
+                   "Expected Settings in the Inbox top bar or its More overflow. \(app.debugDescription)",
+                   file: file, line: line)
+    if settings.isHittable {
+        settings.tap()
+        return
+    }
+    guard overflow.isHittable else { return }
+    overflow.tap()
+    let items = app.buttons.matching(NSPredicate(
+        format: "label == %@ OR identifier == %@", "Settings", "inbox-settings"))
+    let item = { items.allElementsBoundByIndex.first(where: \.isHittable) }
+    let shown = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in item() != nil }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 5), .completed,
+                   "Expected Settings in the More overflow menu. \(app.debugDescription)",
+                   file: file, line: line)
+    item()?.tap()
+}
+
 /// Search belongs to the list: a field, or a search button that raises it.
 /// A hidden sidebar is opened first, since its search control lives there.
 @MainActor

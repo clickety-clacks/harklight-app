@@ -14,7 +14,7 @@ final class DetailChatButtonUITests: XCTestCase {
         app.launch()
 
         revealInboxIfHidden(in: app)
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10),
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10),
                       app.debugDescription)
         openConversationSample(in: app)
         try skipIfChatFillsScreen(app)
@@ -828,7 +828,7 @@ final class DetailChatButtonUITests: XCTestCase {
         app.launch()
 
         revealInboxIfHidden(in: app)
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10), app.debugDescription)
         openConversationSample(in: app)
         try skipIfChatFillsScreen(app)
 

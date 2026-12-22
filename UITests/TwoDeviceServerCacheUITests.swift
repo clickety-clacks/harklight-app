@@ -162,10 +162,10 @@ final class TwoDeviceServerCacheUITests: XCTestCase {
             try tap(workspaceTab(tab, in: app), stage: "select-" + tab, in: app)
             if row.waitForExistence(timeout: 5), row.isHittable { return row }
         } else {
-            if !app.buttons["inbox-settings"].exists {
+            if !inboxTopBarSettingsControl(in: app).exists {
                 try tap(workspaceTab("Inbox", in: app), stage: "expand-inbox", in: app)
             }
-            guard app.buttons["inbox-settings"].waitForExistence(timeout: observationTimeout) else {
+            guard waitForInboxToolbar(in: app, timeout: observationTimeout) else {
                 // Enrollment is separate and this check never resets an account.
                 throw Failure.missing("accepted signed-in inbox")
             }
@@ -238,19 +238,19 @@ final class TwoDeviceServerCacheUITests: XCTestCase {
     }
 
     private func collectJournal(_ app: XCUIApplication) {
-        guard app.buttons["inbox-settings"].exists else { return }
+        guard inboxTopBarSettingsControl(in: app).exists else { return }
         snapshot("before-diagnostics-navigation", app)
         if app.alerts["Connection needs attention"].exists {
             app.alerts["Connection needs attention"].buttons["Dismiss"].tap()
         }
         let back = workspaceBackButton(in: app)
         if back.exists && back.isHittable { back.tap() }
-        let settings = app.buttons["inbox-settings"]
-        guard settings.isHittable else {
+        // Settings, or the More that holds it in the iPad sidebar.
+        guard inboxTopBarSettingsControl(in: app).isHittable else {
             print("DIAGNOSTIC_OBSERVATION_LIMIT settings_unreachable")
             return
         }
-        settings.tap()
+        openInboxSettings(in: app)
         let share = app.buttons["client-diagnostics-share"]
         guard share.waitForExistence(timeout: 5), share.isHittable else {
             snapshot("journal-unavailable", app)

@@ -145,19 +145,14 @@ final class SampleWorkspaceUITests: XCTestCase {
         // Replied has the same Settings action without the Inbox Sort menu.
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         if isPad { selectMessageTab("Replied", in: app) }
+        // A scrolled list minimizes the top bar; scrolling up restores it.
         let settings = app.buttons["inbox-settings"].firstMatch
-        let overflow = app.buttons["OverflowBarButtonItem"].firstMatch
+        let overflow = inboxTopBarOverflow(in: app)
         let list = app.collectionViews.firstMatch
         for _ in 0..<4 where !settings.isHittable && !overflow.isHittable && list.exists {
             list.swipeDown()
         }
-        if !settings.isHittable && overflow.isHittable {
-            overflow.tap()
-            app.buttons["Settings"].tap()
-        } else {
-            XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
-            settings.tap()
-        }
+        openInboxSettings(in: app)
 
         let picker = app.buttons["message-text-size"].firstMatch
         XCTAssertTrue(picker.waitForExistence(timeout: 5), app.debugDescription)
@@ -175,7 +170,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10))
         let sort = app.buttons["inbox-sort"]
         guard sort.waitForExistence(timeout: 5) else {
             XCTFail("The main Inbox toolbar needs a Priority / Posted control.")
@@ -231,7 +226,9 @@ final class SampleWorkspaceUITests: XCTestCase {
     // Settings in the Inbox toolbar must open Settings, never the Sort menu
     // beside it. The phone runs portrait (compact) and landscape (the
     // regular-width stand-in for an unfolded Duo); iPad runs the landscape
-    // sidebar. Each runs before and after scrolling minimizes the toolbar.
+    // sidebar, whose 320 pt top bar folds Settings into the system More
+    // overflow, so there Settings is reached through More. Each runs before
+    // and after scrolling minimizes the toolbar.
     func testInboxSettingsOpensSettingsNotSort() throws {
         try assertInboxSettingsOpensSettings(landscape: UIDevice.current.userInterfaceIdiom == .pad,
                                          afterScrollMinimize: false)
@@ -278,6 +275,14 @@ final class SampleWorkspaceUITests: XCTestCase {
 
         let sort = app.buttons["inbox-sort"]
         let settings = app.buttons["inbox-settings"].firstMatch
+        let overflow = inboxTopBarOverflow(in: app)
+        // The iPad sidebar's top bar holds the brand, Settings, Search and Hide
+        // Sidebar in 320 pt, and UIKit folds Settings into its More overflow.
+        // Compact iPhone, iPhone landscape and the unfolded-Duo overlay show
+        // Settings directly.
+        let settingsInOverflow = UIDevice.current.userInterfaceIdiom == .pad && !duoLayout
+        // What the person taps first to reach Settings.
+        let settingsControl = settingsInOverflow ? overflow : settings
         let probe = app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
         let showSidebar = app.buttons["Show Sidebar"]
         if duoLayout {
@@ -300,11 +305,11 @@ final class SampleWorkspaceUITests: XCTestCase {
             revealInboxIfHidden(in: app, file: file, line: line)
         }
         XCTAssertTrue(sort.waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
-        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+        XCTAssertTrue(settingsControl.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
         XCTAssertEqual(sort.label, "Sort: Priority", file: file, line: line)
-        XCTAssertEqual(settings.label, "Settings", file: file, line: line)
-        XCTAssertFalse(sort.frame.intersects(settings.frame),
-                       "Sort \(sort.frame) and Settings \(settings.frame) are separate controls.",
+        XCTAssertEqual(settingsControl.label, settingsInOverflow ? "More" : "Settings", file: file, line: line)
+        XCTAssertFalse(sort.frame.intersects(settingsControl.frame),
+                       "Sort \(sort.frame) and \(settingsControl.label) \(settingsControl.frame) are separate controls.",
                        file: file, line: line)
 
         if afterScrollMinimize {
@@ -315,12 +320,13 @@ final class SampleWorkspaceUITests: XCTestCase {
             capture("Inbox toolbar \(state) before Settings", app)
             // A minimized toolbar comes back when the person scrolls up, as
             // it does in the app; Settings is then tapped like any other time.
-            for _ in 0..<3 where !settings.isHittable { list.swipeDown() }
+            for _ in 0..<3 where !settingsControl.isHittable { list.swipeDown() }
         } else {
             capture("Inbox toolbar \(state) before Settings", app)
         }
 
-        // Settings is its own visible button, not folded into a More menu. Checked before
+        // Where it shows directly, Settings is its own visible button, not folded into a
+        // More menu; in the iPad sidebar it is reached through More. Checked before
         // Settings opens, while the toolbar is still in front.
         if duoLayout {
             // Required, not just "not compact": the list must be the reopened overlay panel.
@@ -330,11 +336,29 @@ final class SampleWorkspaceUITests: XCTestCase {
                            "Settings is tapped from the reopened overlay panel. \(app.debugDescription)",
                            file: file, line: line)
         }
-        XCTAssertTrue(settings.isHittable, app.debugDescription, file: file, line: line)
-        XCTAssertFalse(app.buttons["OverflowBarButtonItem"].exists,
-                       "Settings and Sort must not be folded into a More menu (\(state)). \(app.debugDescription)",
-                       file: file, line: line)
-        settings.tap()
+        XCTAssertTrue(settingsControl.isHittable, app.debugDescription, file: file, line: line)
+        if settingsInOverflow {
+            // Sort stays out of More: the menu offers Settings, not Priority or Posted.
+            settingsControl.tap()
+            let menuSettings = app.buttons.matching(NSPredicate(
+                format: "label == %@ OR identifier == %@", "Settings", "inbox-settings"))
+            let hittableSettings = { menuSettings.allElementsBoundByIndex.first(where: \.isHittable) }
+            let shown = XCTNSPredicateExpectation(
+                predicate: NSPredicate { _, _ in hittableSettings() != nil }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 5), .completed,
+                           "More offers Settings in the iPad sidebar (\(state)). \(app.debugDescription)",
+                           file: file, line: line)
+            XCTAssertFalse(app.buttons["Posted"].exists || app.buttons["Priority"].exists,
+                           "Sort must not be folded into the More menu (\(state)). \(app.debugDescription)",
+                           file: file, line: line)
+            capture("Inbox More menu \(state)", app)
+            hittableSettings()?.tap()
+        } else {
+            XCTAssertFalse(app.buttons["OverflowBarButtonItem"].exists,
+                           "Settings and Sort must not be folded into a More menu (\(state)). \(app.debugDescription)",
+                           file: file, line: line)
+            settings.tap()
+        }
         let textSize = app.buttons["message-text-size"].firstMatch
         XCTAssertTrue(textSize.waitForExistence(timeout: 5),
                       "Settings opens from the Inbox (\(state)). \(app.debugDescription)", file: file, line: line)
@@ -1652,7 +1676,7 @@ final class SampleWorkspaceUITests: XCTestCase {
             app.launchEnvironment["HARKLIGHT_MESSAGE_KIND_TEST_APPEARANCE"] = appearance
             app.launch()
             revealInboxIfHidden(in: app)
-            XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10), app.debugDescription)
+            XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10), app.debugDescription)
 
             enterSearch("Release package", in: app)
             let success = app.descendants(matching: .any)["sample-message-kind-success"]
@@ -1719,7 +1743,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         revealInboxIfHidden(in: app)
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10))
         enterSearch("Detector acceptance", in: app)
         let row = app.descendants(matching: .any)["sample-data-detector-acceptance"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
@@ -1780,7 +1804,8 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(app.buttons["request-row-review-01"].waitForExistence(timeout: 10),
                       app.debugDescription)
         XCTAssertFalse(app.descendants(matching: .any)["sample-approval-0"].exists)
-        app.buttons["inbox-settings"].tap()
+        openInboxSettings(in: app)
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(app.buttons["Add example messages"].exists)
         XCTAssertFalse(app.staticTexts["Local examples"].exists)
     }
@@ -1946,7 +1971,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launchArguments = ["--reset-attention-fixture"]
         app.launch()
         revealInboxIfHidden(in: app)
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10))
 
         let row = app.descendants(matching: .any)["request-row-review-01"]
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
@@ -2070,7 +2095,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launchArguments = ["--attention-fixture", "--harklight-samples"]
         app.launch()
         revealInboxIfHidden(in: app)
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10))
 
         enterSearch("Archive", in: app)
         let ordinary = app.descendants(matching: .any)["sample-approval-0"]
@@ -2100,7 +2125,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
         app.launch()
         revealInboxIfHidden(in: app)
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10))
 
         enterSearch("A note for", in: app)
         let row = app.descendants(matching: .any)["sample-note-0"]
@@ -2188,15 +2213,16 @@ final class SampleWorkspaceUITests: XCTestCase {
         revealInboxIfHidden(in: app)
         let inbox = workspaceTab("Inbox", in: app)
         let replied = workspaceTab("Replied", in: app)
-        let settings = app.buttons["inbox-settings"].firstMatch
         let message = app.staticTexts.containing(
             NSPredicate(format: "identifier == %@ AND label CONTAINS %@",
                         "inbox-warning-message", "Could not verify notification")).firstMatch
         XCTAssertTrue(message.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(app.buttons["inbox-warning-button"].exists)
         XCTAssertTrue(inbox.isSelected)
-        XCTAssertTrue(settings.isHittable)
-        settings.tap()
+        // The warning leaves Settings (or the iPad sidebar's More that holds it) uncovered.
+        XCTAssertTrue(waitForInboxToolbar(in: app), app.debugDescription)
+        XCTAssertTrue(inboxTopBarSettingsControl(in: app).isHittable, app.debugDescription)
+        openInboxSettings(in: app)
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
         app.buttons["Done"].tap()
 
@@ -2213,7 +2239,7 @@ final class SampleWorkspaceUITests: XCTestCase {
                                "--test-no-comment-unsupported"]
         app.launch()
         revealInboxIfHidden(in: app)
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10))
 
         enterSearch("A note for", in: app)
         let row = app.descendants(matching: .any)["sample-note-0"]
@@ -2233,7 +2259,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launchArguments = ["--attention-fixture", "--harklight-samples"]
         app.launch()
         revealInboxIfHidden(in: app)
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10))
 
         enterSearch("Thursday", in: app)
         let informational = app.descendants(matching: .any)["sample-information-0"]
@@ -2286,7 +2312,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launchArguments = ["--attention-fixture", "--harklight-samples"]
         app.launch()
         revealInboxIfHidden(in: app)
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10))
         enterSearch("Thursday", in: app)
         let row = app.descendants(matching: .any)["sample-information-0"]
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
@@ -2332,7 +2358,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launchArguments = ["--attention-fixture", "--harklight-samples"]
         app.launch()
         revealInboxIfHidden(in: app)
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10))
         enterSearch("Which approach", in: app)
         let row = app.descendants(matching: .any)["sample-textChoice-0"]
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
@@ -2439,7 +2465,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launchArguments = ["--attention-fixture", "--harklight-samples"]
         app.launch()
         revealInboxIfHidden(in: app)
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10))
         enterSearch("Which approach", in: app)
         let row = app.descendants(matching: .any)["sample-textChoice-0"]
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
@@ -2474,7 +2500,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples", "--harklight-ui-diagnostics"]
         app.launch()
         revealInboxIfHidden(in: app)
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10))
         let kinds = ["textChoice", "pictureChoice", "instructions", "review", "multipleChoice", "value", "point", "colorChoice", "soundChoice", "error", "warning", "information", "completed"]
         for kind in kinds {
             showList(app)
@@ -2644,7 +2670,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launchArguments = ["--attention-fixture", "--harklight-samples"]
         app.launch()
         revealInboxIfHidden(in: app)
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10))
         enterSearch("Thursday", in: app)
         app.descendants(matching: .any)["sample-information-0"].tap()
         app.buttons["Chat"].tap()
@@ -2686,7 +2712,7 @@ final class SampleWorkspaceUITests: XCTestCase {
             app.launch()
             // Landscape can start with the native sidebar hidden.
             revealInboxIfHidden(in: app)
-            XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
+            XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10))
             let landscape = orientation == .landscapeLeft || orientation == .landscapeRight
             XCTAssertEqual(app.frame.width > app.frame.height, landscape, app.debugDescription)
             enterSearch("Archive the old studio sketches", in: app)
@@ -2738,7 +2764,7 @@ final class SampleWorkspaceUITests: XCTestCase {
             let app = XCUIApplication()
             app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
             app.launch()
-            XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10), app.debugDescription)
+            XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10), app.debugDescription)
             enterSearch("Archive", in: app)
             let row = app.descendants(matching: .any)["sample-approval-2"]
             XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
@@ -2780,7 +2806,6 @@ final class SampleWorkspaceUITests: XCTestCase {
             revealInboxIfHidden(in: app)
 
             let brand = app.descendants(matching: .any)["inbox-brand"]
-            let settings = app.buttons["inbox-settings"]
             let sidebarToggle = app.buttons.matching(
                 NSPredicate(format: "label CONTAINS[c] %@", "sidebar")).firstMatch
             let list = app.scrollViews.firstMatch.exists
@@ -2788,7 +2813,10 @@ final class SampleWorkspaceUITests: XCTestCase {
             let firstRow = app.descendants(matching: .any)["request-row-unknown-01"]
 
             XCTAssertTrue(brand.waitForExistence(timeout: 10), app.debugDescription)
-            XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 5), app.debugDescription)
+            // The sidebar's 320 pt top bar folds Settings into the system More
+            // overflow; that control stands for Settings in the header row.
+            let settings = inboxTopBarSettingsControl(in: app)
             XCTAssertTrue(sidebarToggle.waitForExistence(timeout: 5), app.debugDescription)
             XCTAssertTrue(list.exists, app.debugDescription)
             XCTAssertTrue(firstRow.waitForExistence(timeout: 5), app.debugDescription)
@@ -2904,7 +2932,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launch()
         // A regular-width portrait can start with the native sidebar hidden.
         revealInboxIfHidden(in: app)
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10))
         enterSearch("Thursday", in: app)
         app.descendants(matching: .any)["sample-information-2"].tap()
         let chat = app.buttons["Chat"]
