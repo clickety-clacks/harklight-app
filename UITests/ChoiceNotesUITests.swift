@@ -93,8 +93,13 @@ final class ChoiceNotesUITests: XCTestCase {
         let sending = app.descendants(matching: .any)["request-answer-sending"]
         XCTAssertTrue(sending.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(sending.value as? String, "Sending")
-        XCTAssertEqual(app.staticTexts["request-account-answer"].label, "Approve")
-        XCTAssertFalse(app.buttons["request-choice-approve"].exists, "The picked choice became the card.")
+        XCTAssertEqual(sending.staticTexts["request-account-answer"].label, "Approve",
+                       "The Sending card shows the picked choice.\n\(sending.debugDescription)")
+        // The fixture's choices: Approve, Decline, and its Reply shown as Other.
+        for choice in ["approve", "decline", "reply"] {
+            XCTAssertFalse(app.buttons["request-choice-\(choice)"].exists,
+                           "Every choice gives way to the card, not only the picked one (#751).\n\(app.debugDescription)")
+        }
         XCTAssertFalse(app.staticTexts["Sending"].exists)
         capture("choice-with-note-sending")
 
