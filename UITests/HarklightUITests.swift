@@ -208,9 +208,9 @@ final class HarklightUITests: XCTestCase {
 
         // A collapsed split pushes FYIs over the list; a wide split shows them
         // in the detail column beside the list, with no Back of its own.
-        let split = app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
-        if split.value as? String == "presentation=compact" {
-            app.navigationBars["FYIs"].buttons["BackButton"].tap()
+        let fyiBack = app.navigationBars["FYIs"].buttons["BackButton"]
+        if fyiBack.exists {
+            fyiBack.tap()
         } else {
             revealInboxIfHidden(in: app)
         }

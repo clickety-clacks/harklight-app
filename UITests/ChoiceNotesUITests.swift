@@ -24,6 +24,10 @@ final class ChoiceNotesUITests: XCTestCase {
         // Landscape, regular width and iPad portrait may start with the native sidebar hidden.
         revealInboxIfHidden(in: app)
         let row = app.descendants(matching: .any)["request-row-choices-01"]
+        // A short landscape sidebar can leave the row below the fold, where the list has not loaded it.
+        let list = app.collectionViews.firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 10), app.debugDescription)
+        for _ in 0..<4 where !row.exists { list.swipeUp() }
         XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
         row.tap()
         XCTAssertTrue(app.scrollViews["message-card-scroll"].waitForExistence(timeout: 5), app.debugDescription)
