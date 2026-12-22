@@ -19,10 +19,9 @@ enum AnswerMorph {
         reduceMotion ? reducedMotion : spring
     }
 
-    /// How long the morph takes to settle, so a single-pane detail can stay
-    /// on screen until it has played before returning to the list.
-    static func settleDuration(reduceMotion: Bool) -> Duration {
-        reduceMotion ? .milliseconds(200) : .milliseconds(480)
+    /// True when a control in the answer area becomes its card.
+    static func becomesCard(from current: [Stage], to next: [Stage]) -> Bool {
+        zip(current, next).contains { $0 == .controls && $1 == .card }
     }
 
     /// What the answer area shows; the morph runs when this changes.
@@ -38,6 +37,9 @@ extension EnvironmentValues {
     /// Set by the message detail. Nil under Reduce Motion or outside a
     /// detail, so nothing moves and the answer area only crossfades.
     @Entry var harklightAnswerMorphNamespace: Namespace.ID? = nil
+    /// The Seen stage the message detail has on screen. Nil outside a
+    /// detail, where the Seen control follows its status directly.
+    @Entry var harklightDisplayedSeenStage: AnswerMorph.Stage? = nil
 }
 
 private struct AnswerMorphGeometry: ViewModifier {
