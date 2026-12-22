@@ -398,10 +398,11 @@ final class InboxStockTabsUITests: XCTestCase {
             if UIDevice.current.userInterfaceIdiom == .pad {
                 list.swipeDown()
             } else {
+                // A full-length pull. A slow 310 pt drag stops short of the
+                // native refresh threshold, so the refresh never starts.
                 let refreshStart = firstRow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
-                refreshStart.press(forDuration: 0.05,
-                                   thenDragTo: refreshStart.withOffset(CGVector(dx: 0, dy: 310)),
-                                   withVelocity: .slow, thenHoldForDuration: 0.3)
+                refreshStart.press(forDuration: 0.01,
+                                   thenDragTo: refreshStart.withOffset(CGVector(dx: 0, dy: 500)))
             }
 
             XCTAssertTrue(warning.waitForExistence(timeout: 8), app.debugDescription)
