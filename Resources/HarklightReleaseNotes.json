@@ -1430,6 +1430,12 @@
           "detail": "Thread rows show the sender, time, message type and a text preview. The open message is highlighted, and a larger gap marks the next ask."
         },
         {
+          "id": "ipad-thread-inbox-position",
+          "symbol": "list.bullet",
+          "title": "Keep your place in the iPad Inbox",
+          "detail": "The iPad Inbox keeps the messages you were looking at in view as the thread column opens or closes."
+        },
+        {
           "id": "answered-threads-in-replied",
           "symbol": "checkmark",
           "title": "Answered threads stay together in Replied",
