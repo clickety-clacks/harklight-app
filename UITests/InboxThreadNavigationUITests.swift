@@ -41,7 +41,10 @@ final class InboxThreadNavigationUITests: XCTestCase {
 
         hideSidebar(in: app)
         XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: false, timeout: 5), app.debugDescription)
-        XCTAssertTrue(thread.isHittable, app.debugDescription)
+        // The thread column stays usable: check the message just opened in it. The
+        // list container's own hit point is its centre, which lands on a different
+        // row on each iPad size and reports not hittable on the 11-inch.
+        XCTAssertTrue(row("thread-answered", in: thread).isHittable, app.debugDescription)
         capture("ipad-inbox-hidden")
         showSidebar(in: app)
         XCTAssertTrue(standalone.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
