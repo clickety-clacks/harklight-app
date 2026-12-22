@@ -695,9 +695,12 @@ final class ConversationSampleUITests: XCTestCase {
         // card text is 16 points inside the panel plus its own 12-point inset.
         let panelLeading = app.buttons["sample-chat-add-attachment"].frame.minX - 12
         // The accessibility element for the sent text spans its whole card, so
-        // measure the card's heading, which sits on the card's content inset.
-        let sentHeading = history.staticTexts.matching(NSPredicate(
-            format: "identifier == %@ AND label BEGINSWITH %@", "conversation-message-heading", "You")).firstMatch
+        // measure the heading of the sent card itself (an earlier own-person card
+        // also reads "You"), which sits on the card's content inset.
+        let turnPrefix = "conversation-turn-"
+        XCTAssertTrue(sentText.identifier.hasPrefix(turnPrefix), "Expected a Chat turn, found \(sentText.identifier).")
+        let card = history.otherElements["conversation-card-" + String(sentText.identifier.dropFirst(turnPrefix.count))]
+        let sentHeading = card.staticTexts["conversation-message-heading"].firstMatch
         XCTAssertTrue(sentHeading.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(sentHeading.frame.minX - panelLeading, 28, accuracy: 1,
                        "The inline message must retain its leading margin immediately after Send.")
