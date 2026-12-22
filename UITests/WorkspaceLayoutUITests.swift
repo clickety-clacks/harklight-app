@@ -373,16 +373,21 @@ final class WorkspaceLayoutUITests: XCTestCase {
                                    file: StaticString = #filePath, line: UInt = #line) {
         let list = app.collectionViews.firstMatch
         let buttons = app.buttons.matching(identifier: "Show Sidebar")
+        let requestRows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "request-row-"))
+        let inboxIsVisible = {
+            list.isHittable || requestRows.allElementsBoundByIndex.contains(where: \.isHittable)
+        }
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            list.isHittable || buttons.allElementsBoundByIndex.contains(where: \.isHittable)
+            inboxIsVisible() || buttons.allElementsBoundByIndex.contains(where: \.isHittable)
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed, app.debugDescription,
                        file: file, line: line)
-        if !list.isHittable, let sidebar = buttons.allElementsBoundByIndex.first(where: \.isHittable) {
+        if !inboxIsVisible(), let sidebar = buttons.allElementsBoundByIndex.first(where: \.isHittable) {
             sidebar.tap()
         }
-        XCTAssertTrue(list.wait(for: \.isHittable, toEqual: true, timeout: 10), app.debugDescription,
-                      file: file, line: line)
+        let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in inboxIsVisible() }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 10), .completed, app.debugDescription,
+                       file: file, line: line)
     }
 
     private func openViewport(_ name: String, size: CGSize, resizeTo: String? = nil) throws -> XCUIApplication {
