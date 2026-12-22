@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "chat-button-after-rotation",
+          "symbol": "bubble.left",
+          "title": "Chat stays available when you turn a large iPhone",
+          "detail": "With a message open, turning a large iPhone between portrait and landscape no longer hides the Chat button."
+        },
+        {
           "id": "thread-title-typography",
           "symbol": "textformat.size",
           "title": "Clearer thread titles",

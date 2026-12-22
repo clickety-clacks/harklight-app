@@ -1349,6 +1349,7 @@ struct LiveRequestDetail: View {
                 }
             }
         }
+        .modifier(ChatBottomBarVisibility(offersChat: !request.isProcessNotice))
         .modifier(DetailPresentationModifier(
             enlargedPicture: $detailState.enlargedPicture,
             requestDetailsPresented: $detailState.requestDetailsPresented,

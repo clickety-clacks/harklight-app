@@ -378,6 +378,40 @@ final class DetailChatButtonUITests: XCTestCase {
 
     /// A folded Duo or other short compact screen shows Chat full height, not a
     /// popover. Records the window size so the threshold can be checked per device.
+    /// Turning a large iPhone collapses or expands the split view, which moves
+    /// the open message to another navigation container. Chat's bottom bar
+    /// has to follow it, whichever way the message was first opened.
+    func testChatButtonStaysInTheBottomBarAfterEachRotation() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Needs an iPhone window.") }
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for start in [UIDeviceOrientation.portrait, .landscapeLeft] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--reset-attention-fixture", "--harklight-samples", "--harklight-ui-diagnostics"]
+            XCUIDevice.shared.orientation = start
+            app.launch()
+            openConversationSample(in: app)
+            let turns: [UIDeviceOrientation] = start.isLandscape
+                ? [.landscapeLeft, .portrait, .landscapeLeft, .portrait]
+                : [.portrait, .landscapeLeft, .portrait, .landscapeLeft]
+            for orientation in turns {
+                XCUIDevice.shared.orientation = orientation
+                let name = "\(orientation.isLandscape ? "landscape" : "portrait") after a \(start.isLandscape ? "landscape" : "portrait") start"
+                let window = app.windows.firstMatch
+                let deadline = Date().addingTimeInterval(5)
+                while Date() < deadline, (window.frame.width > window.frame.height) != orientation.isLandscape {
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+                }
+                XCTAssertEqual(window.frame.width > window.frame.height, orientation.isLandscape,
+                               "The device turned to \(name).")
+                let chat = app.buttons["Chat"]
+                XCTAssertTrue(chat.waitForExistence(timeout: 5), "Chat stays available in \(name). \(app.debugDescription)")
+                XCTAssertTrue(chat.isHittable, "Chat can be tapped in \(name). \(app.debugDescription)")
+                XCTAssertGreaterThan(chat.frame.midY, window.frame.midY, "Chat stays in the bottom bar in \(name).")
+            }
+            app.terminate()
+        }
+    }
+
     func testShortCompactScreenShowsChatFullScreenAndSwipeDownCloses() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples", "--harklight-ui-diagnostics"]
