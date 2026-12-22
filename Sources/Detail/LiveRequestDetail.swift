@@ -1306,18 +1306,10 @@ struct LiveRequestDetail: View {
                     }
                 }
             }
-            if chatLayout.chatBelongsInTopBar {
-                if !request.isProcessNotice {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        chatButton
-                    }
-                }
-            } else {
-                ToolbarSpacer(.flexible, placement: .bottomBar)
-                if !request.isProcessNotice {
-                    ToolbarItem(placement: .bottomBar) {
-                        chatButton
-                    }
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+            if !request.isProcessNotice {
+                ToolbarItem(placement: chatLayout.chatBelongsInTopBar ? .topBarTrailing : .bottomBar) {
+                    chatButton
                 }
             }
             // The action check stays in place once it cannot apply (completed,
