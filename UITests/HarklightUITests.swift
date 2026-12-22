@@ -2451,6 +2451,12 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(replied.isSelected, app.debugDescription)
         XCTAssertTrue(facilities.waitForExistence(timeout: 5),
                       "The answered request appears in Replied after the user switches tabs.\n\(app.debugDescription)")
+        // Switching mailbox clears the selection; Inbox's column and its
+        // mailbox picker must stay on screen, including in iPad portrait.
+        XCTAssertTrue(inbox.isHittable && replied.isHittable,
+                      "Switching to Replied keeps the mailbox picker on screen.\n\(app.debugDescription)")
+        XCTAssertTrue(facilities.isHittable,
+                      "Switching to Replied keeps its list on screen.\n\(app.debugDescription)")
         attachScreenshot("Answered request in Replied", from: app)
 
         facilities.tap()

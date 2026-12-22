@@ -901,7 +901,8 @@ final class InboxNavigationModel {
     var preferredCompactColumn: NavigationSplitViewColumn = .sidebar
     // Native visibility values have different meanings for the two layouts.
     // Keep their bindings independent while SwiftUI replaces one split with the other.
-    var standaloneColumnVisibility: NavigationSplitViewVisibility = .automatic
+    // With nothing selected, Inbox starts visible beside the empty detail.
+    var standaloneColumnVisibility: NavigationSplitViewVisibility = .all
     var threadColumnVisibility: NavigationSplitViewVisibility = .automatic
     let sidebarState = InboxSidebarState()
     var openThread: InboxThreadID?
