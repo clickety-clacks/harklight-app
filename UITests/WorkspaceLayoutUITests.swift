@@ -372,19 +372,21 @@ final class WorkspaceLayoutUITests: XCTestCase {
     private func showInboxIfNeeded(in app: XCUIApplication,
                                    file: StaticString = #filePath, line: UInt = #line) {
         let list = app.collectionViews.firstMatch
-        let buttons = app.buttons.matching(identifier: "Show Sidebar")
+        let showSidebar = app.buttons.matching(identifier: "Show Sidebar")
+        let hideSidebar = app.buttons.matching(identifier: "Hide Sidebar")
         let window = app.windows.firstMatch
-        // A native split can expose the Inbox without a reliable hit
-        // point on its collection. The caller verifies its next interaction.
+        // A covered list can keep its frame. Use geometry only when the
+        // native split also presents its control for hiding the sidebar.
         let inboxIsVisible = {
-            list.exists && window.frame.intersects(list.frame)
+            list.isHittable || (list.exists && window.frame.intersects(list.frame) &&
+                hideSidebar.allElementsBoundByIndex.contains { window.frame.intersects($0.frame) })
         }
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            inboxIsVisible() || buttons.allElementsBoundByIndex.contains(where: \.isHittable)
+            inboxIsVisible() || showSidebar.allElementsBoundByIndex.contains(where: \.isHittable)
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed, app.debugDescription,
                        file: file, line: line)
-        if !inboxIsVisible(), let sidebar = buttons.allElementsBoundByIndex.first(where: \.isHittable) {
+        if !inboxIsVisible(), let sidebar = showSidebar.allElementsBoundByIndex.first(where: \.isHittable) {
             sidebar.tap()
         }
         let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in inboxIsVisible() }, object: nil)
