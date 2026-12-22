@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "thread-title-typography",
+          "symbol": "textformat.size",
+          "title": "Clearer thread titles",
+          "detail": "A thread's title and the requests that group its messages are now larger and bolder, so they no longer look like captions."
+        },
+        {
           "id": "inbox-stays-open-without-selection",
           "symbol": "sidebar.left",
           "title": "Inbox stays open on iPad",

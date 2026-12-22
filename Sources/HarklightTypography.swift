@@ -52,6 +52,8 @@ enum HarklightTextStyle: String, CaseIterable, Sendable {
     case messageIDPill
     case rowTime
     case sectionHeading
+    case threadTitle
+    case threadAsk
     case more
     case choiceTitle
     case choiceDetail
@@ -69,6 +71,7 @@ enum HarklightSystemTextStyle: String, Decodable, Sendable {
     case largeTitle
     case title
     case title2
+    case title3
     case headline
     case subheadline
     case body
@@ -82,6 +85,7 @@ enum HarklightSystemTextStyle: String, Decodable, Sendable {
         case .largeTitle: .largeTitle
         case .title: .title1
         case .title2: .title2
+        case .title3: .title3
         case .headline: .headline
         case .subheadline: .subheadline
         case .body: .body

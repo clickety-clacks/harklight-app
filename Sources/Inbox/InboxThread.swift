@@ -175,7 +175,7 @@ struct InboxThreadList: View {
             } header: {
                 VStack(alignment: .leading, spacing: 4) {
                     heading
-                        .harklightType(.sectionHeading)
+                        .harklightType(.threadTitle)
                         .foregroundStyle(palette.text)
                         .accessibilityAddTraits(.isHeader)
                     Group {
@@ -214,7 +214,7 @@ struct InboxThreadList: View {
         switch entry {
         case let .ask(ask, _):
             Text(verbatim: ask.rawValue)
-                .harklightType(.sectionHeading)
+                .harklightType(.threadAsk)
                 .foregroundStyle(palette.text)
                 .padding(.bottom, 9)
                 .overlay(alignment: .topLeading) {
