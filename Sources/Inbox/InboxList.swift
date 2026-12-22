@@ -1488,6 +1488,9 @@ struct InboxList: View {
         .toolbarMinimizationRestoration(.automatic, for: .navigationBar)
         .onAppear {
             guard workspaceTab == tab else { return }
+            // An explicit restore can complete before the first visibility
+            // callback. It still takes precedence over the old viewport anchor.
+            if restoreLastViewed { didMountSidebar = true }
             restoreLastViewed(using: proxy, in: tab)
         }
         .onChange(of: workspaceTab) { _, activeTab in

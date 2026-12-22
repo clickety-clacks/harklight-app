@@ -171,6 +171,42 @@ final class InboxThreadNavigationUITests: XCTestCase {
         return thread
     }
 
+    func testIPhoneBackFromThreadRevealsTheLastViewedMessage() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Requires iPhone.") }
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(scenario: "--harklight-test-inbox-sort-thread")
+        defer { app.terminate() }
+
+        let inbox = app.collectionViews.matching(NSPredicate(format: "identifier != %@", "inbox-thread-list"))
+            .firstMatch
+        let first = row("thread-6", in: inbox)
+        let last = row("thread-selected", in: inbox)
+        XCTAssertTrue(inbox.waitForExistence(timeout: 5), app.debugDescription)
+        for _ in 0..<12 where !first.isHittable {
+            inbox.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+                .press(forDuration: 0.05, thenDragTo: inbox.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
+        }
+        XCTAssertTrue(first.isHittable, app.debugDescription)
+        XCTAssertFalse(last.isHittable, "The last-viewed row must start outside the Inbox viewport.")
+        first.tap()
+        assertMessage("Thread message 6", in: app)
+        goBack(in: app)
+
+        let thread = threadList(in: app)
+        let next = row("thread-selected", in: thread)
+        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        for _ in 0..<4 where !next.isHittable { thread.swipeDown() }
+        XCTAssertTrue(next.isHittable, app.debugDescription)
+        next.tap()
+        assertMessage("Selected thread message", in: app)
+        goBack(in: app)
+        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        goBack(in: app)
+
+        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 5),
+                      "The explicit last-viewed restore must reveal the newly selected row. \(app.debugDescription)")
+    }
+
     func testIPhoneReopensInboxFromRepeatedThreadVisits() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Requires iPhone.") }
         XCUIDevice.shared.orientation = .portrait
