@@ -364,6 +364,14 @@
           "feed"
         ],
         "test": "HarklightE2EUITests/IOS03ChatTests/testLiveEntrySurvivesFirstUncachedHistoryLoad"
+      },
+      {
+        "name": "IOS-03 agent reply marks the Chat arrow while older history loads",
+        "areas": [
+          "chat",
+          "feed"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testAgentReplyMarksTheArrowWhileOlderHistoryIsHeld"
       }
     ],
     "ios-ipad": [
@@ -607,6 +615,14 @@
           "feed"
         ],
         "test": "HarklightE2EUITests/IOS03ChatTests/testLiveEntrySurvivesFirstUncachedHistoryLoad"
+      },
+      {
+        "name": "IOS-03 agent reply marks the Chat arrow while older history loads",
+        "areas": [
+          "chat",
+          "feed"
+        ],
+        "test": "HarklightE2EUITests/IOS03ChatTests/testAgentReplyMarksTheArrowWhileOlderHistoryIsHeld"
       }
     ],
     "hosted-ios-iphone": [

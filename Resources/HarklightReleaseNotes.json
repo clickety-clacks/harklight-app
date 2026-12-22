@@ -848,6 +848,12 @@
           "detail": "A thread whose name is just an ID now shows the title of its first message at the top instead, or Thread if that has no title. A finished thread in Replied now shows its newest message's title."
         },
         {
+          "id": "chat-unread-dot",
+          "symbol": "arrow.down.circle",
+          "title": "See when a new Chat message is below",
+          "detail": "If a new reply arrives while you are reading further up in Chat, the scroll-to-bottom arrow shows a small amber dot until you reach the bottom."
+        },
+        {
           "id": "reopen-inbox-from-standalone-message",
           "symbol": "sidebar.left",
           "title": "Reopen Inbox from a message on a wide screen",

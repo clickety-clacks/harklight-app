@@ -288,6 +288,12 @@ private struct ConversationScrollTestHost: View {
                 receiveReplies(count)
             }
             .accessibilityIdentifier("receive-scroll-reply")
+            HStack {
+                Button("Receive revision") { receiveEntry(kind: .revision, text: "Request revised") }
+                    .accessibilityIdentifier("receive-scroll-revision")
+                Button("Receive result") { receiveEntry(kind: .result, text: "Request resulted") }
+                    .accessibilityIdentifier("receive-scroll-result")
+            }
             if ProcessInfo.processInfo.arguments.contains("--harklight-test-open-chat-target") {
                 Button("Open earlier reply") {
                     target = ConversationScrollTarget(serial: (target?.serial ?? 0) + 1,
@@ -307,6 +313,21 @@ private struct ConversationScrollTestHost: View {
                 receiveReplies(1)
             }
         }
+    }
+
+    /// A non-reply entry joins the end of the history, as a revision or result does.
+    private func receiveEntry(kind: ConversationTurn.Kind, text: String) {
+        do {
+            arrivals += 1
+            let sequence = try fixture.domain.conversationSnapshot(context: fixture.context).cursor + 1
+            let binding = ConversationBinding(request: key, revision: 1)
+            let turn = ConversationTurn(id: ExactText("scroll-entry-\(arrivals)"), binding: binding,
+                author: .origin, sessionHandle: ExactText("local-session-sample-information-0"),
+                text: ExactText(text), kind: kind)
+            try fixture.domain.applyConversation(ConversationEvent(sequence: sequence,
+                binding: binding, fact: .turn(turn)), context: fixture.context)
+            try fixture.viewModel.refreshFromDurableStore()
+        } catch { preconditionFailure("Cannot receive entry: \(error)") }
     }
 
     private func receiveReplies(_ count: Int) {

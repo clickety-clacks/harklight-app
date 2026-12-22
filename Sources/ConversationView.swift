@@ -591,6 +591,8 @@ private struct ConversationHistoryContent: View, Equatable {
     @State private var focusScrollSampling = NativeFocusScrollSampling()
     @State private var scrollPosition = ScrollPosition(idType: ExactText.self)
     @State private var isAwayFromBottom = false
+    /// A message arrived while the reader was further up; the arrow carries a dot.
+    @State private var hasUnreadBelow = false
     @State private var timestampDay = Date.now
     @ScaledMetric(relativeTo: .body) private var jumpLabelSize: CGFloat = 30
     @State private var openingPosition = ConversationOpeningPosition()
@@ -834,8 +836,10 @@ private struct ConversationHistoryContent: View, Equatable {
             .modifier(ConversationBottomControls(
                 scrollPosition: $scrollPosition,
                 isAwayFromBottom: isAwayFromBottom && !arrivalMotion.isMakingRoom,
+                hasUnreadBelow: hasUnreadBelow,
                 jumpLabelSize: jumpLabelSize,
                 jumpToBottom: {
+                    hasUnreadBelow = false
                     openingPosition.movedByUser()
                     arrivalMotion.stopFollowing()
                     activatePassivePushContent()
@@ -988,6 +992,12 @@ private struct ConversationHistoryContent: View, Equatable {
                 default: applyPosition(move, proxy: proxy)
                 }
             }
+            .onChange(of: thread.turns) { previous, current in
+                markUnreadIfIncomingReplyArrived(from: previous, to: current)
+            }
+            .onChange(of: isAwayFromBottom) { _, away in
+                if !away { hasUnreadBelow = false }
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { saveViewingPosition(in: turnIDs) }
             }
@@ -995,6 +1005,19 @@ private struct ConversationHistoryContent: View, Equatable {
                 saveViewingPosition(in: turnIDs)
             }
         }
+    }
+
+    /// An incoming reply that joins the end of the history while the arrow is
+    /// showing leaves a dot on it. Older pages prepended, revision and result
+    /// entries, receipts and the person's own messages are not replies; a first
+    /// snapshot is the baseline, not an arrival.
+    private func markUnreadIfIncomingReplyArrived(from previous: [ConversationTurn],
+                                                  to current: [ConversationTurn]) {
+        guard isAwayFromBottom, !arrivalMotion.isMakingRoom, scrollPosition.edge != .bottom,
+              let tail = previous.last,
+              let index = current.lastIndex(where: { $0.id == tail.id }),
+              current[(index + 1)...].contains(where: \.isIncomingReply) else { return }
+        hasUnreadBelow = true
     }
 
     /// Brings the message the person just sent into view.
@@ -1206,6 +1229,7 @@ private extension ScrollGeometry {
 private struct ConversationBottomControls: ViewModifier {
     @Binding var scrollPosition: ScrollPosition
     let isAwayFromBottom: Bool
+    let hasUnreadBelow: Bool
     let jumpLabelSize: CGFloat
     let jumpToBottom: () -> Void
 
@@ -1221,15 +1245,25 @@ private struct ConversationBottomControls: ViewModifier {
                             for: .scrollContent)
             .overlay(alignment: .bottomTrailing) {
                 if showsArrow {
-                    Button(action: jumpToBottom) {
-                        Image(systemName: "arrow.down")
-                            .font(.body.weight(.semibold))
-                            .frame(minWidth: max(30, jumpLabelSize), minHeight: max(30, jumpLabelSize))
+                    ZStack(alignment: .topTrailing) {
+                        Button(action: jumpToBottom) {
+                            Image(systemName: "arrow.down")
+                                .font(.body.weight(.semibold))
+                                .frame(minWidth: max(30, jumpLabelSize), minHeight: max(30, jumpLabelSize))
+                        }
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.circle)
+                        .controlSize(.regular)
+                        .accessibilityLabel("Scroll to bottom")
+                        if hasUnreadBelow {
+                            // The amber that marks unread Chat elsewhere in the app.
+                            Image(systemName: "circle.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.hkAmber)
+                                .allowsHitTesting(false)
+                                .accessibilityLabel("New message")
+                        }
                     }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.regular)
-                    .accessibilityLabel("Scroll to bottom")
                     .padding(.trailing, 16)
                     .padding(.bottom, 6)
                 }

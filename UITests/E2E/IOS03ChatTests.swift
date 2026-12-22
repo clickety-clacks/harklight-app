@@ -194,6 +194,9 @@ final class IOS03ChatTests: XCTestCase {
         XCTAssertTrue(anchoredMessage.isHittable)
         XCTAssertEqual(anchoredMessage.frame.minY, original.minY, accuracy: 2,
                        "Older history must not move the selected message")
+        XCTAssertEqual(app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@", "New message")).count, 0,
+            "Hydrating older history is not an incoming reply and leaves the arrow unmarked")
         device.attachScreen("chat-all-pages-position-retained")
         let oldest = history.staticTexts.matching(NSPredicate(format: "label == %@", "History 1 \(driver.run)")).firstMatch
         for _ in 0..<80 {
@@ -282,6 +285,9 @@ final class IOS03ChatTests: XCTestCase {
         device.attachScreen("chat-live-entry-older-held")
         XCTAssertTrue(anchor.isHittable)
         XCTAssertEqual(anchor.frame.minY, original.minY, accuracy: 2, "Live arrival preserves the person's read position")
+        // This writer is the same signed-in person, so its entry is their own turn, not an incoming reply.
+        let unreadDot = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "New message"))
+        XCTAssertEqual(unreadDot.count, 0, "The same person's live turn does not mark the arrow")
         release.tap()
         try eventually("older history completes") { try driver.chatState(itemID: request.itemID).loaded }
         let completed = try driver.chatState(itemID: request.itemID)
@@ -296,6 +302,7 @@ final class IOS03ChatTests: XCTestCase {
         XCTAssertTrue(held.entryIDs.contains(entryID), "The live entry is retained while history is still incomplete")
         XCTAssertTrue(anchor.isHittable)
         XCTAssertEqual(anchor.frame.minY, original.minY, accuracy: 2, "Older history preserves the same read position")
+        XCTAssertEqual(unreadDot.count, 0, "Completing older history does not mark the arrow")
         device.closeChat()
         device.tapScrolling(app.buttons["Chat"].firstMatch)
         // Reopen restores a saved turn, not its former intra-row pixel offset.
@@ -338,6 +345,72 @@ final class IOS03ChatTests: XCTestCase {
         XCTAssertEqual(reopened.entryIDs, completed.entryIDs)
         XCTAssertGreaterThanOrEqual(reopened.cursor, revision)
         device.attachScreen("chat-live-entry-cached-complete-history")
+    }
+
+    /// A real Agent reply that arrives while the person reads the published newest page, with the
+    /// older page still held, marks the arrow; releasing the older page marks nothing more.
+    func testAgentReplyMarksTheArrowWhileOlderHistoryIsHeld() throws {
+        let driver = try E2EDriver.connect()
+        let agent = try driver.enrollAgent("chat-live-agent")
+        let request = try agent.send("request", title: "Agent reply while paging", extra: ["--reply"])
+        let other = try SecondDevice(driver: driver, name: "chat-history-writer")
+        for index in 1...205 {
+            _ = try other.run(["person-reply", "--item-id", request.itemID,
+                               "--text", "History \(index) \(driver.run)"])
+        }
+        let device = E2EApp()
+        let app = device.app
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/")
+        let path = try XCTUnwrap(request.itemID.addingPercentEncoding(withAllowedCharacters: allowed))
+        app.launchEnvironment["HARKLIGHT_TEST_HOLD_OLDER_ENTRIES_PATH"] = "/v2/items/\(path)/entries"
+        device.launch()
+        defer { app.terminate() }
+        try device.join(driver: driver, invitation: try driver.invitation(), deviceName: "Agent pages \(driver.run)")
+        try device.open(titled: request.title)
+        device.tapScrolling(app.buttons["Chat"].firstMatch)
+        let release = app.buttons["chat-test-release-response"]
+        XCTAssertTrue(release.waitForExistence(timeout: E2EApp.timeout))
+        XCTAssertTrue((release.value as? String)?.hasSuffix("|older-page") == true)
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        let newest = history.staticTexts["History 205 \(driver.run)"].firstMatch
+        try eventually("the newest page publishes before the held older response") {
+            let saved = try driver.chatState(itemID: request.itemID)
+            return newest.exists && newest.isHittable && !saved.loaded
+        }
+        history.swipeDown(velocity: .slow)
+        let visible = history.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "History "))
+            .allElementsBoundByIndex.filter {
+                $0.label != newest.label && $0.isHittable &&
+                $0.frame.minY >= history.frame.minY && $0.frame.maxY <= history.frame.maxY
+            }
+        let anchorText = try XCTUnwrap(visible.first, "An earlier message must be fully visible").label
+        let anchor = history.staticTexts[anchorText].firstMatch
+        let original = anchor.frame
+        let arrow = app.buttons["Scroll to bottom"]
+        XCTAssertTrue(arrow.waitForExistence(timeout: E2EApp.timeout))
+        let unreadDot = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "New message"))
+        XCTAssertEqual(unreadDot.count, 0, "Nothing has arrived yet")
+
+        let replyText = "Agent reply during history load \(driver.run)"
+        _ = try agent.run(["reply", "--item-id", request.itemID, "--body", replyText])
+        XCTAssertTrue(unreadDot.firstMatch.waitForExistence(timeout: E2EApp.timeout),
+                      "A real reply while older history is held marks the arrow\n\(app.debugDescription)")
+        XCTAssertEqual(unreadDot.count, 1)
+        XCTAssertFalse(try driver.chatState(itemID: request.itemID).loaded)
+        XCTAssertTrue(release.exists, "The reply must arrive before older history is released")
+        XCTAssertEqual(anchor.frame.minY, original.minY, accuracy: 2, "The live reply leaves the person where they are")
+        device.attachScreen("chat-agent-reply-older-held-dot")
+
+        release.tap()
+        try eventually("older history completes") { try driver.chatState(itemID: request.itemID).loaded }
+        XCTAssertEqual(anchor.frame.minY, original.minY, accuracy: 2, "Older history keeps the read position")
+        XCTAssertEqual(unreadDot.count, 1, "Hydrating older history neither adds nor clears the marker")
+        arrow.tap()
+        XCTAssertTrue(unreadDot.firstMatch.waitForNonExistence(timeout: E2EApp.timeout),
+                      "Reaching the bottom clears the marker")
+        XCTAssertTrue(history.staticTexts[replyText].firstMatch.waitForExistence(timeout: E2EApp.timeout))
+        device.attachScreen("chat-agent-reply-dot-cleared")
     }
 
     func testUnsentPromptSurvivesMessageRevision() throws {

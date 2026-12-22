@@ -405,6 +405,69 @@ final class ConversationSampleUITests: XCTestCase {
         waitForDiagnostics("chat-arrival-diagnostics", "begun=1 finished=1 last=fade", app)
     }
 
+    /// A message that arrives while someone reads further up puts one dot on the
+    /// scroll-to-bottom arrow, and it clears on reaching the bottom either way.
+    func testArrivalWhileReadingFurtherUpMarksTheArrowUntilBottomIsReached() {
+        for appearance in ["light", "dusk"] {
+            for tapsArrow in [true, false] {
+                let app = openArrivalChat(arguments: ["--harklight-test-chat-status-" + (appearance == "dusk" ? "dark" : "light")])
+                let history = app.scrollViews["conversation-history-scroll"].firstMatch
+                let arrow = app.buttons["Scroll to bottom"]
+                let unreadDots = app.descendants(matching: .any).matching(
+                    NSPredicate(format: "label == %@", "New message"))
+                let dot = unreadDots.firstMatch
+                history.swipeDown()
+                XCTAssertTrue(arrow.waitForExistence(timeout: 5), app.debugDescription)
+                XCTAssertFalse(dot.exists, "No dot before anything arrives.")
+                app.buttons["receive-scroll-reply"].tap()
+                waitForDiagnostics("chat-arrival-diagnostics", "begun=1 finished=1 last=fade", app)
+                XCTAssertTrue(dot.waitForExistence(timeout: 5), app.debugDescription)
+                XCTAssertEqual(unreadDots.count, 1)
+                if tapsArrow { capture("chat-unread-dot-\(appearance)", app) }
+                if tapsArrow {
+                    arrow.tap()
+                } else {
+                    for _ in 0..<12 where !app.staticTexts["New arrival 1"].firstMatch.isHittable { history.swipeUp() }
+                }
+                XCTAssertTrue(dot.waitForNonExistence(timeout: 5), "Reaching the bottom clears the dot.\n\(app.debugDescription)")
+                XCTAssertTrue(arrow.waitForNonExistence(timeout: 5), app.debugDescription)
+                app.terminate()
+            }
+        }
+    }
+
+    /// Revision and result entries, and the person's own message, are not
+    /// incoming replies: none of them marks the arrow while reading further up.
+    func testNonReplyEntriesAndOwnSendsDoNotMarkTheArrow() {
+        let app = openArrivalChat()
+        let history = app.scrollViews["conversation-history-scroll"].firstMatch
+        let arrow = app.buttons["Scroll to bottom"]
+        let dot = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "New message"))
+        history.swipeDown()
+        XCTAssertTrue(arrow.waitForExistence(timeout: 5), app.debugDescription)
+        for button in ["receive-scroll-revision", "receive-scroll-result"] {
+            app.buttons[button].tap()
+            Thread.sleep(forTimeInterval: 1.5)
+            XCTAssertEqual(dot.count, 0, "\(button) is not an incoming reply.\n\(app.debugDescription)")
+            XCTAssertTrue(arrow.exists, app.debugDescription)
+        }
+        // A real reply after them still marks it.
+        app.buttons["receive-scroll-reply"].tap()
+        XCTAssertTrue(dot.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(dot.count, 1)
+        app.buttons["Scroll to bottom"].tap()
+        XCTAssertTrue(dot.firstMatch.waitForNonExistence(timeout: 5))
+        // The person's own message, sent from further up, brings itself into view and marks nothing.
+        history.swipeDown()
+        XCTAssertTrue(arrow.waitForExistence(timeout: 5), app.debugDescription)
+        let composer = app.textViews["sample-chat-composer"].firstMatch
+        composer.tap()
+        composer.typeText("My own message")
+        app.buttons["sample-chat-send"].tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertEqual(dot.count, 0, "An own send is not an incoming reply.\n\(app.debugDescription)")
+    }
+
     private func openArrivalChat(arguments: [String] = []) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
