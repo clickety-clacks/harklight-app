@@ -1297,7 +1297,6 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             } else {
                 preferredCompactColumn = .sidebar
                 navigation.openThread = nil
-                navigation.standaloneColumnVisibility = .automatic
             }
             reportVisibleDetailFocus()
         }

@@ -2451,6 +2451,12 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(replied.isSelected, app.debugDescription)
         XCTAssertTrue(facilities.waitForExistence(timeout: 5),
                       "The answered request appears in Replied after the user switches tabs.\n\(app.debugDescription)")
+        // Switching mailbox clears the selection; Inbox's column and its
+        // mailbox picker must stay on screen, including in iPad portrait.
+        XCTAssertTrue(inbox.isHittable && replied.isHittable,
+                      "Switching to Replied keeps the mailbox picker on screen.\n\(app.debugDescription)")
+        XCTAssertTrue(facilities.isHittable,
+                      "Switching to Replied keeps its list on screen.\n\(app.debugDescription)")
         attachScreenshot("Answered request in Replied", from: app)
 
         facilities.tap()
@@ -2470,7 +2476,9 @@ final class HarklightUITests: XCTestCase {
 
         let heading = app.buttons["request-heading"]
         let answeredHeading = heading.label
-        workspaceBackButton(in: app).tap()
+        // With Inbox beside the message (iPad), there is no Back to press.
+        let backToReplied = workspaceBackButton(in: app)
+        if backToReplied.exists { backToReplied.tap() }
         let notification = app.buttons["harklight-test-notification"]
         let list = app.collectionViews.firstMatch
         for _ in 0..<4 where !notification.isHittable { list.swipeUp() }
