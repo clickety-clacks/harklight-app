@@ -1297,9 +1297,6 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             } else {
                 preferredCompactColumn = .sidebar
                 navigation.openThread = nil
-                // Keep Inbox and its mailbox picker on screen; .automatic hides
-                // them in iPad portrait.
-                navigation.standaloneColumnVisibility = .all
             }
             reportVisibleDetailFocus()
         }

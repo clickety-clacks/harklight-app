@@ -839,7 +839,7 @@
           "id": "inbox-stays-open-without-selection",
           "symbol": "sidebar.left",
           "title": "Inbox stays open on iPad",
-          "detail": "On iPad in portrait, Inbox now shows when the app opens with no message selected, and it stays open when you switch to Replied or close a message."
+          "detail": "On iPad in portrait, Inbox now shows when the app opens with no message selected, and Inbox no longer closes when you switch to Replied or close a message."
         },
         {
           "id": "fyi-digest-row-collapse",
