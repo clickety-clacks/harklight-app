@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "chat-button-large-phone-landscape",
+          "symbol": "bubble.left",
+          "title": "Chat on a large iPhone held sideways",
+          "detail": "The Chat button is back on a message when you hold a large iPhone in landscape. It sits at the top right."
+        },
+        {
           "id": "thread-title-typography",
           "symbol": "textformat.size",
           "title": "Clearer thread titles",

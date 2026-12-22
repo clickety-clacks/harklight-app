@@ -231,7 +231,11 @@ struct ProgressMessageDetail: View {
                         .accessibilityIdentifier("progress-detail-dismiss")
                 }
             }
-            if !request.isProcessNotice {
+            if chatLayout.chatBelongsInTopBar {
+                if !request.isProcessNotice {
+                    ToolbarItem(placement: .topBarTrailing) { chatButton }
+                }
+            } else if !request.isProcessNotice {
                 ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) { chatButton }
             }

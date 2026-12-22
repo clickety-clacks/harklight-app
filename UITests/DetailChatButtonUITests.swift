@@ -23,10 +23,16 @@ final class DetailChatButtonUITests: XCTestCase {
         let chat = app.buttons["Chat"]
         XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
         let screen = app.windows.firstMatch.frame
-        XCTAssertGreaterThan(chat.frame.midY, screen.midY,
-                             "Chat belongs in the message screen's bottom toolbar.")
-        XCTAssertGreaterThan(chat.frame.midX, screen.midX,
-                             "Chat is trailing in the bottom toolbar.")
+        // A large phone held sideways is regular width and has no bottom bar
+        // for the message, so Chat sits at the trailing end of the top bar.
+        let inTopBar = UIDevice.current.userInterfaceIdiom == .phone && !chatLayout(in: app).compact
+        if inTopBar {
+            XCTAssertLessThan(chat.frame.midY, screen.midY, "Chat belongs in the message screen's top toolbar.")
+        } else {
+            XCTAssertGreaterThan(chat.frame.midY, screen.midY,
+                                 "Chat belongs in the message screen's bottom toolbar.")
+        }
+        XCTAssertGreaterThan(chat.frame.midX, screen.midX, "Chat is trailing in the toolbar.")
         XCTAssertTrue(chat.isHittable, app.debugDescription)
 
         chat.tap()

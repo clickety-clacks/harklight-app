@@ -42,6 +42,9 @@ struct WorkspaceLayout: Equatable {
         compatibility.usesPortraitOverlayChrome && isRegularSidebar
             && windowSize.height > windowSize.width
     }
+    /// A phone at regular width (a large iPhone held sideways) shows no bottom
+    /// bar for the message column, so Chat sits in the top bar there.
+    var chatBelongsInTopBar: Bool { compatibility.usesPortraitOverlayChrome && isRegularSidebar }
     var inlineChatWidth: CGFloat { min(360, windowSize.width * 0.34) }
 
     /// A particular message may not support inline Chat even in a wide workspace.
