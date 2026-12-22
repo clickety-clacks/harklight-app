@@ -27,16 +27,24 @@ func revealInboxIfHidden(in app: XCUIApplication,
     let showSidebar = app.buttons.matching(identifier: "Show Sidebar")
     let hideSidebar = app.buttons.matching(identifier: "Hide Sidebar")
     let window = app.windows.firstMatch
-    // The split's own display mode says when the list column is shown, over
-    // or beside the message; the overlay panel need not show the picker.
-    let columnShown = {
-        split.exists && ["presentation=overlay", "presentation=sideBySide"].contains(split.value as? String ?? "")
+    // The Inbox list's own top bar holds Settings, or the More overflow that
+    // folds it (the iPad sidebar). The overlay panel shows no mailbox picker,
+    // so this bar is the Inbox's evidence there.
+    let inboxBar = app.navigationBars["Harklight"].firstMatch
+    let inboxBarControls = inboxBar.buttons.matching(NSPredicate(
+        format: "identifier IN %@", ["inbox-settings", "OverflowBarButtonItem"]))
+    let hideSidebarShown = {
+        hideSidebar.allElementsBoundByIndex.contains { window.frame.intersects($0.frame) }
     }
     // A covered column can keep its frame. Use geometry only when the native
     // split also presents its control for hiding the sidebar.
     let inboxIsVisible = {
-        columnShown() || picker.isHittable || (picker.exists && window.frame.intersects(picker.frame) &&
-            hideSidebar.allElementsBoundByIndex.contains { window.frame.intersects($0.frame) })
+        picker.isHittable || inboxBarControls.allElementsBoundByIndex.contains(where: \.isHittable) ||
+            (hideSidebarShown() && (
+                (picker.exists && window.frame.intersects(picker.frame)) ||
+                (inboxBar.exists && inboxBarControls.allElementsBoundByIndex.contains {
+                    window.frame.intersects($0.frame) && inboxBar.frame.contains($0.frame)
+                })))
     }
     let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
         inboxIsVisible() || showSidebar.allElementsBoundByIndex.contains(where: \.isHittable)
