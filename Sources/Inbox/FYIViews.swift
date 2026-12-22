@@ -428,6 +428,10 @@ struct FYIList: View {
     @AppStorage(FYIList.compressionPreferenceKey) private var compressMessages = false
     @State private var confirmsMarkAllSeen = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.defaultMinListRowHeight) private var defaultMinRowHeight
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
+    private var reduceMotion: Bool { reduceMotionOverride ?? systemReduceMotion }
 
     private var allUnseenFYIsAreWaiting: Bool {
         let unseen = items.filter(\.isUnseenFYI)
@@ -447,11 +451,16 @@ struct FYIList: View {
         let palette = HarklightDesignSystem.palette(for: colorScheme)
         let disabledReason = acknowledges ? nil : markAllDisabledReason
         AnimatedInboxRows(rows: projection.sorted(order), rollbackKeys: projection.rollbackKeys,
-                          requestKeys: { [$0.id] }) { shown, shrinking, _ in
-            List(shown) { item in
-                fyiRow(item, foregroundColor: isReplied ? palette.secondary : palette.text)
-                    .inboxRowMotion(shrinking: shrinking.contains(item.id))
+                          requestKeys: { [$0.id] }) { shown, phases, _ in
+            let isCollapsing = shown.contains { item in
+                canCollapse(item) && phases[item.id] == .removingPendingAction
             }
+            List(shown) { item in
+                fyiRow(item, foregroundColor: isReplied ? palette.secondary : palette.text,
+                       phase: phases[item.id])
+            }
+            // List owns the minimum cell height, even when its content is zero.
+            .environment(\.defaultMinListRowHeight, isCollapsing ? 0 : defaultMinRowHeight)
             .harklightListSurface()
         }
         .overlay {
@@ -524,9 +533,47 @@ struct FYIList: View {
         .inList(item.key, projection.sorted(order), order: order)
     }
 
-    private func fyiRow(_ item: InboxRequestRow, foregroundColor: Color) -> some View {
+    private func canCollapse(_ item: InboxRequestRow) -> Bool {
+        acknowledges && !isReplied && item.informationalSeenStatus != nil && !item.usesSeenFlag
+    }
+
+    private func fyiRow(_ item: InboxRequestRow, foregroundColor: Color, phase: InboxRowAnimationPhase?) -> some View {
         let actions = item.fyiRowActions(isLive: activeFYIsOnly, isReplied: isReplied)
-        return VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.fyiListRowSpacing)) {
+        let supportsCollapse = canCollapse(item)
+        let collapsing = supportsCollapse && phase == .removingPendingAction
+        return Group {
+            if supportsCollapse {
+                FYIDigestRowHeight(collapsing: collapsing) {
+                    fyiRowContent(item, foregroundColor: foregroundColor)
+                }
+            } else {
+                fyiRowContent(item, foregroundColor: foregroundColor)
+            }
+        }
+        .listRowInsets(.vertical, collapsing ? 0 : nil)
+        .accessibilityAction { open(item.key, place(of: item)) }
+        .accessibilityIdentifier("fyi-row-\(item.key.messageID.rawValue)")
+        .swipeActions(edge: .leading, allowsFullSwipe: markViewed != nil) {
+            if acknowledges {
+                if !item.isRetracted {
+                    if item.viewed == true, let markItemUnviewed {
+                        PersonSeenSwipeAction(seen: true) { markItemUnviewed(item) }
+                    } else if item.canMarkViewed, let markItemViewed {
+                        PersonSeenSwipeAction(seen: false) { markItemViewed(item) }
+                    }
+                }
+            } else {
+                fyiActions(actions, for: item)
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: markViewed != nil) {
+            fyiActions(actions, for: item)
+        }
+        .inboxRowMotion(shrinking: phase != nil)
+    }
+
+    private func fyiRowContent(_ item: InboxRequestRow, foregroundColor: Color) -> some View {
+        VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.fyiListRowSpacing)) {
             HStack(alignment: .top) {
                 MessageHeading(sender: item.senderLine, initials: item.displayInitials,
                                title: item.title, createdAt: item.postedAt,
@@ -578,24 +625,6 @@ struct FYIList: View {
         }
         .foregroundStyle(foregroundColor)
         .tint(isReplied ? foregroundColor : HarklightDesignSystem.palette(for: colorScheme).link)
-        .accessibilityAction { open(item.key, place(of: item)) }
-        .accessibilityIdentifier("fyi-row-\(item.key.messageID.rawValue)")
-        .swipeActions(edge: .leading, allowsFullSwipe: markViewed != nil) {
-            if acknowledges {
-                if !item.isRetracted {
-                    if item.viewed == true, let markItemUnviewed {
-                        PersonSeenSwipeAction(seen: true) { markItemUnviewed(item) }
-                    } else if item.canMarkViewed, let markItemViewed {
-                        PersonSeenSwipeAction(seen: false) { markItemViewed(item) }
-                    }
-                }
-            } else {
-                fyiActions(actions, for: item)
-            }
-        }
-        .swipeActions(edge: .trailing, allowsFullSwipe: markViewed != nil) {
-            fyiActions(actions, for: item)
-        }
     }
 
     private func fyiActions(_ actions: [InboxRowAction], for item: InboxRequestRow) -> some View {
@@ -605,7 +634,39 @@ struct FYIList: View {
         }, retrySeen: {
             clearActionError()
             retrySeen(item)
-        }, acknowledges: acknowledges)
+        }, acknowledges: acknowledges,
+           // With Reduce Motion the row leaves at once, as AnimatedInboxRows does.
+           removesRow: activeFYIsOnly && canCollapse(item) && !reduceMotion)
+    }
+}
+
+/// The outgoing row already fades and scales. Report its size during that
+/// same animation so List lays out the following rows before removing it.
+private struct FYIDigestRowHeight<RowContent: View>: View {
+    let collapsing: Bool
+    @ViewBuilder let content: () -> RowContent
+    @State private var naturalHeight: CGFloat = 0
+
+    var body: some View {
+        content()
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { naturalHeight = $0 }
+            .modifier(CollapseHeight(height: collapsing ? 0 : naturalHeight, active: collapsing))
+    }
+
+    // Drive the frame on every interpolated value, as the density control does.
+    private nonisolated struct CollapseHeight: AnimatableModifier {
+        var height: CGFloat
+        let active: Bool
+
+        var animatableData: CGFloat {
+            get { height }
+            set { height = newValue }
+        }
+
+        func body(content: Content) -> some View {
+            content.frame(height: active ? height : nil)
+        }
     }
 }
 
@@ -615,12 +676,15 @@ struct InboxRowActionButtons: View {
     let retrySeen: () -> Void
     var dismiss: (() -> Void)? = nil
     var acknowledges = false
+    /// The row leaves this list when acknowledged. The destructive role lets
+    /// the native swipe container release the cell, so the collapse animates.
+    var removesRow = false
 
     var body: some View {
         ForEach(actions, id: \.self) { action in
             switch action {
             case .seen:
-                Button(action: markSeen) {
+                Button(role: removesRow ? .destructive : nil, action: markSeen) {
                     Label(acknowledges ? "Acknowledge" : "Seen",
                           systemImage: acknowledges ? "checkmark" : "eye")
                 }

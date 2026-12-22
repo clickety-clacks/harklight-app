@@ -313,7 +313,8 @@ final class NativeAppLaunch {
                 includeBulkReplied: arguments.contains("--harklight-test-fyi-bulk-replied"),
                 includeInboxSortRows: arguments.contains("--harklight-test-inbox-sort"),
                 typingLoad: arguments.contains("--harklight-test-typing-load"),
-                digestCompression: arguments.contains("--harklight-test-digest-compression")) {
+                digestCompression: arguments.contains("--harklight-test-digest-compression"),
+                acknowledgesFYIs: arguments.contains("--harklight-test-fyi-acknowledgement")) {
                 if arguments.contains("--harklight-test-reset-digest-compression") {
                     UserDefaults.standard.removeObject(forKey: FYIList.compressionPreferenceKey)
                 }
@@ -2474,7 +2475,8 @@ extension NativeAppLaunch {
                                  includeBulkReplied: Bool = false,
                                  includeInboxSortRows: Bool = false,
                                  typingLoad: Bool = false,
-                                 digestCompression: Bool = false) throws -> LivePresentationStore {
+                                 digestCompression: Bool = false,
+                                 acknowledgesFYIs: Bool = false) throws -> LivePresentationStore {
         // Typing load: the bulk Inbox, one open Chat with a long history, and
         // the saved-actions file on disk, so typing exercises real saves.
         let includeBulk = includeBulk || typingLoad
@@ -2488,12 +2490,23 @@ extension NativeAppLaunch {
         let model = ServerModelV2Store(fileURL: nil)
         let gardenKind = messageKindFixture == nil ? "" : #""message_kind":"success","#
         let museumKind = messageKindFixture == nil ? "" : #""message_kind":"blocker","#
+        // The wire action remains Seen. The negotiated API presents it as Acknowledge.
+        let acknowledgement = acknowledgesFYIs ? #""answer_ui":{"schema":"attention-client.actions/1","actions":[{"id":"seen","label":"Seen","kind":"value","value":{"acknowledgment":"seen"}}]},"# : ""
         let gardenBody = "The community garden reopened after repairs." + (digestCompression
             ? " [Garden guide](https://example.org)." + String(repeating: " Volunteers will help visitors find the new beds and share tips for the growing season.", count: 7)
             : "")
         let museumBody = digestCompression
             ? #"Five reference lines Second Third Fourth Fifth"#
             : "The museum is open late on Fridays. Visit the sculpture gallery before 8 p.m. and pick up a free map in the foyer. Details at https://example.org."
+        // Two title-only neighbors make any change in the first survivor's
+        // native cell height visible as a change in the distance between them.
+        let museumBodyField = acknowledgesFYIs ? "" : #","body":"\#(museumBody)""#
+        let libraryNeighbor = acknowledgesFYIs ? #"""
+            ,{"item_id":"fyi-library","rev":2,"sender":"fixture:community",
+              "request_revision":1,"created_at_ms":1700000002000,"seen":false,
+              "message":{"message_type":"fyi","title":"Library schedule"},
+              "files":[],"chat":{"started":false},"rank":{"key":"c","score":0.3,"section":"current"}}
+            """# : ""
         // Separate pages with opaque server and legacy-shaped identifiers. The
         // sender label in the payload does not determine the stored request key.
         var pages = [
@@ -2501,18 +2514,18 @@ extension NativeAppLaunch {
             {"rev":1,"counts":{"unresolved":1},"items":[
                 {"item_id":"legacy/fyi-garden","rev":1,"sender":"app:fixture/community",
                  "request_revision":1,"created_at_ms":1700000000000,"seen":\#(gardenSeen),
-                 "message":{"message_type":"fyi",\#(gardenKind)"title":"Community garden",
+                 "message":{"message_type":"fyi",\#(gardenKind)\#(acknowledgement)"title":"Community garden",
                             "body":"\#(gardenBody)"},
                  "files":[],"chat":{"started":false},"rank":{"key":"a","score":0.9,"section":"current"}}
             ]}
             """#,
             #"""
-            {"rev":2,"counts":{"unresolved":2},"items":[
+            {"rev":2,"counts":{"unresolved":\#(acknowledgesFYIs ? 3 : 2)},"items":[
                 {"item_id":"i-204","rev":2,"sender":"fixture:community",
                  "request_revision":1,"created_at_ms":1700000001000,"seen":\#(museumSeen),
-                 "message":{"message_type":"fyi",\#(museumKind)"title":"Museum hours",
-                            "body":"\#(museumBody)"},
+                 "message":{"message_type":"fyi",\#(museumKind)"title":"Museum hours"\#(museumBodyField)},
                  "files":[],"chat":{"started":false},"rank":{"key":"b","score":0.5,"section":"current"}}
+                \#(libraryNeighbor)
             ]}
             """#
         ]
@@ -2583,7 +2596,9 @@ extension NativeAppLaunch {
             : MemoryPendingActionPersistence()
         let repo = try ClientRepository(context: context, persistence: persistence)
         try repo.restoreCachedServerState(cached, context: context)
-        return try LivePresentationStore(store: repo, context: context)
+        let store = try LivePresentationStore(store: repo, context: context)
+        store.usesAcknowledgementInUITest = acknowledgesFYIs
+        return store
     }
 
     static func fyiBulkTestChanges(indices: Range<Int>, firstRevision: Int,

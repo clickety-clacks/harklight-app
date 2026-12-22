@@ -3,6 +3,12 @@ import UIKit
 import AttentionDomain
 import HarklightNativeRelay
 
+enum InboxRowAnimationPhase: Equatable {
+    case removing
+    case removingPendingAction
+    case inserting
+}
+
 @MainActor
 /// Retains the outgoing content long enough to scale it even in a native
 /// List cell. The List still owns scrolling, selection, and swipe actions.
@@ -13,7 +19,7 @@ struct AnimatedInboxRows<Row: Identifiable, Content: View>: View {
     /// Changes when rows are added that are not news (the next page of
     /// History): the list takes them as they are, without motion.
     var quietGeneration = 0
-    @ViewBuilder let content: ([Row], Set<Row.ID>, Bool) -> Content
+    @ViewBuilder let content: ([Row], [Row.ID: InboxRowAnimationPhase], Bool) -> Content
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
@@ -22,7 +28,7 @@ struct AnimatedInboxRows<Row: Identifiable, Content: View>: View {
     @State private var displayed: [Row]?
     @State private var target: [Row] = []
     @State private var removalPositions: [Row.ID: (index: Int, key: RequestKey)] = [:]
-    @State private var shrinking: Set<Row.ID> = []
+    @State private var rowPhases: [Row.ID: InboxRowAnimationPhase] = [:]
     @State private var animating = false
     @State private var generation = 0
     @State private var phaseDeadline: Task<Void, Never>?
@@ -32,7 +38,7 @@ struct AnimatedInboxRows<Row: Identifiable, Content: View>: View {
         let ids = rows.map(\.id)
         let shown = currentRows(ids: ids)
         let hasSettled = reduceMotion || (!animating && shown.map(\.id) == ids)
-        content(shown, reduceMotion ? [] : shrinking, hasSettled)
+        content(shown, reduceMotion ? [:] : rowPhases, hasSettled)
             .transaction { transaction in
                 if reduceMotion {
                     transaction.animation = nil
@@ -72,7 +78,7 @@ struct AnimatedInboxRows<Row: Identifiable, Content: View>: View {
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             displayed = target
-            shrinking = []
+            rowPhases = [:]
             animating = false
             removalPositions.removeAll()
         }
@@ -109,27 +115,34 @@ struct AnimatedInboxRows<Row: Identifiable, Content: View>: View {
             let inserted = newIDs.subtracting(oldIDs)
             let byID = Dictionary(target.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let membership = order.compactMap { byID[$0] }
-            for id in inserted { removalPositions.removeValue(forKey: id) }
+            let removals = Dictionary(uniqueKeysWithValues: removed.map { id in
+                (id, removalPositions[id] == nil ? InboxRowAnimationPhase.removing : .removingPendingAction)
+            })
+            var membershipPhases = removals
+            for id in inserted {
+                removalPositions.removeValue(forKey: id)
+                membershipPhases[id] = .inserting
+            }
 
             func applyMembership() {
                 animate {
                     self.displayed = membership
-                    shrinking = removed.union(inserted)
+                    rowPhases = membershipPhases
                 } completion: {
                     if inserted.isEmpty {
-                        shrinking = []
+                        rowPhases = [:]
                         advance()
                     } else {
                         // Native List also transitions the cell's height. Scale
                         // its content in after mounting it at the staged slot.
-                        animate { shrinking = [] } completion: { advance() }
+                        animate { rowPhases = [:] } completion: { advance() }
                     }
                 }
             }
             if removed.isEmpty {
                 applyMembership()
             } else {
-                animate { shrinking = removed } completion: { applyMembership() }
+                animate { rowPhases = removals } completion: { applyMembership() }
             }
         }
     }
@@ -197,14 +210,14 @@ struct InboxListMotionTestFixture: View {
                 .disabled(useUpdate)
             Text(observations.joined(separator: ";"))
                 .accessibilityIdentifier("motion-observations")
-            AnimatedInboxRows(rows: rows(), rollbackKeys: [], requestKeys: { [$0.key] }) { shown, shrinking, _ in
+            AnimatedInboxRows(rows: rows(), rollbackKeys: [], requestKeys: { [$0.key] }) { shown, phases, _ in
                 let ids = shown.map { $0.key.messageID.rawValue }.joined()
-                let hidden = shrinking.map(\.messageID.rawValue).sorted().joined()
+                let hidden = phases.keys.map(\.messageID.rawValue).sorted().joined()
                 let observation = ids + ":" + hidden
                 List(shown) { row in
                     Text(row.title)
                         .accessibilityIdentifier("motion-row-" + row.key.messageID.rawValue)
-                        .inboxRowMotion(shrinking: shrinking.contains(row.key))
+                        .inboxRowMotion(shrinking: phases[row.key] != nil)
                 }
                 .onChange(of: observation, initial: true) { _, value in
                     if observations.last != value { observations.append(value) }
@@ -1285,8 +1298,8 @@ struct InboxList: View {
         })
         AnimatedInboxRows(rows: desired, rollbackKeys: pending, requestKeys: \.requestKeys,
                           quietGeneration: sidebarState.shownHistory) {
-            shown, shrinking, hasSettled in
-            stagedList(for: tab, using: proxy, shown: shown, shrinking: shrinking,
+            shown, phases, hasSettled in
+            stagedList(for: tab, using: proxy, shown: shown, shrinking: Set(phases.keys),
                        progressRowCount: progressRows.count, localReplies: localReplies,
                        desiredNormalEntries: normalEntries, loadsMoreHistoryAfter: paged.loadsMoreAfter,
                        shownHistoryLimit: paged.shown, hasSettled: hasSettled)
