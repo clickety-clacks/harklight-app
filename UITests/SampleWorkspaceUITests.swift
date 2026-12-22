@@ -460,15 +460,19 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(quote.waitForExistence(timeout: 10), app.debugDescription)
         // Readable text need not be an actionable accessibility target.
         // Check the actual history viewport instead of text hit testing. The
-        // turn's accessibility frame reaches into the history's side insets,
-        // so the viewport bounds it vertically and the window bounds its sides.
-        let window = app.windows.firstMatch.frame
-        let visibleHistory = chat.frame.intersection(window)
+        // turn's accessibility frame starts 4 pt left of the history ScrollView
+        // while its drawn card sits on the edge, so the leading edge may
+        // overhang by that measured 4 pt (plus 2 pt for frame rounding) and no
+        // more.
+        let leadingAccessibilityOverhang: CGFloat = 6
+        let visibleHistory = chat.frame.intersection(app.windows.firstMatch.frame)
         let quoteFrame = quote.frame
         XCTAssertFalse(quoteFrame.isEmpty, "The reply must have rendered bounds.")
         XCTAssertTrue(quoteFrame.minY >= visibleHistory.minY && quoteFrame.maxY <= visibleHistory.maxY &&
-                      quoteFrame.minX >= window.minX && quoteFrame.maxX <= window.maxX,
-                      "The reply body must be fully visible inside Chat.\n\(app.debugDescription)")
+                      quoteFrame.minX >= visibleHistory.minX - leadingAccessibilityOverhang &&
+                      quoteFrame.maxX <= visibleHistory.maxX,
+                      "The reply body must be fully visible inside Chat. history \(visibleHistory), "
+                      + "reply \(quoteFrame)\n\(app.debugDescription)")
         capture("Mixed Inbox reply opens at its Chat turn", app)
     }
 
