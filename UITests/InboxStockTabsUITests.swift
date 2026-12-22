@@ -7,6 +7,7 @@ final class InboxStockTabsUITests: XCTestCase {
         app.launchArguments = ["--harklight-test-relay-failed-choice"]
         app.launch()
         defer { app.terminate() }
+        revealInboxIfHidden(in: app)
         let settings = app.buttons["inbox-settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         settings.tap()
@@ -24,6 +25,7 @@ final class InboxStockTabsUITests: XCTestCase {
             let app = XCUIApplication()
             app.launchArguments = ["--harklight-test-relay-failed-choice", "--harklight-test-alerts-settings"]
             app.launch()
+            revealInboxIfHidden(in: app)
             let settings = app.buttons["inbox-settings"]
             XCTAssertTrue(settings.waitForExistence(timeout: 10))
             settings.tap()
@@ -65,6 +67,7 @@ final class InboxStockTabsUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
         app.launch()
+        revealInboxIfHidden(in: app)
         let inbox = workspaceTab("Inbox", in: app)
         let row = app.descendants(matching: .any)["request-row-facilities-01"]
         let detail = app.scrollViews["message-card-scroll"]
@@ -80,6 +83,7 @@ final class InboxStockTabsUITests: XCTestCase {
         app.terminate()
         app.launchArguments = ["--attention-fixture", "--harklight-samples"]
         app.launch()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(inbox.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(inbox.isSelected)
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
@@ -92,6 +96,7 @@ final class InboxStockTabsUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
         app.launch()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 10), app.debugDescription)
         let field = workspaceSearchField(in: app)
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
@@ -123,6 +128,7 @@ final class InboxStockTabsUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
         app.launch()
+        revealInboxIfHidden(in: app)
 
         let brand = app.descendants(matching: .any)["inbox-brand"]
         let settings = app.buttons["inbox-settings"]
@@ -173,6 +179,7 @@ final class InboxStockTabsUITests: XCTestCase {
                                "--harklight-test-submission-progress"]
         app.launch()
         defer { app.terminate() }
+        revealInboxIfHidden(in: app)
 
         let list = app.collectionViews.firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: 10), app.debugDescription)
@@ -294,6 +301,7 @@ final class InboxStockTabsUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
         app.launch()
+        revealInboxIfHidden(in: app)
 
         let inboxTab = workspaceTab("Inbox", in: app)
         let repliedTab = workspaceTab("Replied", in: app)
@@ -357,6 +365,7 @@ final class InboxStockTabsUITests: XCTestCase {
                                    "--harklight-ui-diagnostics"]
             if title == "Replied" { app.launchArguments.append("--harklight-samples") }
             app.launch()
+            revealInboxIfHidden(in: app)
 
             if title == "Replied" {
                 let search = workspaceSearchField(in: app)
@@ -419,6 +428,7 @@ final class InboxStockTabsUITests: XCTestCase {
         guard app.windows.firstMatch.frame.width >= 700 else {
             throw XCTSkip("A regular-width layout is required to show list and detail together.")
         }
+        revealInboxIfHidden(in: app)
 
         let row = app.descendants(matching: .any)["request-row-facilities-01"]
         XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
@@ -465,6 +475,7 @@ final class InboxStockTabsUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-test-notification-navigation"]
         app.launch()
+        revealInboxIfHidden(in: app)
 
         let inboxTab = workspaceTab("Inbox", in: app)
         XCTAssertTrue(inboxTab.waitForExistence(timeout: 10), app.debugDescription)

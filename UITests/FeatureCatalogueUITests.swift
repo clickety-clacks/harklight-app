@@ -10,6 +10,7 @@ final class FeatureCatalogueUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--attention-fixture"]
         app.launch()
+        revealInboxIfHidden(in: app)
         let settings = app.buttons["inbox-settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10), app.debugDescription)
         settings.tap()

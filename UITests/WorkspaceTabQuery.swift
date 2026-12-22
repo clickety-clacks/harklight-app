@@ -8,10 +8,49 @@ func workspaceTab(_ title: String, in app: XCUIApplication) -> XCUIElement {
     return app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
 }
 
-/// Search belongs to the list: a field, or a search button that raises it.
+/// The native split may start with its sidebar hidden (iPad portrait, wide
+/// iPhone landscape) behind a "Show Sidebar" control. Opens it when hidden and
+/// waits for the Inbox list column; where the list already shows (compact
+/// iPhone portrait) nothing is tapped. Call it where the list is expected:
+/// after launch, or when a message closed and the split hid its sidebar again.
 @MainActor
-func workspaceSearchField(in app: XCUIApplication) -> XCUIElement {
+func revealInboxIfHidden(in app: XCUIApplication,
+                         file: StaticString = #filePath, line: UInt = #line) {
+    // The mailbox picker lives in the list column's own bottom bar, so it is
+    // present only while that column is; the detail can hold lists of its own.
+    let picker = app.segmentedControls.matching(NSPredicate(
+        format: "identifier IN %@", ["inbox-mailbox-picker", "inbox-mailbox-picker-icons"])).firstMatch
+    let showSidebar = app.buttons.matching(identifier: "Show Sidebar")
+    let hideSidebar = app.buttons.matching(identifier: "Hide Sidebar")
+    let window = app.windows.firstMatch
+    // A covered column can keep its frame. Use geometry only when the native
+    // split also presents its control for hiding the sidebar.
+    let inboxIsVisible = {
+        picker.isHittable || (picker.exists && window.frame.intersects(picker.frame) &&
+            hideSidebar.allElementsBoundByIndex.contains { window.frame.intersects($0.frame) })
+    }
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        inboxIsVisible() || showSidebar.allElementsBoundByIndex.contains(where: \.isHittable)
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed,
+                   "Expected the Inbox list or the native Show Sidebar control. \(app.debugDescription)",
+                   file: file, line: line)
+    if !inboxIsVisible(), let sidebar = showSidebar.allElementsBoundByIndex.first(where: \.isHittable) {
+        sidebar.tap()
+    }
+    let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in inboxIsVisible() }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 10), .completed,
+                   "Expected the Inbox list to show. \(app.debugDescription)", file: file, line: line)
+}
+
+/// Search belongs to the list: a field, or a search button that raises it.
+/// A hidden sidebar is opened first, since its search control lives there.
+@MainActor
+func workspaceSearchField(in app: XCUIApplication,
+                          file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
     let field = app.searchFields.firstMatch
+    if field.exists { return field }
+    revealInboxIfHidden(in: app, file: file, line: line)
     if field.exists { return field }
     let searchTab = app.tabBars.buttons["Search"]
     if searchTab.exists {

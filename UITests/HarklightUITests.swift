@@ -335,6 +335,7 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(host.requestedEmails.isEmpty, "Signup must not restart the native email sign-in form.")
         app.terminate()
         app.launch()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
     }
 
@@ -1428,6 +1429,7 @@ final class HarklightUITests: XCTestCase {
 
         // The account list switches by name, and the names survive a relaunch.
         personalRow.tap()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
         app.terminate()
         app.launch()
@@ -1760,7 +1762,8 @@ final class HarklightUITests: XCTestCase {
     }
 
     func testStaleAnswerDialogShowsChangedMessage() throws {
-        let app = launchFreshApp(additionalArguments: ["--harklight-test-stale-answer"])
+        let app = launchFreshApp(additionalArguments: ["--harklight-test-stale-answer"],
+                                 revealingInbox: false)
         let alert = app.alerts["The message changed"]
         XCTAssertTrue(alert.waitForExistence(timeout: 5), app.debugDescription)
         let changedMessage = alert.staticTexts.containing(
@@ -1994,6 +1997,7 @@ final class HarklightUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture"]
         app.launch()
+        revealInboxIfHidden(in: app)
 
         let inboxTab = workspaceTab("Inbox", in: app)
         let repliedTab = workspaceTab("Replied", in: app)
@@ -2199,6 +2203,7 @@ final class HarklightUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples", "--harklight-ui-diagnostics"]
         app.launch()
+        revealInboxIfHidden(in: app)
         let list = app.collectionViews.firstMatch
         let facilities = app.descendants(matching: .any)["request-row-facilities-01"]
         let review = app.descendants(matching: .any)["request-row-review-01"]
@@ -2279,6 +2284,7 @@ final class HarklightUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
         app.launch()
+        revealInboxIfHidden(in: app)
         let facilities = app.descendants(matching: .any)["request-row-facilities-01"]
         XCTAssertTrue(facilities.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(facilities.label.contains("fixture:Facilities"),
@@ -2695,13 +2701,18 @@ final class HarklightUITests: XCTestCase {
         return selectedPoint
     }
 
+    /// Opens the fixture workspace on its Inbox. A launch that opens over the
+    /// list (an alert, for example) passes `revealingInbox: false`.
     private func launchFreshApp(diagnostics: Bool = false,
-                                additionalArguments: [String] = []) -> XCUIApplication {
+                                additionalArguments: [String] = [],
+                                revealingInbox: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture"]
         if diagnostics { app.launchArguments.append("--harklight-ui-diagnostics") }
         app.launchArguments.append(contentsOf: additionalArguments)
         app.launch()
+        // The native split may open with its sidebar hidden (iPad portrait).
+        if revealingInbox { revealInboxIfHidden(in: app) }
         return app
     }
 

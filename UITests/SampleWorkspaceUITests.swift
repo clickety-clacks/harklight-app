@@ -355,6 +355,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-inbox-sort-reply"]
         app.launch()
         defer { app.terminate() }
+        revealInboxIfHidden(in: app)
 
         let reply = app.buttons["normal-reply-item-reply-parent"]
         let message = app.buttons["request-row-dated-message"]
@@ -619,6 +620,7 @@ final class SampleWorkspaceUITests: XCTestCase {
                                         "UICTContentSizeCategoryAccessibilityXL"]
             }
             app.launch()
+            revealInboxIfHidden(in: app)
             let row = app.descendants(matching: .any)["request-row-review-01"]
             XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
             XCTAssertFalse(app.buttons["copy-message-id"].exists)
@@ -1128,6 +1130,7 @@ final class SampleWorkspaceUITests: XCTestCase {
                                "--harklight-test-fyi-plain-seen"]
         app.launch()
         defer { app.terminate() }
+        revealInboxIfHidden(in: app)
 
         XCTAssertFalse(app.descendants(matching: .any)["inbox-fyi"].firstMatch.exists)
         XCTAssertFalse(progressFYIRow(in: app).exists)
@@ -1183,6 +1186,8 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(fyiHeading("Community garden", in: list).waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Mark All Seen"].exists)
         if isPad {
+            // The relaunch is in portrait, where the native split starts with its sidebar hidden.
+            revealInboxIfHidden(in: app)
             workspaceTab("Inbox", in: app).tap()
             XCTAssertTrue(fyiHeading("Museum hours", in: list).waitForExistence(timeout: 5))
             XCTAssertTrue(app.buttons["Mark All Seen"].exists)
@@ -1201,6 +1206,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         if !isPad, app.buttons["fyi-sort"].exists {
             workspaceBackButton(in: app).tap()
         }
+        revealInboxIfHidden(in: app)
         workspaceTab("Replied", in: app).tap()
         let field = workspaceSearchField(in: app)
         XCTAssertTrue(field.waitForExistence(timeout: 5))
@@ -1482,8 +1488,8 @@ final class SampleWorkspaceUITests: XCTestCase {
         if !element.isHittable {
             let sidebar = app.navigationBars.buttons.matching(identifier: "Show Sidebar").allElementsBoundByIndex
                 .first { $0.isHittable }
-            if let sidebar {
-                sidebar.tap()
+            if sidebar != nil {
+                revealInboxIfHidden(in: app)
             } else {
                 let back = workspaceBackButton(in: app)
                 if back.isHittable { back.tap() }
@@ -1522,6 +1528,7 @@ final class SampleWorkspaceUITests: XCTestCase {
     private func openFYIListIfNeeded(_ app: XCUIApplication) {
         let sort = app.buttons["fyi-sort"]
         if sort.exists { return }
+        revealInboxIfHidden(in: app)
         let digest = app.descendants(matching: .any)["inbox-fyi"].firstMatch
         if digest.waitForExistence(timeout: 5) {
             digest.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.2)).tap()
@@ -1616,6 +1623,7 @@ final class SampleWorkspaceUITests: XCTestCase {
                                   "--harklight-message-kind-acceptance"]
             app.launchEnvironment["HARKLIGHT_MESSAGE_KIND_TEST_APPEARANCE"] = appearance
             app.launch()
+            revealInboxIfHidden(in: app)
             XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10), app.debugDescription)
 
             enterSearch("Release package", in: app)
@@ -1682,6 +1690,7 @@ final class SampleWorkspaceUITests: XCTestCase {
                                "--harklight-data-detector-acceptance"]
         app.launch()
         defer { app.terminate() }
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
         enterSearch("Detector acceptance", in: app)
         let row = app.descendants(matching: .any)["sample-data-detector-acceptance"]
@@ -1739,6 +1748,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture"]
         app.launch()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(app.buttons["request-row-review-01"].waitForExistence(timeout: 10),
                       app.debugDescription)
         XCTAssertFalse(app.descendants(matching: .any)["sample-approval-0"].exists)
@@ -1751,6 +1761,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture"]
         app.launch()
+        revealInboxIfHidden(in: app)
         let realRows = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'request-row-'"))
         XCTAssertTrue(realRows.firstMatch.waitForExistence(timeout: 10), app.debugDescription)
@@ -1854,6 +1865,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
         app.launch()
+        revealInboxIfHidden(in: app)
 
         let original = app.descendants(matching: .any)["request-row-review-01"]
         XCTAssertTrue(original.waitForExistence(timeout: 10), app.debugDescription)
@@ -1904,6 +1916,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture"]
         app.launch()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
 
         let row = app.descendants(matching: .any)["request-row-review-01"]
@@ -1972,6 +1985,8 @@ final class SampleWorkspaceUITests: XCTestCase {
                                   file: StaticString = #filePath, line: UInt = #line) {
         let closeSearch = app.buttons.matching(NSPredicate(format: "label ==[c] %@", "close")).firstMatch
         if closeSearch.exists { closeSearch.tap() }
+        // Inbox and Replied switch in the list column's own toolbar.
+        revealInboxIfHidden(in: app, file: file, line: line)
 
         let destination = workspaceTab(title, in: app)
         XCTAssertTrue(destination.waitForExistence(timeout: 5), app.debugDescription,
@@ -1988,14 +2003,13 @@ final class SampleWorkspaceUITests: XCTestCase {
 
     private func showList(_ app: XCUIApplication) {
         let card = app.scrollViews["message-card-scroll"]
-        guard card.exists else { return }
-        let back = workspaceBackButton(in: app)
-        if back.exists && back.isHittable {
-            back.tap()
-        } else {
-            let sidebar = app.buttons["Show Sidebar"]
-            if sidebar.exists && sidebar.isHittable { sidebar.tap() }
+        if card.exists {
+            let back = workspaceBackButton(in: app)
+            if back.exists && back.isHittable { back.tap() }
         }
+        // A split whose selection closed (or that never had one) can hide
+        // its sidebar again; open it natively where the list is not shown.
+        revealInboxIfHidden(in: app)
         // Back returns to the list; search is a separate tab now.
         XCTAssertTrue(app.collectionViews.firstMatch.waitForExistence(timeout: 5),
                       app.debugDescription)
@@ -2026,6 +2040,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--attention-fixture", "--harklight-samples"]
         app.launch()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
 
         enterSearch("Archive", in: app)
@@ -2055,6 +2070,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
         app.launch()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
 
         enterSearch("A note for", in: app)
@@ -2140,6 +2156,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples",
                                "--harklight-test-recovery-status"]
         app.launch()
+        revealInboxIfHidden(in: app)
         let inbox = workspaceTab("Inbox", in: app)
         let replied = workspaceTab("Replied", in: app)
         let settings = app.buttons["inbox-settings"].firstMatch
@@ -2166,6 +2183,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples",
                                "--test-no-comment-unsupported"]
         app.launch()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
 
         enterSearch("A note for", in: app)
@@ -2185,6 +2203,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--attention-fixture", "--harklight-samples"]
         app.launch()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
 
         enterSearch("Thursday", in: app)
@@ -2237,6 +2256,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--attention-fixture", "--harklight-samples"]
         app.launch()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
         enterSearch("Thursday", in: app)
         let row = app.descendants(matching: .any)["sample-information-0"]
@@ -2282,6 +2302,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--attention-fixture", "--harklight-samples"]
         app.launch()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
         enterSearch("Which approach", in: app)
         let row = app.descendants(matching: .any)["sample-textChoice-0"]
@@ -2388,6 +2409,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--attention-fixture", "--harklight-samples"]
         app.launch()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
         enterSearch("Which approach", in: app)
         let row = app.descendants(matching: .any)["sample-textChoice-0"]
@@ -2422,6 +2444,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples", "--harklight-ui-diagnostics"]
         app.launch()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
         let kinds = ["textChoice", "pictureChoice", "instructions", "review", "multipleChoice", "value", "point", "colorChoice", "soundChoice", "error", "warning", "information", "completed"]
         for kind in kinds {
@@ -2591,6 +2614,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--attention-fixture", "--harklight-samples"]
         app.launch()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
         enterSearch("Thursday", in: app)
         app.descendants(matching: .any)["sample-information-0"].tap()
@@ -2631,6 +2655,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         for (name, orientation) in orientations {
             XCUIDevice.shared.orientation = orientation
             app.launch()
+            revealInboxIfHidden(in: app)
             XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
             let landscape = orientation == .landscapeLeft || orientation == .landscapeRight
             XCTAssertEqual(app.frame.width > app.frame.height, landscape, app.debugDescription)
@@ -2722,6 +2747,7 @@ final class SampleWorkspaceUITests: XCTestCase {
             let app = XCUIApplication()
             app.launchArguments = ["--attention-fixture", "--harklight-samples"]
             app.launch()
+            revealInboxIfHidden(in: app)
 
             let brand = app.descendants(matching: .any)["inbox-brand"]
             let settings = app.buttons["inbox-settings"]
@@ -2846,6 +2872,7 @@ final class SampleWorkspaceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--attention-fixture", "--harklight-samples"]
         app.launch()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
         enterSearch("Thursday", in: app)
         app.descendants(matching: .any)["sample-information-2"].tap()
