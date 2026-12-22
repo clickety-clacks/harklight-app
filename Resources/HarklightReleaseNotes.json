@@ -836,6 +836,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "inbox-search-message-id",
+          "symbol": "magnifyingglass",
+          "title": "Search by message ID",
+          "detail": "Find a message in Inbox search by typing all or part of its ID."
+        },
+        {
           "id": "thread-title-typography",
           "symbol": "textformat.size",
           "title": "Clearer thread titles",
