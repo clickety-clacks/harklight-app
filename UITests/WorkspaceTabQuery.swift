@@ -16,6 +16,10 @@ func workspaceTab(_ title: String, in app: XCUIApplication) -> XCUIElement {
 @MainActor
 func revealInboxIfHidden(in app: XCUIApplication,
                          file: StaticString = #filePath, line: UInt = #line) {
+    // A collapsed split is one stack with no sidebar to reveal; the list may
+    // be covered by search or a pushed page there, which callers handle.
+    let split = app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
+    if split.exists, split.value as? String == "presentation=compact" { return }
     // The mailbox picker lives in the list column's own bottom bar, so it is
     // present only while that column is; the detail can hold lists of its own.
     let picker = app.segmentedControls.matching(NSPredicate(
