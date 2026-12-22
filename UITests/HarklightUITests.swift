@@ -1708,7 +1708,11 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(sending.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(sending.label, "Sending",
                        "A local submission keeps sending until its fixture outcome is explicitly simulated.")
-        XCTAssertFalse(sending.isEnabled)
+        // The button stays enabled while sending so its spinner stays visible;
+        // a tap does nothing until the send finishes.
+        sending.tap()
+        XCTAssertTrue(detail.exists, "A tap while sending keeps the message open. \(app.debugDescription)")
+        XCTAssertEqual(sending.label, "Sending", "A tap while sending does not send again.")
         XCTAssertFalse(lifecycle.exists, "No Pending status line under the answers.")
         XCTAssertTrue(app.buttons["fixture-outcome-menu"].waitForExistence(timeout: 5),
                       "The local outcome simulation appears on the ordinary pending fixture card.")
@@ -1813,7 +1817,8 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(status.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(app.staticTexts["Live updates paused"].exists)
         XCTAssertFalse(app.buttons["Try again"].exists)
-        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'live updates'")).firstMatch.exists)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'live updates'")).firstMatch.exists,
+                       "Reconnecting offers nothing to tap.\n\(app.debugDescription)")
         attachScreenshot("Reconnecting live updates", from: app)
     }
 

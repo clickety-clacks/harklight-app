@@ -736,6 +736,10 @@ final class DetailChatButtonUITests: XCTestCase {
                 swipeChatSheetDown(in: app)
             }
             XCTAssertTrue(composer.waitForNonExistence(timeout: 5), "Chat closes in \(name). \(app.debugDescription)")
+            // Rotating to a regular width can bring up the native sidebar over the
+            // message; the system's Hide Sidebar returns to the message and its Chat.
+            let hideSidebar = app.buttons["Hide Sidebar"].firstMatch
+            if !chatButton.exists, hideSidebar.exists, hideSidebar.isHittable { hideSidebar.tap() }
             XCTAssertTrue(chatButton.waitForExistence(timeout: 5), app.debugDescription)
             chatButton.tap()
             XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
@@ -890,7 +894,8 @@ final class DetailChatButtonUITests: XCTestCase {
         }
         XCTAssertTrue(lastMessage.isHittable)
         XCTAssertTrue(history.frame.contains(lastMessage.frame),
-                      "The last message is fully visible with the keyboard \(keyboard).")
+                      "The last message is fully visible with the keyboard \(keyboard). "
+                      + "history \(history.frame), message \(lastMessage.frame)\n\(popover.debugDescription)")
         XCTAssertLessThan(lastMessage.frame.maxY, composer.frame.minY,
                           "The last message is clear of the composer with the keyboard \(keyboard).")
         attachScreenshot("chat-last-message-keyboard-\(keyboard)")
