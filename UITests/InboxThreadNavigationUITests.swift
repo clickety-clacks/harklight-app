@@ -171,6 +171,43 @@ final class InboxThreadNavigationUITests: XCTestCase {
         return thread
     }
 
+    func testThreadTitleAndAskHeadingsOutrankRowTitlesAndScaleWithTextSize() {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let standard = threadTypeHeights(extraArguments: [])
+        XCTAssertGreaterThan(standard.title, standard.ask, "The thread title is larger than the ask headings.")
+        XCTAssertGreaterThan(standard.ask, standard.row, "Ask headings are larger than row titles.")
+        capture(isPad ? "ipad-thread-typography-light" : "iphone-thread-typography-light")
+        app?.terminate()
+        let larger = threadTypeHeights(extraArguments: ["-UIPreferredContentSizeCategoryName",
+                                                        "UICTContentSizeCategoryAccessibilityL"])
+        XCTAssertGreaterThan(larger.title, standard.title, "The thread title grows with Dynamic Type.")
+        XCTAssertGreaterThan(larger.ask, standard.ask, "Ask headings grow with Dynamic Type.")
+        capture(isPad ? "ipad-thread-typography-larger" : "iphone-thread-typography-larger")
+        app?.terminate()
+        _ = threadTypeHeights(extraArguments: [], appearance: "dark")
+        capture(isPad ? "ipad-thread-typography-dusk" : "iphone-thread-typography-dusk")
+    }
+
+    private func threadTypeHeights(extraArguments: [String], appearance: String = "light")
+        -> (title: CGFloat, ask: CGFloat, row: CGFloat) {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
+        let app = launch(appearance: appearance, extraArguments: extraArguments)
+        self.app = app
+        open("thread-open", in: app)
+        assertMessage("Workshop update", in: app)
+        if !isPad { goBack(in: app) }
+        let thread = threadList(in: app)
+        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        let title = thread.staticTexts["Workshop plans"].firstMatch
+        let ask = thread.staticTexts.matching(identifier: "inbox-thread-ask").firstMatch
+        let row = thread.staticTexts["Workshop update"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5), thread.debugDescription)
+        XCTAssertTrue(ask.exists, thread.debugDescription)
+        XCTAssertTrue(row.exists, thread.debugDescription)
+        return (title.frame.height, ask.frame.height, row.frame.height)
+    }
+
     func testIPhoneReopensInboxFromRepeatedThreadVisits() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Requires iPhone.") }
         XCUIDevice.shared.orientation = .portrait
