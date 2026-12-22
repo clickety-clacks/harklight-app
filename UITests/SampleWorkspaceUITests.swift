@@ -295,6 +295,9 @@ final class SampleWorkspaceUITests: XCTestCase {
                           app.debugDescription, file: file, line: line)
             XCTAssertTrue(showSidebar.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
             if showSidebar.isHittable { showSidebar.tap() }
+        } else {
+            // Phone landscape can start with the native sidebar hidden.
+            revealInboxIfHidden(in: app, file: file, line: line)
         }
         XCTAssertTrue(sort.waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
         XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
@@ -431,11 +434,15 @@ final class SampleWorkspaceUITests: XCTestCase {
         let quote = chat.staticTexts["A cached reply"]
         XCTAssertTrue(quote.waitForExistence(timeout: 10), app.debugDescription)
         // Readable text need not be an actionable accessibility target.
-        // Check the actual history viewport instead of text hit testing.
-        let visibleHistory = chat.frame.intersection(app.windows.firstMatch.frame)
+        // Check the actual history viewport instead of text hit testing. The
+        // turn's accessibility frame reaches into the history's side insets,
+        // so the viewport bounds it vertically and the window bounds its sides.
+        let window = app.windows.firstMatch.frame
+        let visibleHistory = chat.frame.intersection(window)
         let quoteFrame = quote.frame
         XCTAssertFalse(quoteFrame.isEmpty, "The reply must have rendered bounds.")
-        XCTAssertTrue(visibleHistory.contains(quoteFrame),
+        XCTAssertTrue(quoteFrame.minY >= visibleHistory.minY && quoteFrame.maxY <= visibleHistory.maxY &&
+                      quoteFrame.minX >= window.minX && quoteFrame.maxX <= window.maxX,
                       "The reply body must be fully visible inside Chat.\n\(app.debugDescription)")
         capture("Mixed Inbox reply opens at its Chat turn", app)
     }
@@ -1019,8 +1026,9 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        let progress = showProgressFYIRow(in: app)
+        showInboxElement(app.buttons["inbox-progress"], in: app)
         XCTAssertFalse(app.buttons["inbox-fyi"].exists, "Progress alone does not create a FYI digest.")
+        let progress = showProgressFYIBar(in: app)
         progress.tap()
         XCTAssertTrue(app.scrollViews["progress.detail"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["40%"].exists)
@@ -1035,7 +1043,7 @@ final class SampleWorkspaceUITests: XCTestCase {
                                "--harklight-test-fyi-plain-seen"]
         app.launch()
         defer { app.terminate() }
-        let row = showProgressFYIRow(in: app)
+        let row = showProgressFYIBar(in: app)
         row.tap()
         let seen = app.buttons["request-seen-action"]
         XCTAssertTrue(seen.waitForExistence(timeout: 5))
@@ -1051,8 +1059,11 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertEqual(seen.value as? String, "Sending")
         XCTAssertFalse(seen.isEnabled)
         XCTAssertFalse(app.staticTexts["Seen pending confirmation"].exists)
-        let pending = showProgressFYIRow(in: app)
+        let pending = showProgressFYIBar(in: app)
+        // DECISION NEEDED: the Inbox Progress row exposed its pending Seen as
+        // its value; Progress page bars carry no value (ProgressPageBar).
         XCTAssertEqual(pending.value as? String, "Sending")
+        // Progress page bars have no swipe actions, so no Seen can appear.
         row.swipeLeft()
         XCTAssertFalse(app.buttons["Seen"].exists)
         capture("Finished Progress stays in Inbox while Seen is pending", app)
@@ -1066,12 +1077,8 @@ final class SampleWorkspaceUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        let row = app.descendants(matching: .any)["progress-row-progress-fyi"]
         let backFromRestoredFYIs = app.navigationBars["FYIs"].buttons["BackButton"]
-        if !row.exists && backFromRestoredFYIs.isHittable {
-            backFromRestoredFYIs.tap()
-        }
-        XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+        let row = showProgressFYIBar(in: app)
         XCTAssertFalse(app.buttons["copy-message-id"].exists)
         row.tap()
         let detail = app.scrollViews["progress.detail"]
@@ -1377,7 +1384,9 @@ final class SampleWorkspaceUITests: XCTestCase {
                                "--harklight-test-fyi-plain-seen"]
         app.launch()
         defer { app.terminate() }
-        let progress = showProgressFYIRow(in: app)
+        let progress = showProgressFYIBar(in: app)
+        // DECISION NEEDED: Progress page bars have no swipe actions
+        // (ProgressPageBar), so neither Seen nor Retry Seen can be swiped open.
         progress.swipeLeft()
         let seen = app.buttons["Seen"].firstMatch
         XCTAssertTrue(seen.waitForExistence(timeout: 5))
@@ -1418,7 +1427,8 @@ final class SampleWorkspaceUITests: XCTestCase {
             XCTAssertTrue(split.waitForExistence(timeout: 5), app.debugDescription)
         }
         let progress = app.buttons["inbox-progress"]
-        XCTAssertTrue(progress.waitForExistence(timeout: 5), app.debugDescription)
+        // The FYI list can be restored on top of the Inbox at launch.
+        showInboxElement(progress, in: app)
         XCTAssertTrue(progress.label.contains("1 unseen"))
         let digest = app.buttons["inbox-fyi"]
         XCTAssertTrue(digest.waitForExistence(timeout: 5))
@@ -1469,6 +1479,26 @@ final class SampleWorkspaceUITests: XCTestCase {
 
     private func progressFYIRow(in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any)["progress-row-progress-fyi"].firstMatch
+    }
+
+    private func progressFYIBar(in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["progress-bar-progress-fyi"].firstMatch
+    }
+
+    /// Progress bars sit on the Progress page, which the Inbox's single
+    /// Progress entry opens; a bar's detail goes Back to that page.
+    @discardableResult
+    private func showProgressFYIBar(in app: XCUIApplication) -> XCUIElement {
+        let bar = progressFYIBar(in: app)
+        if app.scrollViews["progress.detail"].exists {
+            workspaceBackButton(in: app).tap()
+        } else if !bar.exists {
+            let entry = app.buttons["inbox-progress"]
+            showInboxElement(entry, in: app)
+            entry.tap()
+        }
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), app.debugDescription)
+        return bar
     }
 
     @discardableResult
@@ -1568,18 +1598,24 @@ final class SampleWorkspaceUITests: XCTestCase {
                                    "--harklight-test-fyi-finished-progress"]
             if kind == "Success" { app.launchArguments.append("--harklight-test-fyi-progress-success") }
             app.launch()
-            let progressRow = app.descendants(matching: .any)["progress-row-progress-fyi"].firstMatch
-            guard progressRow.waitForExistence(timeout: 5) else {
-                XCTFail(app.debugDescription)
+            let progressRow = showProgressFYIBar(in: app)
+            guard progressRow.exists else {
                 app.terminate()
                 continue
             }
+            // DECISION NEEDED: the Inbox Progress row announced "Progress, <kind>";
+            // a Progress page bar announces no kind (ProgressPageBar), and the
+            // Inbox entry reads "Progress, 1 unseen".
             XCTAssertTrue(progressRow.label.contains("Progress, \(kind)"), progressRow.label)
             progressRow.tap()
             assertTypedProgressDetail(in: app, kind: kind)
 
             capture("Typed Progress detail \(kind)", app)
-            if !isPad { workspaceBackButton(in: app).tap() }
+            if !isPad {
+                // Back from the bar's detail to the Progress page, then to the Inbox.
+                showProgressFYIBar(in: app)
+                workspaceBackButton(in: app).tap()
+            }
             openFYIListIfNeeded(app)
             let list = app.collectionViews["fyi-list"]
             XCTAssertTrue(fyiHeading("Museum hours", in: list).waitForExistence(timeout: 5))
@@ -1893,11 +1929,12 @@ final class SampleWorkspaceUITests: XCTestCase {
         original.tap()
         XCTAssertTrue(app.scrollViews["message-card-scroll"].waitForExistence(timeout: 5),
                       app.debugDescription)
-        // The sent choice carries the sending spinner, so its label ends with the choice.
-        let submitted = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "Cover A")).firstMatch
+        // A sent choice is shown as its answer card while it sends.
+        let sendingCard = app.descendants(matching: .any)["request-answer-sending"]
+        let submitted = sendingCard.staticTexts["request-account-answer"]
         XCTAssertTrue(submitted.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(submitted.isSelected,
-                      "The submitted ordinary answer remains visible after the local example.")
+        XCTAssertEqual(submitted.label, "Cover A",
+                       "The submitted ordinary answer remains visible after the local example.")
     }
 
     func testNoCommentIsAnUnsentLastChoiceOnMultipleChoiceRequest() {
@@ -2631,6 +2668,8 @@ final class SampleWorkspaceUITests: XCTestCase {
         for (name, orientation) in orientations {
             XCUIDevice.shared.orientation = orientation
             app.launch()
+            // Landscape can start with the native sidebar hidden.
+            revealInboxIfHidden(in: app)
             XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
             let landscape = orientation == .landscapeLeft || orientation == .landscapeRight
             XCTAssertEqual(app.frame.width > app.frame.height, landscape, app.debugDescription)
@@ -2846,6 +2885,8 @@ final class SampleWorkspaceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--attention-fixture", "--harklight-samples"]
         app.launch()
+        // A regular-width portrait can start with the native sidebar hidden.
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10))
         enterSearch("Thursday", in: app)
         app.descendants(matching: .any)["sample-information-2"].tap()
