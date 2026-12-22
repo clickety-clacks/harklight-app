@@ -1410,9 +1410,22 @@ struct InboxList: View {
                         } else {
                             visibleRows.ids.remove(entry.id)
                         }
+                        if !didMountSidebar {
+                            guard visible else { return }
+                            // The first visible row tells us the replacement List has
+                            // a viewport. Restore its saved anchor before recording
+                            // the replacement's initial, unscrolled position.
+                            didMountSidebar = true
+                            if !restoreLastViewed, let anchor = sidebarState.scrollAnchors[tab],
+                               normalEntries.contains(where: { $0.id == anchor }) {
+                                proxy.scrollTo(anchor, anchor: .top)
+                                return
+                            }
+                        }
+
                         // During teardown the old rows become invisible. Keep
                         // the last onscreen row until a new viewport reports in.
-                        guard didMountSidebar, isUserScrolling || visible,
+                        guard isUserScrolling || visible,
                               let anchor = normalEntries.first(where: { visibleRows.ids.contains($0.id) }) else { return }
                         sidebarState.scrollAnchors[tab] = anchor.id
                     }
@@ -1475,13 +1488,6 @@ struct InboxList: View {
         .toolbarMinimizationRestoration(.automatic, for: .navigationBar)
         .onAppear {
             guard workspaceTab == tab else { return }
-            if !didMountSidebar {
-                didMountSidebar = true
-                if !restoreLastViewed, let anchor = sidebarState.scrollAnchors[tab],
-                   normalEntries.contains(where: { $0.id == anchor }) {
-                    proxy.scrollTo(anchor, anchor: .top)
-                }
-            }
             restoreLastViewed(using: proxy, in: tab)
         }
         .onChange(of: workspaceTab) { _, activeTab in
