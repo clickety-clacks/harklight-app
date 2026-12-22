@@ -466,8 +466,7 @@ final class DetailChatButtonUITests: XCTestCase {
     /// working dismissal after returning to portrait, without losing the draft.
     func testChatCanCloseAfterPortraitLandscapePortraitWithUnsentDraft() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else {
-            XCTFail("The reproduction requires the selected native iPhone simulator.")
-            return
+            throw XCTSkip("The reproduction requires the selected native iPhone simulator.")
         }
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples", "--harklight-ui-diagnostics"]

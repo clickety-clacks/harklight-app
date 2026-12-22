@@ -206,7 +206,14 @@ final class HarklightUITests: XCTestCase {
         XCTAssertEqual(firstFeedResult, .completed, "The first feed opens at the saved baseline.")
         XCTAssertEqual(host.inboxReads, 1)
 
-        app.navigationBars["FYIs"].buttons["BackButton"].tap()
+        // A collapsed split pushes FYIs over the list; a wide split shows them
+        // in the detail column beside the list, with no Back of its own.
+        let split = app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
+        if split.value as? String == "presentation=compact" {
+            app.navigationBars["FYIs"].buttons["BackButton"].tap()
+        } else {
+            revealInboxIfHidden(in: app)
+        }
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 10))
         app.terminate()
         let firstFeedCount = host.feedCursors.count
@@ -1654,7 +1661,8 @@ final class HarklightUITests: XCTestCase {
         XCTAssertEqual(body.value as? String, "Select the location on the floor plan and add a note.")
         XCTAssertFalse(app.staticTexts["request-lifecycle-status"].exists,
                        "The card omits the extra Open status line from the design.")
-        XCTAssertFalse(app.staticTexts["fixture:Facilities"].exists,
+        // A wide split keeps the list row beside the card; the card is the framing.
+        XCTAssertFalse(app.scrollViews["message-card-scroll"].staticTexts["fixture:Facilities"].exists,
                        "Raw fixture identity stays in request details, not the task framing.")
         XCTAssertFalse(app.buttons["fixture-outcome-menu"].exists,
                         "Fixture outcomes are available only after an answer enters Pending.")
