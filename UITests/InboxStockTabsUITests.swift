@@ -234,6 +234,8 @@ final class InboxStockTabsUITests: XCTestCase {
         guard diagnostics.label.contains("sizeClass=regular") else {
             throw XCTSkip("Requires an iPhone that has a regular horizontal size class in landscape.")
         }
+        // iPhone landscape may start with the native sidebar (and its mailbox picker) hidden.
+        revealInboxIfHidden(in: app)
         attachScreenshot("Regular-width iPhone mailbox at rest", from: app)
         verifyMailboxSearchButton(in: app)
     }
