@@ -20,12 +20,18 @@ final class ReleaseNotesUITests: XCTestCase {
         app.launch()
         let newRelease = app.staticTexts["Version 1.0.1 · Build 681"]
         XCTAssertTrue(newRelease.waitForExistence(timeout: 10), app.debugDescription)
+        // What's New shows the newest five highlights; 1.0.1 has six, so its
+        // oldest one is left for Settings and nothing from 1.0 appears.
+        XCTAssertTrue(app.staticTexts["Reopen a thread from its open message"].exists, app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Show a thread from an agent"].exists, app.debugDescription)
+        XCTAssertTrue(app.staticTexts["See when Inbox is refreshing on iPad"].exists, app.debugDescription)
         XCTAssertTrue(app.staticTexts["Search by message ID"].exists, app.debugDescription)
         XCTAssertTrue(app.staticTexts["Show a message or Chat from an agent"].exists, app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Chat stays available when you turn a large iPhone"].exists, app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Chat stays available when you turn a large iPhone"].exists,
+                       "The oldest 1.0.1 highlight is past the five-row What's New limit.")
         XCTAssertFalse(oldRelease.exists, app.debugDescription)
-        XCTAssertFalse(app.descendants(matching: .any)["whats-new-see-all"].firstMatch.exists,
-                       "The upgrade shows just the three new highlights.")
+        XCTAssertTrue(app.descendants(matching: .any)["whats-new-see-all"].firstMatch.exists,
+                      "The hidden highlight stays reachable from What's New.")
     }
 
     func testCurrentReleaseOpensOnFirstInstallAndShowsItsBuildInSettings() {
