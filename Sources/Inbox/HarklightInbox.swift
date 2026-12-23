@@ -664,8 +664,17 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     }
 
     private var navigationSelection: Binding<InboxSelection?> {
-        Binding(get: { selection }, set: { next in
-            guard next != selection else { return }
+        Binding(get: { threadPoppedFromOpenMessage ? nil : selection }, set: { next in
+            guard next != selection else {
+                // Only reachable when Back popped the thread: picking its open
+                // message again pushes the thread back, as the first pick did.
+                if threadPoppedFromOpenMessage, let thread = threadID(for: next) {
+                    splitPresentation.dismissOverlay()
+                    navigation.compactThreadPath = [thread]
+                    navigation.compactThreadCurrentMessage = next
+                }
+                return
+            }
             if next != nil {
                 splitPresentation.dismissOverlay()
             }
@@ -675,6 +684,15 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 navigate(to: next)
             }
         })
+    }
+
+    /// On a wide phone the thread sits on the Inbox column's stack, and its
+    /// Back leaves the message open. The list then shows no selection, so
+    /// picking that message again is a new pick the list reports.
+    private var threadPoppedFromOpenMessage: Bool {
+        let layout = workspaceLayout
+        return layout.horizontalSizeClass != .compact && usesThreadStack(layout)
+            && navigation.compactThreadPath.isEmpty && threadID(for: selection) != nil
     }
 
     private func threadID(for selection: InboxSelection?) -> InboxThreadID? {

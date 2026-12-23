@@ -508,6 +508,36 @@ final class InboxThreadNavigationUITests: XCTestCase {
         capture("iphone-duo-unfolded-inbox-after-replied")
     }
 
+    func testDuoReopensThreadFromItsStillOpenMessage() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("Requires a host that fits the unfolded portrait Duo viewport fixture.")
+        }
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(extraArguments: ["--harklight-ui-diagnostics",
+                                          "--harklight-test-viewport=duo-unfolded-portrait"])
+        defer { app.terminate() }
+
+        let inbox = app.collectionViews.containing(.any, identifier: "request-row-standalone").firstMatch
+        let standalone = row("standalone", in: inbox)
+        let openMessage = row("thread-open", in: inbox)
+        assertDuoViewportWidth(669, in: app)
+        if !standalone.isHittable { showSidebar(in: app) }
+        XCTAssertTrue(openMessage.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        openMessage.tap()
+        assertMessage("Workshop update", in: app)
+
+        // The thread's Back returns to Inbox and leaves its message open.
+        revealInboxBeneathThread(standalone, threadRow: "thread-open", in: app, name: "iphone-duo-before-same-pick")
+        assertMessage("Workshop update", in: app)
+
+        // Picking that still-open message again brings its thread back, as the first pick did.
+        openMessage.tap()
+        assertMessage("Workshop update", in: app)
+        capture("iphone-duo-same-pick")
+        revealInboxBeneathThread(standalone, threadRow: "thread-open", in: app, name: "iphone-duo-after-same-pick")
+        assertMessage("Workshop update", in: app)
+    }
+
     func testDuoStandaloneReopensInboxOnFirstNativeAction() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else {
             throw XCTSkip("Requires a host that fits both portrait Duo viewport fixtures.")

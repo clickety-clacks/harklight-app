@@ -1495,6 +1495,12 @@
           "symbol": "list.bullet",
           "title": "Show a thread from an agent",
           "detail": "When an agent shows a thread, Harklight closes the browser and reveals the thread at the relevant message, even if the sidebar is hidden. Messages without a thread open on their own."
+        },
+        {
+          "id": "reopen-thread-from-open-message",
+          "symbol": "list.bullet",
+          "title": "Reopen a thread from its open message",
+          "detail": "On an unfolded phone, after Back from a thread, tap the message that is still open in Inbox to bring its thread back."
         }
       ]
     }
