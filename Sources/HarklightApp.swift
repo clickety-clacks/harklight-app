@@ -34,9 +34,12 @@ struct HarklightApp: App {
         let isReferenceOrFixtureRun = false
         #endif
         let defaults: UserDefaults
+        let releaseNotesTestSuite = ProcessInfo.processInfo.environment["HARKLIGHT_RELEASE_NOTES_UI_TEST_SUITE"]
         if isReleaseNotesUITest,
-           let uiTestDefaults = UserDefaults(suiteName: "HarklightReleaseNotesUITests") {
-            uiTestDefaults.removePersistentDomain(forName: "HarklightReleaseNotesUITests")
+           let uiTestDefaults = UserDefaults(suiteName: releaseNotesTestSuite ?? "HarklightReleaseNotesUITests") {
+            if releaseNotesTestSuite == nil {
+                uiTestDefaults.removePersistentDomain(forName: "HarklightReleaseNotesUITests")
+            }
             defaults = uiTestDefaults
         } else {
             defaults = .standard
