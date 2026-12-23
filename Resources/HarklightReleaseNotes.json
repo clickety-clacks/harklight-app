@@ -833,26 +833,8 @@
     {
       "id": "whats-new-unseen-only",
       "marketingVersion": "1.0",
-      "testFlightBuildNumber": null,
+      "testFlightBuildNumber": 680,
       "highlights": [
-        {
-          "id": "chat-button-after-rotation",
-          "symbol": "bubble.left",
-          "title": "Chat stays available when you turn a large iPhone",
-          "detail": "With a message open, turning a large iPhone between portrait and landscape no longer hides the Chat button."
-        },
-        {
-          "id": "remote-show-browser-and-chat",
-          "symbol": "arrow.up.right.square",
-          "title": "Show a message or Chat from an agent",
-          "detail": "Showing a message or Chat dismisses the in-app browser. Showing the message itself also closes Chat."
-        },
-        {
-          "id": "inbox-search-message-id",
-          "symbol": "magnifyingglass",
-          "title": "Search by message ID",
-          "detail": "Find a message in Inbox search by typing all or part of its ID."
-        },
         {
           "id": "thread-title-typography",
           "symbol": "textformat.size",
@@ -1476,6 +1458,31 @@
           "symbol": "arrow.uturn.backward",
           "title": "Answering returns you to the list again",
           "detail": "On iPhone, after you answer or acknowledge a message, it shows your answer briefly and then returns to the list, even if you had opened that message before."
+        }
+      ]
+    },
+    {
+      "id": "whats-new-1-0-1",
+      "marketingVersion": "1.0.1",
+      "testFlightBuildNumber": null,
+      "highlights": [
+        {
+          "id": "chat-button-after-rotation",
+          "symbol": "bubble.left",
+          "title": "Chat stays available when you turn a large iPhone",
+          "detail": "With a message open, turning a large iPhone between portrait and landscape no longer hides the Chat button."
+        },
+        {
+          "id": "remote-show-browser-and-chat",
+          "symbol": "arrow.up.right.square",
+          "title": "Show a message or Chat from an agent",
+          "detail": "Showing a message or Chat dismisses the in-app browser. Showing the message itself also closes Chat."
+        },
+        {
+          "id": "inbox-search-message-id",
+          "symbol": "magnifyingglass",
+          "title": "Search by message ID",
+          "detail": "Find a message in Inbox search by typing all or part of its ID."
         }
       ]
     }
