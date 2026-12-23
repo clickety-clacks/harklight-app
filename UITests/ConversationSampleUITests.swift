@@ -2831,6 +2831,38 @@ final class FocusURLFeedUITests: XCTestCase {
         XCTAssertTrue(thread.waitForNonExistence(timeout: 5), app.debugDescription)
     }
 
+    func testRemoteThreadShowRevealsHiddenWidePhoneSidebar() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Requires a wide landscape iPhone.")
+        let app = launchFeedHost(additionalArguments: ["--focus-thread-shows"])
+        defer {
+            app.terminate()
+            XCUIDevice.shared.orientation = .portrait
+        }
+
+        sendShow("standalone-thread")
+        let heading = app.buttons.matching(NSPredicate(
+            format: "identifier == 'request-heading' AND label CONTAINS %@", "Inbox message 1")).firstMatch
+        XCTAssertTrue(heading.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        XCUIDevice.shared.orientation = .landscapeLeft
+
+        let showSidebar = app.buttons["Show Sidebar"].firstMatch
+        let hideSidebar = app.buttons["Hide Sidebar"].firstMatch
+        let splitReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            showSidebar.isHittable || hideSidebar.isHittable
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [splitReady], timeout: 10), .completed, app.debugDescription)
+        if hideSidebar.isHittable { hideSidebar.tap() }
+        XCTAssertTrue(showSidebar.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+
+        let thread = app.collectionViews["inbox-thread-list"].firstMatch
+        XCTAssertFalse(thread.isHittable, app.debugDescription)
+        sendShow("older-thread")
+
+        let row = thread.descendants(matching: .any)["request-row-thread-first"].firstMatch
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10), app.debugDescription)
+        XCTAssertTrue(row.isSelected, thread.debugDescription)
+    }
+
     func testWebShowWaitsWhileTypingAndReplacesTheOpenSafariPage() {
         let app = launchFeedHost()
         let field = typeInitialSearch(in: app)
