@@ -512,7 +512,7 @@ private final class FocusURLFeedTransport: ClientAPITransport {
             let itemID = isThreadItem ? "thread-first" : "filler-1"
             let title = isThreadItem ? "First in thread" : "Inbox message 1"
             let thread = isThreadItem ? #","thread":"sort-review-thread""# : ""
-            body = #"{"rev":3,"item":{"item_id":"\#(itemID)","rev":3,"sender":"fixture:sort","request_revision":1,"message":{"title":"\#(title)"},"files":[],"seen":false,"rank":{"key":"a","section":"current"}\#(thread)}}"#
+            body = #"{"rev":3,"item":{"item_id":"\#(itemID)","rev":3,"sender":"fixture:sort","request_revision":1,"message":{"title":"\#(title)"},"files":[],"seen":false,"chat":{"started":false},"rank":{"key":"a","section":"current"}\#(thread)}}"#
         case "/v2/items/sort-newer/entries":
             body = #"{"rev":3,"older":false,"entries":[]}"#
         default: throw URLError(.unsupportedURL)
