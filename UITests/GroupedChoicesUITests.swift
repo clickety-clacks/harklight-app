@@ -20,6 +20,7 @@ final class GroupedChoicesUITests: XCTestCase {
     }
 
     private func openGroupedRequest(in app: XCUIApplication) {
+        revealInboxIfHidden(in: app)
         let row = app.descendants(matching: .any)["request-row-groups-01"]
         XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
         row.tap()
@@ -144,6 +145,7 @@ final class GroupedChoicesUITests: XCTestCase {
         if !menu.waitForExistence(timeout: 5) {
             let back = workspaceBackButton(in: again)
             if back.exists && back.isHittable { back.tap() }
+            revealInboxIfHidden(in: again)
             let replied = workspaceTab("Replied", in: again)
             XCTAssertTrue(replied.waitForExistence(timeout: 5), again.debugDescription)
             if !replied.isSelected { replied.tap() }
@@ -176,6 +178,7 @@ final class GroupedChoicesUITests: XCTestCase {
             // Return to the list when it is a separate screen, then open the request again.
             let back = workspaceBackButton(in: app)
             if back.exists && back.isHittable { back.tap() }
+            revealInboxIfHidden(in: app)
             let replied = workspaceTab("Replied", in: app)
             XCTAssertTrue(replied.waitForExistence(timeout: 5), app.debugDescription)
             if !replied.isSelected { replied.tap() }
@@ -204,6 +207,7 @@ final class GroupedChoicesUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-relay-failed-groups"]
         app.launch()
+        revealInboxIfHidden(in: app)
         // The seeded request keeps the fixture's message id.
         var row = element("request-row-review-01", in: app)
         if !row.waitForExistence(timeout: 5) {

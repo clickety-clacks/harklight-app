@@ -33,6 +33,9 @@ final class AdaptiveDuoNavigationUITests: XCTestCase {
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples",
                                "--harklight-ui-diagnostics"]
         app.launch()
+        // iPad portrait may start with the native sidebar hidden; its own
+        // Show Sidebar control presents the list as an overlay.
+        revealInboxIfHidden(in: app)
 
         let row = app.descendants(matching: .any)["request-row-facilities-01"]
         XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
@@ -60,9 +63,14 @@ final class AdaptiveDuoNavigationUITests: XCTestCase {
             XCTAssertFalse(row.isHittable,
                            "Selection dismisses an overlaid or compact list. \(diagnostic.label)")
             attachScreenshot("portrait-detail-after-selection")
-            let back = workspaceBackButton(in: app)
-            XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
-            back.tap()
+            if before == "presentation=overlay" {
+                // An overlaid list comes back through the split's own Show Sidebar control.
+                revealInboxIfHidden(in: app)
+            } else {
+                let back = workspaceBackButton(in: app)
+                XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
+                back.tap()
+            }
             XCTAssertTrue(row.waitForExistence(timeout: 5),
                           "The system Back control must reopen the message list.")
             attachScreenshot("portrait-master-after-native-back")
@@ -207,6 +215,7 @@ final class AdaptiveDuoNavigationUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples", "--harklight-ui-diagnostics"]
         app.launch()
+        revealInboxIfHidden(in: app)
 
         let row = app.descendants(matching: .any)["sample-information-2"]
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
@@ -247,6 +256,8 @@ final class AdaptiveDuoNavigationUITests: XCTestCase {
         } else {
             XCTAssertTrue(card.waitForNonExistence(timeout: 5),
                           "A single-pane view returns to Inbox after Seen is confirmed.")
+            // With nothing selected, iPad portrait may hide the native sidebar again.
+            revealInboxIfHidden(in: app)
             let inbox = workspaceTab("Inbox", in: app)
             XCTAssertTrue(inbox.waitForExistence(timeout: 5), app.debugDescription)
             XCTAssertTrue(inbox.isSelected, "Returning keeps the Inbox tab selected.")

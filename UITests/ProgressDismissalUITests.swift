@@ -78,7 +78,7 @@ final class ProgressDismissalUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         returnToList(app)
-        guard app.buttons["inbox-settings"].waitForExistence(timeout: 30) else {
+        guard waitForInboxToolbar(in: app, timeout: 30) else {
             // Do not capture an invitation or approval screen as public evidence.
             throw SetupFailure.notEnrolled
         }
@@ -89,7 +89,7 @@ final class ProgressDismissalUITests: XCTestCase {
     private func returnToList(_ app: XCUIApplication) {
         let back = workspaceBackButton(in: app)
         if back.waitForExistence(timeout: 3), back.isHittable { back.tap() }
-        if !app.buttons["inbox-settings"].exists {
+        if !inboxTopBarSettingsControl(in: app).exists {
             let inbox = workspaceTab("Inbox", in: app)
             if inbox.exists && inbox.isHittable { inbox.tap() }
         }

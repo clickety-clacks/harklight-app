@@ -13,7 +13,8 @@ final class DetailChatButtonUITests: XCTestCase {
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples", "--harklight-ui-diagnostics"]
         app.launch()
 
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10),
+        revealInboxIfHidden(in: app)
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10),
                       app.debugDescription)
         openConversationSample(in: app)
         try skipIfChatFillsScreen(app)
@@ -499,8 +500,7 @@ final class DetailChatButtonUITests: XCTestCase {
     /// working dismissal after returning to portrait, without losing the draft.
     func testChatCanCloseAfterPortraitLandscapePortraitWithUnsentDraft() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else {
-            XCTFail("The reproduction requires the selected native iPhone simulator.")
-            return
+            throw XCTSkip("The reproduction requires the selected native iPhone simulator.")
         }
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples", "--harklight-ui-diagnostics"]
@@ -814,6 +814,7 @@ final class DetailChatButtonUITests: XCTestCase {
     }
 
     private func openConversationSample(in app: XCUIApplication) {
+        revealInboxIfHidden(in: app)
         let row = app.descendants(matching: .any)["sample-information-2"]
         if !row.isHittable {
             let search = workspaceSearchField(in: app)
@@ -856,7 +857,8 @@ final class DetailChatButtonUITests: XCTestCase {
                                "-uiUserInterfaceStyle", appearance]
         app.launch()
 
-        XCTAssertTrue(app.buttons["inbox-settings"].waitForExistence(timeout: 10), app.debugDescription)
+        revealInboxIfHidden(in: app)
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10), app.debugDescription)
         openConversationSample(in: app)
         try skipIfChatFillsScreen(app)
 

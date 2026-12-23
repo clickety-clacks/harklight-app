@@ -206,7 +206,14 @@ final class HarklightUITests: XCTestCase {
         XCTAssertEqual(firstFeedResult, .completed, "The first feed opens at the saved baseline.")
         XCTAssertEqual(host.inboxReads, 1)
 
-        app.navigationBars["FYIs"].buttons["BackButton"].tap()
+        // A collapsed split pushes FYIs over the list; a wide split shows them
+        // in the detail column beside the list, with no Back of its own.
+        let fyiBack = app.navigationBars["FYIs"].buttons["BackButton"]
+        if fyiBack.exists {
+            fyiBack.tap()
+        } else {
+            revealInboxIfHidden(in: app)
+        }
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 10))
         app.terminate()
         let firstFeedCount = host.feedCursors.count
@@ -335,6 +342,7 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(host.requestedEmails.isEmpty, "Signup must not restart the native email sign-in form.")
         app.terminate()
         app.launch()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
     }
 
@@ -447,25 +455,8 @@ final class HarklightUITests: XCTestCase {
 
         enterSignInCode(in: app)
         let accountName = saveAccountName(in: app)
-        let settings = app.buttons.matching(NSPredicate(
-            format: "identifier == %@ OR label == %@", "inbox-settings", "Settings")).firstMatch
-        if !settings.waitForExistence(timeout: 4), UIDevice.current.userInterfaceIdiom == .pad {
-            let sidebar = app.buttons["Show Sidebar"].firstMatch
-            if sidebar.exists && sidebar.isHittable { sidebar.tap() }
-            if !settings.waitForExistence(timeout: 5) {
-                let more = app.descendants(matching: .any).matching(NSPredicate(
-                    format: "identifier CONTAINS[c] %@ OR label IN %@",
-                    "Overflow", ["More", "More Options"])).firstMatch
-                if more.exists && more.isHittable {
-                    more.tap()
-                } else {
-                    // The portrait iPad sidebar can render More without an accessibility identifier.
-                    app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.213, dy: 0.046)).tap()
-                }
-            }
-        }
-        XCTAssertTrue(settings.waitForExistence(timeout: 10), app.debugDescription)
-        settings.tap()
+        XCTAssertTrue(waitForSignedInInboxToolbar(in: app), app.debugDescription)
+        openInboxSettings(in: app)
         return (app, accountName)
     }
 
@@ -1212,9 +1203,7 @@ final class HarklightUITests: XCTestCase {
         let installedBuild = try XCTUnwrap(host.advertisedAppBuild)
         XCTAssertGreaterThan(installedBuild, 0)
 
-        let inboxSettings = app.buttons["inbox-settings"]
-        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 10), app.debugDescription)
-        inboxSettings.tap()
+        openInboxSettings(in: app)
         let addAccount = app.buttons["Sign in to another account"]
         XCTAssertTrue(addAccount.waitForExistence(timeout: 10), app.debugDescription)
         addAccount.tap()
@@ -1230,10 +1219,10 @@ final class HarklightUITests: XCTestCase {
         saveAccountName(in: app, renameTo: "Home")
         app.terminate()
         app.launch()
-        XCTAssertTrue(inboxSettings.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(waitForSignedInInboxToolbar(in: app, timeout: 20), app.debugDescription)
 
         host.setMinimum(installedBuild + 1, refuseRequests: false)
-        inboxSettings.tap()
+        openInboxSettings(in: app)
         let studioAccount = app.buttons["Studio"]
         XCTAssertTrue(studioAccount.waitForExistence(timeout: 10), app.debugDescription)
         studioAccount.tap()
@@ -1250,7 +1239,7 @@ final class HarklightUITests: XCTestCase {
         homeAccount.tap()
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertFalse(title.exists)
-        inboxSettings.tap()
+        openInboxSettings(in: app)
         XCTAssertTrue(studioAccount.waitForExistence(timeout: 10), app.debugDescription)
         studioAccount.tap()
         XCTAssertTrue(title.waitForExistence(timeout: 20), app.debugDescription)
@@ -1314,24 +1303,24 @@ final class HarklightUITests: XCTestCase {
                                  additionalArguments: ["--harklight-test-no-apns"], accountName: "Studio")
         defer { app.terminate() }
 
-        signInJourneySettings(in: app).tap()
+        openInboxSettings(in: app)
         let addAccount = app.buttons["Sign in to another account"]
         XCTAssertTrue(addAccount.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertFalse(app.staticTexts["3 waiting"].exists, "the open account shows no count")
         addAccount.tap()
         enterSignInCode(in: app)
         saveAccountName(in: app, renameTo: "Home")
-        XCTAssertTrue(signInJourneySettings(in: app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(waitForSignedInInboxToolbar(in: app), app.debugDescription)
 
-        signInJourneySettings(in: app).tap()
+        openInboxSettings(in: app)
         let shown = app.staticTexts["3 waiting"].waitForExistence(timeout: 20)
         attachScreenshot("Accounts with messages waiting in the other account", from: app)
         XCTAssertTrue(shown, app.debugDescription)
 
         // Opening that account leaves only the other one, which has none waiting.
         app.buttons["Studio"].tap()
-        XCTAssertTrue(signInJourneySettings(in: app).waitForExistence(timeout: 20), app.debugDescription)
-        signInJourneySettings(in: app).tap()
+        XCTAssertTrue(waitForSignedInInboxToolbar(in: app), app.debugDescription)
+        openInboxSettings(in: app)
         XCTAssertTrue(app.buttons["Home"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertFalse(app.staticTexts.matching(identifier: "account-waiting-count").firstMatch
             .waitForExistence(timeout: 5), app.debugDescription)
@@ -1351,7 +1340,7 @@ final class HarklightUITests: XCTestCase {
 
         enterSignInCode(in: app, emailAddress: "jane.doe@gmail.com")
         saveAccountName(in: app, expecting: "jane.doe")
-        XCTAssertTrue(signInJourneySettings(in: app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(waitForSignedInInboxToolbar(in: app), app.debugDescription)
     }
 
     /// Each added account opens with a name taken from its email; the person
@@ -1378,10 +1367,10 @@ final class HarklightUITests: XCTestCase {
         // A personal mail provider gives the mailbox name.
         enterSignInCode(in: app)
         saveAccountName(in: app, expecting: "jane.doe", screenshot: "Name field default from a personal email")
-        XCTAssertTrue(signInJourneySettings(in: app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(waitForSignedInInboxToolbar(in: app), app.debugDescription)
 
         // Any other email gives the organisation from its domain.
-        signInJourneySettings(in: app).tap()
+        openInboxSettings(in: app)
         let addAccount = app.buttons["Sign in to another account"]
         XCTAssertTrue(addAccount.waitForExistence(timeout: 10), app.debugDescription)
         addAccount.tap()
@@ -1390,9 +1379,9 @@ final class HarklightUITests: XCTestCase {
         let finishPopoverEditing = app.otherElements["PopoverDismissRegion"].firstMatch.exists
         enterSignInCode(in: app, finishEditingBeforeTap: finishPopoverEditing)
         saveAccountName(in: app, expecting: "Acme", screenshot: "Name field default from a work email")
-        XCTAssertTrue(signInJourneySettings(in: app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(waitForSignedInInboxToolbar(in: app), app.debugDescription)
 
-        signInJourneySettings(in: app).tap()
+        openInboxSettings(in: app)
         let acme = app.buttons["Acme"]
         XCTAssertTrue(acme.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(acme.isSelected)
@@ -1429,12 +1418,13 @@ final class HarklightUITests: XCTestCase {
 
         // The account list switches by name, and the names survive a relaunch.
         personalRow.tap()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
         app.terminate()
         app.launch()
-        XCTAssertTrue(signInJourneySettings(in: app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(waitForSignedInInboxToolbar(in: app), app.debugDescription)
         XCTAssertFalse(field.waitForExistence(timeout: 2), "a saved name is not asked again")
-        signInJourneySettings(in: app).tap()
+        openInboxSettings(in: app)
         XCTAssertTrue(personalRow.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(personalRow.isSelected)
         XCTAssertTrue(renamed.exists)
@@ -1444,7 +1434,7 @@ final class HarklightUITests: XCTestCase {
         // Signing out and back in as the same person keeps the chosen name.
         renamed.tap()
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
-        signInJourneySettings(in: app).tap()
+        openInboxSettings(in: app)
         let signOut = app.buttons["Sign out…"]
         for _ in 0..<8 where !(signOut.exists && signOut.isHittable) { app.swipeUp() }
         XCTAssertTrue(signOut.exists, app.debugDescription)
@@ -1452,8 +1442,8 @@ final class HarklightUITests: XCTestCase {
         let confirm = app.buttons["Sign out"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), app.debugDescription)
         confirm.tap()
-        XCTAssertTrue(signInJourneySettings(in: app).waitForExistence(timeout: 20), app.debugDescription)
-        signInJourneySettings(in: app).tap()
+        XCTAssertTrue(waitForSignedInInboxToolbar(in: app), app.debugDescription)
+        openInboxSettings(in: app)
         XCTAssertTrue(personalRow.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(personalRow.isSelected, "signing out opens the remaining account")
         attachScreenshot("Signed out of the renamed account", from: app)
@@ -1463,7 +1453,7 @@ final class HarklightUITests: XCTestCase {
         enterSignInCode(in: app, finishEditingBeforeTap: finishPopoverEditing)
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertFalse(field.waitForExistence(timeout: 3), "signing back in keeps the name")
-        signInJourneySettings(in: app).tap()
+        openInboxSettings(in: app)
         let current = app.buttons.matching(NSPredicate(format: "label == %@ AND selected == true", "Acme work")).firstMatch
         XCTAssertTrue(current.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertFalse(personalRow.isSelected)
@@ -1488,7 +1478,7 @@ final class HarklightUITests: XCTestCase {
         signOut.tap()
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), app.debugDescription)
         confirm.tap()
-        XCTAssertTrue(signInJourneySettings(in: app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(waitForSignedInInboxToolbar(in: app), app.debugDescription)
 
         let colleague = try SignInLoopbackHost(personID: namespace + ".colleague", displayName: "Jane Smith",
                                                email: "jane@acme.co.uk", deviceID: "ui-colleague-device")
@@ -1497,8 +1487,8 @@ final class HarklightUITests: XCTestCase {
         app.terminate()
         app.launchEnvironment["HARKLIGHT_SIGN_IN_TEST_ADD_ORIGIN"] = "https://localhost:\(colleaguePort)"
         app.launch()
-        XCTAssertTrue(signInJourneySettings(in: app).waitForExistence(timeout: 20), app.debugDescription)
-        signInJourneySettings(in: app).tap()
+        XCTAssertTrue(waitForSignedInInboxToolbar(in: app), app.debugDescription)
+        openInboxSettings(in: app)
         XCTAssertTrue(app.buttons["ACME"].waitForExistence(timeout: 10), "the signed-out account is still listed")
         XCTAssertTrue(addAgain.waitForExistence(timeout: 10), app.debugDescription)
         addAgain.tap()
@@ -1590,18 +1580,20 @@ final class HarklightUITests: XCTestCase {
         if sidebar.waitForExistence(timeout: 5) { sidebar.tap() }
     }
 
-    private func signInJourneySettings(in app: XCUIApplication) -> XCUIElement {
-        let settings = app.buttons["inbox-settings"]
-        if !settings.waitForExistence(timeout: 2) {
-            // Regular-width account opening can leave the Inbox sidebar collapsed.
-            let sidebar = app.buttons["Show Sidebar"].firstMatch
-            if sidebar.exists { sidebar.tap() }
-            if settings.waitForExistence(timeout: 2) { return settings }
-            let overflow = app.buttons["OverflowBarButtonItem"]
-            if overflow.waitForExistence(timeout: 10) { overflow.tap() }
-            if app.buttons["Settings"].exists { return app.buttons["Settings"] }
-        }
-        return settings
+    /// Readiness after an account opens. Regular-width account opening can leave
+    /// the Inbox sidebar collapsed behind Show Sidebar, which hides the toolbar,
+    /// so that is revealed before waiting for Settings or the More holding it.
+    private func waitForSignedInInboxToolbar(in app: XCUIApplication,
+                                             timeout: TimeInterval = 20) -> Bool {
+        let settings = app.buttons["inbox-settings"].firstMatch
+        let overflow = inboxTopBarOverflow(in: app)
+        let showSidebar = app.buttons["Show Sidebar"].firstMatch
+        let opened = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            settings.exists || overflow.exists || showSidebar.isHittable
+        }, object: nil)
+        guard XCTWaiter.wait(for: [opened], timeout: timeout) == .completed else { return false }
+        revealInboxIfHidden(in: app)
+        return waitForInboxToolbar(in: app, timeout: 5)
     }
 
     private func enterSignInCode(in app: XCUIApplication, finishEditingBeforeTap: Bool = false,
@@ -1653,7 +1645,8 @@ final class HarklightUITests: XCTestCase {
         XCTAssertEqual(body.value as? String, "Select the location on the floor plan and add a note.")
         XCTAssertFalse(app.staticTexts["request-lifecycle-status"].exists,
                        "The card omits the extra Open status line from the design.")
-        XCTAssertFalse(app.staticTexts["fixture:Facilities"].exists,
+        // A wide split keeps the list row beside the card; the card is the framing.
+        XCTAssertFalse(app.scrollViews["message-card-scroll"].staticTexts["fixture:Facilities"].exists,
                        "Raw fixture identity stays in request details, not the task framing.")
         XCTAssertFalse(app.buttons["fixture-outcome-menu"].exists,
                         "Fixture outcomes are available only after an answer enters Pending.")
@@ -1765,7 +1758,8 @@ final class HarklightUITests: XCTestCase {
     }
 
     func testStaleAnswerDialogShowsChangedMessage() throws {
-        let app = launchFreshApp(additionalArguments: ["--harklight-test-stale-answer"])
+        let app = launchFreshApp(additionalArguments: ["--harklight-test-stale-answer"],
+                                 revealingInbox: false)
         let alert = app.alerts["The message changed"]
         XCTAssertTrue(alert.waitForExistence(timeout: 5), app.debugDescription)
         let changedMessage = alert.staticTexts.containing(
@@ -1793,10 +1787,9 @@ final class HarklightUITests: XCTestCase {
     func testRecoveredRefreshHidesBannerAndKeepsHistoryInSettings() {
         let app = launchFreshApp(additionalArguments: ["--harklight-test-settings-diagnostics",
                                                        "--harklight-test-recovered-refresh"])
-        let settings = app.buttons["inbox-settings"].firstMatch
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 5))
         XCTAssertFalse(app.staticTexts["Couldn't refresh account details"].exists)
-        settings.tap()
+        openInboxSettings(in: app)
         let log = app.descendants(matching: .any)["error-log-open"].firstMatch
         for _ in 0..<6 where !log.isHittable { app.swipeUp() }
         XCTAssertTrue(log.isHittable, app.debugDescription)
@@ -1827,13 +1820,12 @@ final class HarklightUITests: XCTestCase {
         let app = launchFreshApp(additionalArguments: ["--harklight-test-settings-diagnostics",
                                                        "--harklight-test-live-reconnecting",
                                                        "--harklight-test-push-mismatch-only"])
-        let settings = app.buttons["inbox-settings"].firstMatch
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 5))
         XCTAssertFalse(app.staticTexts["Reconnecting live updates…"].exists)
         XCTAssertFalse(app.staticTexts["Live updates paused"].exists)
 
         // The push is kept in Settings diagnostics.
-        settings.tap()
+        openInboxSettings(in: app)
         let log = app.descendants(matching: .any)["error-log-open"].firstMatch
         for _ in 0..<6 where !log.isHittable { app.swipeUp() }
         XCTAssertTrue(log.isHittable, app.debugDescription)
@@ -1855,10 +1847,13 @@ final class HarklightUITests: XCTestCase {
         XCTAssertFalse(app.buttons["error-log-banner-sync"].exists)
         XCTAssertFalse(app.staticTexts["error-log-details-text"].exists)
 
-        let settings = app.buttons["inbox-settings"].firstMatch
+        // Settings, or the More that holds it in the iPad sidebar, is reachable.
+        XCTAssertTrue(waitForInboxToolbar(in: app), app.debugDescription)
+        let settings = inboxTopBarSettingsControl(in: app)
         XCTAssertTrue(settings.isHittable)
-        XCTAssertEqual(settings.label, "Settings")
-        settings.tap()
+        XCTAssertEqual(settings.label,
+                       settings.identifier == "OverflowBarButtonItem" ? "More" : "Settings")
+        openInboxSettings(in: app)
         let log = app.descendants(matching: .any)["error-log-open"].firstMatch
         for _ in 0..<6 where !log.isHittable { app.swipeUp() }
         XCTAssertTrue(log.isHittable, app.debugDescription)
@@ -1892,10 +1887,22 @@ final class HarklightUITests: XCTestCase {
         attachScreenshot("toolbar-actions-with-connection-warning", from: app)
         attachHierarchy("toolbar-actions-with-connection-warning-hierarchy", from: app)
 
-        let settings = app.buttons["inbox-settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
+        // In the iPad sidebar Settings is folded into the top bar's More, so the
+        // visible taps are More and then its Settings item.
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 5), app.debugDescription)
+        let settings = inboxTopBarSettingsControl(in: app)
         XCTAssertGreaterThan(settings.frame.width, 0, "Settings has a visible toolbar frame.")
         tapVisibleScreenCenter(of: settings, in: app)
+        if settings.identifier == "OverflowBarButtonItem" {
+            let items = app.buttons.matching(NSPredicate(
+                format: "label == %@ OR identifier == %@", "Settings", "inbox-settings"))
+            let item = { items.allElementsBoundByIndex.first(where: \.isHittable) }
+            let shown = XCTNSPredicateExpectation(
+                predicate: NSPredicate { _, _ in item() != nil }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 5), .completed,
+                           "More offers Settings. \(app.debugDescription)")
+            if let item = item() { tapVisibleScreenCenter(of: item, in: app) }
+        }
         let settingsTitle = app.navigationBars["Settings"]
         XCTAssertTrue(settingsTitle.waitForExistence(timeout: 5),
                       "One visible Settings tap opens its real panel while a warning remains available.")
@@ -2000,6 +2007,7 @@ final class HarklightUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture"]
         app.launch()
+        revealInboxIfHidden(in: app)
 
         let inboxTab = workspaceTab("Inbox", in: app)
         let repliedTab = workspaceTab("Replied", in: app)
@@ -2205,6 +2213,7 @@ final class HarklightUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples", "--harklight-ui-diagnostics"]
         app.launch()
+        revealInboxIfHidden(in: app)
         let list = app.collectionViews.firstMatch
         let facilities = app.descendants(matching: .any)["request-row-facilities-01"]
         let review = app.descendants(matching: .any)["request-row-review-01"]
@@ -2285,12 +2294,14 @@ final class HarklightUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
         app.launch()
+        revealInboxIfHidden(in: app)
         let facilities = app.descendants(matching: .any)["request-row-facilities-01"]
         XCTAssertTrue(facilities.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(facilities.label.contains("fixture:Facilities"),
                       "The Inbox displays the sender label verbatim. \(facilities.label)")
-        let settings = app.buttons["inbox-settings"]
-        XCTAssertTrue(settings.isHittable)
+        // Settings, or the More that holds it in the iPad sidebar.
+        XCTAssertTrue(waitForInboxToolbar(in: app), app.debugDescription)
+        XCTAssertTrue(inboxTopBarSettingsControl(in: app).isHittable)
         attachScreenshot("Inbox list with collapsed controls", from: app)
         facilities.tap()
         XCTAssertTrue(app.staticTexts["Facilities desk"].waitForExistence(timeout: 5))
@@ -2709,13 +2720,18 @@ final class HarklightUITests: XCTestCase {
         return selectedPoint
     }
 
+    /// Opens the fixture workspace on its Inbox. A launch that opens over the
+    /// list (an alert, for example) passes `revealingInbox: false`.
     private func launchFreshApp(diagnostics: Bool = false,
-                                additionalArguments: [String] = []) -> XCUIApplication {
+                                additionalArguments: [String] = [],
+                                revealingInbox: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture"]
         if diagnostics { app.launchArguments.append("--harklight-ui-diagnostics") }
         app.launchArguments.append(contentsOf: additionalArguments)
         app.launch()
+        // The native split may open with its sidebar hidden (iPad portrait).
+        if revealingInbox { revealInboxIfHidden(in: app) }
         return app
     }
 

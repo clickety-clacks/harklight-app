@@ -7,6 +7,7 @@ final class ReplyDraftPersistenceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture"]
         app.launch()
+        revealInboxIfHidden(in: app)
 
         let row = app.descendants(matching: .any)["request-row-review-01"]
         XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
@@ -23,10 +24,13 @@ final class ReplyDraftPersistenceUITests: XCTestCase {
             XCTAssertTrue(app.collectionViews.firstMatch.waitForExistence(timeout: 5),
                           app.debugDescription)
         } else {
+            // Selection closed the overlaid list; reopen it natively.
+            revealInboxIfHidden(in: app)
             let other = app.descendants(matching: .any)["request-row-facilities-01"]
             XCTAssertTrue(other.waitForExistence(timeout: 5), app.debugDescription)
             other.tap()
         }
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
         row.tap()
 
@@ -41,6 +45,7 @@ final class ReplyDraftPersistenceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture"]
         app.launch()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 10), app.debugDescription)
         let row = app.descendants(matching: .any)["request-row-facilities-01"]
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
@@ -61,6 +66,7 @@ final class ReplyDraftPersistenceUITests: XCTestCase {
         app.terminate()
         app.launchArguments = ["--attention-fixture"]
         app.launch()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 10), app.debugDescription)
         let repliedTab = workspaceTab("Replied", in: app)
         if repliedTab.exists { repliedTab.tap() }

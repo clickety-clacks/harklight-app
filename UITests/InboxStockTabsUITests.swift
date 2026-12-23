@@ -7,9 +7,7 @@ final class InboxStockTabsUITests: XCTestCase {
         app.launchArguments = ["--harklight-test-relay-failed-choice"]
         app.launch()
         defer { app.terminate() }
-        let settings = app.buttons["inbox-settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 10))
-        settings.tap()
+        openInboxSettings(in: app)
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["settings-alerts"].exists)
         openAlertsFeature(in: app)
@@ -24,9 +22,7 @@ final class InboxStockTabsUITests: XCTestCase {
             let app = XCUIApplication()
             app.launchArguments = ["--harklight-test-relay-failed-choice", "--harklight-test-alerts-settings"]
             app.launch()
-            let settings = app.buttons["inbox-settings"]
-            XCTAssertTrue(settings.waitForExistence(timeout: 10))
-            settings.tap()
+            openInboxSettings(in: app)
             let row = app.descendants(matching: .any)["settings-alerts"].firstMatch
             if row.waitForExistence(timeout: 5) {
                 XCTAssertTrue(app.staticTexts["Other messages arrive quietly. They still appear in your Inbox and on the badge."].exists)
@@ -65,6 +61,7 @@ final class InboxStockTabsUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
         app.launch()
+        revealInboxIfHidden(in: app)
         let inbox = workspaceTab("Inbox", in: app)
         let row = app.descendants(matching: .any)["request-row-facilities-01"]
         let detail = app.scrollViews["message-card-scroll"]
@@ -80,6 +77,7 @@ final class InboxStockTabsUITests: XCTestCase {
         app.terminate()
         app.launchArguments = ["--attention-fixture", "--harklight-samples"]
         app.launch()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(inbox.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(inbox.isSelected)
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
@@ -92,6 +90,7 @@ final class InboxStockTabsUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
         app.launch()
+        revealInboxIfHidden(in: app)
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 10), app.debugDescription)
         let field = workspaceSearchField(in: app)
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
@@ -123,12 +122,14 @@ final class InboxStockTabsUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
         app.launch()
+        revealInboxIfHidden(in: app)
 
         let brand = app.descendants(matching: .any)["inbox-brand"]
-        let settings = app.buttons["inbox-settings"]
         let firstRow = app.descendants(matching: .any)["request-row-unknown-01"]
         XCTAssertTrue(brand.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 5), app.debugDescription)
+        // Settings, or the More overflow that holds it in the iPad sidebar.
+        let settings = inboxTopBarSettingsControl(in: app)
         XCTAssertTrue(firstRow.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(brand.isHittable, "The native title is visible at the list top.")
         attachScreenshot("Native header at top", from: app)
@@ -173,6 +174,7 @@ final class InboxStockTabsUITests: XCTestCase {
                                "--harklight-test-submission-progress"]
         app.launch()
         defer { app.terminate() }
+        revealInboxIfHidden(in: app)
 
         let list = app.collectionViews.firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: 10), app.debugDescription)
@@ -227,6 +229,8 @@ final class InboxStockTabsUITests: XCTestCase {
         guard diagnostics.label.contains("sizeClass=regular") else {
             throw XCTSkip("Requires an iPhone that has a regular horizontal size class in landscape.")
         }
+        // iPhone landscape may start with the native sidebar (and its mailbox picker) hidden.
+        revealInboxIfHidden(in: app)
         attachScreenshot("Regular-width iPhone mailbox at rest", from: app)
         verifyMailboxSearchButton(in: app)
     }
@@ -319,6 +323,7 @@ final class InboxStockTabsUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
         app.launch()
+        revealInboxIfHidden(in: app)
 
         let inboxTab = workspaceTab("Inbox", in: app)
         let repliedTab = workspaceTab("Replied", in: app)
@@ -382,6 +387,7 @@ final class InboxStockTabsUITests: XCTestCase {
                                    "--harklight-ui-diagnostics"]
             if title == "Replied" { app.launchArguments.append("--harklight-samples") }
             app.launch()
+            revealInboxIfHidden(in: app)
 
             if title == "Replied" {
                 let search = workspaceSearchField(in: app)
@@ -445,6 +451,7 @@ final class InboxStockTabsUITests: XCTestCase {
         guard app.windows.firstMatch.frame.width >= 700 else {
             throw XCTSkip("A regular-width layout is required to show list and detail together.")
         }
+        revealInboxIfHidden(in: app)
 
         let row = app.descendants(matching: .any)["request-row-facilities-01"]
         XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
@@ -491,6 +498,7 @@ final class InboxStockTabsUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-test-notification-navigation"]
         app.launch()
+        revealInboxIfHidden(in: app)
 
         let inboxTab = workspaceTab("Inbox", in: app)
         XCTAssertTrue(inboxTab.waitForExistence(timeout: 10), app.debugDescription)
@@ -546,9 +554,10 @@ final class InboxStockTabsUITests: XCTestCase {
         let brand = app.descendants(matching: .any)["inbox-brand"]
         XCTAssertTrue(brand.waitForExistence(timeout: 5), app.debugDescription,
                       file: file, line: line)
-        let settings = app.buttons["inbox-settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription,
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 5), app.debugDescription,
                       file: file, line: line)
+        // Settings, or the More overflow that holds it in the iPad sidebar.
+        let settings = inboxTopBarSettingsControl(in: app)
         XCTAssertTrue(brand.isHittable,
                       "The native title is reachable when Search is inactive.",
                       file: file, line: line)
