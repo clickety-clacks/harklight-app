@@ -1108,7 +1108,7 @@ final class InboxNavigationModel {
         pendingRestoredPath = []
     }
 
-    func applyNotification(_ route: NativeInboxNavigation?,
+    func applyNotification(_ route: NativeInboxNavigation?, opensSidebarThread: Bool = false,
                            context: InboxNotificationNavigationContext) {
         guard let route,
               InboxNotificationNavigationPolicy.shouldApply(
@@ -1139,9 +1139,11 @@ final class InboxNavigationModel {
         // A routed message closes list search, as leaving the old
         // Search tab did, so the list returns unfiltered.
         if destination.search.isEmpty { searchPresented = false }
-        selection = destination.selection
+        // A compact thread show selects its row in the sidebar stack.
+        // Selecting the detail here causes the native split to push the message.
+        selection = opensSidebarThread ? nil : destination.selection
         context.navigation.rememberFYIRestoration(previous)
-        if let key = route.request {
+        if let key = route.request, !opensSidebarThread {
             lastViewedSelection = .request(key)
             context.navigation.selectRequest(key)
             context.navigation.messageOpened(key, route.openedFrom)

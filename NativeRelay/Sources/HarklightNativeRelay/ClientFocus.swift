@@ -65,6 +65,7 @@ public enum FocusReportReply: Equatable, Sendable {
 public enum ViewShowTarget: String, Equatable, Sendable {
     case message
     case chat
+    case thread
     case url
 }
 

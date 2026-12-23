@@ -429,8 +429,12 @@ private final class FocusURLFeedFixture {
     private let transport: FocusURLFeedTransport
 
     init() throws {
-        store = try NativeAppLaunch.makeFYITestStore(includeInboxSortRows:
-            ProcessInfo.processInfo.arguments.contains("--focus-message-shows"))
+        let arguments = ProcessInfo.processInfo.arguments
+        store = if arguments.contains("--focus-thread-shows") {
+            try NativeAppLaunch.makeThreadShowTestStore()
+        } else {
+            try NativeAppLaunch.makeFYITestStore(includeInboxSortRows: arguments.contains("--focus-message-shows"))
+        }
         launch = NativeAppLaunch(initialState: .live(store))
         let context = store.notificationContext
         let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
@@ -460,7 +464,8 @@ private final class FocusURLFeedTransport: ClientAPITransport {
         self.personID = personID
         self.systemURL = systemURL
         let center = CFNotificationCenterGetDarwinNotifyCenter()
-        for event in ["web", "replacement", "system", "older-message", "newer-message", "newer-chat"] {
+        for event in ["web", "replacement", "system", "older-message", "newer-message", "newer-chat",
+                      "older-thread", "standalone-thread"] {
             let name = "co.clicketyclacks.harklight-test.focus-url.\(event)" as CFString
             // The runner signals a feed event without tapping the app or disturbing editor focus.
             CFNotificationCenterAddObserver(center, Unmanaged.passUnretained(self).toOpaque(),
@@ -485,6 +490,8 @@ private final class FocusURLFeedTransport: ClientAPITransport {
         case "older-message": destination = #""target":"message","item_id":"sort-higher""#
         case "newer-message": destination = #""target":"message","item_id":"sort-newer""#
         case "newer-chat": destination = #""target":"chat","item_id":"sort-newer""#
+        case "older-thread": destination = #""target":"thread","item_id":"thread-first""#
+        case "standalone-thread": destination = #""target":"thread","item_id":"filler-1""#
         default: destination = #""target":"url","url":"\#(systemURL)""#
         }
         let data = Data(#"{"show_id":"\#(UUID().uuidString)","device_id":"\#(deviceID)",\#(destination),"held_ms":0}"#.utf8)
@@ -500,6 +507,12 @@ private final class FocusURLFeedTransport: ClientAPITransport {
             let itemID = String(request.path.dropFirst("/v2/items/".count))
             let title = itemID == "sort-higher" ? "Older priority message" : "Newest posted message"
             body = #"{"rev":3,"item":{"item_id":"\#(itemID)","rev":3,"sender":"fixture:sort","request_revision":1,"message":{"title":"\#(title)"},"files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":true,"started":true}}}"#
+        case "/v2/items/thread-first", "/v2/items/filler-1":
+            let isThreadItem = request.path.hasSuffix("/thread-first")
+            let itemID = isThreadItem ? "thread-first" : "filler-1"
+            let title = isThreadItem ? "First in thread" : "Inbox message 1"
+            let thread = isThreadItem ? #","thread":"sort-review-thread""# : ""
+            body = #"{"rev":3,"item":{"item_id":"\#(itemID)","rev":3,"sender":"fixture:sort","request_revision":1,"message":{"title":"\#(title)"},"files":[],"seen":false,"chat":{"started":false},"rank":{"key":"a","section":"current"}\#(thread)}}"#
         case "/v2/items/sort-newer/entries":
             body = #"{"rev":3,"older":false,"entries":[]}"#
         default: throw URLError(.unsupportedURL)

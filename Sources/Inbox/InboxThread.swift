@@ -131,9 +131,15 @@ struct CompletedInboxThreads {
 }
 
 struct InboxThreadList: View {
+    struct ScrollTarget: Equatable {
+        let serial: UInt64
+        let key: RequestKey
+    }
+
     let thread: InboxThreadID
     let timeline: InboxThreadTimeline?
     let selected: InboxSelection?
+    var scrollTarget: ScrollTarget? = nil
     let open: (RequestKey) -> Void
     @Environment(\.colorScheme) private var colorScheme
 
@@ -151,9 +157,19 @@ struct InboxThreadList: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            threadList
+                .onChange(of: scrollTarget, initial: true) { _, target in
+                    guard let target else { return }
+                    proxy.scrollTo(InboxThreadTimeline.Entry.ID.message(target.key), anchor: .center)
+                }
+        }
+    }
+
+    private var threadList: some View {
         let entries = timeline?.entries ?? []
         let count = timeline?.messageCount ?? 0
-        List {
+        return List {
             Section {
                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                     let gap = entryGap(for: entry, after: index > 0 ? entries[index - 1] : nil)
@@ -171,6 +187,7 @@ struct InboxThreadList: View {
                         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 12))
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
+                        .id(entry.id)
                 }
             } header: {
                 VStack(alignment: .leading, spacing: 4) {
