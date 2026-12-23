@@ -2200,9 +2200,14 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(detail.exists)
         let initialOffset = detail.frame.minY - scroll.frame.minY
 
+        // Drag as a person does. Where the sheet opens at half height (iPad),
+        // the first drag expands it to full height and a later one scrolls
+        // the detail; a quick flick at half height does neither.
         for _ in 0..<3 {
             if detail.frame.minY - scroll.frame.minY < initialOffset - 20 { break }
-            scroll.swipeUp()
+            scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+                .press(forDuration: 0.05,
+                       thenDragTo: scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
         }
 
         XCTAssertLessThan(detail.frame.minY - scroll.frame.minY, initialOffset - 20)
