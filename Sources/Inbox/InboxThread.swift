@@ -169,7 +169,7 @@ struct InboxThreadList: View {
     private var threadList: some View {
         let entries = timeline?.entries ?? []
         let count = timeline?.messageCount ?? 0
-        List {
+        return List {
             Section {
                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                     let gap = entryGap(for: entry, after: index > 0 ? entries[index - 1] : nil)
