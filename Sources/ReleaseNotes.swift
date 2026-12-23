@@ -626,13 +626,24 @@ enum HarklightReleaseNotes {
     ]
 
     static func currentBuildIdentifier(in bundle: Bundle = .main) -> String? {
+        let value: String
         if ProcessInfo.processInfo.environment["HARKLIGHT_RELEASE_NOTES_UI_TEST"] == "1",
            let testBuild = ProcessInfo.processInfo.environment["HARKLIGHT_RELEASE_NOTES_UI_TEST_BUILD"],
            !testBuild.isEmpty {
-            return testBuild
+            value = testBuild
+        } else if let bundleBuild = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+                  !bundleBuild.isEmpty {
+            value = bundleBuild
+        } else {
+            return nil
         }
-        guard let value = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
-              !value.isEmpty else { return nil }
+        // An App Store suffix identifies the same release notes as its TestFlight build.
+        let components = value.split(separator: ".", omittingEmptySubsequences: false)
+        if components.count > 1, components.allSatisfy({
+            !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) }
+        }), let build = components.first {
+            return String(build)
+        }
         return value
     }
 

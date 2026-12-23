@@ -2,6 +2,32 @@ import XCTest
 
 @MainActor
 final class ReleaseNotesUITests: XCTestCase {
+    func testUpgradeFromDottedAppStoreBuildShowsOnlyTheNewRelease() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--reset-attention-fixture"]
+        app.launchEnvironment["HARKLIGHT_RELEASE_NOTES_UI_TEST"] = "1"
+        app.launchEnvironment["HARKLIGHT_RELEASE_NOTES_UI_TEST_SUITE"] = "ReleaseNotesUpgrade-\(UUID())"
+        app.launchEnvironment["HARKLIGHT_RELEASE_NOTES_UI_TEST_BUILD"] = "680.1"
+        app.launch()
+        defer { app.terminate() }
+
+        let oldRelease = app.staticTexts["Version 1.0 · Build 680"]
+        XCTAssertTrue(oldRelease.waitForExistence(timeout: 10), app.debugDescription)
+        app.buttons["Done"].tap()
+        app.terminate()
+
+        app.launchEnvironment["HARKLIGHT_RELEASE_NOTES_UI_TEST_BUILD"] = "681"
+        app.launch()
+        let newRelease = app.staticTexts["Version 1.0.1 · Build 681"]
+        XCTAssertTrue(newRelease.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Search by message ID"].exists, app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Show a message or Chat from an agent"].exists, app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Chat stays available when you turn a large iPhone"].exists, app.debugDescription)
+        XCTAssertFalse(oldRelease.exists, app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["whats-new-see-all"].firstMatch.exists,
+                       "The upgrade shows just the three new highlights.")
+    }
+
     func testCurrentReleaseOpensOnFirstInstallAndShowsItsBuildInSettings() {
         let simulatedCurrentBuild = "148" // The catalog's directly source-associated note build.
         let app = XCUIApplication()
