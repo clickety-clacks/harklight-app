@@ -493,7 +493,7 @@ final class ReleaseNotesTests: XCTestCase {
         }
         // The pending generated release takes the installed build in both views.
         XCTAssertTrue(HarklightReleaseNotes.settingsNotes(currentBuildIdentifier: "107", in: bundle)
-            .contains { $0.marketingVersion == "1.0" && $0.buildIdentifier == 107 })
+            .contains { $0.marketingVersion == "1.0.1" && $0.buildIdentifier == 107 })
     }
 
     private func pendingNote(build: Int, highlights ids: [String]) -> HarklightReleaseNote {
