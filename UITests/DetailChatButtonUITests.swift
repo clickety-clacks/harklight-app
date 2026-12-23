@@ -770,16 +770,6 @@ final class DetailChatButtonUITests: XCTestCase {
                 swipeChatSheetDown(in: app)
             }
             XCTAssertTrue(composer.waitForNonExistence(timeout: 5), "Chat closes in \(name). \(app.debugDescription)")
-            // A large phone in landscape shows the Inbox sidebar beside the message,
-            // and the message's Chat button is not offered while it shows (a known
-            // product issue, tracked separately). Hide the sidebar natively first so
-            // this checks the Chat presentation it is named for.
-            let split = app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
-            if split.exists, split.value as? String == "presentation=sideBySide" {
-                let hideSidebar = app.buttons["Hide Sidebar"].firstMatch
-                XCTAssertTrue(hideSidebar.waitForExistence(timeout: 5), app.debugDescription)
-                hideSidebar.tap()
-            }
             XCTAssertTrue(chatButton.waitForExistence(timeout: 5), app.debugDescription)
             chatButton.tap()
             XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
