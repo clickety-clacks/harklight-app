@@ -1488,7 +1488,7 @@
           "id": "ipad-inbox-refresh-toolbar",
           "symbol": "arrow.clockwise",
           "title": "See when Inbox is refreshing on iPad",
-          "detail": "The Inbox title and refresh indicator stay visible in the sidebar toolbar during a refresh."
+          "detail": "The Harklight logo and refresh spinner stay visible in the iPad Inbox toolbar."
         }
       ]
     }

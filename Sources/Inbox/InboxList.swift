@@ -951,7 +951,8 @@ struct InboxList: View {
 
     private var brandAndStatusHeader: some View {
         HStack(spacing: HarklightDesignSystem.shape(.brandHeaderStatusGap)) {
-            HarklightBrand().accessibilityIdentifier("inbox-brand")
+            HarklightBrand(compactHeader: isRegularSidebar && isRefreshing)
+                .accessibilityIdentifier("inbox-brand")
             if isRefreshing {
                 // Refreshing is status, not a control: a plain spinner with no
                 // capsule or button chrome around it.
@@ -1465,7 +1466,6 @@ struct InboxList: View {
                 brandAndStatusHeader
             }
             .sharedBackgroundVisibility(.hidden)
-            .visibilityPriority(isRegularSidebar && isRefreshing ? .high : .automatic)
             // Settings is the only app control in the top bar; the owner places
             // Inbox Sort in the bottom bar. In the iPad sidebar the 320 pt bar
             // also holds the brand, Search and Hide Sidebar, so UIKit folds

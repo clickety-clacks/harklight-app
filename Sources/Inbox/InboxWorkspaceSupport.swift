@@ -192,13 +192,19 @@ final class WindowMeasurementView: UIView {
 
 struct HarklightBrand: View {
     var large = false
+    var compactHeader = false
+
+    private var width: HarklightShape {
+        if large { return .brandEmptyDetailWidth }
+        return compactHeader ? .brandCompactHeaderWidth : .brandHeaderWidth
+    }
 
     var body: some View {
         VStack(spacing: HarklightDesignSystem.shape(.brandPromptGap)) {
             Image("HarklightLockup")
                 .resizable()
                 .scaledToFit()
-                .frame(width: HarklightDesignSystem.shape(large ? .brandEmptyDetailWidth : .brandHeaderWidth))
+                .frame(width: HarklightDesignSystem.shape(width))
                 .accessibilityLabel("Harklight")
 
             if large {
