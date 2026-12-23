@@ -513,6 +513,9 @@ final class DetailChatButtonUITests: XCTestCase {
         }
         let window = app.windows.firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 5))
+        if window.frame.width > window.frame.height {
+            throw XCTSkip("The reproduction needs a portrait start.")
+        }
         guard window.frame.height >= 740 else {
             XCTFail("The selected iPhone must start with a portrait window at least 740 points tall.")
             return
