@@ -1293,6 +1293,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 if opensSidebarThread {
                     navigation.compactThreadPath = [thread]
                     navigation.compactThreadCurrentMessage = .request(key)
+                    if layout.horizontalSizeClass == .regular,
+                       navigation.standaloneColumnVisibility == .detailOnly {
+                        navigation.standaloneColumnVisibility = .all
+                    }
                     preferredCompactColumn = .sidebar
                 } else {
                     navigation.threadColumnVisibility = .all
