@@ -2243,6 +2243,11 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(noComment.isSelected, app.debugDescription)
         showList(app)
         clearSearch(in: app)
+        selectMessageTab("Replied", in: app)
+        enterSearch("A note for", in: app)
+        XCTAssertFalse(row.waitForExistence(timeout: 1),
+                       "An unsent No comment selection does not appear in Replied.")
+        clearSearch(in: app)
         selectMessageTab("Inbox", in: app)
         enterSearch("A note for", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
