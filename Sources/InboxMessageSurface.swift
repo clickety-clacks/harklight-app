@@ -25,6 +25,7 @@ struct InboxCardContext {
     var reopenInlineChat: (() -> Void)? = nil
     var isSupersedesTarget = false
     var chatTargetFallsBackToMessage = false
+    var messageOnlyRouteSerial: UInt64? = nil
     var notificationChatRouteSerial: UInt64? = nil
     var notificationChatRouteDidOpen: (() -> Void)? = nil
     /// Turn the chat should scroll to when the chat route opens it, such as

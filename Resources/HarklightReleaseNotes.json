@@ -842,6 +842,12 @@
           "detail": "With a message open, turning a large iPhone between portrait and landscape no longer hides the Chat button."
         },
         {
+          "id": "remote-show-browser-and-chat",
+          "symbol": "arrow.up.right.square",
+          "title": "Show a message or Chat from an agent",
+          "detail": "Showing a message or Chat dismisses the in-app browser. Showing the message itself also closes Chat."
+        },
+        {
           "id": "inbox-search-message-id",
           "symbol": "magnifyingglass",
           "title": "Search by message ID",

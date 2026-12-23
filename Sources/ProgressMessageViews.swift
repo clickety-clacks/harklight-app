@@ -270,6 +270,11 @@ struct ProgressMessageDetail: View {
                 cancelChatOpenAwaitingSettle()
             }
         }
+        .onChange(of: context.messageOnlyRouteSerial) { _, serial in
+            guard serial != nil else { return }
+            chatPresented = false
+            cancelChatOpenAwaitingSettle()
+        }
         .background {
             if workspaceLayout == nil {
                 WorkspaceWindowReader { sceneSize = $0 }

@@ -429,13 +429,15 @@ private final class FocusURLFeedFixture {
     private let transport: FocusURLFeedTransport
 
     init() throws {
-        store = try NativeAppLaunch.makeFYITestStore()
+        store = try NativeAppLaunch.makeFYITestStore(includeInboxSortRows:
+            ProcessInfo.processInfo.arguments.contains("--focus-message-shows"))
         launch = NativeAppLaunch(initialState: .live(store))
         let context = store.notificationContext
         let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
         let attempt = UUID()
         let lifecycle = NativeRelayLifecycle.shared
         transport = FocusURLFeedTransport(deviceID: context.identity.deviceID.rawValue,
+                                          personID: context.identity.personID.rawValue,
                                           systemURL: UIApplication.openSettingsURLString)
         let focus = ClientAPIFocusChannel(transport: transport, errors: NoopErrorLog()) { show, receivedAt in
             await lifecycle.receiveV2Show(show, receivedAt: receivedAt, attempt: attempt)
@@ -450,13 +452,15 @@ private final class FocusURLFeedFixture {
 private final class FocusURLFeedTransport: ClientAPITransport {
     let events = AsyncThrowingStream<FeedEvent, any Error>.makeStream()
     private let deviceID: String
+    private let personID: String
     private let systemURL: String
 
-    init(deviceID: String, systemURL: String) {
+    init(deviceID: String, personID: String, systemURL: String) {
         self.deviceID = deviceID
+        self.personID = personID
         self.systemURL = systemURL
         let center = CFNotificationCenterGetDarwinNotifyCenter()
-        for event in ["web", "replacement", "system"] {
+        for event in ["web", "replacement", "system", "older-message", "newer-message", "newer-chat"] {
             let name = "co.clicketyclacks.harklight-test.focus-url.\(event)" as CFString
             // The runner signals a feed event without tapping the app or disturbing editor focus.
             CFNotificationCenterAddObserver(center, Unmanaged.passUnretained(self).toOpaque(),
@@ -474,19 +478,32 @@ private final class FocusURLFeedTransport: ClientAPITransport {
     }
 
     private func pushShow(named name: String) {
-        let url: String
+        let destination: String
         switch name.split(separator: ".").last {
-        case "web": url = "https://example.com"
-        case "replacement": url = "https://example.org"
-        default: url = systemURL
+        case "web": destination = #""target":"url","url":"https://example.com""#
+        case "replacement": destination = #""target":"url","url":"https://example.org""#
+        case "older-message": destination = #""target":"message","item_id":"sort-higher""#
+        case "newer-message": destination = #""target":"message","item_id":"sort-newer""#
+        case "newer-chat": destination = #""target":"chat","item_id":"sort-newer""#
+        default: destination = #""target":"url","url":"\#(systemURL)""#
         }
-        let data = Data(#"{"show_id":"\#(UUID().uuidString)","device_id":"\#(deviceID)","target":"url","url":"\#(url)","held_ms":0}"#.utf8)
+        let data = Data(#"{"show_id":"\#(UUID().uuidString)","device_id":"\#(deviceID)",\#(destination),"held_ms":0}"#.utf8)
         events.continuation.yield(.show(data))
     }
 
     func send(_ request: APIRequest) async throws -> APIResponse {
-        guard request.path == "/v2/me" else { throw URLError(.unsupportedURL) }
-        let body = #"{"account":{"state":"active"},"features":{},"limits":{},"api":{"version":"\#(HarklightAPIVersion.pin)"},"server":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"principal":{"person_id":"fyi-fixture","device_id":"fixture-device"}}"#
+        let body: String
+        switch request.path {
+        case "/v2/me":
+            body = #"{"account":{"state":"active"},"features":{},"limits":{},"api":{"version":"\#(HarklightAPIVersion.pin)"},"server":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"principal":{"person_id":"\#(personID)","device_id":"\#(deviceID)"}}"#
+        case "/v2/items/sort-higher", "/v2/items/sort-newer":
+            let itemID = String(request.path.dropFirst("/v2/items/".count))
+            let title = itemID == "sort-higher" ? "Older priority message" : "Newest posted message"
+            body = #"{"rev":3,"item":{"item_id":"\#(itemID)","rev":3,"sender":"fixture:sort","request_revision":1,"message":{"title":"\#(title)"},"files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":true,"started":true}}}"#
+        case "/v2/items/sort-newer/entries":
+            body = #"{"rev":3,"older":false,"entries":[]}"#
+        default: throw URLError(.unsupportedURL)
+        }
         return APIResponse(status: 200, requestID: "fixture", body: Data(body.utf8))
     }
 

@@ -1371,6 +1371,7 @@ struct LiveRequestDetail: View {
         .modifier(DetailChangeEffects(
             inlineChat: context.inlineChat,
             chatTargetFallsBackToMessage: context.chatTargetFallsBackToMessage,
+            messageOnlyRouteSerial: context.messageOnlyRouteSerial,
             notificationChatRouteSerial: context.notificationChatRouteSerial,
             request: request, conversationThread: store.observedConversation(for: request.key),
             focusedReplyActionID: focusedReplyActionID,
@@ -1507,6 +1508,7 @@ struct LiveRequestDetail: View {
     private struct DetailChangeEffects: ViewModifier {
         let inlineChat: Bool
         let chatTargetFallsBackToMessage: Bool
+        let messageOnlyRouteSerial: UInt64?
         let notificationChatRouteSerial: UInt64?
         let request: PresentedRequest
         let conversationThread: ConversationThread?
@@ -1534,6 +1536,11 @@ struct LiveRequestDetail: View {
                     chatPresented = false
                     cancelChatOpenAwaitingSettle()
                 }
+            }
+            .onChange(of: messageOnlyRouteSerial) { _, serial in
+                guard serial != nil else { return }
+                chatPresented = false
+                cancelChatOpenAwaitingSettle()
             }
             .onChange(of: notificationChatRouteSerial, initial: true) { _, serial in
                 guard serial != nil else { return }
