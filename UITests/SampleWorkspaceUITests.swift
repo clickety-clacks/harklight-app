@@ -2216,6 +2216,33 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertFalse(row.waitForExistence(timeout: 1),
                        "An unsent No comment selection does not appear in Replied.")
         clearSearch(in: app)
+    }
+
+    /// Continues the reply-only No comment flow from a saved draft and an unsent
+    /// No comment selection, so each test stays well inside the execution allowance.
+    func testSelectedNoCommentSurvivesReopeningAndSubmitsToReplied() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
+        app.launch()
+        revealInboxIfHidden(in: app)
+        XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10))
+
+        enterSearch("A note for", in: app)
+        let row = app.descendants(matching: .any)["sample-note-0"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+        row.tap()
+        let noComment = app.buttons["request-no-comment"]
+        XCTAssertTrue(noComment.waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["Reply"].tap()
+        let replyEditor = app.descendants(matching: .any)["request-compatibility-reply-response"]
+        XCTAssertTrue(replyEditor.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        replyEditor.typeText("Draft stays saved.")
+        app.scrollViews["message-card-scroll"].swipeUp()
+        noComment.tap()
+        XCTAssertTrue(noComment.isSelected, app.debugDescription)
+        showList(app)
+        clearSearch(in: app)
         selectMessageTab("Inbox", in: app)
         enterSearch("A note for", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
@@ -2535,13 +2562,31 @@ final class SampleWorkspaceUITests: XCTestCase {
                                  "The expanded reply field stays inside its selected choice.")
     }
 
-    func testDesignedControlsAndComponentScreenshots() {
+    // The designed-control screenshots are split by message kind so each test
+    // stays well inside the execution allowance. Together they cover every kind
+    // in the original order, then the sample chat composer and thread.
+    func testDesignedControlsAndComponentScreenshotsTextPictureInstructions() {
+        designedControlsAndComponentScreenshots(["textChoice", "pictureChoice", "instructions"])
+    }
+
+    func testDesignedControlsAndComponentScreenshotsReviewMultipleValue() {
+        designedControlsAndComponentScreenshots(["review", "multipleChoice", "value"])
+    }
+
+    func testDesignedControlsAndComponentScreenshotsPointColorSound() {
+        designedControlsAndComponentScreenshots(["point", "colorChoice", "soundChoice"])
+    }
+
+    func testDesignedControlsAndComponentScreenshotsNoticesAndChat() {
+        designedControlsAndComponentScreenshots(["error", "warning", "information", "completed"], thenChat: true)
+    }
+
+    private func designedControlsAndComponentScreenshots(_ kinds: [String], thenChat: Bool = false) {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples", "--harklight-ui-diagnostics"]
         app.launch()
         revealInboxIfHidden(in: app)
         XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 10))
-        let kinds = ["textChoice", "pictureChoice", "instructions", "review", "multipleChoice", "value", "point", "colorChoice", "soundChoice", "error", "warning", "information", "completed"]
         for kind in kinds {
             showList(app)
             clearSearch(in: app)
@@ -2638,6 +2683,7 @@ final class SampleWorkspaceUITests: XCTestCase {
                 capture("component-annotation", app)
             }
         }
+        guard thenChat else { return }
         app.buttons["Chat"].tap()
         let composer = app.textViews["sample-chat-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5), app.debugDescription)
