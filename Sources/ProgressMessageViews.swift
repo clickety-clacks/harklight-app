@@ -257,6 +257,7 @@ struct ProgressMessageDetail: View {
                 }
             }
         }
+        .modifier(ChatBottomBarVisibility(offersChat: !request.isProcessNotice))
         .modifier(ChatEncounterHint(requestKey: request.key, offersChat: !request.isProcessNotice,
             chatOpen: chatPresented || chatOpenAwaitingSettle))
         .guardsChatPopoverNavigation(whilePresented: chatPresented)

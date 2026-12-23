@@ -224,6 +224,26 @@ struct RequestDetailLifecycleContent: View {
     }
 }
 
+/// SwiftUI shows a navigation container's bottom bar only when a screen
+/// appears in it or that screen's bottom-bar visibility changes. When the
+/// split view collapses or expands (a large iPhone turning between portrait
+/// and landscape), the open message moves to another container without
+/// either, and the bar holding Chat stays hidden there. Restating the
+/// visibility once the size class has changed shows the bar again. The
+/// restatement has to follow the change: one made in the same update as the
+/// move is lost.
+struct ChatBottomBarVisibility: ViewModifier {
+    let offersChat: Bool
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var restated = false
+
+    func body(content: Content) -> some View {
+        content
+            .toolbarVisibility(offersChat && restated ? .visible : .automatic, for: .bottomBar)
+            .onChange(of: horizontalSizeClass) { restated.toggle() }
+    }
+}
+
 /// Keep the presenting navigation stack from starting an interactive pop
 /// while Chat owns the interaction. Restore its recognizers on dismissal.
 @MainActor
