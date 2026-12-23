@@ -871,7 +871,7 @@ final class NativeAppLaunch {
         let deepLink = NativeMessageDeepLink(
             senderID: senderID,
             messageID: messageID,
-            opensChat: show.target == .chat, isPushed: true)
+            opensChat: show.target == .chat, opensThread: show.target == .thread, isPushed: true)
         if presentation.isRetracted(messageKey(for: deepLink, in: presentation)) {
             pendingMessageDeepLink = nil
             pushedViewUnavailableMessage = "The sender retracted this message."
@@ -951,6 +951,7 @@ final class NativeAppLaunch {
                                                         chatTargetFallsBackToMessage: chatTargetFallsBackToMessage,
                                                         isPushed: deepLink.isPushed,
                                                         showsMessageOnly: deepLink.isPushed && !opensChat,
+                                                        opensThread: deepLink.opensThread,
                                                         openedFrom: deepLink.isPushed ? .agent : .other)
         if presentation.request(for: key) != nil {
             presentation.selectRequest(key)
@@ -2640,6 +2641,10 @@ extension NativeAppLaunch {
             return ServerModelV2Store.Change(rev: UInt64(revision), kind: "item",
                 data: Data(item(index, revision: revision, ended: index >= openCount).utf8))
         }
+    }
+
+    static func makeThreadShowTestStore() throws -> LivePresentationStore {
+        try makeInboxSortReviewTestStore(.thread)
     }
 
     private enum InboxSortTestScenario: String {

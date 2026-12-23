@@ -6,7 +6,7 @@ import Foundation
 // one-second in-screen debounce, `not_in_front` on backgrounding) stay in the
 // app's focus reporter, which hands each report to `ClientAPIFocusChannel`.
 
-/// A show for this device, with an item ID for message/chat or a URL for URL shows.
+/// A show for this device, with an item ID for message, chat or thread shows, or a URL.
 /// `held_ms` is the show's age when the server wrote it.
 public struct ClientAPIShow: Equatable, Sendable {
     public let showID: String

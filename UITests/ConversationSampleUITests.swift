@@ -2803,6 +2803,34 @@ final class FocusURLFeedUITests: XCTestCase {
         XCTAssertTrue(newer.waitForExistence(timeout: 5), app.debugDescription)
     }
 
+    func testRemoteThreadShowDismissesSafariAndRevealsTheAddressedRow() {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCUIDevice.shared.orientation = .landscapeLeft
+        }
+        let app = launchFeedHost(additionalArguments: ["--focus-thread-shows"])
+        defer {
+            app.terminate()
+            XCUIDevice.shared.orientation = .portrait
+        }
+
+        let address = safariAddress("example.com", in: app)
+        sendShow("web")
+        XCTAssertTrue(address.waitForExistence(timeout: 10), app.debugDescription)
+        sendShow("older-thread")
+        XCTAssertTrue(address.waitForNonExistence(timeout: 5), app.debugDescription)
+
+        let thread = app.collectionViews["inbox-thread-list"].firstMatch
+        let addressedRow = thread.descendants(matching: .any)["request-row-thread-first"].firstMatch
+        XCTAssertTrue(addressedRow.wait(for: \.isHittable, toEqual: true, timeout: 10), app.debugDescription)
+        XCTAssertTrue(addressedRow.isSelected, thread.debugDescription)
+
+        sendShow("standalone-thread")
+        let standaloneHeading = app.buttons.matching(NSPredicate(
+            format: "identifier == 'request-heading' AND label CONTAINS %@", "Inbox message 1")).firstMatch
+        XCTAssertTrue(standaloneHeading.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        XCTAssertTrue(thread.waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+
     func testWebShowWaitsWhileTypingAndReplacesTheOpenSafariPage() {
         let app = launchFeedHost()
         let field = typeInitialSearch(in: app)

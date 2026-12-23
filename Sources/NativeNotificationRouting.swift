@@ -70,6 +70,7 @@ struct NativeInboxNavigation: Equatable {
     var chatTargetFallsBackToMessage = false
     var isPushed = false
     var showsMessageOnly = false
+    var opensThread = false
     var opensInbox = false
     var openedFrom: MessageOpenContext = .notification
 
@@ -81,7 +82,7 @@ struct NativeInboxNavigation: Equatable {
         lhs.serial == rhs.serial && lhs.request == rhs.request && lhs.chatEntryID == rhs.chatEntryID &&
             lhs.chatTargetFallsBackToMessage == rhs.chatTargetFallsBackToMessage &&
             lhs.isPushed == rhs.isPushed && lhs.showsMessageOnly == rhs.showsMessageOnly &&
-            lhs.opensInbox == rhs.opensInbox
+            lhs.opensThread == rhs.opensThread && lhs.opensInbox == rhs.opensInbox
     }
 }
 
@@ -103,6 +104,7 @@ struct NativeMessageDeepLink: Equatable {
     let senderID: String
     let messageID: String
     var opensChat = false
+    var opensThread = false
     var isPushed = false
 
     static func recognizes(_ url: URL) -> Bool {
@@ -142,11 +144,12 @@ struct NativeMessageDeepLink: Equatable {
     }
 
     init(senderID: String, messageID: String,
-         opensChat: Bool, isPushed: Bool = false) {
+         opensChat: Bool, opensThread: Bool = false, isPushed: Bool = false) {
         account = nil
         self.senderID = senderID
         self.messageID = messageID
         self.opensChat = opensChat
+        self.opensThread = opensThread
         self.isPushed = isPushed
     }
 

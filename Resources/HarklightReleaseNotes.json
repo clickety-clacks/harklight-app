@@ -1489,6 +1489,12 @@
           "symbol": "arrow.clockwise",
           "title": "See when Inbox is refreshing on iPad",
           "detail": "The Harklight logo and refresh spinner stay visible in the iPad Inbox toolbar."
+        },
+        {
+          "id": "remote-show-thread",
+          "symbol": "list.bullet",
+          "title": "Show a thread from an agent",
+          "detail": "An agent can open a thread at the relevant message. A message with no thread opens on its own."
         }
       ]
     }

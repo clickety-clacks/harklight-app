@@ -1027,9 +1027,17 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     }
 
     private func inboxThread(_ thread: InboxThreadID, currentMessage: InboxSelection?) -> some View {
-        InboxThreadList(thread: thread, timeline: conversationStore?.inboxThreadTimeline(for: thread),
-                        selected: currentMessage) { key in
-            if selection != .request(key) { navigate(to: .request(key)) }
+        let scrollTarget = visibleNotificationNavigation.flatMap { route -> InboxThreadList.ScrollTarget? in
+            guard route.opensThread, let key = route.request, currentMessage == .request(key) else { return nil }
+            return InboxThreadList.ScrollTarget(serial: route.serial, key: key)
+        }
+        return InboxThreadList(thread: thread, timeline: conversationStore?.inboxThreadTimeline(for: thread),
+                               selected: currentMessage, scrollTarget: scrollTarget) { key in
+            if selection != .request(key) {
+                navigate(to: .request(key))
+            } else if scrollTarget != nil {
+                preferredCompactColumn = .detail
+            }
         }
     }
 
@@ -1278,6 +1286,19 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
         .onChange(of: activeNotificationNavigation, initial: true) { _, route in
             navigation.applyNotification(route, context: notificationNavigationContext)
+            guard let route, route.isPushed, let key = route.request else { return }
+            if route.opensThread, let thread = threadID(for: .request(key)) {
+                navigation.openThread = thread
+                if usesThreadStack(layout) {
+                    navigation.compactThreadPath = [thread]
+                    navigation.compactThreadCurrentMessage = .request(key)
+                    preferredCompactColumn = .sidebar
+                } else {
+                    navigation.threadColumnVisibility = .all
+                }
+            } else {
+                preferredCompactColumn = .detail
+            }
         }
         .onChange(of: selection, initial: true) { _, next in
             if !checkedOpenMessageRestoration {
@@ -1298,7 +1319,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     }
                     navigation.openThread = thread
                 }
-                preferredCompactColumn = .detail
+                let route = visibleNotificationNavigation
+                let showsThreadInSidebar = usesThreadStack(layout) && thread != nil &&
+                    route?.opensThread == true && route?.request.map(InboxSelection.request) == next
+                preferredCompactColumn = showsThreadInSidebar ? .sidebar : .detail
             } else {
                 preferredCompactColumn = .sidebar
                 navigation.openThread = nil
