@@ -1483,6 +1483,12 @@
           "symbol": "magnifyingglass",
           "title": "Search by message ID",
           "detail": "Find a message in Inbox search by typing all or part of its ID."
+        },
+        {
+          "id": "ipad-inbox-refresh-toolbar",
+          "symbol": "arrow.clockwise",
+          "title": "See when Inbox is refreshing on iPad",
+          "detail": "The Harklight logo and refresh spinner stay visible in the iPad Inbox toolbar."
         }
       ]
     }

@@ -277,6 +277,7 @@ enum HarklightShape: String, CaseIterable, Sendable {
     case brandEmptyDetailWidth
     case brandHeaderStatusGap
     case brandHeaderWidth
+    case brandCompactHeaderWidth
     case brandPromptGap
     case choiceCheckboxRadius
     case choiceListSpacing

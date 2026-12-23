@@ -951,7 +951,8 @@ struct InboxList: View {
 
     private var brandAndStatusHeader: some View {
         HStack(spacing: HarklightDesignSystem.shape(.brandHeaderStatusGap)) {
-            HarklightBrand().accessibilityIdentifier("inbox-brand")
+            HarklightBrand(compactHeader: isRegularSidebar && isRefreshing)
+                .accessibilityIdentifier("inbox-brand")
             if isRefreshing {
                 // Refreshing is status, not a control: a plain spinner with no
                 // capsule or button chrome around it.
