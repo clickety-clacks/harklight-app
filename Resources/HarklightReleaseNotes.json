@@ -842,6 +842,12 @@
           "detail": "With a message open, turning a large iPhone between portrait and landscape no longer hides the Chat button."
         },
         {
+          "id": "inbox-search-message-id",
+          "symbol": "magnifyingglass",
+          "title": "Search by message ID",
+          "detail": "Find a message in Inbox search by typing all or part of its ID."
+        },
+        {
           "id": "thread-title-typography",
           "symbol": "textformat.size",
           "title": "Clearer thread titles",

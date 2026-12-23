@@ -290,6 +290,31 @@ final class InboxStockTabsUITests: XCTestCase {
         XCTAssertTrue(picker.buttons["Inbox"].isSelected)
     }
 
+    func testInboxSearchMatchesMessageIDBySubstringIgnoringCase() {
+        let originalOrientation = XCUIDevice.shared.orientation
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
+        app.launch()
+        defer {
+            app.terminate()
+            XCUIDevice.shared.orientation = originalOrientation
+        }
+
+        let match = app.descendants(matching: .any)["request-row-facilities-01"].firstMatch
+        let unrelated = app.descendants(matching: .any)["request-row-unknown-01"].firstMatch
+        XCTAssertTrue(match.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(unrelated.exists, app.debugDescription)
+
+        let field = workspaceSearchField(in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        if !app.keyboards.firstMatch.exists { field.tap() }
+        field.typeText("ITIES-01")
+
+        XCTAssertTrue(unrelated.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(match.waitForExistence(timeout: 5), app.debugDescription)
+    }
+
     func testListSearchSearchesTheSelectedMailbox() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
