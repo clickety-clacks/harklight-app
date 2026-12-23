@@ -166,7 +166,7 @@ final class NativeAppLaunch {
     @ObservationIgnored private weak var pushedSafariSheet: PushedSafariSheet?
     private enum PushedSafariAction {
         case open(URL)
-        case dismiss
+        case dismiss(CheckedContinuation<Bool, Never>)
     }
     @ObservationIgnored private var pendingPushedSafariAction: PushedSafariAction?
     @ObservationIgnored private var pushedSafariIsTransitioning = false
@@ -840,17 +840,24 @@ final class NativeAppLaunch {
               NativeRelayLifecycle.shared.isActive(for: presentation.notificationContext) else { return }
         notificationRouter.consumed()
         pushedViewUnavailableMessage = nil
-        if let url = show.url {
+        if let url = show.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             if pendingMessageDeepLink?.isPushed == true { pendingMessageDeepLink = nil }
-            if url.scheme?.lowercased() == "http" || url.scheme?.lowercased() == "https" {
-                updatePushedSafari(.open(url))
-            } else {
-                updatePushedSafari(.dismiss)
-                await UIApplication.shared.open(url)
-            }
+            updatePushedSafari(.open(url))
             return
         }
-        updatePushedSafari(.dismiss)
+        if pushedSafariSheet != nil || pushedSafariIsTransitioning {
+            let browserDismissed = await withCheckedContinuation { continuation in
+                updatePushedSafari(.dismiss(continuation))
+            }
+            guard browserDismissed, case let .live(current) = state, current === presentation,
+                  !current.isReadOnly, selectedArchivedPresentation == nil,
+                  !isShowingDisconnectedArchive else { return }
+        }
+        if let url = show.url {
+            if pendingMessageDeepLink?.isPushed == true { pendingMessageDeepLink = nil }
+            await UIApplication.shared.open(url)
+            return
+        }
         if let unavailable = show.unavailable {
             pendingMessageDeepLink = nil
             switch unavailable {
@@ -874,6 +881,9 @@ final class NativeAppLaunch {
     }
 
     private func updatePushedSafari(_ action: PushedSafariAction) {
+        if case let .dismiss(continuation) = pendingPushedSafariAction {
+            continuation.resume(returning: false)
+        }
         pendingPushedSafariAction = action
         refreshPushedSafari()
     }
@@ -885,11 +895,16 @@ final class NativeAppLaunch {
             switch action {
             case let .open(url):
                 sheet.show(url)
-            case .dismiss:
+            case let .dismiss(continuation):
                 pushedSafariSheet = nil
                 pushedSafariIsTransitioning = true
-                presenter.dismiss(animated: true) { [weak self] in self?.finishPushedSafariTransition() }
+                presenter.dismiss(animated: true) { [weak self] in
+                    continuation.resume(returning: self.map { $0.pendingPushedSafariAction == nil } ?? false)
+                    self?.finishPushedSafariTransition()
+                }
             }
+        } else if case let .dismiss(continuation) = action {
+            continuation.resume(returning: true)
         } else if case let .open(url) = action {
             guard var presenter = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
                 .first(where: { $0.activationState == .foregroundActive })?.keyWindow?.rootViewController else { return }

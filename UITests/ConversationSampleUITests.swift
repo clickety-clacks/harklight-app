@@ -2767,6 +2767,42 @@ final class FocusURLFeedUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
+    func testRemoteShowDismissesSafariAndShowsTheRequestedMessageOrChat() {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCUIDevice.shared.orientation = .landscapeLeft
+        }
+        let app = launchFeedHost(additionalArguments: ["--focus-message-shows"])
+        defer {
+            app.terminate()
+            XCUIDevice.shared.orientation = .portrait
+        }
+
+        let older = app.buttons.matching(NSPredicate(
+            format: "identifier == 'request-heading' AND label CONTAINS %@", "Older priority message")).firstMatch
+        let newer = app.buttons.matching(NSPredicate(
+            format: "identifier == 'request-heading' AND label CONTAINS %@", "Newest posted message")).firstMatch
+        let address = safariAddress("example.com", in: app)
+        let chat = app.scrollViews["conversation-history-scroll"].firstMatch
+
+        sendShow("older-message")
+        XCTAssertTrue(older.waitForExistence(timeout: 10), app.debugDescription)
+        sendShow("web")
+        XCTAssertTrue(address.waitForExistence(timeout: 10), app.debugDescription)
+        sendShow("newer-message")
+        XCTAssertTrue(address.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(newer.waitForExistence(timeout: 5), app.debugDescription)
+
+        sendShow("web")
+        XCTAssertTrue(address.waitForExistence(timeout: 10), app.debugDescription)
+        sendShow("newer-chat")
+        XCTAssertTrue(address.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(chat.waitForExistence(timeout: 5), app.debugDescription)
+
+        sendShow("newer-message")
+        XCTAssertTrue(chat.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(newer.waitForExistence(timeout: 5), app.debugDescription)
+    }
+
     func testWebShowWaitsWhileTypingAndReplacesTheOpenSafariPage() {
         let app = launchFeedHost()
         let field = typeInitialSearch(in: app)
@@ -2838,9 +2874,9 @@ final class FocusURLFeedUITests: XCTestCase {
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), name, nil, nil, true)
     }
 
-    private func launchFeedHost() -> XCUIApplication {
+    private func launchFeedHost(additionalArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--focus-url-feed"]
+        app.launchArguments = ["--focus-url-feed"] + additionalArguments
         app.launch()
         XCTAssertTrue(workspaceTab("Inbox", in: app).waitForExistence(timeout: 10), app.debugDescription)
         return app

@@ -1125,6 +1125,9 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         let hasNext = index.map { $0 + 1 < ids.count } ?? false
         let chatTargetFallsBack = InboxNotificationNavigationPolicy.excludesInlineChat(
             for: id, route: visibleNotificationNavigation)
+        let messageOnlyRouteSerial = visibleNotificationNavigation.flatMap { route in
+            route.showsMessageOnly && route.request.map(InboxSelection.request) == id ? route.serial : nil
+        }
         let chatRouteSerial: UInt64?
         var chatScrollTarget: ConversationScrollTarget? = nil
         var chatRouteDidOpen: (() -> Void)? = nil
@@ -1175,6 +1178,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             inlineChatVisible: inlineChatVisible,
             reopenInlineChat: reopenInlineChat,
             chatTargetFallsBackToMessage: chatTargetFallsBack,
+            messageOnlyRouteSerial: messageOnlyRouteSerial,
             notificationChatRouteSerial: chatRouteSerial,
             notificationChatRouteDidOpen: chatRouteDidOpen,
             chatScrollTarget: chatScrollTarget,
