@@ -1892,8 +1892,12 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 5), app.debugDescription)
         let settings = inboxTopBarSettingsControl(in: app)
         XCTAssertGreaterThan(settings.frame.width, 0, "Settings has a visible toolbar frame.")
+        // Read which control this is before the tap: an open More menu turns
+        // the overflow into a pop-up button that the button query no longer
+        // resolves.
+        let opensOverflow = settings.identifier == "OverflowBarButtonItem"
         tapVisibleScreenCenter(of: settings, in: app)
-        if settings.identifier == "OverflowBarButtonItem" {
+        if opensOverflow {
             let items = app.buttons.matching(NSPredicate(
                 format: "label == %@ OR identifier == %@", "Settings", "inbox-settings"))
             let item = { items.allElementsBoundByIndex.first(where: \.isHittable) }
