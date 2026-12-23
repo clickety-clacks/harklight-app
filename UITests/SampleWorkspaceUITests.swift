@@ -482,8 +482,10 @@ final class SampleWorkspaceUITests: XCTestCase {
         let choice = app.buttons[order]
         // Reveal the real Sort before considering overflow: another toolbar
         // can expose an unrelated overflow while the bottom Sort is hidden.
-        for _ in 0..<5 where !sort.isHittable { list.swipeDown() }
-        if sort.isHittable {
+        // In a side-by-side split the bottom bar's hit test misses a Sort a
+        // tap reaches, so ask whether it is on screen in the list column.
+        for _ in 0..<5 where !isInboxBottomBarControlInFront(sort, in: app) { list.swipeDown() }
+        if isInboxBottomBarControlInFront(sort, in: app) {
             sort.tap()
         } else if overflow.isHittable {
             overflow.tap()
@@ -2107,17 +2109,18 @@ final class SampleWorkspaceUITests: XCTestCase {
     }
 
     private func enterSearch(_ query: String, in app: XCUIApplication) {
+        XCTAssertTrue(workspaceSearchField(in: app).waitForExistence(timeout: 5), app.debugDescription)
+        // Clearing can fold a minimized search back into its Search button
+        // (the iPad sidebar), so look the field up again afterwards.
+        clearWorkspaceSearchText(in: app)
         let field = workspaceSearchField(in: app)
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
-        let clearText = field.buttons["Clear text"]
-        if clearText.exists && clearText.isHittable { clearText.tap() }
         field.tap()
         field.typeText(query + "\n")
     }
 
     private func clearSearch(in app: XCUIApplication) {
-        let clearText = workspaceSearchField(in: app).buttons["Clear text"]
-        if clearText.exists && clearText.isHittable { clearText.tap() }
+        clearWorkspaceSearchText(in: app)
         // Search is its own tab; leaving it returns to the list it searched.
         leaveWorkspaceSearch(in: app)
     }

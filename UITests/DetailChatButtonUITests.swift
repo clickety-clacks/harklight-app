@@ -305,8 +305,10 @@ final class DetailChatButtonUITests: XCTestCase {
         history.swipeDown()
         XCTAssertTrue(popover.exists, "Scrolling inside Chat keeps it open. \(app.debugDescription)")
 
-        // Moving the selection in the composer keeps it open.
-        if !keyboard.exists { composer.tap() }
+        // Moving the selection in the composer keeps it open. The history
+        // lowers the keyboard interactively, so the swipe can leave it on its
+        // way down when checked; tap the composer to have it up either way.
+        composer.tap()
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5), app.debugDescription)
         composer.doubleTap()
         let handleStart = composer.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
@@ -511,6 +513,9 @@ final class DetailChatButtonUITests: XCTestCase {
         }
         let window = app.windows.firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 5))
+        if window.frame.width > window.frame.height {
+            throw XCTSkip("The reproduction needs a portrait start.")
+        }
         guard window.frame.height >= 740 else {
             XCTFail("The selected iPhone must start with a portrait window at least 740 points tall.")
             return

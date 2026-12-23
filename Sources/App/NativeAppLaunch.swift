@@ -2508,7 +2508,7 @@ extension NativeAppLaunch {
         // The wire action remains Seen. The negotiated API presents it as Acknowledge.
         let acknowledgement = acknowledgesFYIs ? #""answer_ui":{"schema":"attention-client.actions/1","actions":[{"id":"seen","label":"Seen","kind":"value","value":{"acknowledgment":"seen"}}]},"# : ""
         let gardenBody = "The community garden reopened after repairs." + (digestCompression
-            ? " [Garden guide](https://example.org)." + String(repeating: " Volunteers will help visitors find the new beds and share tips for the growing season.", count: 7)
+            ? " [Garden guide](https://example.org)." + String(repeating: " Volunteers will help visitors find the new beds and share tips for the growing season.", count: 12)
             : "")
         let museumBody = digestCompression
             ? #"Five reference lines Second Third Fourth Fifth"#

@@ -1892,8 +1892,12 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(waitForInboxToolbar(in: app, timeout: 5), app.debugDescription)
         let settings = inboxTopBarSettingsControl(in: app)
         XCTAssertGreaterThan(settings.frame.width, 0, "Settings has a visible toolbar frame.")
+        // Read which control this is before the tap: an open More menu turns
+        // the overflow into a pop-up button that the button query no longer
+        // resolves.
+        let opensOverflow = settings.identifier == "OverflowBarButtonItem"
         tapVisibleScreenCenter(of: settings, in: app)
-        if settings.identifier == "OverflowBarButtonItem" {
+        if opensOverflow {
             let items = app.buttons.matching(NSPredicate(
                 format: "label == %@ OR identifier == %@", "Settings", "inbox-settings"))
             let item = { items.allElementsBoundByIndex.first(where: \.isHittable) }
@@ -2196,9 +2200,14 @@ final class HarklightUITests: XCTestCase {
         XCTAssertTrue(detail.exists)
         let initialOffset = detail.frame.minY - scroll.frame.minY
 
+        // Drag as a person does. Where the sheet opens at half height (iPad),
+        // the first drag expands it to full height and a later one scrolls
+        // the detail; a quick flick at half height does neither.
         for _ in 0..<3 {
             if detail.frame.minY - scroll.frame.minY < initialOffset - 20 { break }
-            scroll.swipeUp()
+            scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+                .press(forDuration: 0.05,
+                       thenDragTo: scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
         }
 
         XCTAssertLessThan(detail.frame.minY - scroll.frame.minY, initialOffset - 20)

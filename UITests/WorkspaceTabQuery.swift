@@ -75,6 +75,24 @@ func isInboxTopBarControlInFront(_ control: XCUIElement, in app: XCUIApplication
     return bar.exists && app.windows.firstMatch.frame.contains(bar.frame) && bar.frame.contains(control.frame)
 }
 
+/// Whether a control in the Inbox list column's bottom bar (the mailbox
+/// picker, Sort) is on screen in front. In a side-by-side split those items
+/// sit in a toolbar container that spans the whole window, and the
+/// accessibility hit test answers with that container, so `isHittable` is
+/// false although a tap reaches the control. There the control counts when it
+/// lies on screen within the list column, which the list's own top bar spans.
+@MainActor
+func isInboxBottomBarControlInFront(_ control: XCUIElement, in app: XCUIApplication) -> Bool {
+    if control.isHittable { return true }
+    let split = app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
+    guard control.exists, split.exists, split.value as? String == "presentation=sideBySide" else { return false }
+    let bar = app.navigationBars["Harklight"].firstMatch
+    guard bar.exists else { return false }
+    let frame = control.frame
+    return app.windows.firstMatch.frame.contains(frame) &&
+        frame.minX >= bar.frame.minX && frame.maxX <= bar.frame.maxX
+}
+
 /// The system More button of the Inbox list's top bar. In the iPad sidebar the
 /// 320 pt bar holds the brand, Settings, Search and Hide Sidebar, and UIKit
 /// folds Settings into this overflow; compact iPhone and the unfolded-Duo
@@ -156,6 +174,28 @@ func workspaceSearchField(in app: XCUIApplication,
     }
     _ = field.waitForExistence(timeout: 3)
     return field
+}
+
+/// Empties the list search with the field's Clear text control. In a
+/// side-by-side split the Inbox search is minimized into the list's top bar,
+/// and clearing it there ends the search: the field folds back into the bar's
+/// Search button. This waits for that fold, so a later lookup does not catch
+/// the field while it leaves. Elsewhere (compact) the cleared field stays.
+@MainActor
+func clearWorkspaceSearchText(in app: XCUIApplication,
+                              file: StaticString = #filePath, line: UInt = #line) {
+    let field = app.searchFields.firstMatch
+    let clearText = field.buttons["Clear text"]
+    guard clearText.exists, clearText.isHittable else { return }
+    let split = app.descendants(matching: .any)["inbox-split-presentation"].firstMatch
+    let barField = app.navigationBars["Harklight"].searchFields.firstMatch
+    let foldsIntoBar = split.exists && split.value as? String == "presentation=sideBySide" && barField.exists
+    clearText.tap()
+    guard foldsIntoBar else { return }
+    let folded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !barField.exists }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [folded], timeout: 5), .completed,
+                   "Clearing the minimized list search folds it back into its Search button. \(app.debugDescription)",
+                   file: file, line: line)
 }
 
 /// Leaves search through the system's close control, which returns to the

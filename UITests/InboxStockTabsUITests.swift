@@ -442,8 +442,9 @@ final class InboxStockTabsUITests: XCTestCase {
         }
     }
 
-    /// In a regular width search is a field at the top of the list, so it
-    /// stays beside an open message and filters the list in place.
+    /// In a regular width search belongs to the list column: its top bar's
+    /// Search control (minimized, as on iPhone) opens a field there, beside an
+    /// open message, and typing filters the list in place.
     func testIPadListSearchFieldFiltersBesideDetail() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-attention-fixture", "--harklight-samples"]
@@ -464,8 +465,8 @@ final class InboxStockTabsUITests: XCTestCase {
         XCTAssertFalse(app.tabBars.firstMatch.exists,
                        "There is no app tab bar.\n\(app.debugDescription)")
         let list = app.collectionViews.firstMatch
-        let field = app.searchFields.firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: 5), app.debugDescription)
+        let field = workspaceSearchField(in: app)
         XCTAssertTrue(field.waitForExistence(timeout: 5),
                       "The list has its own search field.\n\(app.debugDescription)")
         XCTAssertTrue(listVisibleBesideDetail(in: app), "The master list remains usable beside the detail.")
