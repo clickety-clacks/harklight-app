@@ -788,6 +788,32 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertTrue(failures.isEmpty, failures.joined(separator: ", "))
     }
 
+    func testReproPageIntoThreadedMessage() throws {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
+        var failures: [String] = []
+        for attempt in 0..<6 {
+            let app = launch(extraArguments: ["--harklight-test-card-navigation"])
+            open("standalone", in: app)
+            assertMessage("Visitor hours", in: app)
+            for (step, expected) in [(-1, "Workshop agenda"), (1, "Visitor hours"), (-1, "Workshop agenda"),
+                                     (-1, "Workshop update")].enumerated() {
+                app.buttons[expected.0 < 0 ? "Previous message" : "Next message"].tap()
+                let heading = app.buttons["request-heading"]
+                let shown = heading.wait(for: \.isHittable, toEqual: true, timeout: 4)
+                    && heading.label.contains(expected.1)
+                capture("page-\(attempt)-\(step)-\(shown)")
+                if !shown {
+                    failures.append("attempt \(attempt) step \(step)")
+                    print("REPRO-BLANK attempt \(attempt) step \(step)\n\(app.debugDescription)")
+                    break
+                }
+            }
+            app.terminate()
+        }
+        XCTAssertTrue(failures.isEmpty, failures.joined(separator: ", "))
+    }
+
     private func launch(appearance: String = "light",
                         scenario: String = "--harklight-test-thread-navigation",
                         extraArguments: [String] = []) -> XCUIApplication {
