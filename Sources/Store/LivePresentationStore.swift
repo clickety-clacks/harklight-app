@@ -201,6 +201,8 @@ final class LivePresentationStore {
     #if DEBUG
     var rejectFYIOpenInUITest = false
     var usesAcknowledgementInUITest = false
+    /// A fixture whose opened messages become Seen (viewed) on this device.
+    var marksViewedLocallyInUITest = false
     var refreshCompletedThreadFixture: (@MainActor () throws -> Void)?
     #endif
 
@@ -1752,7 +1754,10 @@ final class LivePresentationStore {
     /// Acknowledged (the checkmark). Otherwise the viewed writes do nothing
     /// and rows carry no viewed state.
     var supportsViewedSeen: Bool {
-        NativeRelayLifecycle.shared.supportsViewedSeen(expected: profileContext)
+        #if DEBUG
+        if marksViewedLocallyInUITest { return true }
+        #endif
+        return NativeRelayLifecycle.shared.supportsViewedSeen(expected: profileContext)
     }
 
     var usesAcknowledgement: Bool {
@@ -1865,6 +1870,9 @@ final class LivePresentationStore {
         guard let row = viewedCandidates([(key, requestRevision)]).first else { return }
         let expected = profileContext
         localViewed[row.key] = row.revision
+        #if DEBUG
+        if marksViewedLocallyInUITest { return }
+        #endif
         Task {
             let outcome = try? await NativeRelayLifecycle.shared.markViewed(row.key, revision: row.revision,
                                                                             expected: expected)
@@ -1896,7 +1904,11 @@ final class LivePresentationStore {
     /// never shared.
     private func viewedCandidates(_ rows: [(key: RequestKey, requestRevision: UInt64)])
         -> [(key: RequestKey, revision: UInt64)] {
-        guard canSendToCurrentServer, supportsViewedSeen else { return [] }
+        var canSend = canSendToCurrentServer
+        #if DEBUG
+        if marksViewedLocallyInUITest { canSend = true }
+        #endif
+        guard canSend, supportsViewedSeen else { return [] }
         return rows.compactMap { row in
             guard let request = requestsByKey[row.key], request.requestRevision == row.requestRevision,
                   conversationThreads[row.key]?.shared == nil,

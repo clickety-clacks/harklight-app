@@ -757,6 +757,37 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertLessThan(asks[1].frame.minY, positions[2])
     }
 
+    func testReproOpenUnseenThreadedMessage() throws {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
+        var failures: [String] = []
+        for attempt in 0..<12 {
+            let app = launch(extraArguments: ["--harklight-test-viewed-on-open"])
+            for (visit, member) in ["thread-open", "thread-next"].enumerated() {
+                let inbox = app.collectionViews.containing(.any, identifier: "request-row-standalone").firstMatch
+                let item = row(member, in: inbox)
+                XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
+                item.tap()
+                let heading = app.buttons["request-heading"]
+                let shown = heading.wait(for: \.isHittable, toEqual: true, timeout: 4)
+                capture("repro-\(attempt)-\(visit)-\(shown)")
+                if !shown {
+                    failures.append("attempt \(attempt) visit \(visit)")
+                    print("REPRO-BLANK attempt \(attempt) visit \(visit)\n\(app.debugDescription)")
+                    break
+                }
+                if isPad { continue }
+                goBack(in: app)
+                XCTAssertTrue(threadList(in: app).waitForExistence(timeout: 5), app.debugDescription)
+                goBack(in: app)
+                XCTAssertTrue(row("standalone", in: inbox).wait(for: \.isHittable, toEqual: true, timeout: 5),
+                              app.debugDescription)
+            }
+            app.terminate()
+        }
+        XCTAssertTrue(failures.isEmpty, failures.joined(separator: ", "))
+    }
+
     private func launch(appearance: String = "light",
                         scenario: String = "--harklight-test-thread-navigation",
                         extraArguments: [String] = []) -> XCUIApplication {

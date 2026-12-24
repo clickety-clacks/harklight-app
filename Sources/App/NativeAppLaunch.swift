@@ -2827,11 +2827,13 @@ extension NativeAppLaunch {
             try model.apply(page, of: ExactText("reply-parent"))
         }
         let cached = ServerModelV2Projection.cachedState(model.snapshot, identity: identity)
+        let marksViewed = ProcessInfo.processInfo.arguments.contains("--harklight-test-viewed-on-open")
         let entries = fixtures.map { fixture in
             let key = ServerModelV2Projection.key(for: ExactText(fixture.id),
                 sender: ExactText("fixture:sort"), identity: identity)
             return InboxViewEntry(key: key, thread: fixture.thread, itemCreatedAtMilliseconds: fixture.time,
-                                  itemSeen: ["done-first", "done-second", "done-followup"].contains(fixture.id) ? true : nil)
+                                  itemSeen: ["done-first", "done-second", "done-followup"].contains(fixture.id) ? true : nil,
+                                  itemViewed: marksViewed ? false : nil)
         }
         let section: InboxFreeSection? = scenario == .dates ? .init(state: .history, group: .common) : nil
         var references = entries.map { InboxViewListItem(kind: .message, key: $0.key, freeSection: section) }
@@ -2873,6 +2875,7 @@ extension NativeAppLaunch {
             try restore(currentKeys: cached.currentRequestKeys)
         }
         let presentation = try LivePresentationStore(store: repository, context: context)
+        presentation.marksViewedLocallyInUITest = marksViewed
         if testsCachedOutcomes {
             presentation.refreshCompletedThreadFixture = { [weak presentation] in
                 try restore(currentKeys: cached.currentRequestKeys)
