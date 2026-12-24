@@ -535,7 +535,8 @@ struct FYIList: View {
                     ForEach(FYIThreadGroup.sections(shown)) { group in
                         Section {
                             ForEach(group.rows) { item in
-                                fyiRow(item, foregroundColor: palette.text, phase: phases[item.id])
+                                fyiRow(item, foregroundColor: palette.text, phase: phases[item.id],
+                                       onSharedCard: group.rows.count > 1)
                             }
                         }
                         .listRowBackground(Rectangle().fill(.hkGroup))
@@ -626,17 +627,18 @@ struct FYIList: View {
         acknowledges && !isReplied && item.informationalSeenStatus != nil && !item.usesSeenFlag
     }
 
-    private func fyiRow(_ item: InboxRequestRow, foregroundColor: Color, phase: InboxRowAnimationPhase?) -> some View {
+    private func fyiRow(_ item: InboxRequestRow, foregroundColor: Color, phase: InboxRowAnimationPhase?,
+                        onSharedCard: Bool = false) -> some View {
         let actions = item.fyiRowActions(isLive: activeFYIsOnly, isReplied: isReplied)
         let supportsCollapse = canCollapse(item)
         let collapsing = supportsCollapse && phase == .removingPendingAction
         return Group {
             if supportsCollapse {
                 FYIDigestRowHeight(collapsing: collapsing) {
-                    fyiRowContent(item, foregroundColor: foregroundColor)
+                    fyiRowContent(item, foregroundColor: foregroundColor, onSharedCard: onSharedCard)
                 }
             } else {
-                fyiRowContent(item, foregroundColor: foregroundColor)
+                fyiRowContent(item, foregroundColor: foregroundColor, onSharedCard: onSharedCard)
             }
         }
         .listRowInsets(.vertical, collapsing ? 0 : nil)
@@ -661,13 +663,14 @@ struct FYIList: View {
         .inboxRowMotion(shrinking: phase != nil)
     }
 
-    private func fyiRowContent(_ item: InboxRequestRow, foregroundColor: Color) -> some View {
+    private func fyiRowContent(_ item: InboxRequestRow, foregroundColor: Color, onSharedCard: Bool) -> some View {
         VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.fyiListRowSpacing)) {
             HStack(alignment: .top) {
                 MessageHeading(sender: item.senderLine, initials: item.displayInitials,
                                title: item.title, createdAt: item.postedAt,
                                messageType: item.resolvedMessageType,
-                               metadata: item.messageMetadata, inFYIList: true, isRepliedFYI: isReplied)
+                               metadata: item.messageMetadata, inFYIList: true, isRepliedFYI: isReplied,
+                               showsTypeBadge: onSharedCard)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture { open(item.key, place(of: item)) }

@@ -2628,12 +2628,13 @@ extension NativeAppLaunch {
     /// seen, so the newer Island ferry FYI and the lone FYI tie at Normal.
     private static let fyiThreadGroupsTestPage: String = {
         func item(_ id: String, _ title: String, _ body: String, minute: UInt64, thread: String?,
-                  level: String, seen: Bool, rank: String) -> String {
+                  level: String, seen: Bool, rank: String, kind: String? = nil) -> String {
             let threadField = thread.map { #","thread":"\#($0)""# } ?? ""
+            let kindField = kind.map { #""message_kind":"\#($0)","# } ?? ""
             return #"""
             {"item_id":"\#(id)","rev":1,"sender":"fixture:park","request_revision":1,
              "created_at_ms":\#(1_700_000_000_000 + minute * 60_000),"acknowledged":false,"seen":\#(seen),
-             "message":{"message_type":"fyi","title":"\#(title)","body":"\#(body)",
+             "message":{"message_type":"fyi",\#(kindField)"title":"\#(title)","body":"\#(body)",
                         "answer_ui":{"schema":"attention-client.actions/1","actions":[
                             {"id":"seen","label":"Seen","kind":"value","value":{"acknowledgment":"seen"}}]}},
              "files":[],"chat":{"started":false},
@@ -2642,7 +2643,7 @@ extension NativeAppLaunch {
         }
         let items = [
             item("fyi-ferry-restored", "Ferry service restored", "The noon sailing will leave from Pier 2.",
-                 minute: 68, thread: "Island ferry service", level: "normal", seen: false, rank: "a"),
+                 minute: 68, thread: "Island ferry service", level: "normal", seen: false, rank: "a", kind: "success"),
             item("fyi-detour-map", "Detour map ready", "The new map shows the route around the bridge.",
                  minute: 57, thread: "West trail detour", level: "normal", seen: false, rank: "b"),
             item("fyi-ferry-canceled", "Morning ferry canceled", "High winds stopped the morning crossing.",
@@ -2650,7 +2651,7 @@ extension NativeAppLaunch {
             item("fyi-footbridge", "Footbridge closed", "Use the west trail until the bridge reopens.",
                  minute: 25, thread: "West trail detour", level: "high", seen: false, rank: "d"),
             item("fyi-field-guide", "Field guide printed", "Copies are at the visitor center.",
-                 minute: 0, thread: nil, level: "normal", seen: false, rank: "e")
+                 minute: 0, thread: nil, level: "normal", seen: false, rank: "e", kind: "success")
         ]
         return #"{"rev":1,"counts":{"unresolved":5},"items":["# + items.joined(separator: ",") + "]}"
     }()
