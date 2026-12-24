@@ -1501,6 +1501,12 @@
           "symbol": "list.bullet",
           "title": "Reopen a thread from its open message",
           "detail": "On an unfolded phone, after Back from a thread, tap the message that is still open in Inbox to bring its thread back."
+        },
+        {
+          "id": "fyi-thread-groups",
+          "symbol": "rectangle.stack",
+          "title": "FYIs from one thread share a card",
+          "detail": "In the FYI digest, FYIs from the same thread sit together on one card, newest first. Each one still opens and acknowledges on its own."
         }
       ]
     }

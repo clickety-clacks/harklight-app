@@ -1613,6 +1613,102 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(seen.waitForExistence(timeout: 5))
     }
 
+    // MARK: FYI thread groups
+
+    func testFYIsFromOneThreadShareACardInPriorityAndPostedOrder() {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        for appearance in ["light", "dark"] {
+            let app = launchFYIThreads(appearance: appearance)
+            let list = app.collectionViews["fyi-list"]
+            // West trail leads on its unseen High FYI. Island ferry's seen
+            // Urgent FYI doesn't count, so it ties the lone FYI at Normal and
+            // leads it on its newer FYI.
+            assertFYIGroups([["Detour map ready", "Footbridge closed"],
+                             ["Ferry service restored", "Morning ferry canceled"],
+                             ["Field guide printed"]], in: list, app: app)
+            capture("\(isPad ? "ipad" : "iphone")-fyi-thread-groups-\(appearance == "dark" ? "dusk" : "light")", app)
+            if appearance == "light" {
+                app.buttons["fyi-sort"].tap()
+                app.buttons["Posted"].tap()
+                assertFYIGroups([["Ferry service restored", "Morning ferry canceled"],
+                                 ["Detour map ready", "Footbridge closed"],
+                                 ["Field guide printed"]], in: list, app: app)
+                capture("\(isPad ? "ipad" : "iphone")-fyi-thread-groups-posted", app)
+            }
+            app.terminate()
+        }
+    }
+
+    func testGroupedFYIsAcknowledgeAndOpenOneAtATime() {
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        let app = launchFYIThreads()
+        defer { app.terminate() }
+        let list = app.collectionViews["fyi-list"]
+        XCTAssertTrue(fyiHeading("Footbridge closed", in: list).waitForExistence(timeout: 5), app.debugDescription)
+
+        list.textViews.matching(NSPredicate(format: "label BEGINSWITH %@", "Use the west trail"))
+            .firstMatch.swipeLeft()
+        let acknowledge = app.buttons["Acknowledge"].firstMatch
+        XCTAssertTrue(acknowledge.waitForExistence(timeout: 5), app.debugDescription)
+        acknowledge.tap()
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                             object: fyiHeading("Footbridge closed", in: list))
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 5), .completed, app.debugDescription)
+        // Only that FYI leaves. Its thread's other FYI now stands alone at
+        // Normal, behind Island ferry's newer FYI.
+        assertFYIGroups([["Ferry service restored", "Morning ferry canceled"],
+                         ["Detour map ready"],
+                         ["Field guide printed"]], in: list, app: app)
+
+        for title in ["Morning ferry canceled", "Ferry service restored"] {
+            fyiHeading(title, in: list).tap()
+            let heading = app.buttons["request-heading"]
+            XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(heading.label.contains(title), "\(title) opens itself, not its group.")
+            let back = app.navigationBars.buttons["FYIs"].firstMatch
+            if back.exists { back.tap() }
+            XCTAssertTrue(app.buttons["fyi-sort"].waitForExistence(timeout: 5), app.debugDescription)
+        }
+        XCTAssertTrue(fyiHeading("Detour map ready", in: list).exists)
+    }
+
+    private func launchFYIThreads(appearance: String = "light") -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-threads",
+                               "--harklight-message-kind-acceptance"]
+        app.launchEnvironment["HARKLIGHT_MESSAGE_KIND_TEST_APPEARANCE"] = appearance
+        app.launch()
+        openFYIListIfNeeded(app)
+        return app
+    }
+
+    /// Checks the rows' order, and that FYIs in one group meet with no gap
+    /// while each group stands apart from the next.
+    private func assertFYIGroups(_ groups: [[String]], in list: XCUIElement, app: XCUIApplication) {
+        let cells = groups.flatMap { $0 }.map { title in
+            list.cells.containing(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        }
+        XCTAssertTrue(cells[0].waitForExistence(timeout: 5), app.debugDescription)
+        var index = 0
+        for (groupIndex, group) in groups.enumerated() {
+            for position in group.indices {
+                let cell = cells[index]
+                XCTAssertTrue(cell.exists, "\(group[position]) is listed.\n\(app.debugDescription)")
+                if index > 0 {
+                    let gap = cell.frame.minY - cells[index - 1].frame.maxY
+                    if position > 0 {
+                        XCTAssertEqual(gap, 0, accuracy: 1.5, "\(group[position]) shares its thread's card.")
+                    } else {
+                        XCTAssertGreaterThan(gap, 8, "Group \(groupIndex + 1) stands apart from the one above.")
+                    }
+                }
+                index += 1
+            }
+        }
+        XCTAssertEqual(list.cells.count, cells.count, app.debugDescription)
+    }
+
     private func fyiGardenBody(in app: XCUIApplication) -> XCUIElement {
         app.collectionViews["fyi-list"].textViews.matching(NSPredicate(
             format: "label BEGINSWITH %@", "The community garden reopened")).firstMatch
