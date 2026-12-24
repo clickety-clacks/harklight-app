@@ -814,6 +814,43 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertTrue(failures.isEmpty, failures.joined(separator: ", "))
     }
 
+    func testReproAnswerThenEnterThreadedMessage() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Requires iPhone.") }
+        XCUIDevice.shared.orientation = .portrait
+        var failures: [String] = []
+        for attempt in 0..<6 {
+            let app = launch(extraArguments: ["--harklight-test-settle-thread-answer", "--harklight-test-viewed-on-open"])
+            open("thread-open", in: app)
+            assertMessage("Workshop update", in: app)
+            let noComment = app.buttons["request-no-comment"]
+            XCTAssertTrue(noComment.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+            noComment.tap()
+            app.buttons["request-finish"].tap()
+            // Enter the next threaded message as soon as it can be tapped, from the thread or Inbox.
+            let next = app.descendants(matching: .any).matching(identifier: "request-row-thread-next")
+            let deadline = Date().addingTimeInterval(8)
+            var tapped = false
+            while Date() < deadline, !tapped {
+                if let hit = next.allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable }) {
+                    hit.tap(); tapped = true
+                }
+            }
+            capture("answer-\(attempt)-tapped-\(tapped)")
+            let heading = app.buttons["request-heading"]
+            let shown = tapped && heading.wait(for: \.isHittable, toEqual: true, timeout: 4)
+                && heading.label.contains("Workshop agenda")
+            sleep(2)
+            capture("answer-\(attempt)-settled-\(shown)")
+            let stillShown = heading.exists && heading.isHittable && heading.label.contains("Workshop agenda")
+            if !shown || !stillShown {
+                failures.append("attempt \(attempt) shown \(shown) settled \(stillShown)")
+                print("REPRO-BLANK attempt \(attempt)\n\(app.debugDescription)")
+            }
+            app.terminate()
+        }
+        XCTAssertTrue(failures.isEmpty, failures.joined(separator: ", "))
+    }
+
     private func launch(appearance: String = "light",
                         scenario: String = "--harklight-test-thread-navigation",
                         extraArguments: [String] = []) -> XCUIApplication {
