@@ -235,6 +235,76 @@ final class FYIListProjected {
     func sorted(_ order: InboxOrder) -> [InboxRequestRow] {
         order == .priority ? priorityOrder : postedOrder
     }
+
+    private lazy var groupedPriorityOrder = FYIThreadGroup.ordered(visibleItems, by: .priority)
+    private lazy var groupedPostedOrder = FYIThreadGroup.ordered(visibleItems, by: .posted)
+
+    /// The digest order: FYIs from one thread together, newest first, and the
+    /// groups in `order`.
+    func grouped(_ order: InboxOrder) -> [InboxRequestRow] {
+        order == .priority ? groupedPriorityOrder : groupedPostedOrder
+    }
+}
+
+/// FYIs from one thread, or a single FYI with no other FYI from its thread.
+struct FYIThreadGroup: Identifiable {
+    let id: AnyHashable
+    var rows: [InboxRequestRow]
+
+    init(_ row: InboxRequestRow) {
+        id = row.threadID.map(AnyHashable.init) ?? AnyHashable(row.key)
+        rows = [row]
+    }
+
+    private var newest: Date { rows.compactMap(\.postedAt).max() ?? .distantPast }
+
+    /// Priority order ranks a group by its highest unseen priority, so a seen
+    /// FYI doesn't lift its group. Ties go to the group with the newest FYI,
+    /// and fully seen groups follow the groups with unseen FYIs. Posted order
+    /// ranks a group by its newest FYI.
+    static func ordered(_ items: [InboxRequestRow], by order: InboxOrder) -> [InboxRequestRow] {
+        let newestFirst = InboxOrder.posted.sortedFYIs(items)
+        var groups: [FYIThreadGroup] = []
+        var index: [InboxThreadID: Int] = [:]
+        for row in newestFirst {
+            if let thread = row.threadID, let existing = index[thread] {
+                groups[existing].rows.append(row)
+            } else {
+                if let thread = row.threadID { index[thread] = groups.count }
+                groups.append(FYIThreadGroup(row))
+            }
+        }
+        if order == .priority {
+            func unseenRank(_ group: FYIThreadGroup) -> Double? {
+                group.rows.filter(\.isUnseenFYI).map(\.fyiRankScore).max()
+            }
+            groups = groups.enumerated().sorted { lhs, rhs in
+                let left = unseenRank(lhs.element), right = unseenRank(rhs.element)
+                switch (left, right) {
+                case let (l?, r?) where l != r: return l > r
+                case (.some, nil): return true
+                case (nil, .some): return false
+                default:
+                    if lhs.element.newest != rhs.element.newest { return lhs.element.newest > rhs.element.newest }
+                    return lhs.offset < rhs.offset
+                }
+            }.map(\.element)
+        }
+        return groups.flatMap(\.rows)
+    }
+
+    /// Consecutive rows from one thread share a group; any other row stands alone.
+    static func sections(_ rows: [InboxRequestRow]) -> [FYIThreadGroup] {
+        var groups: [FYIThreadGroup] = []
+        for row in rows {
+            if let thread = row.threadID, let last = groups.last, last.rows.last?.threadID == thread {
+                groups[groups.count - 1].rows.append(row)
+            } else {
+                groups.append(FYIThreadGroup(row))
+            }
+        }
+        return groups
+    }
 }
 
 struct FYIInboxRow: View {
@@ -450,18 +520,33 @@ struct FYIList: View {
     var body: some View {
         let palette = HarklightDesignSystem.palette(for: colorScheme)
         let disabledReason = acknowledges ? nil : markAllDisabledReason
-        AnimatedInboxRows(rows: projection.sorted(order), rollbackKeys: projection.rollbackKeys,
+        AnimatedInboxRows(rows: orderedRows, rollbackKeys: projection.rollbackKeys,
                           requestKeys: { [$0.id] }) { shown, phases, _ in
             let isCollapsing = shown.contains { item in
                 canCollapse(item) && phases[item.id] == .removingPendingAction
             }
-            List(shown) { item in
-                fyiRow(item, foregroundColor: isReplied ? palette.secondary : palette.text,
-                       phase: phases[item.id])
+            List {
+                if isReplied {
+                    ForEach(shown) { item in
+                        fyiRow(item, foregroundColor: palette.secondary, phase: phases[item.id])
+                    }
+                } else {
+                    // FYIs from one thread share a section's card on the page.
+                    ForEach(FYIThreadGroup.sections(shown)) { group in
+                        Section {
+                            ForEach(group.rows) { item in
+                                fyiRow(item, foregroundColor: palette.text, phase: phases[item.id],
+                                       onSharedCard: group.rows.count > 1)
+                            }
+                        }
+                        .listRowBackground(Rectangle().fill(.hkGroup))
+                        .listRowSeparatorTint(palette.line)
+                    }
+                }
             }
             // List owns the minimum cell height, even when its content is zero.
             .environment(\.defaultMinListRowHeight, isCollapsing ? 0 : defaultMinRowHeight)
-            .harklightListSurface()
+            .harklightListSurface(isReplied ? .sheet : .page)
         }
         .overlay {
             if items.isEmpty {
@@ -529,25 +614,31 @@ struct FYIList: View {
         }
     }
 
+    /// The digest keeps each thread's FYIs together; Seen FYIs stay one list.
+    private var orderedRows: [InboxRequestRow] {
+        isReplied ? projection.sorted(order) : projection.grouped(order)
+    }
+
     private func place(of item: InboxRequestRow) -> MessageOpenContext {
-        .inList(item.key, projection.sorted(order), order: order)
+        .inList(item.key, orderedRows, order: order)
     }
 
     private func canCollapse(_ item: InboxRequestRow) -> Bool {
         acknowledges && !isReplied && item.informationalSeenStatus != nil && !item.usesSeenFlag
     }
 
-    private func fyiRow(_ item: InboxRequestRow, foregroundColor: Color, phase: InboxRowAnimationPhase?) -> some View {
+    private func fyiRow(_ item: InboxRequestRow, foregroundColor: Color, phase: InboxRowAnimationPhase?,
+                        onSharedCard: Bool = false) -> some View {
         let actions = item.fyiRowActions(isLive: activeFYIsOnly, isReplied: isReplied)
         let supportsCollapse = canCollapse(item)
         let collapsing = supportsCollapse && phase == .removingPendingAction
         return Group {
             if supportsCollapse {
                 FYIDigestRowHeight(collapsing: collapsing) {
-                    fyiRowContent(item, foregroundColor: foregroundColor)
+                    fyiRowContent(item, foregroundColor: foregroundColor, onSharedCard: onSharedCard)
                 }
             } else {
-                fyiRowContent(item, foregroundColor: foregroundColor)
+                fyiRowContent(item, foregroundColor: foregroundColor, onSharedCard: onSharedCard)
             }
         }
         .listRowInsets(.vertical, collapsing ? 0 : nil)
@@ -572,13 +663,14 @@ struct FYIList: View {
         .inboxRowMotion(shrinking: phase != nil)
     }
 
-    private func fyiRowContent(_ item: InboxRequestRow, foregroundColor: Color) -> some View {
+    private func fyiRowContent(_ item: InboxRequestRow, foregroundColor: Color, onSharedCard: Bool) -> some View {
         VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.fyiListRowSpacing)) {
             HStack(alignment: .top) {
                 MessageHeading(sender: item.senderLine, initials: item.displayInitials,
                                title: item.title, createdAt: item.postedAt,
                                messageType: item.resolvedMessageType,
-                               metadata: item.messageMetadata, inFYIList: true, isRepliedFYI: isReplied)
+                               metadata: item.messageMetadata, inFYIList: true, isRepliedFYI: isReplied,
+                               showsTypeBadge: onSharedCard)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture { open(item.key, place(of: item)) }

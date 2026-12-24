@@ -314,7 +314,9 @@ final class NativeAppLaunch {
                 includeInboxSortRows: arguments.contains("--harklight-test-inbox-sort"),
                 typingLoad: arguments.contains("--harklight-test-typing-load"),
                 digestCompression: arguments.contains("--harklight-test-digest-compression"),
-                acknowledgesFYIs: arguments.contains("--harklight-test-fyi-acknowledgement")) {
+                acknowledgesFYIs: arguments.contains("--harklight-test-fyi-acknowledgement") ||
+                    arguments.contains("--harklight-test-fyi-threads"),
+                threadGroups: arguments.contains("--harklight-test-fyi-threads")) {
                 if arguments.contains("--harklight-test-reset-digest-compression") {
                     UserDefaults.standard.removeObject(forKey: FYIList.compressionPreferenceKey)
                 }
@@ -2492,7 +2494,8 @@ extension NativeAppLaunch {
                                  includeInboxSortRows: Bool = false,
                                  typingLoad: Bool = false,
                                  digestCompression: Bool = false,
-                                 acknowledgesFYIs: Bool = false) throws -> LivePresentationStore {
+                                 acknowledgesFYIs: Bool = false,
+                                 threadGroups: Bool = false) throws -> LivePresentationStore {
         // Typing load: the bulk Inbox, one open Chat with a long history, and
         // the saved-actions file on disk, so typing exercises real saves.
         let includeBulk = includeBulk || typingLoad
@@ -2545,6 +2548,9 @@ extension NativeAppLaunch {
             ]}
             """#
         ]
+        if threadGroups {
+            pages = [fyiThreadGroupsTestPage]
+        }
         if includeProgress {
             pages.append(fyiProgressTestPage(progressPercent: progressPercent, progressSeen: progressSeen,
                                              progressTerminal: progressTerminal,
@@ -2616,6 +2622,39 @@ extension NativeAppLaunch {
         store.usesAcknowledgementInUITest = acknowledgesFYIs
         return store
     }
+
+    /// Two threads of two FYIs each and one lone FYI, all from one sender.
+    /// West trail has High priority; Island ferry's Urgent FYI is already
+    /// seen, so the newer Island ferry FYI and the lone FYI tie at Normal.
+    private static let fyiThreadGroupsTestPage: String = {
+        func item(_ id: String, _ title: String, _ body: String, minute: UInt64, thread: String?,
+                  level: String, seen: Bool, rank: String, kind: String? = nil) -> String {
+            let threadField = thread.map { #","thread":"\#($0)""# } ?? ""
+            let kindField = kind.map { #""message_kind":"\#($0)","# } ?? ""
+            return #"""
+            {"item_id":"\#(id)","rev":1,"sender":"fixture:park","request_revision":1,
+             "created_at_ms":\#(1_700_000_000_000 + minute * 60_000),"acknowledged":false,"seen":\#(seen),
+             "message":{"message_type":"fyi",\#(kindField)"title":"\#(title)","body":"\#(body)",
+                        "answer_ui":{"schema":"attention-client.actions/1","actions":[
+                            {"id":"seen","label":"Seen","kind":"value","value":{"acknowledgment":"seen"}}]}},
+             "files":[],"chat":{"started":false},
+             "rank":{"key":"\#(rank)","level":"\#(level)","section":"current"}\#(threadField)}
+            """#
+        }
+        let items = [
+            item("fyi-ferry-restored", "Ferry service restored", "The noon sailing will leave from Pier 2.",
+                 minute: 68, thread: "Island ferry service", level: "normal", seen: false, rank: "a", kind: "success"),
+            item("fyi-detour-map", "Detour map ready", "The new map shows the route around the bridge.",
+                 minute: 57, thread: "West trail detour", level: "normal", seen: false, rank: "b"),
+            item("fyi-ferry-canceled", "Morning ferry canceled", "High winds stopped the morning crossing.",
+                 minute: 32, thread: "Island ferry service", level: "now", seen: true, rank: "c"),
+            item("fyi-footbridge", "Footbridge closed", "Use the west trail until the bridge reopens.",
+                 minute: 25, thread: "West trail detour", level: "high", seen: false, rank: "d"),
+            item("fyi-field-guide", "Field guide printed", "Copies are at the visitor center.",
+                 minute: 0, thread: nil, level: "normal", seen: false, rank: "e", kind: "success")
+        ]
+        return #"{"rev":1,"counts":{"unresolved":5},"items":["# + items.joined(separator: ",") + "]}"
+    }()
 
     static func fyiBulkTestChanges(indices: Range<Int>, firstRevision: Int,
                                    openCount: Int, allSeen: Bool = false) -> [ServerModelV2Store.Change] {

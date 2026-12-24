@@ -19,6 +19,8 @@ struct MessageHeading: View {
     var metadata = MessageMetadataPresentation()
     var inFYIList = false
     var isRepliedFYI = false
+    /// An FYI on a shared thread card shows its type tint behind its icon.
+    var showsTypeBadge = false
     var detail: Detail? = nil
     @ScaledMetric(relativeTo: .caption) private var badgeScale: CGFloat = 1
     @Environment(\.colorScheme) private var colorScheme
@@ -61,6 +63,12 @@ struct MessageHeading: View {
             Image(systemName: metadata.iconRole(for: messageType).token.sfSymbol)
                 .harklightScaledSystemFont(size: inFYIList ? HarklightDesignSystem.shape(.fyiListTitleSymbolSize) : 22, weight: .medium, relativeTo: .headline)
                 .foregroundStyle(isRepliedFYI ? palette.secondary : palette.typeColor(messageType))
+                .padding(showsTypeBadge ? 3 : 0)
+                .background {
+                    if showsTypeBadge {
+                        RoundedRectangle(cornerRadius: 5).fill(palette.typeTint(messageType))
+                    }
+                }
                 .accessibilityHidden(true)
             titleText
                 .harklightType(inFYIList ? .inboxMessageTitle : .messageTitle, scalesWithMessageText: true)

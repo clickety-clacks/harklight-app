@@ -20,13 +20,15 @@ final class ReleaseNotesUITests: XCTestCase {
         app.launch()
         let newRelease = app.staticTexts["Version 1.0.1 · Build 681"]
         XCTAssertTrue(newRelease.waitForExistence(timeout: 10), app.debugDescription)
-        // What's New shows the newest five highlights; 1.0.1 has six, so its
-        // oldest one is left for Settings and nothing from 1.0 appears.
+        // What's New shows the newest five highlights; 1.0.1 has seven, so its
+        // two oldest are left for Settings and nothing from 1.0 appears.
+        XCTAssertTrue(app.staticTexts["FYIs from one thread share a card"].exists, app.debugDescription)
         XCTAssertTrue(app.staticTexts["Reopen a thread from its open message"].exists, app.debugDescription)
         XCTAssertTrue(app.staticTexts["Show a thread from an agent"].exists, app.debugDescription)
         XCTAssertTrue(app.staticTexts["See when Inbox is refreshing on iPad"].exists, app.debugDescription)
         XCTAssertTrue(app.staticTexts["Search by message ID"].exists, app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Show a message or Chat from an agent"].exists, app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Show a message or Chat from an agent"].exists,
+                       "The second-oldest 1.0.1 highlight is past the five-row What's New limit.")
         XCTAssertFalse(app.staticTexts["Chat stays available when you turn a large iPhone"].exists,
                        "The oldest 1.0.1 highlight is past the five-row What's New limit.")
         XCTAssertFalse(oldRelease.exists, app.debugDescription)
