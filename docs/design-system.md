@@ -185,6 +185,8 @@ THE prioritized list row SHALL show, top to bottom: the initials circle, sender 
 
 Replied uses the same row layout with a quieter treatment: titles, bodies and marks use `secondary`; action tiles and priority/selection fills use neutral `field`, with `line` priority edges and a `secondary` selection bar. The Seen FYIs card and the Replied FYI list use the same neutral treatment. Thread-group headers use `secondary` in Replied too. Failure and warning marks retain their semantic coral/amber colors so problems still stand out. Inbox and open message details keep their existing colors. All colors remain at full opacity; no new token is needed.
 
+In the FYI digest, FYIs from one thread share a stock List section drawn as one `group` card on `background`, with `line` hairlines between them, newest first. Each grouped row shows its type tint (`typeTint`) as a small badge behind its type icon. An FYI with no other FYI from its thread has a card of its own and keeps the ordinary row look. Every row keeps its own Seen and Acknowledge swipe actions. Priority order ranks a group by its highest unseen priority, breaking ties by its newest FYI, with fully seen groups last. Posted order ranks a group by its newest FYI. The Seen FYIs list keeps one ungrouped list on `panel`.
+
 Measured WCAG contrast for `secondary` on `background` is **8.69:1 light** and **13.42:1 dark**. On `field` composited over `background`, it is **9.29:1 light** and **12.10:1 dark**; even two stacked field fills (an initials badge on a neutral row/card) give **9.38:1 light** and **10.78:1 dark**. On `panel`, the FYI list surface, it is **9.40:1 light** and **11.33:1 dark**.
 
 ### C4. Open message [A2], [A3]
