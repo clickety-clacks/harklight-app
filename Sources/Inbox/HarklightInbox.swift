@@ -898,6 +898,17 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         let isReadOnly: Bool
     }
 
+    /// The open message and the thread it belongs to, so a thread that
+    /// arrives for the message already open can be told from a new pick.
+    private struct OpenMessageThread: Equatable {
+        let selection: InboxSelection?
+        let thread: InboxThreadID?
+    }
+
+    private var openMessageThread: OpenMessageThread {
+        OpenMessageThread(selection: selection, thread: threadID(for: selection))
+    }
+
     private var fyiRoutePresentation: FYIRoutePresentation? {
         conversationStore.map {
             FYIRoutePresentation(store: ObjectIdentifier($0), isReadOnly: $0.isReadOnly)
@@ -1348,6 +1359,21 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 navigation.openThread = navigation.compactThreadPath.last
             }
             reportVisibleDetailFocus()
+        }
+        // A message can join a thread while it is open. Show its thread and
+        // keep the message open.
+        .onChange(of: openMessageThread) { old, new in
+            guard old.selection == new.selection, old.thread == nil,
+                  let next = new.selection, let thread = new.thread else { return }
+            if usesThreadStack(layout) {
+                navigation.compactThreadPath = [thread]
+                navigation.compactThreadCurrentMessage = next
+            } else {
+                // The three columns replace the two; show the thread's, as a
+                // thread shown from an agent does.
+                navigation.threadColumnVisibility = .all
+            }
+            navigation.openThread = thread
         }
         .onChange(of: layout.horizontalSizeClass) { _, sizeClass in
             if sizeClass == .compact, selection != nil {
