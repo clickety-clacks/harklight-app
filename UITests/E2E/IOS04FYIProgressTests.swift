@@ -51,12 +51,18 @@ final class IOS04FYIProgressTests: XCTestCase {
                 .matching(identifier: "fyi-row-\(sent.itemID)")
                 .matching(NSPredicate(format: "label CONTAINS %@", sent.title)).firstMatch
         }
-        for row in rows { XCTAssertTrue(row.waitForExistence(timeout: E2EApp.timeout), phone.app.debugDescription) }
+        for row in rows.prefix(2) {
+            XCTAssertTrue(row.waitForExistence(timeout: E2EApp.timeout), phone.app.debugDescription)
+        }
         phone.attachScreen("fyi-group-sender-once")
         XCTAssertTrue(loneRow.label.contains("Garden Planner"), "A lone FYI shows its sender: \(loneRow.label)")
         XCTAssertTrue(rows[0].label.contains("Garden Planner"), "The card's first FYI shows its sender: \(rows[0].label)")
         XCTAssertFalse(rows[1].label.contains("Garden Planner"),
                        "The same sender as the FYI above isn't repeated: \(rows[1].label)")
+        // On a phone the card's last FYI can sit below the fold.
+        for _ in 0..<4 where !rows[2].exists { phone.app.collectionViews["fyi-list"].swipeUp() }
+        XCTAssertTrue(rows[2].waitForExistence(timeout: E2EApp.timeout), phone.app.debugDescription)
+        phone.attachScreen("fyi-group-sender-changes")
         XCTAssertTrue(rows[2].label.contains("Budget Reviewer"), "A different sender shows: \(rows[2].label)")
     }
 
