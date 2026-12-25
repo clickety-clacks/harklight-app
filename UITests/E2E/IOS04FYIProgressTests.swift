@@ -35,18 +35,22 @@ final class IOS04FYIProgressTests: XCTestCase {
         // A grouped FYI card shows a sender once: a later FYI from the same
         // sender as the one above leaves the sender out, a different sender
         // shows again, and a lone FYI keeps its sender.
-        let first = try agent.send("fyi", title: "Grouped FYI one", extra: ["--display-name", "Budget Reviewer"])
-        guard let thread = E2EUIAgent.find(first.raw, "thread") else {
+        let earliest = try agent.send("fyi", title: "Grouped FYI earliest", extra: ["--display-name", "Garden Planner"])
+        guard let thread = E2EUIAgent.find(earliest.raw, "thread") else {
             throw XCTSkip("does not apply: this Server gives a message no thread of its own")
         }
+        let first = try agent.send("fyi", title: "Grouped FYI one",
+                                   extra: ["--display-name", "Budget Reviewer", "--thread", thread])
         let second = try agent.send("fyi", title: "Grouped FYI two",
                                     extra: ["--display-name", "Garden Planner", "--thread", thread])
         let third = try agent.send("fyi", title: "Grouped FYI three",
                                    extra: ["--display-name", "Garden Planner", "--thread", thread])
         let lone = try agent.send("fyi", title: "Lone FYI", extra: ["--display-name", "Garden Planner"])
-        // Newest first: the lone FYI's card, then three, two and one on one card.
+        // Newest first: the lone card, then Garden, Garden, Budget, Garden.
         let loneRow = phone.fyiRow(lone)
-        let rows = [third, second, first].map { sent in
+        let sentRows = [third, second, first, earliest]
+        let list = phone.app.collectionViews["fyi-list"]
+        let rows = sentRows.map { sent in
             phone.app.collectionViews["fyi-list"].descendants(matching: .any)
                 .matching(identifier: "fyi-row-\(sent.itemID)")
                 .matching(NSPredicate(format: "label CONTAINS %@", sent.title)).firstMatch
@@ -64,6 +68,32 @@ final class IOS04FYIProgressTests: XCTestCase {
         XCTAssertTrue(rows[2].waitForExistence(timeout: E2EApp.timeout), phone.app.debugDescription)
         phone.attachScreen("fyi-group-sender-changes")
         XCTAssertTrue(rows[2].label.contains("Budget Reviewer"), "A different sender shows: \(rows[2].label)")
+
+        // Each FYI retains its own time, unread dot and snippet, including
+        // the row whose repeated sender header has been omitted.
+        for (index, row) in rows.enumerated() {
+            if index < 2 {
+                for _ in 0..<4 where !row.exists { list.swipeDown() }
+            } else {
+                for _ in 0..<4 where !row.exists { list.swipeUp() }
+            }
+            XCTAssertTrue(row.waitForExistence(timeout: E2EApp.timeout), phone.app.debugDescription)
+            XCTAssertNotNil(row.label.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression),
+                            "Every FYI keeps its timestamp: \(row.label)")
+            // SwiftUI exposes the dot and body as siblings of the heading,
+            // all carrying the row identifier (as in the Seen swipe journey).
+            let parts = list.descendants(matching: .any)
+                .matching(identifier: "fyi-row-\(sentRows[index].itemID)")
+            let unread = NSPredicate(format: "label == 'Unseen' OR label ENDSWITH ', Unseen' OR label CONTAINS ', Unseen,'")
+            XCTAssertTrue(parts.matching(unread).firstMatch.exists,
+                          "Every newly arrived FYI keeps its unread dot, including repeated-sender rows.")
+            XCTAssertTrue(parts.matching(
+                NSPredicate(format: "label CONTAINS %@", "e2e body")).firstMatch.exists,
+                          "Every FYI keeps its snippet.")
+        }
+        XCTAssertTrue(rows[3].label.contains("Garden Planner"),
+                      "A sender returning after a different sender shows its header again.")
+        phone.attachScreen("fyi-group-retained-metadata-and-returning-sender")
     }
 
     func testProgressSupersedeAndRetract() throws {
