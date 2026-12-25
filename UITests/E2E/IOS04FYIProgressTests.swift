@@ -107,6 +107,7 @@ final class IOS04FYIProgressTests: XCTestCase {
         phone.goBack()
 
         // The agent withdraws a message: the app marks it retracted.
+        revealInboxIfHidden(in: app)
         XCTAssertNotNil(phone.row(titled: withdrawn.title), "the message to be withdrawn arrives")
         try agent.run(["retract", "--item-id", withdrawn.itemID])
         // Retracted messages are gathered under a Retracted heading; the row says Retracted.

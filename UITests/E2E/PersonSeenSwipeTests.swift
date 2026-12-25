@@ -35,9 +35,12 @@ final class PersonSeenSwipeTests: XCTestCase {
             assertNoUnseenAction(on: messageRow, in: app)
         }
 
-        let digest = try XCTUnwrap(device.row(titled: fyi.title))
+        // The digest's generated summary can omit the title. Identify the
+        // digest by its control and the message inside it by exact item ID.
+        let digest = app.buttons["inbox-fyi"]
+        XCTAssertTrue(digest.waitForExistence(timeout: E2EApp.timeout), app.debugDescription)
         XCTAssertTrue(digest.label.contains("1 unseen") || app.staticTexts["1 unseen"].exists, app.debugDescription)
-        digest.tap()
+        device.tapScrolling(digest)
         let fyiList = app.collectionViews["fyi-list"]
         let fyiRow = fyiList.descendants(matching: .any)
             .matching(identifier: "fyi-row-\(fyi.itemID)").firstMatch
@@ -73,9 +76,10 @@ final class PersonSeenSwipeTests: XCTestCase {
         XCTAssertTrue(app.buttons["Acknowledge"].waitForExistence(timeout: 5),
                       "Changing person Seen keeps the sender-facing Acknowledge action.\n\(app.debugDescription)")
         device.goBack()
-        let returnedDigest = try XCTUnwrap(device.row(titled: fyi.title))
+        revealInboxIfHidden(in: app)
+        XCTAssertTrue(digest.waitForExistence(timeout: E2EApp.timeout), app.debugDescription)
         let unread = capabilities.unseen ? "1 unseen" : "0 unseen"
-        XCTAssertTrue(returnedDigest.label.contains(unread) || app.staticTexts[unread].exists,
+        XCTAssertTrue(digest.label.contains(unread) || app.staticTexts[unread].exists,
                       app.debugDescription)
         if !capabilities.unseen {
             print("E2E assertions: does not apply: regular and FYI Mark Unseen reversal; the enrolled app’s GET /v2/me (API \(capabilities.api)) did not advertise features.unseen. Seen and Acknowledge coverage passed.")
