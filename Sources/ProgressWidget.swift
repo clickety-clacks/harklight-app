@@ -227,6 +227,8 @@ struct ProgressWidgetSelection: Equatable {
     var step: Int?
     /// A step without a position is picked: no report is selected.
     var unplaced = false
+    /// The picked unplaced step's label, so a plan edit can't move the pick to another row.
+    var stepLabel: String?
     var index: Index = .none
     var expanded = false
 
@@ -244,9 +246,17 @@ struct ProgressWidget: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var selection: ProgressWidgetSelection {
-        if let chosen, chosen.report < model.reports.count,
-           chosen.step.map({ $0 < model.steps.count }) ?? true { return chosen }
-        return .latest(model)
+        // Steps are re-derived from the current plan, so a plan edit can't leave the
+        // highlight on a row that now holds a different step.
+        guard var current = chosen, current.report < model.reports.count else { return .latest(model) }
+        if current.unplaced {
+            guard let index = model.steps.firstIndex(where: { $0.text == current.stepLabel }),
+                  model.reports(of: index).isEmpty else { return .latest(model) }
+            current.step = index
+        } else {
+            current.step = model.step(for: model.reports[current.report])
+        }
+        return current
     }
 
     private var selected: ProgressWidgetReport { model.reports[selection.report] }
@@ -340,6 +350,7 @@ struct ProgressWidget: View {
         } else {
             update { selection in
                 selection.step = step
+                selection.stepLabel = model.steps[step].text
                 selection.unplaced = true
                 selection.index = .none
                 selection.expanded = false
