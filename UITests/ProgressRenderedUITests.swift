@@ -547,6 +547,18 @@ final class ProgressRenderedUITests: XCTestCase {
             XCTAssertFalse(detail.staticTexts["progress-widget-note-when"].exists)
             capture("progress-widget-older-\(mode)", app)
             app.terminate()
+
+            // Snapshots whose labels the plan no longer has: every report stays unassigned,
+            // and the current step takes no position from the latest one.
+            detail = open(8)
+            XCTAssertEqual(headline(detail), "Black screen: awaiting live check")
+            XCTAssertFalse(detail.staticTexts["progress-widget-note-step"].exists)
+            XCTAssertFalse(element(detail, "progress-plan-step-3").isSelected)
+            element(detail, "progress-plan-step-3").tap()
+            XCTAssertEqual(headline(detail), "Release & packaging")
+            XCTAssertEqual(detail.staticTexts["progress-widget-note-copy"].label, "No report has named this step yet.")
+            capture("progress-widget-renamed-\(mode)", app)
+            app.terminate()
         }
     }
 

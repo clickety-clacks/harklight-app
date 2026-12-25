@@ -266,6 +266,8 @@ enum ProgressWidgetCases {
         var snapshots = true
         /// The first reports kept only their width, as older items do.
         var widthOnlyPrefix = 0
+        /// Snapshots carry labels the plan no longer has, as after a rename.
+        var renamedStamps = false
         let reports: [Report]
     }
 
@@ -334,6 +336,9 @@ enum ProgressWidgetCases {
         // An older item: no step snapshots, and its first reports kept only their width.
         Case(title: "Surf Ace: earlier buildout", sender: "Surf Ace lead", blocked: "Waiting on the live-check go-ahead",
              steps: surfAceSteps, current: 3, snapshots: false, widthOnlyPrefix: 2, reports: surfAceReports),
+        // Every report is stamped, but with labels the renamed plan doesn't have.
+        Case(title: "Surf Ace: renamed steps", sender: "Surf Ace lead", blocked: "Waiting on the live-check go-ahead",
+             steps: surfAceSteps, current: 3, renamedStamps: true, reports: surfAceReports),
     ]
 
     static func add(to projection: inout ServerModelV2Store) throws {
@@ -360,7 +365,7 @@ enum ProgressWidgetCases {
                     segment["delta"] = percent - previous
                 }
                 if item.snapshots, let step {
-                    segment["step"] = item.steps[step]
+                    segment["step"] = item.renamedStamps ? "Earlier name of \(item.steps[step])" : item.steps[step]
                     segment["plan_revision"] = offset + 1
                 }
                 segments.append(segment)

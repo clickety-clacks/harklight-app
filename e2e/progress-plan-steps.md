@@ -34,9 +34,12 @@ When the Server records the plan's current step on each report (the optional
 `step` label, with `plan_revision`, on a segment; matched to the plan's steps
 exactly, and left unassigned when the label isn't in the list), each step marks its reports' positions, tapping
 a step opens its latest report, and scrubbing highlights the matching step.
-Older items and older Servers don't send it: then only the current step has a
-position (the latest report), and tapping another step says it has no linked
-report.
+A stamped label that isn't in the plan (a rename) leaves that report
+unassigned; the current step doesn't take its place. Only a latest report with
+no stamp at all gives the plan's current step a position, the current percent.
+Older items and older Servers send no stamps: then only the current step has a
+position, earlier reports stay unlinked, and tapping another step says it has
+no linked report.
 
 Each row keeps `progress-plan-step-N` inside `progress-plan`. VoiceOver reads
 the step text with the value "Done", "Current step" or "Current step,
@@ -49,6 +52,7 @@ blocked"; the picked step carries the selected trait.
   without a note offers the last earlier note.
 - A plan with no current step and nothing done: a plain numbered list.
 - No plan: the bar and note only.
+- Stamps that no longer match the plan: no step positions from them.
 - Reports that kept only their width use the end of their drawn segment and
   show no invented percent, change or time.
 

@@ -20,6 +20,9 @@ struct ProgressWidgetReport: Identifiable, Equatable {
     /// The plan step the Server recorded for this report, as an index into
     /// the widget's steps; nil when unrecorded or no longer in the plan.
     let step: Int?
+    /// The Server stamped a step label on this report, whether or not it
+    /// matches the plan.
+    var stamped = false
 }
 
 struct ProgressWidgetStep: Identifiable, Equatable {
@@ -52,7 +55,7 @@ struct ProgressWidgetModel: Equatable {
     let percent: Double
     let blockedReason: String?
     let currentStep: Int?
-    /// Some report carries the Server's step snapshot.
+    /// Some report carries the Server's step snapshot, matched or not.
     let linked: Bool
     /// The latest report that moved the bar backwards.
     let regression: Int?
@@ -87,7 +90,7 @@ struct ProgressWidgetModel: Equatable {
                 id: offset, position: isLast ? snapshot.percent : position, percent: percent, delta: delta,
                 time: visit.visitAt ?? (isLast ? snapshot.updatedAt : nil), stage: visit.stage,
                 note: nonBlank(visit.note) ?? (isLast ? nonBlank(snapshot.note) : nil),
-                step: index(of: visit.currentStep)))
+                step: index(of: visit.currentStep), stamped: visit.currentStep != nil))
             end = position
             previousPercent = percent
         }
@@ -96,7 +99,7 @@ struct ProgressWidgetModel: Equatable {
                                             time: snapshot.updatedAt, stage: snapshot.stage,
                                             note: nonBlank(snapshot.note), step: nil)]
         }
-        let linked = reports.contains { $0.step != nil }
+        let linked = reports.contains(where: \.stamped)
         let current = rows.firstIndex { $0.state == .current || $0.state == .blocked }
         self.reports = reports
         self.steps = steps
@@ -111,14 +114,17 @@ struct ProgressWidgetModel: Equatable {
         self.dueAt = dueAt
     }
 
-    /// The step a report belongs to. Without the Server's snapshots only the
-    /// latest report has a known step: the current one.
+    /// The step a report belongs to: its own snapshot when that matches the
+    /// plan. A stamped label that doesn't match leaves the report unassigned.
+    /// Only a latest report with no snapshot at all takes the plan's current
+    /// step, which says where the work is now.
     func step(for report: ProgressWidgetReport) -> Int? {
-        linked ? report.step : (report.id == last.id ? currentStep : nil)
+        if let step = report.step { return step }
+        return report.id == last.id && !report.stamped ? currentStep : nil
     }
 
     func reports(of step: Int) -> [ProgressWidgetReport] {
-        linked ? reports.filter { $0.step == step } : (step == currentStep ? [last] : [])
+        reports.filter { self.step(for: $0) == step }
     }
 
     /// The distinct bar positions of a step's reports, in arrival order.
