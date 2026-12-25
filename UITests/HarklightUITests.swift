@@ -967,14 +967,39 @@ final class HarklightUITests: XCTestCase {
         // A new editing session, including a fresh signup form, resolves its own placeholder.
         let placeholder = field.placeholderValue
         func observedText() -> String? {
-            guard let value = field.value as? String else { return nil }
+            let value: String?
+            if recovery != nil {
+                // An accessibility-bound WebKit element can briefly have no snapshot after typing.
+                // Query the same element with the throwing API so the waiter can try again.
+                guard let snapshot = try? field.snapshot(), snapshot.label == hostedSignupEmailLabel else {
+                    return nil
+                }
+                value = snapshot.value as? String
+            } else {
+                value = field.value as? String
+            }
+            guard let value else { return nil }
             return value == placeholder ? "" : value
+        }
+        func readObservedText() throws -> String {
+            if let observed = observedText() { return observed }
+            if recovery != nil {
+                // A miss on the read after a successful wait is also recoverable.
+                var observed: String?
+                let readable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    observed = observedText()
+                    return observed != nil
+                }, object: nil)
+                _ = XCTWaiter.wait(for: [readable], timeout: 5)
+                return try readText(observed)
+            }
+            return try readText(nil)
         }
         let readable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in observedText() != nil },
                                                  object: nil)
         _ = XCTWaiter.wait(for: [readable], timeout: 5)
         markSignupObservation("initial_read", stage: stage)
-        let initial = try readText(observedText())
+        let initial = try readObservedText()
         func typeEmailThroughFocus(_ recovery: SignupEmailRecovery, phase: String, presence: String) throws {
             recovery.used = true
             try requireHostedSignupEmail(field, in: app, focused: true)
@@ -985,7 +1010,7 @@ final class HarklightUITests: XCTestCase {
                                                     object: nil)
             _ = XCTWaiter.wait(for: [matched], timeout: 5)
             markSignupObservation("progressive_verify", stage: stage)
-            let observed = try readText(observedText())
+            let observed = try readObservedText()
             guard observed == text else {
                 throw SignupKeyboardFailure(category: mismatch(observed, expected: text), canRestart: false)
             }
@@ -1024,7 +1049,7 @@ final class HarklightUITests: XCTestCase {
             let target = expected
             for _ in 0..<2 {
                 markSignupObservation("progressive_read", stage: stage)
-                let observed = try readText(observedText())
+                let observed = try readObservedText()
                 if observed == target { break }
                 try require(target.hasPrefix(observed), "other-mismatch")
                 if let recovery, !recovery.injected, !observed.isEmpty,
@@ -1047,7 +1072,7 @@ final class HarklightUITests: XCTestCase {
                 if XCTWaiter.wait(for: [updated], timeout: 2) == .completed { break }
             }
             markSignupObservation("progressive_verify", stage: stage)
-            let observed = try readText(observedText())
+            let observed = try readObservedText()
             try require(observed == target, mismatch(observed, expected: target))
         }
     }
