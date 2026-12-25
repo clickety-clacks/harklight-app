@@ -3,9 +3,10 @@
 The Progress detail shows an agent's plan as ordinary text lines, the minimum
 effective difference from plain text. There is no "Plan" or "Current step"
 heading and no numbers. A done step has a small quiet checkmark in a leading
-column; every not-done step has a faint empty ring; the current step is semibold.
-When the bar is blocked, the current step is semibold with a small grey "blocked"
-after it, and VoiceOver says "Current step, blocked". No cards, fills, connecting line or colour: it uses only the
+column; the current step, the one being worked on, has a small indeterminate spinner
+in that column instead, and is semibold; every other not-done step has a faint empty ring.
+When the bar is blocked, the current step keeps the faint ring (it is not being worked
+on) and is semibold with a small grey "blocked" after it, and VoiceOver says "Current step, blocked". No cards, fills, connecting line or colour: it uses only the
 existing text and secondary tokens, so it follows light and dark. The coral
 "Blocked ·" line under the bar is unchanged.
 
@@ -23,7 +24,9 @@ Acceptance tests (isolated UI test host, no account or external send):
 - `HarklightConversationUITests/ProgressRenderedUITests/testProgressPlanStepsShowDoneAndCurrentMarks`
   (`--progress-plan-variants`): mid-progress with no done list; ten steps with steps done
   out of order, the current step among them and an unknown label; finished with a null
-  list; and an empty list (`--progress-plan-nothing-done`). Light and dark.
+  list; and an empty list (`--progress-plan-nothing-done`). Light and dark. In the
+  mid-progress case the current step's mark changes between screenshots a quarter
+  second apart (the spinner), while the done checkmark and upcoming ring do not.
   Screenshots: `progress-plan-steps-mid-<mode>`, `-ten-<mode>`, `-done-<mode>`.
 - `.../testProgressPlanEditsRefreshTheOpenDetailAndPreserveBlockedProgress`: the
   blocked state and a plan edit that moves the done/current marks.

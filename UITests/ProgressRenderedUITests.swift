@@ -393,6 +393,11 @@ final class ProgressRenderedUITests: XCTestCase {
             XCTAssertEqual(step(detail, 3).value as? String, "")
             XCTAssertEqual(step(detail, 4).value as? String, "")
             XCTAssertFalse(detail.staticTexts["progress-blocked-reason"].exists)
+            // The current step's mark spins; done checkmarks and upcoming rings stay still.
+            let marks = try markFrames([step(detail, 0), step(detail, 2), step(detail, 3)], app: app)
+            XCTAssertTrue(marks.contains { $0[1] != marks[0][1] }, "The current step shows a spinning indicator.")
+            XCTAssertTrue(marks.allSatisfy { $0[0] == marks[0][0] }, "A done step shows a still checkmark.")
+            XCTAssertTrue(marks.allSatisfy { $0[2] == marks[0][2] }, "An upcoming step shows a still ring.")
             capture("progress-plan-steps-mid-\(mode)", app)
             app.terminate()
 
@@ -446,6 +451,30 @@ final class ProgressRenderedUITests: XCTestCase {
         return try fractions.map { fraction in
             try XCTUnwrap(pixel(at: CGPoint(x: frame.minX + frame.width * fraction, y: frame.midY),
                                 screenshot: screenshot, app: app))
+        }
+    }
+
+    /// Each step's leading mark, read from four screenshots a quarter second apart.
+    private func markFrames(_ steps: [XCUIElement], app: XCUIApplication) throws -> [[Data]] {
+        try (0..<4).map { index in
+            if index > 0 { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
+            let image = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
+            let scale = CGFloat(image.width) / app.frame.width
+            return try steps.map { step in
+                let frame = step.frame
+                let mark = CGRect(x: frame.minX * scale, y: frame.minY * scale,
+                                  width: 18 * scale, height: min(frame.height, 22) * scale).integral
+                let crop = try XCTUnwrap(image.cropping(to: mark))
+                var bytes = [UInt8](repeating: 0, count: crop.width * crop.height * 4)
+                bytes.withUnsafeMutableBytes { buffer in
+                    let context = CGContext(data: buffer.baseAddress, width: crop.width, height: crop.height,
+                                            bitsPerComponent: 8, bytesPerRow: crop.width * 4,
+                                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+                    context?.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+                }
+                return Data(bytes)
+            }
         }
     }
 

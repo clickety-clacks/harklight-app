@@ -495,7 +495,14 @@ private struct ProgressDetailPlan: View {
     @ViewBuilder private func mark(_ state: ProgressPlanStepState) -> some View {
         switch state {
         case .done: Image(systemName: "checkmark").imageScale(.small).foregroundStyle(.hkSecondary)
-        case .current, .blocked, .upcoming:
+        case .current:
+            // The step being worked on spins in the checkmark's place; the
+            // column width and row height stay as they were.
+            Image(systemName: "checkmark").imageScale(.small).hidden()
+                .overlay(alignment: .leading) {
+                    ProgressView().progressViewStyle(.circular).controlSize(.mini).tint(HarklightColor(token: .secondary))
+                }
+        case .blocked, .upcoming:
             Image(systemName: "circle").imageScale(.small).foregroundStyle(.hkSecondary).opacity(0.5)
         }
     }
