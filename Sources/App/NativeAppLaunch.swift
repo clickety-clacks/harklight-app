@@ -2620,6 +2620,7 @@ extension NativeAppLaunch {
         try repo.restoreCachedServerState(cached, context: context)
         let store = try LivePresentationStore(store: repo, context: context)
         store.usesAcknowledgementInUITest = acknowledgesFYIs
+        store.marksViewedLocallyInUITest = ProcessInfo.processInfo.arguments.contains("--harklight-test-viewed-on-open")
         return store
     }
 

@@ -1673,10 +1673,41 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertTrue(fyiHeading("Detour map ready", in: list).exists)
     }
 
-    private func launchFYIThreads(appearance: String = "light") -> XCUIApplication {
+    func testReproOpenGroupedFYIs() {
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        var failures: [String] = []
+        for attempt in 0..<6 {
+            let app = launchFYIThreads(extraArguments: ["--harklight-test-viewed-on-open"])
+            let list = app.collectionViews["fyi-list"]
+            XCTAssertTrue(fyiHeading("Footbridge closed", in: list).waitForExistence(timeout: 5), app.debugDescription)
+            for title in ["Ferry service restored", "Detour map ready", "Footbridge closed", "Field guide printed"] {
+                let item = fyiHeading(title, in: list)
+                XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+                item.tap()
+                let heading = app.buttons["request-heading"]
+                let shown = heading.wait(for: \.isHittable, toEqual: true, timeout: 4) && heading.label.contains(title)
+                sleep(1)
+                let settled = heading.exists && heading.isHittable && heading.label.contains(title)
+                let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                shot.name = "fyi-\(attempt)-\(title)-\(shown)-\(settled)"; shot.lifetime = .keepAlways; add(shot)
+                if !shown || !settled {
+                    failures.append("attempt \(attempt) \(title) shown \(shown) settled \(settled)")
+                    print("REPRO-BLANK \(title)\n\(app.debugDescription)")
+                    break
+                }
+                let back = app.navigationBars.buttons["FYIs"].firstMatch
+                if back.exists { back.tap() }
+                XCTAssertTrue(app.buttons["fyi-sort"].waitForExistence(timeout: 5), app.debugDescription)
+            }
+            app.terminate()
+        }
+        XCTAssertTrue(failures.isEmpty, failures.joined(separator: ", "))
+    }
+
+    private func launchFYIThreads(appearance: String = "light", extraArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--harklight-test-fyi-list", "--harklight-test-fyi-threads",
-                               "--harklight-message-kind-acceptance"]
+                               "--harklight-message-kind-acceptance"] + extraArguments
         app.launchEnvironment["HARKLIGHT_MESSAGE_KIND_TEST_APPEARANCE"] = appearance
         app.launch()
         openFYIListIfNeeded(app)
