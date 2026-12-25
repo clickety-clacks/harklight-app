@@ -1519,6 +1519,12 @@
           "symbol": "progress.indicator",
           "title": "See which step is being worked on",
           "detail": "In a Progress message’s plan, the step being worked on shows a small spinner. Done steps keep their checkmark."
+        },
+        {
+          "id": "fyi-group-sender-once",
+          "symbol": "rectangle.stack",
+          "title": "Less repetition in grouped FYI cards",
+          "detail": "When several FYIs in a card come from the same sender, the sender’s name shows once."
         }
       ]
     }

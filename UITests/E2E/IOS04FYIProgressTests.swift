@@ -31,6 +31,33 @@ final class IOS04FYIProgressTests: XCTestCase {
             XCTAssertTrue(card.buttons["copy-message-id"].exists)
             phone.goBack()
         }
+
+        // A grouped FYI card shows a sender once: a later FYI from the same
+        // sender as the one above leaves the sender out, a different sender
+        // shows again, and a lone FYI keeps its sender.
+        let first = try agent.send("fyi", title: "Grouped FYI one", extra: ["--display-name", "Budget Reviewer"])
+        guard let thread = E2EUIAgent.find(first.raw, "thread") else {
+            throw XCTSkip("does not apply: this Server gives a message no thread of its own")
+        }
+        let second = try agent.send("fyi", title: "Grouped FYI two",
+                                    extra: ["--display-name", "Garden Planner", "--thread", thread])
+        let third = try agent.send("fyi", title: "Grouped FYI three",
+                                   extra: ["--display-name", "Garden Planner", "--thread", thread])
+        let lone = try agent.send("fyi", title: "Lone FYI", extra: ["--display-name", "Garden Planner"])
+        // Newest first: the lone FYI's card, then three, two and one on one card.
+        let loneRow = phone.fyiRow(lone)
+        let rows = [third, second, first].map { sent in
+            phone.app.collectionViews["fyi-list"].descendants(matching: .any)
+                .matching(identifier: "fyi-row-\(sent.itemID)")
+                .matching(NSPredicate(format: "label CONTAINS %@", sent.title)).firstMatch
+        }
+        for row in rows { XCTAssertTrue(row.waitForExistence(timeout: E2EApp.timeout), phone.app.debugDescription) }
+        phone.attachScreen("fyi-group-sender-once")
+        XCTAssertTrue(loneRow.label.contains("Garden Planner"), "A lone FYI shows its sender: \(loneRow.label)")
+        XCTAssertTrue(rows[0].label.contains("Garden Planner"), "The card's first FYI shows its sender: \(rows[0].label)")
+        XCTAssertFalse(rows[1].label.contains("Garden Planner"),
+                       "The same sender as the FYI above isn't repeated: \(rows[1].label)")
+        XCTAssertTrue(rows[2].label.contains("Budget Reviewer"), "A different sender shows: \(rows[2].label)")
     }
 
     func testProgressSupersedeAndRetract() throws {

@@ -21,6 +21,9 @@ struct MessageHeading: View {
     var isRepliedFYI = false
     /// An FYI on a shared thread card shows its type tint behind its icon.
     var showsTypeBadge = false
+    /// False on a shared FYI card when the item above has the same sender:
+    /// the title row carries the timestamp and the sender isn't repeated.
+    var showsSender = true
     var detail: Detail? = nil
     @ScaledMetric(relativeTo: .caption) private var badgeScale: CGFloat = 1
     @Environment(\.colorScheme) private var colorScheme
@@ -96,6 +99,17 @@ struct MessageHeading: View {
                     bylineIdentity
                 }
             }
+        } else if !showsSender {
+            HStack(alignment: .firstTextBaseline, spacing: HarklightDesignSystem.shape(.fyiListBylineGap)) {
+                titleLine
+                Spacer(minLength: 0)
+                if let createdAt {
+                    Text(InboxFriendlyDate.detailLabel(for: createdAt))
+                        .harklightType(.rowTime)
+                        .foregroundStyle(palette.label)
+                }
+            }
+            .accessibilityElement(children: .combine)
         } else {
             VStack(alignment: .leading, spacing: inFYIList ? HarklightDesignSystem.shape(.fyiListHeadingStackSpacing) : 6) {
                 HStack(spacing: inFYIList ? HarklightDesignSystem.shape(.fyiListBylineGap) : 8) {

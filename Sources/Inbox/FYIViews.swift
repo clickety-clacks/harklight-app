@@ -534,9 +534,10 @@ struct FYIList: View {
                     // FYIs from one thread share a section's card on the page.
                     ForEach(FYIThreadGroup.sections(shown)) { group in
                         Section {
-                            ForEach(group.rows) { item in
+                            ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, item in
                                 fyiRow(item, foregroundColor: palette.text, phase: phases[item.id],
-                                       onSharedCard: group.rows.count > 1)
+                                       onSharedCard: group.rows.count > 1,
+                                       showsSender: index == 0 || !item.hasSameSender(as: group.rows[index - 1]))
                             }
                         }
                         .listRowBackground(Rectangle().fill(.hkGroup))
@@ -628,17 +629,19 @@ struct FYIList: View {
     }
 
     private func fyiRow(_ item: InboxRequestRow, foregroundColor: Color, phase: InboxRowAnimationPhase?,
-                        onSharedCard: Bool = false) -> some View {
+                        onSharedCard: Bool = false, showsSender: Bool = true) -> some View {
         let actions = item.fyiRowActions(isLive: activeFYIsOnly, isReplied: isReplied)
         let supportsCollapse = canCollapse(item)
         let collapsing = supportsCollapse && phase == .removingPendingAction
         return Group {
             if supportsCollapse {
                 FYIDigestRowHeight(collapsing: collapsing) {
-                    fyiRowContent(item, foregroundColor: foregroundColor, onSharedCard: onSharedCard)
+                    fyiRowContent(item, foregroundColor: foregroundColor, onSharedCard: onSharedCard,
+                                  showsSender: showsSender)
                 }
             } else {
-                fyiRowContent(item, foregroundColor: foregroundColor, onSharedCard: onSharedCard)
+                fyiRowContent(item, foregroundColor: foregroundColor, onSharedCard: onSharedCard,
+                                  showsSender: showsSender)
             }
         }
         .listRowInsets(.vertical, collapsing ? 0 : nil)
@@ -663,21 +666,28 @@ struct FYIList: View {
         .inboxRowMotion(shrinking: phase != nil)
     }
 
-    private func fyiRowContent(_ item: InboxRequestRow, foregroundColor: Color, onSharedCard: Bool) -> some View {
+    private func fyiRowContent(_ item: InboxRequestRow, foregroundColor: Color, onSharedCard: Bool,
+                               showsSender: Bool) -> some View {
         VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.fyiListRowSpacing)) {
-            HStack(alignment: .top) {
+            HStack(alignment: showsSender ? .top : .firstTextBaseline) {
                 MessageHeading(sender: item.senderLine, initials: item.displayInitials,
                                title: item.title, createdAt: item.postedAt,
                                messageType: item.resolvedMessageType,
                                metadata: item.messageMetadata, inFYIList: true, isRepliedFYI: isReplied,
-                               showsTypeBadge: onSharedCard)
+                               showsTypeBadge: onSharedCard, showsSender: showsSender)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture { open(item.key, place(of: item)) }
                 if item.showsUnseenMark {
-                    // Centered on the sender line.
-                    UnseenDot(isReplied: isReplied)
-                        .frame(height: HarklightDesignSystem.shape(.rowInitials))
+                    if showsSender {
+                        // Centered on the sender line.
+                        UnseenDot(isReplied: isReplied)
+                            .frame(height: HarklightDesignSystem.shape(.rowInitials))
+                    } else {
+                        // Beside the timestamp on the title row.
+                        UnseenDot(isReplied: isReplied)
+                            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                    }
                 }
             }
             // FYI rows carry no High mark, so they only ever show a mark already set.
