@@ -234,6 +234,18 @@ final class IOS04FYIProgressTests: XCTestCase {
         XCTAssertEqual(headline(detail), "Review")
         detail.buttons["progress-widget-history"].tap()
         XCTAssertTrue(any(detail, "progress-widget-entry-0").waitForExistence(timeout: 5), "the index lists every report")
+        detail.buttons["progress-widget-log-close"].tap()
+        // A plan-only reorder while this report is selected must keep its step identity.
+        try agent.run(["progress", "--session", session, "--request", progress.itemID,
+                       "--progress-plan-json",
+                       "{\"steps\":[\"Review the results\",\"Agree the scope\",\"Build the importer\"],\"current_step\":\"Review the results\"}"])
+        try eventually("the reordered plan reaches the open detail") {
+            any(detail, "progress-plan-step-0").label == steps[2]
+        }
+        XCTAssertTrue(any(detail, "progress-plan-step-0").isSelected,
+                      "The selected report follows its step label through a plan reorder")
+        XCTAssertFalse(any(detail, "progress-plan-step-2").isSelected)
+        XCTAssertEqual(headline(detail), "Review")
         phone.goBack()
 
         // Earlier reports stay unassigned even when a plan is added later.
