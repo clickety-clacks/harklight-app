@@ -757,6 +757,63 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertLessThan(asks[1].frame.minY, positions[2])
     }
 
+    /// Scratch repro: tap messages inside an open thread, Back, tap again, at varied timing.
+    func testReproTapThreadMembers() throws {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let titles = ["thread-next": "Workshop agenda", "thread-seen": "Workshop reminder", "thread-open": "Workshop update",
+                      "thread-answered": "Workshop confirmation"]
+        let order = ["thread-next", "thread-seen", "thread-answered", "thread-open", "thread-next", "thread-open"]
+        var failures: [String] = []
+        var checks = 0
+        for attempt in 0..<8 {
+            if isPad { XCUIDevice.shared.orientation = attempt % 2 == 0 ? .landscapeLeft : .portrait }
+            else { XCUIDevice.shared.orientation = .portrait }
+            let extra = attempt % 2 == 0 ? ["--harklight-test-viewed-on-open"] : []
+            let app = launch(extraArguments: extra)
+            open("thread-open", in: app)
+            let heading = app.buttons["request-heading"]
+            XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription)
+            if !isPad { goBack(in: app) }
+            for (step, member) in order.enumerated() {
+                let thread = threadList(in: app)
+                if isPad && !row(member, in: thread).isHittable {
+                    // Portrait: the thread column may be hidden; bring it back.
+                    let back = app.buttons.matching(identifier: "BackButton").firstMatch
+                    if back.exists && back.isHittable { back.tap() }
+                    else if app.buttons["Show Sidebar"].firstMatch.exists { app.buttons["Show Sidebar"].firstMatch.tap() }
+                }
+                let item = row(member, in: thread)
+                // Timing: tap as soon as it can be hit, or after the list settles.
+                let deadline = Date().addingTimeInterval(6)
+                while Date() < deadline, !(item.exists && item.isHittable) {}
+                if (attempt + step) % 3 == 2 { usleep(700_000) }
+                guard item.exists, item.isHittable else {
+                    capture("member-\(attempt)-\(step)-unreachable")
+                    failures.append("attempt \(attempt) step \(step) \(member) unreachable")
+                    break
+                }
+                item.tap()
+                checks += 1
+                let shown = heading.wait(for: \.isHittable, toEqual: true, timeout: 4)
+                    && heading.label.contains(titles[member]!)
+                if !shown || (attempt == 0 && step < 2) { capture("member-\(attempt)-\(step)-\(member)-\(shown)") }
+                if !shown {
+                    failures.append("attempt \(attempt) step \(step) \(member) heading=\(heading.exists ? heading.label : "none")")
+                    print("REPRO-BLANK attempt \(attempt) step \(step) \(member)\n\(app.debugDescription)")
+                    break
+                }
+                if !isPad {
+                    // Back quickly, sometimes before the push settles.
+                    if (attempt + step) % 2 == 0 { usleep(150_000) } else { usleep(900_000) }
+                    goBack(in: app)
+                }
+            }
+            app.terminate()
+        }
+        print("REPRO-CHECKS \(checks) failures \(failures.count)")
+        XCTAssertTrue(failures.isEmpty, failures.joined(separator: ", "))
+    }
+
     private func launch(appearance: String = "light",
                         scenario: String = "--harklight-test-thread-navigation",
                         extraArguments: [String] = []) -> XCUIApplication {
