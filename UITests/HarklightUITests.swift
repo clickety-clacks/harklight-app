@@ -896,15 +896,6 @@ final class HarklightUITests: XCTestCase {
             guard let value = field.value as? String else { return nil }
             return value == placeholder ? "" : value
         }
-        let readable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                    observed = observedText()
-                    return observed != nil
-                }, object: nil)
-                _ = XCTWaiter.wait(for: [readable], timeout: 5)
-                return try readText(observed)
-            }
-            return try readText(nil)
-        }
         let readable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in observedText() != nil },
                                                  object: nil)
         _ = XCTWaiter.wait(for: [readable], timeout: 5)
