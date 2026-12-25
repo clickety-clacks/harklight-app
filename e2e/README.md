@@ -92,6 +92,11 @@ local stand-in for the ranking provider (`lib/ranker.mjs`) gives them. They need
 | IOS-10 the open message joins a thread (a Server that gives each message its own thread): it stays open and shows its thread as a picked threaded message does, on iPhone, iPad and an unfolded Duo | `inbox` |
 | UP-03 a Server upgrade keeps messages, answers and chat; an app update keeps the account and messages | `upgrade` |
 
+The IOS-04 widget journey requires a Server that records `step` and
+`plan_revision` on new Progress segments. It also sends reports before adding
+a plan to exercise absent snapshots. It verifies note selection, step
+highlighting on the bar, and active-step spinner motion.
+
 `upgrade` belongs to version cell C and is never part of `all`. A cell C leg
 gets one input: `HARKLIGHT_E2E_UPGRADE_SERVER_PACKAGE` runs the Server upgrade,
 `HARKLIGHT_E2E_CELL=C` with `HARKLIGHT_E2E_PREVIOUS_APP_COMMIT` runs the app

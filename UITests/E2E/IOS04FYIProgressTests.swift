@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 /// IOS-04: progress from arrival to dismissal, a message replaced by a newer
 /// one, and a message the agent withdraws (area: fyi-progress).
@@ -128,8 +129,8 @@ final class IOS04FYIProgressTests: XCTestCase {
 
     /// The Progress detail widget against a real Server: the latest note under the bar,
     /// scrubbing to an earlier report, tapping plan steps, and the one-report fallback.
-    /// A Server that records each report's step links the earlier step to its report;
-    /// one that doesn't (today's releases) leaves that step without a position.
+    /// Run against a Server with per-report step snapshots. The same journey also
+    /// sends reports before adding a plan, proving the absent-snapshot fallback.
     func testProgressWidgetScrubsReportsAndPicksSteps() throws {
         let driver = try E2EDriver.connect()
         let agent = try driver.enrollAgent("ios04-widget")
@@ -143,10 +144,28 @@ final class IOS04FYIProgressTests: XCTestCase {
             "--progress-plan-json", plan(0)])
         let session = try XCTUnwrap(E2EUIAgent.find(progress.raw, "session") ?? E2EUIAgent.find(progress.raw, "session_id"),
                                     "the progress send returned its session")
+        try agent.run(["progress", "--session", session, "--request", progress.itemID, "--percent", "20",
+                       "--stage", "Scope refined", "--note", "The scope is ready to build.", "--progress-plan-json", plan(0)])
         try agent.run(["progress", "--session", session, "--request", progress.itemID, "--percent", "40",
                        "--stage", "Build", "--note", "The importer reads every file.", "--progress-plan-json", plan(1)])
         try agent.run(["progress", "--session", session, "--request", progress.itemID, "--percent", "70",
                        "--stage", "Review", "--note", "Checking the imported results.", "--progress-plan-json", plan(2)])
+        // A plan-only edit must not invent links for previously sent reports.
+        let legacy = try agent.send("progress", title: "IOS-04 unlinked reports", extra: [
+            "--progress", "10", "--progress-stage", "Earlier", "--progress-note", "Before a plan existed."])
+        let legacySession = try XCTUnwrap(E2EUIAgent.find(legacy.raw, "session") ?? E2EUIAgent.find(legacy.raw, "session_id"))
+        try agent.run(["progress", "--session", legacySession, "--request", legacy.itemID,
+                       "--percent", "40", "--stage", "Later", "--note", "Still without a plan."])
+        try agent.run(["progress", "--session", legacySession, "--request", legacy.itemID,
+                       "--progress-plan-json", plan(2)])
+        let renamed = try agent.send("progress", title: "IOS-04 renamed step", extra: [
+            "--progress", "15", "--progress-stage", "Original scope",
+            "--progress-plan-json", "{\"steps\":[\"Original label\"],\"current_step\":\"Original label\"}"])
+        let renamedSession = try XCTUnwrap(E2EUIAgent.find(renamed.raw, "session") ?? E2EUIAgent.find(renamed.raw, "session_id"))
+        try agent.run(["progress", "--session", renamedSession, "--request", renamed.itemID,
+                       "--percent", "25", "--stage", "Original work"])
+        try agent.run(["progress", "--session", renamedSession, "--request", renamed.itemID,
+                       "--progress-plan-json", plan(2)])
         let single = try agent.send("progress", title: "IOS-04 one report \(driver.run)",
                                     extra: ["--progress", "35", "--progress-stage", "Reading"])
 
@@ -179,29 +198,70 @@ final class IOS04FYIProgressTests: XCTestCase {
         XCTAssertFalse(any(detail, "progress-widget-log").exists, "earlier reports stay hidden until asked for")
         XCTAssertEqual(any(detail, "progress-plan-step-2").value as? String, "Current step")
         XCTAssertEqual(any(detail, "progress-plan-step-0").value as? String, "Done")
+        let stepsUI = (0..<3).map { any(detail, "progress-plan-step-\($0)") }
+        XCTAssertTrue(stepsUI.allSatisfy(\.exists), "Every plan step remains visible")
+        let marks = try markFrames(stepsUI, app: app)
+        XCTAssertTrue(marks.contains { $0[2] != marks[0][2] }, "The active step spins")
+        XCTAssertTrue(marks.allSatisfy { $0[0] == marks[0][0] }, "The done step stays still")
         phone.attachScreen("progress-widget-latest")
 
-        // Scrub the bar back to the 40% report.
+        // Keep the first point, away from the selected pin, to verify its highlight.
         let bar = any(detail, "progress-widget-bar")
+        let unselectedPoint = try reportPoint(bar, fraction: 0.1, app: app)
+        // Scrub the bar back to the 40% report.
         bar.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: bar.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)))
         XCTAssertEqual(headline(detail), "Build")
-        XCTAssertTrue((bar.value as? String ?? "").hasPrefix("Update 2 of 3"), "\(bar.value ?? "")")
+        XCTAssertEqual(detail.staticTexts["progress-widget-note-copy"].label, "The importer reads every file.")
+        XCTAssertTrue(stepsUI[1].isSelected, "Scrubbing highlights the matching step")
+        XCTAssertFalse(stepsUI[0].isSelected)
+        XCTAssertFalse(stepsUI[2].isSelected)
+        XCTAssertTrue((bar.value as? String ?? "").hasPrefix("Update 3 of 4"), "\(bar.value ?? "")")
         phone.attachScreen("progress-widget-scrubbed")
 
-        // A finished step: its own report when the Server recorded links, otherwise no position.
+        // A finished step selects its own linked report, never a fallback heading.
         any(detail, "progress-plan-step-0").tap()
-        let firstStep = headline(detail)
-        XCTAssertTrue(firstStep == "Scope" || firstStep == steps[0], firstStep)
-        if firstStep == steps[0] {
-            XCTAssertTrue(detail.staticTexts["progress-widget-note-copy"].label.contains("weren’t linked to the plan"))
-        }
+        XCTAssertEqual(headline(detail), "Scope refined", "The Server must record step snapshots for this journey")
+        XCTAssertEqual(detail.staticTexts["progress-widget-note-copy"].label, "The scope is ready to build.")
+        XCTAssertTrue(stepsUI[0].isSelected)
+        XCTAssertFalse(stepsUI[1].isSelected)
+        XCTAssertTrue((bar.value as? String ?? "").hasPrefix("Update 2 of 4, 20 percent"))
+        XCTAssertNotEqual(try reportPoint(bar, fraction: 0.1, app: app), unselectedPoint,
+                          "Tapping a step highlights its other observed point on the bar")
         phone.attachScreen("progress-widget-step")
         // The current step opens the latest report.
         any(detail, "progress-plan-step-2").tap()
         XCTAssertEqual(headline(detail), "Review")
         detail.buttons["progress-widget-history"].tap()
         XCTAssertTrue(any(detail, "progress-widget-entry-0").waitForExistence(timeout: 5), "the index lists every report")
+        phone.goBack()
+
+        // Earlier reports stay unassigned even when a plan is added later.
+        detail = try openProgress(legacy)
+        XCTAssertTrue(any(detail, "progress-plan-step-2").isSelected,
+                      "With absent snapshots, only the current step gets the latest position")
+        any(detail, "progress-plan-step-0").tap()
+        XCTAssertEqual(headline(detail), steps[0])
+        XCTAssertTrue(detail.staticTexts["progress-widget-note-copy"].label.contains("weren’t linked to the plan"))
+        let legacyBar = any(detail, "progress-widget-bar")
+        legacyBar.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: legacyBar.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
+        XCTAssertEqual(headline(detail), "Earlier")
+        XCTAssertEqual(detail.staticTexts["progress-widget-note-copy"].label, "Before a plan existed.")
+        XCTAssertTrue((legacyBar.value as? String ?? "").hasPrefix("Update 1 of 2"),
+                      "Adding a plan alone creates no report")
+        XCTAssertTrue((0..<3).allSatisfy { !any(detail, "progress-plan-step-\($0)").isSelected },
+                      "A report without a snapshot is not assigned to a step")
+        phone.attachScreen("progress-widget-unlinked")
+        phone.goBack()
+
+        // A renamed snapshot is distinct from an absent snapshot: no invented position.
+        detail = try openProgress(renamed)
+        XCTAssertTrue((0..<3).allSatisfy { !any(detail, "progress-plan-step-\($0)").isSelected })
+        any(detail, "progress-plan-step-2").tap()
+        XCTAssertEqual(headline(detail), steps[2], "The unmatched latest report is not assigned to the current step")
+        XCTAssertEqual(detail.staticTexts["progress-widget-note-copy"].label, "No report has named this step yet.")
+        phone.attachScreen("progress-widget-renamed")
         phone.goBack()
 
         // One report: no history controls and no note panel.
@@ -211,4 +271,40 @@ final class IOS04FYIProgressTests: XCTestCase {
         XCTAssertFalse(detail.buttons["progress-widget-history"].exists)
         phone.attachScreen("progress-widget-one-report")
     }
+
+    /// A small crop around a report point, excluding the selection pin at other reports.
+    private func reportPoint(_ bar: XCUIElement, fraction: CGFloat, app: XCUIApplication) throws -> Data {
+        let image = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
+        let scale = CGFloat(image.width) / app.frame.width
+        let frame = bar.frame
+        let region = CGRect(x: (frame.minX + frame.width * fraction - 4) * scale,
+                            y: (frame.midY - 4) * scale, width: 8 * scale, height: 8 * scale).integral
+        let crop = try XCTUnwrap(image.cropping(to: region))
+        return try XCTUnwrap(UIImage(cgImage: crop).pngData())
+    }
+
+    /// Each step's leading mark, read from four screenshots a quarter second apart.
+    private func markFrames(_ steps: [XCUIElement], app: XCUIApplication) throws -> [[Data]] {
+        try (0..<4).map { index in
+            if index > 0 { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
+            let image = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
+            let scale = CGFloat(image.width) / app.frame.width
+            return try steps.map { step in
+                let frame = step.frame
+                let mark = CGRect(x: frame.minX * scale, y: frame.minY * scale,
+                                  width: 24 * scale, height: min(frame.height, 36) * scale).integral
+                let crop = try XCTUnwrap(image.cropping(to: mark))
+                var bytes = [UInt8](repeating: 0, count: crop.width * crop.height * 4)
+                bytes.withUnsafeMutableBytes { buffer in
+                    let context = CGContext(data: buffer.baseAddress, width: crop.width, height: crop.height,
+                                            bitsPerComponent: 8, bytesPerRow: crop.width * 4,
+                                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+                    context?.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+                }
+                return Data(bytes)
+            }
+        }
+    }
+
 }
