@@ -84,7 +84,7 @@ def export_recovery_boundary(log, destination):
 
 def export_recovery_input(log, destination):
     marker = re.compile(
-        r"Hosted auth recovery input: email phase=(initial|restart|mid-entry) keyboard=(present|absent|injected-absent)")
+        r"Hosted auth email entry: (immediate) keyboard=(present|absent)")
     for line in reversed(log.splitlines()):
         match = marker.fullmatch(line)
         if match:

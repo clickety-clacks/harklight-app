@@ -599,7 +599,6 @@ final class HarklightUITests: XCTestCase {
 
     // XCTest-only faults used by the isolated no-card qualification.
     private enum SignupKeyboardProbe: String {
-        case initial, partial, freshFormUnavailable, freshFocusUnavailable, mismatch
         case codeFocusUnavailable, codePartial, codeUnreadable, codeMismatch
 
         var expectedCodeFailure: String? {
@@ -616,29 +615,6 @@ final class HarklightUITests: XCTestCase {
     private struct SignupKeyboardFailure: Error {
         let category: String
         let canRestart: Bool
-    }
-
-    private final class SignupEmailRecovery {
-        let probe: SignupKeyboardProbe?
-        let offer: XCUIElement
-        var used = false
-        var injected = false
-
-        init(probe: SignupKeyboardProbe?, offer: XCUIElement) {
-            self.probe = probe
-            self.offer = offer
-        }
-
-        func dismissKeyboard(in app: XCUIApplication) throws {
-            let keyboard = app.keyboards.firstMatch
-            _ = try XCTUnwrap(keyboard.waitForExistence(timeout: 5) ? true : nil,
-                             "Isolated probe could not establish the software keyboard before dismissal.")
-            offer.tap()
-            let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
-                                                   object: keyboard)
-            _ = try XCTUnwrap(XCTWaiter.wait(for: [hidden], timeout: 5) == .completed ? true : nil,
-                             "Isolated probe could not dismiss the software keyboard.")
-        }
     }
 
     private let hostedSignupEmailLabel = "Email address for Harklight"
@@ -754,55 +730,13 @@ final class HarklightUITests: XCTestCase {
                               "The expected signup offer must accept the Personal Terms.")
             attachScreenshot("Hosted release offer", from: app)
 
-            let recovery = SignupEmailRecovery(probe: probe, offer: offer)
-            let expectedFailure = probe == .freshFormUnavailable || probe == .freshFocusUnavailable
-                || probe == .mismatch
-            var originalCategory: String?
             do {
-                let email: XCUIElement
-                do {
-                    let initial = try bindHostedSignupEmail(in: app)
-                    try enterHostedField(initial, text: emailAddress, stage: "email", in: app, recovery: recovery)
-                    email = initial
-                } catch let loss as SignupKeyboardFailure where loss.canRestart {
-                    originalCategory = loss.category
-                    recovery.used = true
-                    print("Hosted auth recovery boundary: email pre-relaunch")
-                    app.terminate()
-                    app.launch()
-                    let signIn = app.textFields["sign-in-email"]
-                    let signupButton = app.buttons["hosted-sign-up"]
-                    guard probe != .freshFormUnavailable,
-                          signIn.waitForExistence(timeout: 15), signupButton.isHittable,
-                          !web.firstMatch.exists,
-                          showSignupBrowser(in: app), acceptTerms(capture: false) else {
-                        throw SignupKeyboardFailure(category: "restart-unavailable", canRestart: false)
-                    }
-                    let fresh = try bindHostedSignupEmail(in: app)
-                    try enterHostedField(fresh, text: emailAddress, stage: "email", in: app,
-                                         recovery: recovery, freshForm: true)
-                    email = fresh
-                }
+                let email = try bindHostedSignupEmail(in: app)
+                try enterHostedSignupEmail(email, text: emailAddress, in: app)
                 try requireHostedSignupEmail(email, in: app, focused: true)
             } catch let failure as SignupKeyboardFailure {
-                if expectedFailure {
-                    switch probe {
-                    case .freshFormUnavailable: XCTAssertEqual(failure.category, "restart-unavailable")
-                    case .freshFocusUnavailable: XCTAssertEqual(failure.category, "focus-missing")
-                    case .mismatch: XCTAssertEqual(failure.category, "other-mismatch")
-                    default: XCTFail("Unexpected recovery probe.")
-                    }
-                    let deliveries = try await newCodeMail()
-                    XCTAssertTrue(deliveries.isEmpty, "The rejected recovery must not request a code.")
-                    return
-                }
-                if let originalCategory {
-                    print("Hosted auth recovery: email original=\(originalCategory) restart=\(failure.category)")
-                }
-                try requireHostedField(false, stage: "email", category: originalCategory ?? failure.category)
+                try requireHostedField(false, stage: "email", category: failure.category)
             }
-            _ = try XCTUnwrap(!expectedFailure ? true : nil, "An unsafe recovery must stop before Return.")
-            if probe != nil { XCTAssertTrue(recovery.used && recovery.injected) }
             print("Hosted auth signup locator: verified")
             app.typeText("\n")
             codeField = web.textFields["Sign-in code"]
@@ -904,36 +838,39 @@ final class HarklightUITests: XCTestCase {
                           file: file, line: line)
     }
 
+    private func enterHostedSignupEmail(_ field: XCUIElement, text: String, in app: XCUIApplication) throws {
+        let center = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.tap()
+        field.typeText(text)
+
+        let keyboard = app.keyboards.firstMatch.exists ? "present" : "absent"
+        print("Hosted auth email entry: immediate keyboard=\(keyboard)")
+        markSignupObservation("progressive_verify", stage: "email")
+        guard let snapshot = try? field.snapshot(), let raw = snapshot.value as? String else {
+            throw SignupKeyboardFailure(category: "unreadable", canRestart: false)
+        }
+        let observed = raw == snapshot.placeholderValue ? "" : raw
+        guard observed == text else {
+            let category = observed.isEmpty ? "empty" : (text.hasPrefix(observed) ? "prefix" : "other-mismatch")
+            throw SignupKeyboardFailure(category: category, canRestart: false)
+        }
+    }
+
     private func enterHostedField(_ field: XCUIElement, text: String, stage: String, in app: XCUIApplication,
-                                  recovery: SignupEmailRecovery? = nil, freshForm: Bool = false,
                                   codeProbe: SignupKeyboardProbe? = nil,
                                   file: StaticString = #filePath, line: UInt = #line) throws {
         func require(_ condition: Bool, _ category: String) throws {
-            if recovery != nil && !condition {
-                throw SignupKeyboardFailure(category: category, canRestart: false)
-            }
             try requireHostedField(condition, stage: stage, category: category, file: file, line: line)
         }
-        func requireKeyboard(_ available: Bool, duringEntry: Bool, partial: Bool = false) throws {
+        func requireKeyboard(_ available: Bool, duringEntry: Bool) throws {
             guard !available else { return }
-            let canRestart = recovery.map { partial && !$0.used } ?? false
-            if recovery != nil, duringEntry {
-                print(canRestart ? "Hosted auth recovery boundary: email eligibility=eligible"
-                                 : "Hosted auth recovery boundary: email eligibility=ineligible")
-            }
             // Record the focus reported at the failed keyboard query.
             let phase = duringEntry ? "mid-entry" : "initial"
             let focus = field.exists && field.hasFocus ? "reported" : "not-reported"
             let category = "keyboard-missing-\(phase)-focus-\(focus)"
-            if recovery != nil {
-                throw SignupKeyboardFailure(category: category, canRestart: canRestart)
-            }
             try require(false, category)
         }
         func readText(_ observed: String?) throws -> String {
-            if recovery != nil, observed == nil {
-                throw SignupKeyboardFailure(category: "unreadable", canRestart: false)
-            }
             return try XCTUnwrap(observed, "Hosted field [\(stage)] [unreadable]", file: file, line: line)
         }
         func mismatch(_ observed: String, expected: String) -> String {
@@ -944,49 +881,22 @@ final class HarklightUITests: XCTestCase {
         try require(field.waitForExistence(timeout: 15), "missing")
         // A hit at the visible center avoids WebKit's sometimes offscreen activation point.
         try require(field.isHittable, "not-hittable")
-        if recovery != nil { try requireHostedSignupEmail(field, in: app) }
         let center = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         center.tap()
         let keyboard = app.keyboards.firstMatch
-        let keyboardPresent = keyboard.waitForExistence(timeout: 5)
-        // Exercise initial absence without removing the actual input focus.
-        let injectedAbsence = !freshForm && recovery?.probe == .initial
-        if injectedAbsence { recovery?.injected = true }
-        let available = keyboardPresent && !injectedAbsence
+        let available = keyboard.waitForExistence(timeout: 5)
         if stage == "code", !available {
             try enterCodeWithKeyboardAbsent(field, text: text, in: app, probe: codeProbe)
             return
         }
-        if recovery == nil { try requireKeyboard(available, duringEntry: false) }
-        if let recovery, recovery.probe == .mismatch {
-            try requireHostedSignupEmail(field, in: app, focused: true)
-            app.typeText("z")
-            recovery.injected = true
-        }
+        try requireKeyboard(available, duringEntry: false)
         markSignupObservation("initial_wait", stage: stage)
-        // A new editing session, including a fresh signup form, resolves its own placeholder.
         let placeholder = field.placeholderValue
         func observedText() -> String? {
-            let value: String?
-            if recovery != nil {
-                // An accessibility-bound WebKit element can briefly have no snapshot after typing.
-                // Query the same element with the throwing API so the waiter can try again.
-                guard let snapshot = try? field.snapshot(), snapshot.label == hostedSignupEmailLabel else {
-                    return nil
-                }
-                value = snapshot.value as? String
-            } else {
-                value = field.value as? String
-            }
-            guard let value else { return nil }
+            guard let value = field.value as? String else { return nil }
             return value == placeholder ? "" : value
         }
-        func readObservedText() throws -> String {
-            if let observed = observedText() { return observed }
-            if recovery != nil {
-                // A miss on the read after a successful wait is also recoverable.
-                var observed: String?
-                let readable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        let readable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                     observed = observedText()
                     return observed != nil
                 }, object: nil)
@@ -999,42 +909,8 @@ final class HarklightUITests: XCTestCase {
                                                  object: nil)
         _ = XCTWaiter.wait(for: [readable], timeout: 5)
         markSignupObservation("initial_read", stage: stage)
-        let initial = try readObservedText()
-        func typeEmailThroughFocus(_ recovery: SignupEmailRecovery, phase: String, presence: String) throws {
-            recovery.used = true
-            try requireHostedSignupEmail(field, in: app, focused: true)
-            print("Hosted auth recovery input: email phase=\(phase) keyboard=\(presence)")
-            field.typeText(text)
-            markSignupObservation("progressive_wait", stage: stage)
-            let matched = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in observedText() == text },
-                                                    object: nil)
-            _ = XCTWaiter.wait(for: [matched], timeout: 5)
-            markSignupObservation("progressive_verify", stage: stage)
-            let observed = try readObservedText()
-            guard observed == text else {
-                throw SignupKeyboardFailure(category: mismatch(observed, expected: text), canRestart: false)
-            }
-        }
-        if let recovery, freshForm || !available {
-            guard initial.isEmpty else {
-                throw SignupKeyboardFailure(category: mismatch(initial, expected: text), canRestart: false)
-            }
-            guard field.isHittable else {
-                throw SignupKeyboardFailure(category: "not-hittable", canRestart: false)
-            }
-            // This isolated fault simulates lost focus on the fresh form.
-            guard field.hasFocus, !freshForm || recovery.probe != .freshFocusUnavailable else {
-                throw SignupKeyboardFailure(category: "focus-missing", canRestart: false)
-            }
-            let phase = freshForm ? "restart" : "initial"
-            let presence = injectedAbsence ? "injected-absent" : (keyboardPresent ? "present" : "absent")
-            try typeEmailThroughFocus(recovery, phase: phase, presence: presence)
-            return
-        }
+        let initial = try readText(observedText())
         if initial == text { return }
-        if let recovery, !initial.isEmpty, recovery.probe == .mismatch {
-            throw SignupKeyboardFailure(category: mismatch(initial, expected: text), canRestart: false)
-        }
         try require(initial.isEmpty, mismatch(initial, expected: text))
 
         // Read back each part on the intended element before typing further. If
@@ -1049,21 +925,10 @@ final class HarklightUITests: XCTestCase {
             let target = expected
             for _ in 0..<2 {
                 markSignupObservation("progressive_read", stage: stage)
-                let observed = try readObservedText()
+                let observed = try readText(observedText())
                 if observed == target { break }
                 try require(target.hasPrefix(observed), "other-mismatch")
-                if let recovery, !recovery.injected, !observed.isEmpty,
-                   let probe = recovery.probe, probe != .initial, probe != .mismatch {
-                    try recovery.dismissKeyboard(in: app)
-                    recovery.injected = true
-                }
-                let keyboardAvailable = keyboard.exists
-                if let recovery, !keyboardAvailable, target.count == part.count, observed.isEmpty, field.hasFocus {
-                    try typeEmailThroughFocus(recovery, phase: "mid-entry", presence: "absent")
-                    return
-                }
-                try requireKeyboard(keyboardAvailable, duringEntry: true, partial: !observed.isEmpty)
-                if recovery != nil { try requireHostedSignupEmail(field, in: app, focused: true) }
+                try requireKeyboard(keyboard.exists, duringEntry: true)
                 app.typeText(String(target.dropFirst(observed.count)))
                 markSignupObservation("progressive_wait", stage: stage)
                 let updated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -1072,7 +937,7 @@ final class HarklightUITests: XCTestCase {
                 if XCTWaiter.wait(for: [updated], timeout: 2) == .completed { break }
             }
             markSignupObservation("progressive_verify", stage: stage)
-            let observed = try readObservedText()
+            let observed = try readText(observedText())
             try require(observed == target, mismatch(observed, expected: target))
         }
     }
