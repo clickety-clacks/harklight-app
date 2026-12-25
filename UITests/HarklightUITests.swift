@@ -975,20 +975,8 @@ final class HarklightUITests: XCTestCase {
         _ = XCTWaiter.wait(for: [readable], timeout: 5)
         markSignupObservation("initial_read", stage: stage)
         let initial = try readText(observedText())
-        if let recovery, freshForm || !available {
-            guard initial.isEmpty else {
-                throw SignupKeyboardFailure(category: mismatch(initial, expected: text), canRestart: false)
-            }
-            guard field.isHittable else {
-                throw SignupKeyboardFailure(category: "not-hittable", canRestart: false)
-            }
-            // This isolated fault simulates lost focus on the fresh form.
-            guard field.hasFocus, !freshForm || recovery.probe != .freshFocusUnavailable else {
-                throw SignupKeyboardFailure(category: "focus-missing", canRestart: false)
-            }
+        func typeEmailThroughFocus(_ recovery: SignupEmailRecovery, phase: String, presence: String) throws {
             recovery.used = true
-            let phase = freshForm ? "restart" : "initial"
-            let presence = injectedAbsence ? "injected-absent" : (keyboardPresent ? "present" : "absent")
             try requireHostedSignupEmail(field, in: app, focused: true)
             print("Hosted auth recovery input: email phase=\(phase) keyboard=\(presence)")
             field.typeText(text)
@@ -1001,6 +989,21 @@ final class HarklightUITests: XCTestCase {
             guard observed == text else {
                 throw SignupKeyboardFailure(category: mismatch(observed, expected: text), canRestart: false)
             }
+        }
+        if let recovery, freshForm || !available {
+            guard initial.isEmpty else {
+                throw SignupKeyboardFailure(category: mismatch(initial, expected: text), canRestart: false)
+            }
+            guard field.isHittable else {
+                throw SignupKeyboardFailure(category: "not-hittable", canRestart: false)
+            }
+            // This isolated fault simulates lost focus on the fresh form.
+            guard field.hasFocus, !freshForm || recovery.probe != .freshFocusUnavailable else {
+                throw SignupKeyboardFailure(category: "focus-missing", canRestart: false)
+            }
+            let phase = freshForm ? "restart" : "initial"
+            let presence = injectedAbsence ? "injected-absent" : (keyboardPresent ? "present" : "absent")
+            try typeEmailThroughFocus(recovery, phase: phase, presence: presence)
             return
         }
         if initial == text { return }
@@ -1029,7 +1032,12 @@ final class HarklightUITests: XCTestCase {
                     try recovery.dismissKeyboard(in: app)
                     recovery.injected = true
                 }
-                try requireKeyboard(keyboard.exists, duringEntry: true, partial: !observed.isEmpty)
+                let keyboardAvailable = keyboard.exists
+                if let recovery, !keyboardAvailable, target.count == part.count, observed.isEmpty, field.hasFocus {
+                    try typeEmailThroughFocus(recovery, phase: "mid-entry", presence: "absent")
+                    return
+                }
+                try requireKeyboard(keyboardAvailable, duringEntry: true, partial: !observed.isEmpty)
                 if recovery != nil { try requireHostedSignupEmail(field, in: app, focused: true) }
                 app.typeText(String(target.dropFirst(observed.count)))
                 markSignupObservation("progressive_wait", stage: stage)
