@@ -1513,6 +1513,12 @@
           "symbol": "list.bullet",
           "title": "See a thread as soon as it forms",
           "detail": "When another message joins the open message’s thread, its thread appears right away and the message stays open."
+        },
+        {
+          "id": "progress-current-step-spinner",
+          "symbol": "progress.indicator",
+          "title": "See which step is being worked on",
+          "detail": "In a Progress message’s plan, the step being worked on shows a small spinner. Done steps keep their checkmark."
         }
       ]
     }
