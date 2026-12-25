@@ -174,21 +174,26 @@ struct ProgressMessageDetail: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 4) {
-                    ProgressMessageTitle(title: title, style: .messageTitle,
-                        messageType: context.messageType,
-                        metadata: .init(declaredType: request.messageType, kind: request.messageKind,
-                                        hasSeenDescriptor: request.informationalSeenStatus != nil))
-                    if let itemID {
-                        MessageIDByline(identity: byline, itemID: itemID)
-                            .id(itemID)
-                    } else {
-                        byline
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ProgressMessageTitle(title: title, style: .messageTitle,
+                            messageType: context.messageType,
+                            metadata: .init(declaredType: request.messageType, kind: request.messageKind,
+                                            hasSeenDescriptor: request.informationalSeenStatus != nil))
+                        if let itemID {
+                            MessageIDByline(identity: byline, itemID: itemID)
+                                .id(itemID)
+                        } else {
+                            byline
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if let snapshot = progress.snapshot {
+                        ProgressWidgetPercent(percent: snapshot.percent)
                     }
                 }
                 if let snapshot = progress.snapshot {
-                    ProgressDetailUpdates(snapshot: snapshot, updatedAt: progressUpdatedAt,
-                                          dueAt: progressNextUpdateDueAt)
+                    ProgressWidget(model: ProgressWidgetModel(snapshot: snapshot, dueAt: progressNextUpdateDueAt))
                 } else {
                     Text("Progress unavailable")
                         .harklightType(.messageBody, scalesWithMessageText: true)
@@ -372,54 +377,6 @@ struct ProgressMessageDetail: View {
 
 }
 
-/// Progress updates are drawn from their segment positions. Reverse only the
-/// display order so a note keeps the same color as its part of the bar.
-private struct ProgressDetailUpdates: View {
-    let snapshot: ProgressSnapshot
-    let updatedAt: Date?
-    let dueAt: Date?
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text("\(ProgressStageStyle.number(snapshot.percent))%")
-                .font(.largeTitle.bold())
-                .monospacedDigit()
-                .foregroundStyle(.hkText)
-            if ProgressStageStyle.hasLabel(snapshot.stage) {
-                Text(ProgressStageStyle.label(snapshot.stage))
-                    .harklightType(.messageBody, scalesWithMessageText: true)
-                    .foregroundStyle(.hkSecondary)
-            }
-        }
-        let timing = ProgressUpdateTiming(updatedAt: updatedAt ?? snapshot.updatedAt, dueAt: dueAt)
-        TimelineView(ProgressUpdateTiming.schedule) { timeline in
-            let saturation = timing.saturation(at: timeline.date)
-            VStack(alignment: .leading, spacing: 18) {
-                ProgressUpdateBar(snapshot: snapshot, saturation: saturation, height: 22)
-                if let reason = snapshot.blockedReason {
-                    ProgressBlockedReason(reason: reason)
-                }
-                if !snapshot.plan.isEmpty || snapshot.currentStep != nil {
-                    ProgressDetailPlan(steps: snapshot.plan, currentStep: snapshot.currentStep,
-                                       doneSteps: snapshot.doneSteps,
-                                       blocked: snapshot.blockedReason != nil,
-                                       complete: snapshot.percent >= 100)
-                }
-                if let note = snapshot.note, !note.isEmpty {
-                    ProgressDetailNote(note: note, update: snapshot.visits.indices.last,
-                                       saturation: saturation, style: .messageBody)
-                }
-                Text("Agent update time: \(snapshot.updatedAt.formatted(date: .abbreviated, time: .shortened))")
-                    .harklightType(.rowTime)
-                    .foregroundStyle(.hkLabel)
-                ForEach(snapshot.visits.indices.reversed(), id: \.self) { index in
-                    ProgressDetailVisit(visit: snapshot.visits[index], update: index, saturation: saturation)
-                }
-            }
-        }
-    }
-}
-
 /// One plan line. A step is done when the Progress data lists it in `done_steps`;
 /// without that list, state is inferred from the current step, here and nowhere else.
 enum ProgressPlanStepState: Equatable {
@@ -449,128 +406,4 @@ func progressPlanRows(steps: [String], currentStep: String?, doneSteps: [String]
         rows.insert(ProgressPlanRow(text: currentStep, state: currentState), at: 0)
     }
     return rows
-}
-
-private struct ProgressDetailPlan: View {
-    let steps: [String]
-    let currentStep: String?
-    let doneSteps: [String]?
-    let blocked: Bool
-    let complete: Bool
-    @ScaledMetric(relativeTo: .body) private var markWidth: CGFloat = 16
-
-    var body: some View {
-        let rows = progressPlanRows(steps: steps, currentStep: currentStep, doneSteps: doneSteps,
-                                     blocked: blocked, complete: complete)
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(rows.indices, id: \.self) { index in
-                let row = rows[index]
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    mark(row.state)
-                        .frame(width: markWidth, alignment: .leading)
-                        .accessibilityHidden(true)
-                    Group {
-                        if row.state == .blocked {
-                            Text(row.text).fontWeight(.semibold).foregroundStyle(.hkText)
-                                + Text(" blocked").foregroundStyle(.hkSecondary)
-                        } else {
-                            Text(row.text)
-                                .fontWeight(row.state == .current ? .semibold : .regular)
-                                .foregroundStyle(.hkText)
-                        }
-                    }
-                }
-                .harklightType(.rowBody, scalesWithMessageText: true)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(row.text)
-                .accessibilityValue(Self.spoken(row.state))
-                .accessibilityAddTraits(row.state == .done ? .isSelected : [])
-                .accessibilityIdentifier("progress-plan-step-\(index)")
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("progress-plan")
-    }
-
-    @ViewBuilder private func mark(_ state: ProgressPlanStepState) -> some View {
-        switch state {
-        case .done: Image(systemName: "checkmark").imageScale(.small).foregroundStyle(.hkSecondary)
-        case .current:
-            // The step being worked on spins in the checkmark's place; the
-            // column width and row height stay as they were.
-            Image(systemName: "checkmark").imageScale(.small).hidden()
-                .overlay(alignment: .leading) {
-                    ProgressView().progressViewStyle(.circular).controlSize(.mini).tint(HarklightColor(token: .secondary))
-                }
-        case .blocked, .upcoming:
-            Image(systemName: "circle").imageScale(.small).foregroundStyle(.hkSecondary).opacity(0.5)
-        }
-    }
-
-    private static func spoken(_ state: ProgressPlanStepState) -> String {
-        switch state {
-        case .done: "Done"
-        case .current: "Current step"
-        case .blocked: "Current step, blocked"
-        case .upcoming: ""
-        }
-    }
-}
-
-private struct ProgressDetailVisit: View {
-    let visit: ProgressVisit
-    let update: Int
-    let saturation: Double
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Divider().overlay(.hkLine)
-            HStack(alignment: .firstTextBaseline) {
-                if ProgressStageStyle.hasLabel(visit.stage) {
-                    Text(ProgressStageStyle.label(visit.stage))
-                }
-                if let percent = visit.reportedPercent {
-                    Text("\(ProgressStageStyle.number(percent))%")
-                }
-                if let delta = visit.delta {
-                    Text("\(delta >= 0 ? "+" : "")\(ProgressStageStyle.number(delta))%")
-                }
-            }
-            .harklightType(.rowSender)
-            .foregroundStyle(.hkSecondary)
-            if let time = visit.visitAt {
-                Text("Agent time: \(time.formatted(date: .abbreviated, time: .shortened))")
-                    .harklightType(.rowTime)
-                    .foregroundStyle(.hkLabel)
-            }
-            if let note = visit.note, !note.isEmpty {
-                ProgressDetailNote(note: note, update: update, saturation: saturation, style: .rowBody)
-                    .accessibilityIdentifier("progress-update-note-\(update)")
-            }
-        }
-    }
-}
-
-private struct ProgressDetailNote: View {
-    let note: String
-    let update: Int?
-    let saturation: Double
-    let style: HarklightTextStyle
-
-    var body: some View {
-        Text(MessageTextLinks.attributed(note))
-            .harklightType(style, scalesWithMessageText: true)
-            .foregroundStyle(.hkText)
-            .textSelection(.enabled)
-            .padding(.leading, update == nil ? 0 : 11)
-            .overlay(alignment: .leading) {
-                if let update {
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(ProgressDrawnSegments.color(forUpdate: update))
-                        .saturation(saturation)
-                        .frame(width: 3)
-                        .accessibilityHidden(true)
-                }
-            }
-    }
 }

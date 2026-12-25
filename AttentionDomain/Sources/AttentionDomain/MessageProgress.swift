@@ -80,6 +80,9 @@ public struct ProgressVisit: Equatable, Sendable {
     public let visitAt: Date?
     public let reportedPercent: Double?
     public let delta: Double?
+    /// The plan step the Server recorded as current when this report arrived.
+    /// Older reports and older Servers omit it.
+    public let currentStep: String?
 
     fileprivate init?(_ raw: JSONValue) {
         guard progressNoteIsValid(raw.uniqueValue(named: "note")),
@@ -94,6 +97,8 @@ public struct ProgressVisit: Equatable, Sendable {
             .flatMap { (0...100).contains($0) ? $0 : nil }
         self.delta = progressNumber(raw.uniqueValue(named: "delta"))
             .flatMap { (-100...100).contains($0) ? $0 : nil }
+        let step = raw.uniqueValue(named: "step")?.stringValue?.rawValue
+        self.currentStep = step?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? step : nil
     }
 }
 

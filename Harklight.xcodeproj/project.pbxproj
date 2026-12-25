@@ -97,6 +97,8 @@
 		4FDE0BB79BFA2964B9F4172B /* attention-client-ui1-conformance-v3.json in Resources */ = {isa = PBXBuildFile; fileRef = DEEE7C53134517618EB95752 /* attention-client-ui1-conformance-v3.json */; };
 		503FA126271540CD387F443B /* Fraunces.ttf in Resources */ = {isa = PBXBuildFile; fileRef = C2888EA332B9E4E7005B334E /* Fraunces.ttf */; };
 		525175974667045FCDFCE81D /* ProgressMessageViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4B9F502B70A2699C31923E /* ProgressMessageViews.swift */; };
+		6A9562E40D8CA21B2337C301 /* ProgressWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87783AAACA5346BEF4921CA6 /* ProgressWidget.swift */; };
+		956B31AC27C13EA79168057F /* ProgressWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87783AAACA5346BEF4921CA6 /* ProgressWidget.swift */; };
 		53754083DF8313BEFA327034 /* RetractionPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82A636EA3A9AD62ED6E2B6D3 /* RetractionPresentationTests.swift */; };
 		54976060574B865FBF118C4A /* NativeEnrollment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BC5F8F8783FB9F06698C460 /* NativeEnrollment.swift */; };
 		549FA351946B6562D74E529B /* NativeGuidedJoinTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F320A27E5B0E129F5A38828 /* NativeGuidedJoinTests.swift */; };
@@ -465,6 +467,7 @@
 		82A636EA3A9AD62ED6E2B6D3 /* RetractionPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RetractionPresentationTests.swift; sourceTree = "<group>"; };
 		85136126D64EA5FEB103F0CA /* FeatureCatalogueTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureCatalogueTests.swift; sourceTree = "<group>"; };
 		856FDEB109A943C216DECB79 /* ReplyItemAreaTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplyItemAreaTests.swift; sourceTree = "<group>"; };
+		87783AAACA5346BEF4921CA6 /* ProgressWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressWidget.swift; sourceTree = "<group>"; };
 		8B4A7E2D81940F24A1F2CA63 /* InboxRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxRows.swift; sourceTree = "<group>"; };
 		8BBE4FEE844678D7589704F7 /* AnswerSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnswerSupport.swift; sourceTree = "<group>"; };
 		8C68B1C8C342277A72B59A3D /* SampleWorkspaceUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleWorkspaceUITests.swift; sourceTree = "<group>"; };
@@ -884,6 +887,7 @@
 				D268E6BDD6D1441952CE4322 /* ProgressInboxProjection.swift */,
 				4A4B9F502B70A2699C31923E /* ProgressMessageViews.swift */,
 				B215459C743279983A18A55D /* ProgressPage.swift */,
+				87783AAACA5346BEF4921CA6 /* ProgressWidget.swift */,
 				AEC8516B5AF186CD58914057 /* PrototypeStore.swift */,
 				051A64DEB3D98D201BE5075B /* ReleaseNotes.swift */,
 				44560C8F04DB1E1AB71A61BD /* RemoteFeatureFlags.swift */,
@@ -1339,6 +1343,7 @@
 				C5D5E6FA2560D197D92D46BA /* ProgressInboxProjection.swift in Sources */,
 				525175974667045FCDFCE81D /* ProgressMessageViews.swift in Sources */,
 				E030B1739A056F8664D891A8 /* ProgressPage.swift in Sources */,
+				956B31AC27C13EA79168057F /* ProgressWidget.swift in Sources */,
 				F3DD7EB806BA6EAC8DC10AAC /* ProgressRenderedHost.swift in Sources */,
 				253FF6D928101B02B4093646 /* PrototypeStore.swift in Sources */,
 				62C0305EF51871E248765FDC /* ReleaseNotes.swift in Sources */,
@@ -1467,6 +1472,7 @@
 				3CBE73A1792C54B478C4042D /* ProgressInboxProjection.swift in Sources */,
 				43F0E2FF7B4CDE0052619DD0 /* ProgressMessageViews.swift in Sources */,
 				2A7B5DEC1996D36C270DEAAF /* ProgressPage.swift in Sources */,
+				6A9562E40D8CA21B2337C301 /* ProgressWidget.swift in Sources */,
 				AA155EE708EDFA1CD6C9FC25 /* PrototypeStore.swift in Sources */,
 				9EBAF1B70940FCCDCC38F0C7 /* ReleaseNotes.swift in Sources */,
 				B7DA35E730FA8875BF5EFF7C /* RemoteFeatureFlags.swift in Sources */,

@@ -125,4 +125,90 @@ final class IOS04FYIProgressTests: XCTestCase {
         }
         phone.attachScreen("retracted")
     }
+
+    /// The Progress detail widget against a real Server: the latest note under the bar,
+    /// scrubbing to an earlier report, tapping plan steps, and the one-report fallback.
+    /// A Server that records each report's step links the earlier step to its report;
+    /// one that doesn't (today's releases) leaves that step without a position.
+    func testProgressWidgetScrubsReportsAndPicksSteps() throws {
+        let driver = try E2EDriver.connect()
+        let agent = try driver.enrollAgent("ios04-widget")
+        let steps = ["Agree the scope", "Build the importer", "Review the results"]
+        func plan(_ current: Int) -> String {
+            let quoted = steps.map { "\"\($0)\"" }.joined(separator: ",")
+            return "{\"steps\":[\(quoted)],\"current_step\":\"\(steps[current])\"}"
+        }
+        let progress = try agent.send("progress", title: "IOS-04 widget \(driver.run)", extra: [
+            "--progress", "10", "--progress-stage", "Scope", "--progress-note", "The scope is agreed.",
+            "--progress-plan-json", plan(0)])
+        let session = try XCTUnwrap(E2EUIAgent.find(progress.raw, "session") ?? E2EUIAgent.find(progress.raw, "session_id"),
+                                    "the progress send returned its session")
+        try agent.run(["progress", "--session", session, "--request", progress.itemID, "--percent", "40",
+                       "--stage", "Build", "--note", "The importer reads every file.", "--progress-plan-json", plan(1)])
+        try agent.run(["progress", "--session", session, "--request", progress.itemID, "--percent", "70",
+                       "--stage", "Review", "--note", "Checking the imported results.", "--progress-plan-json", plan(2)])
+        let single = try agent.send("progress", title: "IOS-04 one report \(driver.run)",
+                                    extra: ["--progress", "35", "--progress-stage", "Reading"])
+
+        let phone = E2EApp()
+        phone.launch()
+        try phone.join(driver: driver, invitation: try driver.invitation(), deviceName: "IOS-04 widget \(driver.run)")
+        let app = phone.app
+        func openProgress(_ sent: E2EUIAgent.Sent) throws -> XCUIElement {
+            let entry = app.buttons["inbox-progress"].firstMatch
+            if entry.waitForExistence(timeout: 10) {
+                phone.tapScrolling(entry)
+                let card = app.descendants(matching: .any)["progress-bar-\(sent.itemID)"].firstMatch
+                XCTAssertTrue(card.waitForExistence(timeout: E2EApp.timeout), "the Progress page shows \(sent.title)")
+                phone.tapScrolling(card)
+            } else {
+                try phone.open(titled: sent.title)
+            }
+            let detail = app.scrollViews["progress.detail"]
+            XCTAssertTrue(detail.waitForExistence(timeout: E2EApp.timeout), "the Progress detail opens")
+            return detail
+        }
+        func any(_ detail: XCUIElement, _ id: String) -> XCUIElement { detail.descendants(matching: .any)[id].firstMatch }
+        func headline(_ detail: XCUIElement) -> String { detail.staticTexts["progress-widget-note-headline"].label }
+
+        var detail = try openProgress(progress)
+        let percent = detail.staticTexts["progress-widget-percent"]
+        try eventually("the detail shows the latest report") { percent.label == "70%" }
+        XCTAssertEqual(headline(detail), "Review", "the latest report's note sits under the bar")
+        XCTAssertEqual(detail.staticTexts["progress-widget-note-copy"].label, "Checking the imported results.")
+        XCTAssertFalse(any(detail, "progress-widget-log").exists, "earlier reports stay hidden until asked for")
+        XCTAssertEqual(any(detail, "progress-plan-step-2").value as? String, "Current step")
+        XCTAssertEqual(any(detail, "progress-plan-step-0").value as? String, "Done")
+        phone.attachScreen("progress-widget-latest")
+
+        // Scrub the bar back to the 40% report.
+        let bar = any(detail, "progress-widget-bar")
+        bar.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: bar.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)))
+        XCTAssertEqual(headline(detail), "Build")
+        XCTAssertTrue((bar.value as? String ?? "").hasPrefix("Update 2 of 3"), "\(bar.value ?? "")")
+        phone.attachScreen("progress-widget-scrubbed")
+
+        // A finished step: its own report when the Server recorded links, otherwise no position.
+        any(detail, "progress-plan-step-0").tap()
+        let firstStep = headline(detail)
+        XCTAssertTrue(firstStep == "Scope" || firstStep == steps[0], firstStep)
+        if firstStep == steps[0] {
+            XCTAssertTrue(detail.staticTexts["progress-widget-note-copy"].label.contains("weren’t linked to the plan"))
+        }
+        phone.attachScreen("progress-widget-step")
+        // The current step opens the latest report.
+        any(detail, "progress-plan-step-2").tap()
+        XCTAssertEqual(headline(detail), "Review")
+        detail.buttons["progress-widget-history"].tap()
+        XCTAssertTrue(any(detail, "progress-widget-entry-0").waitForExistence(timeout: 5), "the index lists every report")
+        phone.goBack()
+
+        // One report: no history controls and no note panel.
+        detail = try openProgress(single)
+        XCTAssertTrue(detail.staticTexts["progress-widget-single-time"].waitForExistence(timeout: E2EApp.timeout))
+        XCTAssertFalse(any(detail, "progress-widget-note").exists)
+        XCTAssertFalse(detail.buttons["progress-widget-history"].exists)
+        phone.attachScreen("progress-widget-one-report")
+    }
 }
