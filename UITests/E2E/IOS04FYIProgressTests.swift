@@ -191,6 +191,17 @@ final class IOS04FYIProgressTests: XCTestCase {
         func headline(_ detail: XCUIElement) -> String { detail.staticTexts["progress-widget-note-headline"].label }
 
         var detail = try openProgress(progress)
+        func reveal(_ element: XCUIElement) {
+            // Real message titles wrap more than the short rendered-host fixtures.
+            // Bring the whole element above the bottom toolbar before reading pixels.
+            for _ in 0..<8 {
+                let viewport = detail.frame.intersection(app.frame).insetBy(dx: 0, dy: 80)
+                if viewport.contains(element.frame) { return }
+                if element.frame.midY > viewport.midY { detail.swipeUp() } else { detail.swipeDown() }
+            }
+            XCTAssertTrue(detail.frame.intersection(app.frame).contains(element.frame),
+                          "The element is visible before capturing it")
+        }
         let percent = detail.staticTexts["progress-widget-percent"]
         try eventually("the detail shows the latest report") { percent.label == "70%" }
         XCTAssertEqual(headline(detail), "Review", "the latest report's note sits under the bar")
@@ -200,6 +211,7 @@ final class IOS04FYIProgressTests: XCTestCase {
         XCTAssertEqual(any(detail, "progress-plan-step-0").value as? String, "Done")
         let stepsUI = (0..<3).map { any(detail, "progress-plan-step-\($0)") }
         XCTAssertTrue(stepsUI.allSatisfy(\.exists), "Every plan step remains visible")
+        reveal(any(detail, "progress-plan"))
         let marks = try markFrames(stepsUI, app: app)
         XCTAssertTrue(marks.contains { $0[2] != marks[0][2] }, "The active step spins")
         XCTAssertTrue(marks.allSatisfy { $0[0] == marks[0][0] }, "The done step stays still")
@@ -207,6 +219,7 @@ final class IOS04FYIProgressTests: XCTestCase {
 
         // Keep the first point, away from the selected pin, to verify its highlight.
         let bar = any(detail, "progress-widget-bar")
+        reveal(bar)
         let unselectedPoint = try reportPoint(bar, fraction: 0.1, app: app)
         // Scrub the bar back to the 40% report.
         bar.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
@@ -220,17 +233,18 @@ final class IOS04FYIProgressTests: XCTestCase {
         phone.attachScreen("progress-widget-scrubbed")
 
         // A finished step selects its own linked report, never a fallback heading.
-        any(detail, "progress-plan-step-0").tap()
+        phone.tapScrolling(any(detail, "progress-plan-step-0"))
         XCTAssertEqual(headline(detail), "Scope refined", "The Server must record step snapshots for this journey")
         XCTAssertEqual(detail.staticTexts["progress-widget-note-copy"].label, "The scope is ready to build.")
         XCTAssertTrue(stepsUI[0].isSelected)
         XCTAssertFalse(stepsUI[1].isSelected)
         XCTAssertTrue((bar.value as? String ?? "").hasPrefix("Update 2 of 4, 20 percent"))
+        reveal(bar)
         XCTAssertNotEqual(try reportPoint(bar, fraction: 0.1, app: app), unselectedPoint,
                           "Tapping a step highlights its other observed point on the bar")
         phone.attachScreen("progress-widget-step")
         // The current step opens the latest report.
-        any(detail, "progress-plan-step-2").tap()
+        phone.tapScrolling(any(detail, "progress-plan-step-2"))
         XCTAssertEqual(headline(detail), "Review")
         detail.buttons["progress-widget-history"].tap()
         XCTAssertTrue(any(detail, "progress-widget-entry-0").waitForExistence(timeout: 5), "the index lists every report")
@@ -252,10 +266,11 @@ final class IOS04FYIProgressTests: XCTestCase {
         detail = try openProgress(legacy)
         XCTAssertTrue(any(detail, "progress-plan-step-2").isSelected,
                       "With absent snapshots, only the current step gets the latest position")
-        any(detail, "progress-plan-step-0").tap()
+        phone.tapScrolling(any(detail, "progress-plan-step-0"))
         XCTAssertEqual(headline(detail), steps[0])
         XCTAssertTrue(detail.staticTexts["progress-widget-note-copy"].label.contains("weren’t linked to the plan"))
         let legacyBar = any(detail, "progress-widget-bar")
+        reveal(legacyBar)
         legacyBar.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: legacyBar.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
         XCTAssertEqual(headline(detail), "Earlier")
@@ -270,7 +285,7 @@ final class IOS04FYIProgressTests: XCTestCase {
         // A renamed snapshot is distinct from an absent snapshot: no invented position.
         detail = try openProgress(renamed)
         XCTAssertTrue((0..<3).allSatisfy { !any(detail, "progress-plan-step-\($0)").isSelected })
-        any(detail, "progress-plan-step-2").tap()
+        phone.tapScrolling(any(detail, "progress-plan-step-2"))
         XCTAssertEqual(headline(detail), steps[2], "The unmatched latest report is not assigned to the current step")
         XCTAssertEqual(detail.staticTexts["progress-widget-note-copy"].label, "No report has named this step yet.")
         phone.attachScreen("progress-widget-renamed")
