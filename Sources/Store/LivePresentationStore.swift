@@ -203,6 +203,7 @@ final class LivePresentationStore {
     var usesAcknowledgementInUITest = false
     /// A fixture whose opened messages become Seen (viewed) on this device.
     var marksViewedLocallyInUITest = false
+    @ObservationIgnored var refreshAfterOpenCount = 0
     var refreshCompletedThreadFixture: (@MainActor () throws -> Void)?
     #endif
 
@@ -1871,7 +1872,18 @@ final class LivePresentationStore {
         let expected = profileContext
         localViewed[row.key] = row.revision
         #if DEBUG
-        if marksViewedLocallyInUITest { return }
+        if marksViewedLocallyInUITest {
+            // Scratch: a live change lands while the message is still opening.
+            if ProcessInfo.processInfo.arguments.contains("--harklight-test-refresh-after-open") {
+                let delays = [0.05, 0.2, 0.35, 0.5, 0.8]
+                let delay = delays[refreshAfterOpenCount % delays.count]
+                refreshAfterOpenCount += 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    try? self?.refreshFromDurableStore()
+                }
+            }
+            return
+        }
         #endif
         Task {
             let outcome = try? await NativeRelayLifecycle.shared.markViewed(row.key, revision: row.revision,

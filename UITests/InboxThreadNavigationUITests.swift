@@ -768,7 +768,7 @@ final class InboxThreadNavigationUITests: XCTestCase {
         for attempt in 0..<8 {
             if isPad { XCUIDevice.shared.orientation = attempt % 2 == 0 ? .landscapeLeft : .portrait }
             else { XCUIDevice.shared.orientation = .portrait }
-            let extra = attempt % 2 == 0 ? ["--harklight-test-viewed-on-open"] : []
+            let extra = ["--harklight-test-viewed-on-open"] + (attempt % 2 == 0 ? ["--harklight-test-refresh-after-open"] : [])
             let app = launch(extraArguments: extra)
             open("thread-open", in: app)
             let heading = app.buttons["request-heading"]
