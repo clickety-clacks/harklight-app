@@ -89,6 +89,7 @@ local stand-in for the ranking provider (`lib/ranker.mjs`) gives them. They need
 | IOS-07 disconnect, sign out, the owner revokes this device | `enroll` |
 | IOS-08 a notification opens the right message | `push` |
 | IOS-09 an administrator marks messages Not pressing or Buried and undoes it; Buried follows how the message was opened; an ordinary account sees and sends nothing | `inbox`, `focus-priority` |
+| IOS-10 the open message joins a thread (a Server that gives each message its own thread): it stays open and shows its thread as a picked threaded message does, on iPhone, iPad and an unfolded Duo | `inbox` |
 | UP-03 a Server upgrade keeps messages, answers and chat; an app update keeps the account and messages | `upgrade` |
 
 `upgrade` belongs to version cell C and is never part of `all`. A cell C leg

@@ -372,6 +372,13 @@
           "feed"
         ],
         "test": "HarklightE2EUITests/IOS03ChatTests/testAgentReplyMarksTheArrowWhileOlderHistoryIsHeld"
+      },
+      {
+        "name": "IOS-10 the open message joins a thread: Back leads to its thread",
+        "areas": [
+          "inbox"
+        ],
+        "test": "HarklightE2EUITests/OpenMessageJoinsThreadTests/testOpenMessageGainsItsThreadOnIPhone"
       }
     ],
     "ios-ipad": [
@@ -623,6 +630,20 @@
           "feed"
         ],
         "test": "HarklightE2EUITests/IOS03ChatTests/testAgentReplyMarksTheArrowWhileOlderHistoryIsHeld"
+      },
+      {
+        "name": "IOS-10 the open message joins a thread: its thread column shows beside it",
+        "areas": [
+          "inbox"
+        ],
+        "test": "HarklightE2EUITests/OpenMessageJoinsThreadTests/testOpenMessageGainsItsThreadColumnOnIPad"
+      },
+      {
+        "name": "IOS-10 the open message joins a thread on an unfolded Duo: its thread shows in the list column",
+        "areas": [
+          "inbox"
+        ],
+        "test": "HarklightE2EUITests/OpenMessageJoinsThreadTests/testOpenMessageGainsItsThreadOnUnfoldedDuo"
       }
     ],
     "hosted-ios-iphone": [
