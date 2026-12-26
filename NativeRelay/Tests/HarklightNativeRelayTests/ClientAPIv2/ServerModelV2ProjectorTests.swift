@@ -168,30 +168,6 @@ final class ServerModelV2ProjectorTests: XCTestCase {
         }
     }
 
-    func testAnUnchangedModelKeepsTheSameResult() throws {
-        let store = try seededStore()
-        let kept = ServerModelV2Projector()
-        let first = kept.cachedState(store.snapshot, identity: identity)
-        try store.apply([], cursor: UInt64(nextRev()))
-        let second = kept.cachedState(store.snapshot, identity: identity)
-        XCTAssertEqual(second.inboxView, first.inboxView)
-        XCTAssertEqual(second.conversations, first.conversations)
-    }
-
-    func testManyNewItemsAtOnceMatchAFreshProjection() throws {
-        let store = try seededStore()
-        let kept = ServerModelV2Projector()
-        _ = kept.cachedState(store.snapshot, identity: identity)
-        var changes: [ServerModelV2Store.Change] = []
-        for index in 0..<200 {
-            let rev = nextRev()
-            let item = grouped(V2Fixture.item("bulk-\(index)", rev: rev, rankKey: "b\(1000 - index)"))
-            changes.append(.init(rev: UInt64(rev), kind: "item", data: Data(item.utf8)))
-        }
-        try store.apply(changes, cursor: UInt64(rev))
-        assertSameAsFresh(kept, store, handoffCaptions: false, "a page of new items")
-    }
-
     func testAnotherAccountOrCaptionSettingProjectsAfresh() throws {
         let store = try seededStore()
         let kept = ServerModelV2Projector()

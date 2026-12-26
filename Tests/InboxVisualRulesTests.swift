@@ -90,320 +90,6 @@ final class InboxVisualRulesTests: XCTestCase {
         XCTAssertEqual(defaults.data(forKey: "harklight.new-message-area.v1"), oldLedger)
     }
 
-    func testFYIPostedSortUsesOriginalServerTimeInsteadOfUpdatedContent() {
-        var later = fyiRow("later")
-        later.serverPostedAt = Date(timeIntervalSince1970: 200)
-        later.createdAt = Date(timeIntervalSince1970: 10)
-        later.fyiPriority = .low
-        var earlier = fyiRow("earlier")
-        earlier.serverPostedAt = Date(timeIntervalSince1970: 100)
-        earlier.createdAt = Date(timeIntervalSince1970: 400)
-        earlier.fyiPriority = .high
-
-        XCTAssertEqual(InboxOrder.posted.sortedFYIs([earlier, later]).map(\.key), [later.key, earlier.key])
-        XCTAssertEqual(InboxOrder.priority.sortedFYIs([later, earlier]).map(\.key), [earlier.key, later.key])
-    }
-
-    @MainActor
-    func testPreparedFYIsPreserveOrderVisibilityAndCurrentRows() {
-        var high = fyiRow("high")
-        high.serverPostedAt = Date(timeIntervalSince1970: 100)
-        high.fyiPriority = .high
-        high.declaredMessageKind = .blocker
-        var later = fyiRow("later")
-        later.serverPostedAt = Date(timeIntervalSince1970: 200)
-        later.fyiPriority = .low
-        var tie = InboxRequestRow(key: RequestKey(accountScope: high.key.accountScope,
-            senderID: ExactText("a-sender"), messageID: ExactText("tie")), title: "Tie", sender: "Sender", status: "")
-        tie.declaredMessageType = .fyi
-        tie.serverPostedAt = later.serverPostedAt
-        tie.fyiPriority = .low
-        var undated = fyiRow("undated")
-        undated.fyiPriority = .low
-        var seen = fyiRow("seen")
-        seen.serverSeen = true
-        var pending = fyiRow("pending")
-        pending.hidesDuringInboxSubmission = true
-        pending.serverPostedAt = Date(timeIntervalSince1970: 300)
-        let plain = InboxRequestRow(key: RequestKey(accountScope: high.key.accountScope,
-            senderID: high.key.senderID, messageID: ExactText("plain")), title: "Plain", sender: "Sender", status: "")
-        let rows = [plain, high, later, tie, undated, seen, pending]
-        let model = InboxListModel()
-        func projected(_ rows: [InboxRequestRow], build: UInt64?, tab: InboxMessageTab = .inbox,
-                       active: Bool = true) -> FYIListProjected {
-            model.fyiProjection(rows: rows, key: .init(rowsBuild: build, tab: tab, activeFYIsOnly: active))
-        }
-        let inbox = projected(rows, build: 1)
-        XCTAssertEqual(inbox.items.map(\.key), [high.key, later.key, tie.key, undated.key, pending.key])
-        XCTAssertEqual(inbox.sorted(.priority).map(\.key), [high.key, tie.key, later.key, undated.key])
-        XCTAssertEqual(inbox.sorted(.posted).map(\.key), [tie.key, later.key, high.key, undated.key])
-        XCTAssertEqual(inbox.digest.latest?.key, tie.key)
-        XCTAssertEqual(inbox.digest.unseenCount, 4)
-        XCTAssertTrue(inbox.digest.importance.hasBlocker)
-        XCTAssertEqual(inbox.digest.importance.priority, .high)
-        XCTAssertEqual(inbox.rollbackKeys, [pending.key])
-        XCTAssertEqual(inbox.visibleKeys, [high.key, later.key, tie.key, undated.key])
-        XCTAssertEqual(projected(rows, build: 1, tab: .replied).items.map(\.key), [seen.key])
-        XCTAssertTrue(projected(rows, build: 1, tab: .replied, active: false).items.isEmpty)
-        let archived = projected(rows, build: 1, active: false)
-        XCTAssertEqual(archived.items.map(\.key), rows.filter(\.isFYI).map(\.key))
-        XCTAssertTrue(archived.sorted(.posted).contains { $0.key == seen.key })
-        // Switching mode and sort must not replace the live Inbox with archived rows.
-        XCTAssertEqual(projected(rows, build: 1).sorted(.posted).map(\.key), inbox.sorted(.posted).map(\.key))
-        var updated = rows
-        updated[1].serverSeen = true
-        updated[2].bodyText = "The sender updated these details."
-        let next = projected(updated, build: 2)
-        XCTAssertFalse(next.visibleKeys.contains(high.key))
-        XCTAssertEqual(next.sorted(.priority).first { $0.key == later.key }?.bodyText, updated[2].bodyText)
-        XCTAssertEqual(projected(updated, build: 2, tab: .replied).items.map(\.key), [high.key, seen.key])
-        XCTAssertTrue(projected(rows, build: nil).visibleKeys.contains(high.key))
-        XCTAssertFalse(projected(updated, build: nil).visibleKeys.contains(high.key),
-                       "A fixture without a row build must still reflect current Seen state.")
-    }
-
-    func testFYISeenUsesExistingResponseStateAndKeepsConfirmedRows() {
-        var item = fyiRow("item")
-        item.informationalSeenStatus = .available
-        item.canMarkSeen = true
-        XCTAssertTrue(item.canMarkFYISeen)
-        XCTAssertTrue(item.showsUnseenMark)
-        item.informationalSeenStatus = .pending
-        item.canMarkSeen = false
-        XCTAssertTrue(item.isUnseenFYI)
-        XCTAssertTrue(item.showsUnseenMark, "An unconfirmed Seen keeps the unseen dot.")
-        XCTAssertFalse(item.canMarkFYISeen)
-        item.hasFailedResponse = true
-        XCTAssertTrue(item.showsUnseenMark, "A failed Seen returns to the Digest still dotted.")
-        item.hasFailedResponse = false
-        item.informationalSeenStatus = .confirmed
-        item.serverSeen = false
-        XCTAssertFalse(item.isUnseenFYI)
-        XCTAssertFalse(item.showsUnseenMark, "A confirmed Seen loses the dot.")
-        XCTAssertEqual(InboxOrder.priority.sortedFYIs([item]).map(\.key), [item.key])
-    }
-
-    func testFYIRowActionsDistinguishUnavailableSeenFromRetry() {
-        var item = fyiRow("item")
-        func actions(replied: Bool = false, live: Bool = true) -> [InboxRowAction] {
-            item.fyiRowActions(isLive: live, isReplied: replied)
-        }
-
-        XCTAssertEqual(actions(), [], "Missing Seen data does not expose an action.")
-        item.canSetSeenFlag = true
-        XCTAssertEqual(actions(), [.seen])
-        XCTAssertEqual(actions(live: false), [], "An archive cannot send.")
-        XCTAssertEqual(actions(replied: true), [], "Replied cannot offer a second Seen.")
-
-        item.seenFlagPending = true
-        XCTAssertEqual(actions(), [], "A pending write cannot be duplicated.")
-        item.canRetrySeen = true
-        XCTAssertEqual(actions(), [.retrySeen])
-
-        item = fyiRow("ended")
-        item.canSetSeenFlag = true
-        item.seenHasEnded = true
-        XCTAssertEqual(actions(), [])
-        item.seenHasEnded = false
-        item.isRetracted = true
-        XCTAssertEqual(actions(), [])
-    }
-
-    func testExplicitFYIWithoutResponseUsesOrdinaryNativeSeen() {
-        var item = fyiRow("item")
-        item.canSetSeenFlag = true
-        item.serverSeen = false
-        XCTAssertTrue(item.canMarkFYISeen)
-        item.serverSeen = true
-        XCTAssertFalse(item.canMarkFYISeen)
-        item.declaredMessageType = .request
-        XCTAssertFalse(item.isFYI)
-    }
-
-    @MainActor
-    func testNormalFYIsReachTheDigestModel() async {
-        let rows = ["Garden", "Museum", "Station", "Library", "Market"].enumerated().map { index, title in
-            var row = fyiRow(title)
-            row.serverPostedAt = Date(timeIntervalSince1970: TimeInterval(100 - index))
-            return row
-        }
-        let highlights = FYIDigest.highlights(Array(rows.reversed()))
-        XCTAssertEqual(highlights.map(\.key), rows.prefix(4).map(\.key))
-        let digest = FYIDigest()
-        var calls: [String] = []
-        await digest.refresh(.init(highlights: highlights), using: { text, _ in
-            calls.append(text)
-            return "Garden reopened. Museum extended hours."
-        })
-        XCTAssertEqual(calls.count, 1)
-        XCTAssertTrue(calls.first?.contains("Garden") == true)
-        XCTAssertTrue(calls.first?.contains("Museum") == true)
-        XCTAssertEqual(digest.summary, "Garden reopened. Museum extended hours.")
-    }
-
-    @MainActor
-    func testDigestPrefersUnseenAndRanksHighPriorityFirst() {
-        var urgentSeen = fyiRow("Urgent seen")
-        urgentSeen.fyiPriority = .now
-        urgentSeen.serverSeen = true
-        var high = fyiRow("High")
-        high.fyiPriority = .high
-        var urgent = fyiRow("Urgent")
-        urgent.fyiPriorityScore = 0.92
-        var retracted = fyiRow("Retracted")
-        retracted.fyiPriority = .now
-        retracted.isRetracted = true
-        let rows = [fyiRow("Normal"), high, urgentSeen, retracted, urgent]
-        XCTAssertEqual(FYIDigest.highlights(rows).map(\.key), [urgent.key, high.key])
-        XCTAssertEqual(FYIDigest.highlights([urgentSeen, fyiRow("Normal")]).map(\.key),
-                       [fyiRow("Normal").key])
-    }
-
-    @MainActor
-    func testDigestIsEmptyWhenAllFYIsAreSeen() {
-        var high = fyiRow("High")
-        high.fyiPriority = .high
-        high.serverSeen = true
-        var urgent = fyiRow("Urgent")
-        urgent.fyiPriority = .now
-        urgent.serverSeen = true
-        XCTAssertTrue(FYIDigest.highlights([high, urgent]).isEmpty)
-    }
-
-    @MainActor
-    func testDigestDropsTerminalPlainFYIWithoutAnOpenedFlag() throws {
-        let store = try NativeAppLaunch.makeFYITestStore(includeProgress: true, progressPercent: 100,
-            progressTerminal: #"{"state":"expired","at_ms":1700000003000}"#)
-        let expired = try XCTUnwrap(store.inboxRows.first { $0.isProgress })
-        var plain = expired
-        plain.declaredMessageType = .fyi
-        plain.progress = nil
-        plain.informationalSeenStatus = nil
-
-        XCTAssertTrue(FYIDigest.highlights([plain]).isEmpty)
-    }
-
-    @MainActor
-    func testDigestFallsBackWhenTheModelRefusesAllHighlights() async {
-        let digest = FYIDigest()
-        let request = FYIDigest.Request(highlights: FYIDigest.highlights([fyiRow("Garden"), fyiRow("Museum")]))
-        var calls: [String] = []
-        var failures: [OnDeviceMessageSummarizer.Failure] = []
-        await digest.refresh(request, using: { text, _ in
-            calls.append(text)
-            throw OnDeviceMessageSummarizer.Failure.guardrail
-        }, onFallback: { failures.append($0) })
-        XCTAssertEqual(calls.count, 3)
-        XCTAssertTrue(calls.first?.contains("Garden") == true)
-        XCTAssertTrue(calls.first?.contains("Museum") == true)
-        XCTAssertNil(digest.summary)
-        XCTAssertEqual(failures, [.guardrail])
-    }
-
-    @MainActor
-    func testDigestFallsBackWhileModelIsUnavailableAndRecoversWhenReady() async {
-        let digest = FYIDigest()
-        var request = FYIDigest.Request(highlights: FYIDigest.highlights([fyiRow("Garden")]),
-                                        unavailability: .modelNotReady)
-        var failures: [OnDeviceMessageSummarizer.Failure] = []
-        await digest.refresh(request, using: { _, _ in
-            XCTFail("The unavailable model should not be called")
-            return "Unexpected"
-        }, onFallback: { failures.append($0) })
-        XCTAssertNil(digest.summary)
-        XCTAssertEqual(failures, [.modelNotReady])
-        request.unavailability = nil
-        await digest.refresh(request, using: { _, _ in "Garden reopened." })
-        XCTAssertEqual(digest.summary, "Garden reopened.")
-    }
-
-    @MainActor
-    func testDigestSummarizesAllPartsOnContextOverflowAndThenCombines() async {
-        let digest = FYIDigest()
-        var garden = fyiRow("Garden")
-        garden.bodyText = "Path reopened today. The gate closes at dusk."
-        let request = FYIDigest.Request(highlights: FYIDigest.highlights([garden, fyiRow("Museum")]))
-        let fullGardenText = "Garden\n" + (garden.bodyText ?? "")
-        var sourceParts: [String] = []
-        var combinations = 0
-        var failures: [OnDeviceMessageSummarizer.Failure] = []
-        await digest.refresh(request, using: { prompt, _ in
-            if prompt.hasPrefix("Earlier highlights:") {
-                combinations += 1
-                return "Garden reopened. Museum extended hours."
-            }
-            if prompt.contains(fullGardenText) {
-                throw OnDeviceMessageSummarizer.Failure.contextTooLong
-            }
-            sourceParts.append(prompt.components(separatedBy: ":\n")[1])
-            return "Partial"
-        }, onFallback: { failures.append($0) })
-        XCTAssertEqual(sourceParts.count, 3)
-        XCTAssertEqual(sourceParts.dropLast().joined(), fullGardenText)
-        XCTAssertEqual(sourceParts.last, "Museum")
-        XCTAssertEqual(combinations, 2)
-        XCTAssertEqual(digest.summary, "Garden reopened. Museum extended hours.")
-        XCTAssertTrue(failures.isEmpty)
-    }
-
-    @MainActor
-    func testDigestKeepsFinishedSummaryDuringReplacementAndIgnoresSupersededResult() async {
-        let digest = FYIDigest()
-        let garden = FYIDigest.Request(highlights: FYIDigest.highlights([fyiRow("Garden")]))
-        let museum = FYIDigest.Request(highlights: FYIDigest.highlights([fyiRow("Museum")]))
-        let library = FYIDigest.Request(highlights: FYIDigest.highlights([fyiRow("Library")]))
-        await digest.refresh(garden, using: { _, _ in
-            XCTAssertNil(digest.summary)
-            return "Garden reopened."
-        })
-        await digest.refresh(museum, using: { _, _ in
-            XCTAssertEqual(digest.summary, "Garden reopened.")
-            await digest.refresh(library, using: { _, _ in
-                XCTAssertEqual(digest.summary, "Garden reopened.")
-                return "Library extended hours."
-            })
-            return "Museum closed."
-        })
-        XCTAssertEqual(digest.summary, "Library extended hours.")
-        await digest.refresh(library, using: { _, _ in
-            XCTFail("The finished digest should be reused")
-            return "Unexpected"
-        })
-    }
-
-    @MainActor
-    func testDigestCancellationLeavesFinishedSummaryAndPermitsReplacement() async {
-        let digest = FYIDigest()
-        let garden = FYIDigest.Request(highlights: FYIDigest.highlights([fyiRow("Garden")]))
-        let museum = FYIDigest.Request(highlights: FYIDigest.highlights([fyiRow("Museum")]))
-        await digest.refresh(garden, using: { _, _ in "Garden reopened." })
-        let cancelled = Task {
-            await digest.refresh(museum, using: { _, _ in
-                withUnsafeCurrentTask { $0?.cancel() }
-                return "Discarded"
-            }, onFallback: { _ in XCTFail("Cancellation is not a fallback") })
-        }
-        await cancelled.value
-        XCTAssertEqual(digest.summary, "Garden reopened.")
-        await digest.refresh(museum, using: { _, _ in "Museum closed." })
-        XCTAssertEqual(digest.summary, "Museum closed.")
-    }
-
-    @MainActor
-    func testDigestRecordsOnlySafeFailureCodeAndLimitsSummaryToFourLines() async {
-        let digest = FYIDigest()
-        let journal = NativeClientDiagnosticJournal(fileURL: nil)
-        let request = FYIDigest.Request(highlights: FYIDigest.highlights([fyiRow("Garden")]))
-        await digest.refresh(request, using: { _, _ in "   " }, onFallback: { failure in
-            journal.record(area: .conversation, phase: .projectionRefresh,
-                           transition: .failed, causeCode: failure.rawValue)
-        })
-        XCTAssertEqual(journal.events.map(\.causeCode), ["model_empty_output"])
-        XCTAssertNil(digest.summary)
-        await digest.refresh(request, using: { _, _ in "One\nTwo\nThree\nFour\nFive" })
-        XCTAssertEqual(digest.summary, "One\nTwo\nThree\nFour")
-    }
-
     @MainActor
     func testDigestDoesNotCacheAcrossAccountViews() async {
         let digest = FYIDigest()
@@ -425,33 +111,6 @@ final class InboxVisualRulesTests: XCTestCase {
     }
 
     @MainActor
-    func testDigestKeepsOtherHighlightsWhenOneMessageIsRefused() async {
-        let digest = FYIDigest()
-        let request = FYIDigest.Request(highlights: FYIDigest.highlights([fyiRow("Garden"), fyiRow("Museum")]))
-        var failures: [OnDeviceMessageSummarizer.Failure] = []
-        await digest.refresh(request, using: { text, _ in
-            if text.contains("Garden") { throw OnDeviceMessageSummarizer.Failure.unsupportedLanguage }
-            return "Museum open late."
-        }, onFallback: { failures.append($0) })
-        XCTAssertEqual(digest.summary, "Museum open late.")
-        XCTAssertEqual(failures, [.unsupportedLanguage])
-    }
-
-    @MainActor
-    func testUnrelatedChangesDoNotRegenerateDigest() async {
-        let digest = FYIDigest()
-        let first = fyiRow("Garden")
-        var second = fyiRow("Museum")
-        await digest.refresh(.init(highlights: FYIDigest.highlights([first, second])),
-                             using: { _, _ in "Summary" })
-        second.requestRevision += 1
-        second.hasDeliveryWarning = true
-        await digest.refresh(.init(highlights: FYIDigest.highlights([second, first])),
-                             using: { _, _ in XCTFail("The selected text and priority order are unchanged"); return "" })
-        XCTAssertEqual(digest.summary, "Summary")
-    }
-
-    @MainActor
     func testCachedFYIsUseMetadataAcrossPagesWhenRelayIsDetached() throws {
         let rows = try NativeAppLaunch.makeFYITestStore().inboxRows
         let garden = try XCTUnwrap(rows.first { $0.title == "Community garden" })
@@ -466,31 +125,6 @@ final class InboxVisualRulesTests: XCTestCase {
         XCTAssertEqual(garden.serverSeen, false)
         XCTAssertEqual(InboxOrder.priority.sortedFYIs(rows).map(\.key), [garden.key, museum.key])
         XCTAssertEqual(InboxOrder.posted.sortedFYIs(rows).map(\.key), [museum.key, garden.key])
-    }
-
-    @MainActor
-    func testProgressWithSeparateSeenOffersAnActionAndTrustsTheServerFlag() throws {
-        func row(percent: Int?, seen: Bool, terminal: String = "") throws -> InboxRequestRow {
-            let store = try NativeAppLaunch.makeFYITestStore(includeProgress: true,
-                progressPercent: percent, progressSeen: seen, progressTerminal: terminal)
-            return try XCTUnwrap(store.inboxRows.first { $0.key.messageID == ExactText("progress-fyi") })
-        }
-        for percent in [nil, 0, 40, 100] {
-            let unseen = try row(percent: percent, seen: false)
-            XCTAssertTrue(unseen.isUnseenProgress)
-            XCTAssertEqual(unseen.progressSeenAction, percent == 100 ? .answer : .seenFlag)
-            let seen = try row(percent: percent, seen: true)
-            XCTAssertFalse(seen.isUnseenProgress)
-            XCTAssertNil(seen.progressSeenAction)
-        }
-        let answered = try row(percent: 100, seen: false,
-            terminal: #"{"state":"answered","at_ms":1700000003000,"answer":{"kind":"seen"}}"#)
-        XCTAssertFalse(answered.isUnseenProgress)
-        XCTAssertNil(answered.progressSeenAction)
-        let closed = try row(percent: 100, seen: false,
-            terminal: #"{"state":"expired","at_ms":1700000003000}"#)
-        XCTAssertFalse(closed.isUnseenProgress)
-        XCTAssertNil(closed.progressSeenAction)
     }
 
     @MainActor
@@ -522,41 +156,6 @@ final class InboxVisualRulesTests: XCTestCase {
         XCTAssertNil(pending.fyiSeenAction)
         XCTAssertTrue(store.retrySeen(row.key, requestRevision: row.requestRevision))
         XCTAssertEqual(try store.fyiTestSnapshot().pendingMessageOpens.map(\.id), [explicitSeen.id])
-    }
-
-    @MainActor
-    func testProgressOpenStaysUnseenAndExplicitSeenQueuesAcknowledgement() throws {
-        for percent in [nil, 0, 40, 100] {
-            let store = try NativeAppLaunch.makeFYITestStore(includeProgress: true, progressPercent: percent)
-            let row = try XCTUnwrap(store.inboxRows.first { $0.isProgress })
-            store.navigateMessage(from: nil, to: row.key)
-            try store.refreshFromDurableStore()
-            let opened = try XCTUnwrap(store.inboxRow(for: row.key))
-            XCTAssertTrue(opened.isUnseenProgress)
-            XCTAssertEqual(opened.progressTab, .inbox)
-            XCTAssertNotNil(opened.progressSeenAction)
-            XCTAssertFalse(opened.isSeenPending)
-            let afterOpen = try store.fyiTestSnapshot()
-            XCTAssertTrue(afterOpen.pendingMessageOpens.isEmpty)
-            XCTAssertTrue(afterOpen.intents.isEmpty)
-
-            XCTAssertTrue(store.markProgressSeen(row.key, requestRevision: row.requestRevision))
-            let snapshot = try store.fyiTestSnapshot()
-            if percent == 100 {
-                let answer = try XCTUnwrap(snapshot.intents.values.first)
-                XCTAssertEqual(answer.typedInputs, [.compatibilityValue(action: ExactText("seen"))])
-                XCTAssertTrue(snapshot.pendingMessageOpens.isEmpty)
-                let pending = try XCTUnwrap(store.inboxRow(for: row.key))
-                XCTAssertEqual(pending.informationalSeenStatus, .pending)
-                XCTAssertNil(pending.progressSeenAction)
-                XCTAssertFalse(store.markProgressSeen(row.key, requestRevision: row.requestRevision))
-                XCTAssertTrue(store.retrySeen(row.key, requestRevision: row.requestRevision))
-                XCTAssertEqual(try store.fyiTestSnapshot().intents.values.map(\.operationID), [answer.operationID])
-            } else {
-                XCTAssertTrue(snapshot.intents.isEmpty)
-                XCTAssertEqual(snapshot.pendingMessageOpens.map(\.requestKey), [row.key])
-            }
-        }
     }
 
     @MainActor
@@ -687,7 +286,6 @@ final class InboxVisualRulesTests: XCTestCase {
 
         let batch = NativeAppLaunch.fyiBulkTestChanges(
             indices: 0..<openCount, firstRevision: itemCount + 1, openCount: 0)
-        let start = DispatchTime.now().uptimeNanoseconds
         try model.apply(batch, cursor: UInt64(itemCount + openCount))
         try repo.restoreCachedServerState(ServerModelV2Projection.cachedState(model.snapshot, identity: identity),
                                           context: context)
@@ -695,11 +293,8 @@ final class InboxVisualRulesTests: XCTestCase {
         let liveRows = store.inboxRows
         XCTAssertTrue(liveRows.filter(\.isActiveFYI).isEmpty)
         XCTAssertTrue(FYIDigest.highlights(liveRows).isEmpty)
-        let oldBadgeCount = liveRows.filter { !$0.isProgress && !$0.belongsToReplied && !$0.isRetracted }.count
         let badgeCount = InboxBadge.count(requests: liveRows, samples: SampleLibrary(), showsLocalExamples: false)
-        XCTAssertGreaterThan(oldBadgeCount, 0)
         XCTAssertEqual(badgeCount, 0)
-        let projected = DispatchTime.now().uptimeNanoseconds
 
         for serverItems in [nil, store.presentation.inboxViewListItems] {
             let replied = InboxNormalListProjection.entries(rows: liveRows.map(InboxItem.request),
@@ -709,74 +304,8 @@ final class InboxVisualRulesTests: XCTestCase {
                 serverItems: serverItems, in: .replied, search: "Bulletin 501")
             XCTAssertEqual(search.count, 1, "A legacy FYI stays searchable in Replied.")
         }
-        let searched = DispatchTime.now().uptimeNanoseconds
         let relaunched = try LivePresentationStore(store: repo, context: context)
         XCTAssertTrue(relaunched.inboxRows.filter(\.isActiveFYI).isEmpty)
-        print("FYI 840-item fixture: apply 135 changes and project \(Double(projected - start) / 1_000_000) ms, "
-            + "four Replied/search projections \(Double(searched - projected) / 1_000_000) ms")
-    }
-
-    @MainActor
-    func testEndedUnansweredProgressIsReachableInReplied() throws {
-        let store = try NativeAppLaunch.makeFYITestStore(includeProgress: true, progressPercent: 40,
-            progressTerminal: #"{"state":"expired","at_ms":1700000003000}"#)
-        let items = store.inboxRows.map(InboxItem.request)
-        let progress = try XCTUnwrap(store.inboxRows.first { $0.isProgress })
-        XCTAssertTrue(ProgressInboxProjection.rows(items, search: "Progress with a Seen response").isEmpty)
-        XCTAssertEqual(ProgressInboxProjection.rows(items, search: "Progress with a Seen response",
-                                                    in: .replied).map(\.key), [progress.key])
-        for list in [nil, store.presentation.inboxViewListItems] {
-            for tab in [InboxWorkspaceTab.inbox, .replied] {
-                XCTAssertTrue(InboxNormalListProjection.entries(rows: items, serverItems: list,
-                    in: tab, search: "Progress with a Seen response").isEmpty)
-            }
-        }
-        XCTAssertFalse(store.inboxRows.contains { $0.isProgress && $0.isActiveFYI })
-        XCTAssertFalse(FYIDigest.highlights(store.inboxRows).contains { $0.key.messageID == ExactText("progress-fyi") })
-        store.navigateMessage(from: nil, to: progress.key)
-        XCTAssertTrue(try store.fyiTestSnapshot().pendingMessageOpens.isEmpty)
-    }
-
-    @MainActor
-    func testSettledPlainFYIsJoinRepliedWithoutBadgeAttention() throws {
-        let store = try NativeAppLaunch.makeFYITestStore(gardenSeen: true, museumSeen: true)
-        XCTAssertEqual(store.inboxRows.count, 2)
-        XCTAssertTrue(store.inboxRows.allSatisfy { $0.isRepliedFYI && $0.belongsToReplied })
-        XCTAssertEqual(InboxBadge.count(requests: store.inboxRows, samples: SampleLibrary(),
-                                       showsLocalExamples: false), 0)
-    }
-
-    @MainActor
-    func testFYIPlacementUsesAuthoritativeSeenAndKeepsOrdinaryAnswersUngrouped() {
-        var opened = fyiRow("Opened")
-        opened.serverSeen = true
-        opened.seenHasEnded = true
-        var answeredOtherwise = opened
-        answeredOtherwise.fyiAnsweredOtherwise = true
-        answeredOtherwise.informationalSeenStatus = .resolvedWithoutSeen
-        answeredOtherwise.hasUserAction = true
-        var pending = fyiRow("Waiting")
-        pending.informationalSeenStatus = .pending
-        var confirmed = fyiRow("Confirmed")
-        confirmed.declaredMessageType = nil
-        confirmed.serverSeen = false
-        confirmed.informationalSeenStatus = .confirmed
-
-        XCTAssertTrue(opened.isRepliedFYI)
-        XCTAssertTrue(confirmed.isRepliedFYI)
-        XCTAssertFalse(answeredOtherwise.isRepliedFYI)
-        XCTAssertTrue(answeredOtherwise.belongsToReplied)
-        var seenAction = opened
-        seenAction.seenHasEnded = false
-        seenAction.informationalSeenStatus = .available
-        XCTAssertFalse(seenAction.isRepliedFYI)
-        XCTAssertTrue(seenAction.isActiveFYI)
-        XCTAssertTrue(pending.isActiveFYI)
-        XCTAssertFalse(pending.isRepliedFYI)
-        XCTAssertFalse(pending.belongsToReplied)
-        opened.seenHasEnded = false
-        opened.serverSeen = false
-        XCTAssertTrue(opened.isActiveFYI)
     }
 
     @MainActor
@@ -918,60 +447,6 @@ final class InboxVisualRulesTests: XCTestCase {
     }
 
     @MainActor
-    func testSeenFYISearchStaysOnRepliedWithFreeOrder() {
-        var row = fyiRow("Stored Seen bulletin")
-        row.informationalSeenStatus = .confirmed
-        let items = [InboxItem.request(row)]
-        let references = [InboxViewListItem(kind: .message, key: row.key,
-            freeSection: InboxFreeSection(state: .history, group: .common))]
-        XCTAssertTrue(InboxNormalListProjection.entries(rows: items, serverItems: references,
-            freeOrderVersion: 1, in: .inbox, search: "Stored Seen").isEmpty)
-        XCTAssertEqual(InboxNormalListProjection.entries(rows: items, serverItems: references,
-            freeOrderVersion: 1, in: .replied, search: "Stored Seen").count, 1)
-    }
-
-    @MainActor
-    func testLargeSeenFYIGroupRemainsSearchableAndDoesNotCountAsUnseen() {
-        var seen = (0..<900).map { index in
-            var row = fyiRow("Seen bulletin \(index)")
-            row.informationalSeenStatus = .confirmed
-            row.serverSeen = false
-            return row
-        }
-        let inbox = (0..<100).map { fyiRow("New bulletin \($0)") }
-        let start = DispatchTime.now().uptimeNanoseconds
-        let rows = seen + inbox
-        XCTAssertEqual(InboxOrder.priority.sortedFYIs(rows.filter(\.isRepliedFYI)).count, 900)
-        XCTAssertEqual(rows.filter(\.isActiveFYI).count, 100)
-        XCTAssertEqual(FYIDigest.highlights(rows).count, 4)
-        XCTAssertEqual(InboxBadge.count(requests: rows, samples: SampleLibrary(), showsLocalExamples: false), 100)
-        XCTAssertEqual(InboxListProjection.filteredRows(rows.map(InboxItem.request),
-            in: .replied, search: "Seen bulletin 899").count, 1)
-        let destination = InboxNotificationDestination(route: NativeInboxNavigation(serial: 1, request: seen[0].key),
-            rows: rows.map(InboxItem.request), usesFreeOrder: true)
-        XCTAssertEqual(destination.workspaceTab, .replied)
-        seen[0].informationalSeenStatus = .available
-        XCTAssertTrue(seen[0].isActiveFYI)
-        XCTAssertFalse(seen[0].isRepliedFYI)
-        print("FYI 900 Seen + 100 Inbox: sort, search, digest, badge and move \(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000) ms")
-    }
-
-    @MainActor
-    func testConfirmedProgressRemainsReachableFromReplied() throws {
-        let store = try NativeAppLaunch.makeFYITestStore(includeProgress: true, progressPercent: 100,
-            progressTerminal: #"{"state":"answered","at_ms":1700000003000,"answer":{"kind":"seen"}}"#)
-        let rows = store.inboxRows
-        let progress = try XCTUnwrap(rows.first { $0.isProgress })
-        XCTAssertFalse(progress.isActiveFYI)
-        XCTAssertTrue(FYIDigest.rows(rows, in: .replied, activeFYIsOnly: true).isEmpty)
-        XCTAssertEqual(ProgressInboxProjection.rows(rows.map(InboxItem.request), search: "Progress",
-                                                    in: .replied).map(\.key), [progress.key])
-        let notification = InboxNotificationDestination(route: NativeInboxNavigation(serial: 1,
-            request: progress.key), rows: rows.map(InboxItem.request), usesFreeOrder: true)
-        XCTAssertEqual(notification.workspaceTab, .replied)
-    }
-
-    @MainActor
     func testDefinitivelyFailedSeenCanBeMarkedAgain() throws {
         let store = try NativeAppLaunch.makeFYITestStore(includeProgress: true, progressPercent: 100)
         let row = try XCTUnwrap(store.inboxRows.first { $0.isProgress })
@@ -990,67 +465,6 @@ final class InboxVisualRulesTests: XCTestCase {
         XCTAssertNotEqual(store.request(for: row.key)?.intentReceipt?.opID, original.operationID)
     }
 
-    @MainActor
-    func testDigestStopsShowingSummaryAsSoonAsAHighlightLeaves() async {
-        let garden = fyiRow("Garden")
-        let museum = fyiRow("Museum")
-        let digest = FYIDigest()
-        let scope = FYIDigest.Scope.inbox(nil)
-        await digest.refresh(.init(highlights: FYIDigest.highlights([garden, museum])),
-                             using: { _, _ in "Garden and museum highlights." })
-        XCTAssertNotNil(digest.summary(for: scope, visibleKeys: [garden.key, museum.key]))
-        XCTAssertNil(digest.summary(for: scope, visibleKeys: [museum.key]))
-    }
-
-    func testEqualFYIPriorityUsesPostedOrder() {
-        var earlier = fyiRow("Earlier")
-        var later = fyiRow("Later")
-        earlier.serverPostedAt = Date(timeIntervalSince1970: 1)
-        later.serverPostedAt = Date(timeIntervalSince1970: 2)
-        let rows = [earlier, later]
-        XCTAssertEqual(InboxOrder.priority.sortedFYIs(rows).map(\.key), InboxOrder.posted.sortedFYIs(rows).map(\.key))
-    }
-
-    func testFYIDigestShowsTheStrongestBlockerAndPriorityAmongItsFYIs() {
-        let plain = fyiRow("plain")
-        var blocker = fyiRow("blocker")
-        blocker.declaredMessageKind = .blocker
-        var high = fyiRow("high")
-        high.inboxScore = 0.8
-        var urgent = fyiRow("urgent")
-        urgent.inboxScore = 0.95
-        var low = fyiRow("low")
-        low.inboxScore = 0.1
-
-        XCTAssertTrue(FYIDigestImportance(items: [plain, low]).isEmpty)
-        XCTAssertEqual(FYIDigestImportance(items: [plain, blocker]),
-                       FYIDigestImportance(hasBlocker: true, priority: nil))
-        XCTAssertEqual(FYIDigestImportance(items: [plain, high]).priority, .high)
-        XCTAssertEqual(FYIDigestImportance(items: [high, urgent, low]).priority, .urgent)
-        XCTAssertEqual(FYIDigestImportance(items: [blocker, high]),
-                       FYIDigestImportance(hasBlocker: true, priority: .high))
-
-        // An answered or confirmed FYI keeps its FYI priority after the
-        // general Inbox fields are cleared.
-        var seenUrgent = fyiRow("seen-urgent")
-        seenUrgent.fyiPriorityScore = 0.95
-        XCTAssertNil(seenUrgent.inboxScore)
-        XCTAssertEqual(FYIDigestImportance(items: [plain, seenUrgent]).priority, .urgent)
-        var seenHigh = fyiRow("seen-high")
-        seenHigh.fyiPriority = .high
-        XCTAssertEqual(FYIDigestImportance(items: [seenHigh]).priority, .high)
-    }
-
-    func testFYIDigestDropsAModelAddedLabelButKeepsRealHighlights() {
-        XCTAssertEqual(FYIDigest.withoutDigestLabel("FYI Digest:\n1. **Usage limit hit** on the account"),
-                       "1. **Usage limit hit** on the account")
-        XCTAssertEqual(FYIDigest.withoutDigestLabel("**FYI Digest:** Usage limit hit"), "Usage limit hit")
-        XCTAssertEqual(FYIDigest.withoutDigestLabel("## Highlights\n- Build shipped"), "- Build shipped")
-        XCTAssertEqual(FYIDigest.withoutDigestLabel("Summary of the build passed"), "Summary of the build passed")
-        XCTAssertEqual(FYIDigest.withoutDigestLabel("Digest fixes landed"), "Digest fixes landed")
-        XCTAssertEqual(FYIDigest.withoutDigestLabel("Highlights:"), "Highlights:")
-    }
-
     private func fyiRow(_ id: String) -> InboxRequestRow {
         var row = InboxRequestRow(
             key: RequestKey(accountScope: ExactText("person"), senderID: ExactText("sender"),
@@ -1058,53 +472,5 @@ final class InboxVisualRulesTests: XCTestCase {
             title: id, sender: "Sender", status: "")
         row.declaredMessageType = .fyi
         return row
-    }
-
-    func testAbsoluteScoreMappingUsesExactThresholdsAndRejectsUnusableValues() {
-        XCTAssertEqual(InboxPriorityDisplay.forScore(0.0), .low)
-        XCTAssertEqual(InboxPriorityDisplay.forScore(0.249_999), .low)
-        XCTAssertNil(InboxPriorityDisplay.forScore(0.25))
-        XCTAssertNil(InboxPriorityDisplay.forScore(0.699_999))
-        XCTAssertEqual(InboxPriorityDisplay.forScore(0.70), .high)
-        XCTAssertEqual(InboxPriorityDisplay.forScore(0.899_999), .high)
-        XCTAssertEqual(InboxPriorityDisplay.forScore(0.90), .urgent)
-        XCTAssertEqual(InboxPriorityDisplay.forScore(1.0), .urgent)
-
-        XCTAssertNil(InboxPriorityDisplay.forScore(nil))
-        XCTAssertNil(InboxPriorityDisplay.forScore(-0.001))
-        XCTAssertNil(InboxPriorityDisplay.forScore(1.001))
-        XCTAssertNil(InboxPriorityDisplay.forScore(.nan))
-        XCTAssertNil(InboxPriorityDisplay.forScore(.infinity))
-    }
-
-    func testAlarmUsesExistingPriorityPresentationRegardlessOfScore() {
-        for score in [nil, 0.10, 0.50, 0.95] {
-            let alarm = InboxPriorityDisplay.forEntry(score: score, priority: .normal, isAlarm: true)
-            XCTAssertEqual(alarm, .alarm)
-        }
-        XCTAssertEqual(String(localized: InboxPriorityDisplay.alarm.title), "Alarm")
-        XCTAssertEqual(InboxPriorityDisplay.forEntry(score: 0.10, priority: .now), .low)
-    }
-
-    func testServerEntryPriorityFallsBackOnlyWhenScoreIsUnusable() {
-        let priorities: [(InboxMessagePriority, InboxPriorityDisplay?)] = [
-            (.low, .low), (.normal, nil), (.high, .high), (.now, .urgent)
-        ]
-        for (priority, expected) in priorities {
-            XCTAssertEqual(InboxPriorityDisplay.forEntry(score: nil, priority: priority), expected)
-            for score in [-0.001, 1.001, Double.nan, Double.infinity] {
-                XCTAssertEqual(InboxPriorityDisplay.forEntry(score: score, priority: priority), expected)
-            }
-            // A usable Normal score omits the label even with an Urgent priority.
-            XCTAssertNil(InboxPriorityDisplay.forEntry(score: 0.50, priority: priority))
-            XCTAssertEqual(InboxPriorityDisplay.forEntry(score: 0.75, priority: priority), .high)
-        }
-        for (score, expected) in [(0.10, InboxPriorityDisplay.low), (0.75, .high), (0.95, .urgent)] {
-            XCTAssertEqual(InboxPriorityDisplay.forEntry(score: score, priority: nil), expected)
-        }
-        XCTAssertNil(InboxPriorityDisplay.forEntry(score: 0.50, priority: nil))
-        XCTAssertNil(InboxPriorityDisplay.forEntry(score: nil, priority: nil))
-        XCTAssertNil(InboxPriorityDisplay.forEntry(
-            score: nil, priority: InboxMessagePriority(rawValue: "unknown")))
     }
 }

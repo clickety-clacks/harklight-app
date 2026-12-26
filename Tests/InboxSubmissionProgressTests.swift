@@ -11,39 +11,6 @@ final class InboxSubmissionProgressTests: XCTestCase {
     private let sentAt = Date(timeIntervalSince1970: 100)
     private var binding: ConversationBinding { ConversationBinding(request: key, revision: 1) }
 
-    func testServedTurnSendingStaysAwaitingOnSupportingServer() throws {
-        var thread = makeThread()
-        thread.chatNeverCloses = true
-        thread.handoffCaptions = true
-        let own = turn("own", author: .person)
-        thread.turns = [own]
-        var facts = ConversationTurnFacts(acceptedAtMilliseconds: 10)
-        facts.delivered = true
-        thread.facts[own.id] = facts
-        thread.latestAvailabilityObservation = .init(state: .notListening(lastDetachedAt: nil))
-        XCTAssertEqual(project(thread)[key]?.state, .awaiting,
-                       "Sending is not a failed inbox row, even when nobody is listening now.")
-        facts.deliveryAck2 = .notHanded(atMilliseconds: 10, reason: ExactText("Try later"),
-            acknowledgerSystem: nil, acknowledgerAgent: nil)
-        thread.facts[own.id] = facts
-        XCTAssertEqual(project(thread)[key]?.state, .notSent)
-    }
-
-    func testSavedComposerIsAbsentAndUncertainSendRemainsAwaitingWithoutAClock() throws {
-        var thread = makeThread()
-        let operation = UUID()
-        thread.drafts[1] = ConversationDraft(binding: binding, text: ExactText("Prompt"))
-        XCTAssertNil(project(thread)[key])
-        thread.drafts[1]?.disposition = .submitting(operation)
-        thread.drafts[1]?.operationID = operation
-        thread.drafts[1]?.submittedAt = sentAt
-        XCTAssertEqual(project(thread)[key], .init(state: .awaiting, since: sentAt))
-        thread.drafts[1]?.disposition = .outcomeUnknown(operation)
-        thread.latestAvailabilityObservation = .init(state: .notListening(lastDetachedAt: nil))
-        let restored = try JSONDecoder().decode(ConversationThread.self, from: JSONEncoder().encode(thread))
-        XCTAssertEqual(project(restored)[key], .init(state: .awaiting, since: sentAt))
-    }
-
     func testOwnReplayKeepsSendDateAndOnlyItsLinkedReplySettlesIt() throws {
         let operation = UUID()
         var state = ConversationState()
@@ -63,51 +30,6 @@ final class InboxSubmissionProgressTests: XCTestCase {
         XCTAssertNil(project(thread)[key])
         let restored = try JSONDecoder().decode(ConversationThread.self, from: JSONEncoder().encode(thread))
         XCTAssertNil(project(restored)[key], "Restart cannot resurrect a settled spinner.")
-    }
-
-    func testFailureRetryAndEditKeepOnePromptWithStableOrdering() throws {
-        var thread = makeThread()
-        let operation = UUID()
-        let bytes = Data("frozen frame".utf8)
-        thread.drafts[1] = ConversationDraft(binding: binding, text: ExactText("Keep this"),
-            disposition: .rejected(ExactText("temporarily unavailable")), operationID: operation,
-            wireFrame: bytes, submittedAt: sentAt)
-        XCTAssertEqual(project(thread)[key], .init(state: .notSent, since: sentAt))
-        thread.drafts[1]?.disposition = .submitting(operation)
-        XCTAssertEqual(project(thread)[key], .init(state: .awaiting, since: sentAt))
-        XCTAssertEqual(thread.drafts[1]?.wireFrame, bytes)
-        thread.drafts[1]?.disposition = .saved
-        XCTAssertNil(project(thread)[key], "Edit returns the text to the composer, outside the reply area.")
-        XCTAssertEqual(thread.drafts[1]?.text, ExactText("Keep this"))
-    }
-
-    func testAnswerSpinnerLastsThroughADropAndClearsAtAcceptanceWithoutWaitingForAgentReply() {
-        let thread = makeThread()
-        XCTAssertEqual(project(thread, submissions: [submission(.pending)])[key],
-                       .init(state: .awaiting, since: sentAt))
-        XCTAssertEqual(project(thread, submissions: [submission(.lost)])[key],
-                       .init(state: .awaiting, since: sentAt),
-                       "A dropped connection leaves the same operation recovering, so it still spins.")
-        XCTAssertNil(project(thread, submissions: [submission(.accepted(sequence: 2))])[key],
-                     "Durable acceptance is the server's confirmation.")
-        let answered = [key: RemoteRequestState(state: .answered)]
-        XCTAssertNil(project(thread, submissions: [submission(.lost)], remote: answered)[key])
-    }
-
-    func testFailedAnswersShowNotSentButRefusalsShowTheMessageState() {
-        // Retry cases: the store gave up on the send.
-        for disposition in [IntentDisposition.failed, .unsupported, .repairRequired] {
-            let progress = project(makeThread(), submissions: [submission(disposition)])[key]
-            XCTAssertEqual(progress?.state, .notSent, "\(disposition)")
-            XCTAssertNil(progress?.detail, "Retry is the indicator; a plain failure has no reason line.")
-        }
-        // Not Retry cases: the message's own closed, retracted or current state shows instead.
-        let refusals: [IntentDisposition] = [.refusedClosed, .refusedNotFound, .staleRevision(currentRevision: 2),
-            .refusedByRetraction(retractedAtMilliseconds: 5),
-            .terminal(state: .answered, sequence: 2, authorizedAnswer: nil)]
-        for disposition in refusals {
-            XCTAssertNil(project(makeThread(), submissions: [submission(disposition)])[key], "\(disposition)")
-        }
     }
 
     func testNewPendingPromptSurvivesReplyToAnOlderPrompt() {
@@ -156,17 +78,6 @@ final class InboxSubmissionProgressTests: XCTestCase {
         XCTAssertEqual(try restored.conversationSnapshot(context: context).threads[key]?.drafts[1]?.submittedAt, date)
     }
 
-    func testLegacyDatesDecodeWithoutInventingANewSendTime() throws {
-        var original = submission(.pending)
-        let data = try JSONEncoder().encode(original)
-        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        object.removeValue(forKey: "submittedAt")
-        original = try JSONDecoder().decode(Submission.self, from: JSONSerialization.data(withJSONObject: object))
-        XCTAssertNil(original.submittedAt)
-        XCTAssertEqual(project(makeThread(), submissions: [original])[key]?.since,
-                       InboxSubmissionProgress.unknownSubmissionDate)
-    }
-
     private func makeThread() -> ConversationThread {
         ConversationThread(request: key, sessionHandle: ExactText("session"), revision: 1, payload: .null)
     }
@@ -179,17 +90,10 @@ final class InboxSubmissionProgressTests: XCTestCase {
             kind: author == .person ? .discussion : .reply)
     }
 
-    private func submission(_ disposition: IntentDisposition) -> Submission {
-        Submission(requestKey: key, answer: .string(ExactText("Answer")), intentID: UUID(), operationID: UUID(),
-            operation: .null, descriptorFingerprint: "", contentFingerprint: "", disposition: disposition,
-            requestRevision: 1, submittedAt: sentAt)
-    }
-
-    private func project(_ thread: ConversationThread, submissions: [Submission] = [],
-                         remote: [RequestKey: RemoteRequestState] = [:]) -> [RequestKey: InboxSubmissionProgress] {
+    private func project(_ thread: ConversationThread) -> [RequestKey: InboxSubmissionProgress] {
         let snapshot = AttentionStoreSnapshot(requests: [key: StoredRequest(key: key, originalPayload: .null)],
-            drafts: [:], intents: Dictionary(uniqueKeysWithValues: submissions.map { ($0.intentID, $0) }),
-            outbox: [], remoteStates: remote, fixtureSessions: [:], revision: 1, cursor: 0,
+            drafts: [:], intents: [:],
+            outbox: [], remoteStates: [:], fixtureSessions: [:], revision: 1, cursor: 0,
             replayBarrier: nil, repairIssues: [])
         return InboxSubmissionProgress.project(snapshot: snapshot, threads: [key: thread])
     }

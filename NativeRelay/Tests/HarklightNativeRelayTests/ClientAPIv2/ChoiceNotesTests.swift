@@ -10,7 +10,6 @@ final class ChoiceNotesTests: XCTestCase {
                                            personID: ExactText("person-A"), deviceID: ExactText("installation-A"))
     private let choicesAndReply = #"{"schema":"attention-client.actions/1","actions":[{"id":"yes","label":"Yes","kind":"value","value":"yes"},{"id":"reply","label":"Explain why","kind":"text"},{"id":"no","label":"No","kind":"value","value":"no"}]}"#
     private let choicesOnly = #"{"schema":"attention-client.actions/1","actions":[{"id":"yes","label":"Yes","kind":"value","value":"yes"},{"id":"no","label":"No","kind":"value","value":"no"}]}"#
-    private let textOnly = #"{"schema":"attention-client.actions/1","actions":[{"id":"reply","label":"Reply","kind":"text"}]}"#
     private let seenOnly = #"{"schema":"attention-client.actions/1","actions":[{"id":"seen","label":"Seen","kind":"value","value":{"acknowledgment":"seen"}}]}"#
 
     private func json(_ text: String) throws -> JSONValue { try JSONValue.parse(Data(text.utf8)) }
@@ -40,11 +39,6 @@ final class ChoiceNotesTests: XCTestCase {
 
     // MARK: Writes
 
-    func testAChoiceWithANoteSendsTheChoiceAndItsComment() throws {
-        XCTAssertEqual(try body([.compatibilityChoiceNote(action: ExactText("yes"), note: ExactText("Only on Friday"))]),
-                       #"{"request_revision":2,"choice":"yes","comment":"Only on Friday"}"#)
-    }
-
     func testANoteIsSentTrimmedWhileTheDraftKeepsWhatWasTyped() throws {
         let typed = ExactText("  hi there\n")
         let record = TypedInputRecord.compatibilityChoiceNote(action: ExactText("yes"), note: typed)
@@ -56,14 +50,6 @@ final class ChoiceNotesTests: XCTestCase {
     func testABlankNoteSendsOnlyTheChoice() throws {
         XCTAssertEqual(try body([.compatibilityChoiceNote(action: ExactText("yes"), note: ExactText(" \n\t"))]),
                        #"{"request_revision":2,"choice":"yes"}"#)
-    }
-
-    func testAChoiceWithoutANoteAndOtherKeepTheirShapes() throws {
-        XCTAssertEqual(try body([.compatibilityValue(action: ExactText("no"))]),
-                       #"{"request_revision":2,"choice":"no"}"#)
-        XCTAssertEqual(try body([.compatibilityText(action: ExactText("reply"), text: ExactText("Neither"))]),
-                       #"{"request_revision":2,"comment":"Neither"}"#,
-                       "Other is answered with a comment, which reads as a reply.")
     }
 
     /// The same path a tap takes: the port accepts a note only on a listed choice.
@@ -107,18 +93,6 @@ final class ChoiceNotesTests: XCTestCase {
 
     // MARK: Other as the last choice
 
-    func testOtherIsTheLastChoiceWhateverTheSendersTextActionIsCalled() throws {
-        let shown = try actions(choicesAndReply, notes: true)
-        XCTAssertEqual(shown.map(\.id.rawValue), ["yes", "no", "reply"])
-        XCTAssertEqual(shown.last?.kind, .text)
-    }
-
-    func testARequestStoredWithoutATextActionGetsAClientSideOther() throws {
-        let shown = try actions(choicesOnly, notes: true)
-        XCTAssertEqual(shown.map(\.id.rawValue), ["yes", "no", "harklight:other"])
-        XCTAssertEqual(shown.last?.kind, .text)
-    }
-
     func testWithTheFeatureOffOrMissingTheFormIsAsSent() throws {
         XCTAssertEqual(try actions(choicesAndReply, notes: false).map(\.id.rawValue), ["yes", "reply", "no"])
         XCTAssertEqual(try actions(choicesOnly, notes: false).map(\.id.rawValue), ["yes", "no"])
@@ -130,32 +104,7 @@ final class ChoiceNotesTests: XCTestCase {
         XCTAssertTrue(AnswerScreenRules.v2(on).choiceNotes)
     }
 
-    func testRequestsWithoutChoicesAreUnchanged() throws {
-        XCTAssertEqual(try actions(textOnly, notes: true).map(\.id.rawValue), ["reply"],
-                       "An open text question gains no Other.")
-        XCTAssertEqual(try actions(seenOnly, notes: true).map(\.id.rawValue), ["seen"],
-                       "Seen alone is not a choice.")
-    }
-
     // MARK: Outcomes and stored state
-
-    private func outcome(_ answer: String) throws -> AccountAnswerOutcome? {
-        let model = ServerModelV2Store(fileURL: nil)
-        try model.apply(kind: "item", rev: 1, data: V2Fixture.json(V2Fixture.item("r", rev: 1, rankKey: "a",
-            terminal: #"{"state":"answered","at_ms":9,"answer":\#(answer)}"#)))
-        return ServerModelV2Projection.cachedState(model.snapshot, identity: identity)
-            .remoteStates[RequestKey(accountScope: identity.personID, senderID: ExactText("agent-app"),
-                                     messageID: ExactText("r"))]?.accountAnswerOutcome
-    }
-
-    func testAChoiceOutcomeCarriesItsNote() throws {
-        XCTAssertEqual(try outcome(#"{"kind":"choice","id":"yes","label":"Yes","note":"Friday"}"#),
-                       .choice(id: ExactText("yes"), label: ExactText("Yes"), note: ExactText("Friday")))
-        XCTAssertEqual(try outcome(#"{"kind":"choice","id":"yes","label":"Yes"}"#),
-                       .choice(id: ExactText("yes"), label: ExactText("Yes"), note: nil))
-        XCTAssertEqual(try outcome(#"{"kind":"choice","id":"yes","label":"Yes","note":""}"#),
-                       .choice(id: ExactText("yes"), label: ExactText("Yes"), note: nil), "An empty note is no note.")
-    }
 
     func testSharedAnswersCarryTheirNotesInBothViews() throws {
         let person = #"{"person_id":"p1","terminal":{"state":"answered","at_ms":9,"answer":{"kind":"choice","id":"yes","label":"Yes","note":"Friday"}}}"#

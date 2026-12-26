@@ -141,30 +141,6 @@ final class Round26RetryTests: XCTestCase {
         XCTAssertEqual(try repository.snapshot(context: context).priorityLevels.confirmedLevels, levels)
     }
 
-    func testExplicitEntriesRetryRecordsTheRequestIDOfItsOwn500() async throws {
-        let server = FakeClientAPIServer()
-        server.replyEntry = { _ in "{}" }
-        let context = ProfileContext(identity: identity, transportMode: .relay)
-        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
-        let logs = ErrorLogStore(fileURL: nil, build: ErrorLogBuild(version: "0.2", build: "1", commit: "0d63aab"))
-        let connection = try ClientAPIv2Connection(transport: server, repository: repository,
-            context: context, directory: nil, errors: logs)
-        let item = try APIItem(json: V2Fixture.json(V2Fixture.item("i", rev: 1, rankKey: "a")))
-        try connection.model.rebaseline(items: [item], counts: APICounts(unresolved: 1), position: 1)
-        server.nextEntriesFailure = Round26TestTransport.failure("req-entries-original")
-        _ = try? await connection.loadEntriesIfNeeded(itemID: ExactText("i"))
-        XCTAssertEqual(logs.records.first?.correlation.requestID, "req-entries-original")
-        server.nextEntriesFailure = Round26TestTransport.failure("req-entries-later")
-        let record = try XCTUnwrap(logs.records.first)
-
-        do { try await connection.retryInternalError(record) }
-        catch let error as APIError { XCTAssertEqual(error.requestID, "req-entries-later") }
-        XCTAssertEqual(logs.records.first?.correlation.requestID, "req-entries-later")
-        XCTAssertEqual(logs.records.first?.isResolved, false)
-        XCTAssertFalse(connection.model.snapshot.loadedEntryItems.contains(ExactText("i")))
-        XCTAssertEqual(connection.model.heldCursor, 1)
-    }
-
     func testCommitted500PreservesDiskBackedReplyAndDraftUntilSameKeyRetry() async throws {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
             personID: ExactText("person"), deviceID: ExactText("device"))

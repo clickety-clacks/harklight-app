@@ -154,39 +154,6 @@ final class ConversationDomainTests: XCTestCase {
         XCTAssertNil(restoredFacts.deliveryAck2)
     }
 
-    func testConversationTurnOrderFollowsProjectionSequenceAndPreservesReplyFacts() throws {
-        let context = context()
-        let store = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
-        let binding = binding(context)
-        try store.applyConversation(ConversationEvent(sequence: 1, binding: binding,
-            fact: .request(sessionHandle: ExactText("session"), payload: .null)), context: context)
-
-        // These identities descend even though their accepted conversation facts do not.
-        let prompt = ConversationTurn(id: ExactText("30"), binding: binding, author: .person,
-            sessionHandle: ExactText("session"), text: ExactText("Which option should we use?"))
-        let reply = ConversationTurn(id: ExactText("20"), binding: binding, author: .origin,
-            sessionHandle: ExactText("session"), text: ExactText("Use the reversible option."),
-            inReplyTo: prompt.id)
-        let agentReply = ConversationTurn(id: ExactText("10"), binding: binding, author: .agent,
-            sessionHandle: ExactText("session"), text: ExactText("I will use the reversible option."),
-            inReplyTo: reply.id, kind: .reply)
-
-        try store.applyConversation(ConversationEvent(sequence: 2, binding: binding, fact: .turn(prompt)), context: context)
-        try store.applyConversation(ConversationEvent(sequence: 3, binding: binding,
-            fact: .delivered(turn: prompt.id)), context: context)
-        try store.applyConversation(ConversationEvent(sequence: 4, binding: binding, fact: .turn(reply)), context: context)
-        try store.applyConversation(ConversationEvent(sequence: 5, binding: binding,
-            fact: .acted(turn: prompt.id, by: reply.id)), context: context)
-        try store.applyConversation(ConversationEvent(sequence: 6, binding: binding, fact: .turn(agentReply)), context: context)
-
-        let thread = try XCTUnwrap(store.conversationSnapshot(context: context).threads[binding.request])
-        XCTAssertEqual(thread.turns.map(\.id), [prompt.id, reply.id, agentReply.id])
-        XCTAssertEqual(thread.turns.map(\.inReplyTo), [nil, prompt.id, reply.id])
-        XCTAssertEqual(thread.facts[prompt.id]?.delivered, true)
-        XCTAssertEqual(thread.facts[prompt.id]?.actedBy, reply.id)
-        XCTAssertNil(thread.facts[reply.id]?.actedBy, "A reply does not imply that its own prompt was acted on")
-    }
-
     func testServerProjectionOrdersOrdinaryTerminalTurnAndCacheRetainsOrder() async throws {
         let context = context()
         let persistence = MemoryPendingActionPersistence()

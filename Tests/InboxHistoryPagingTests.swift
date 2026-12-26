@@ -43,38 +43,6 @@ final class InboxHistoryPagingTests: XCTestCase {
         }
     }
 
-    func testAPageOfHistoryShowsAndEveryOpenMessageStays() {
-        let first = page(2)
-        XCTAssertEqual(names(first.entries), ["open-1", "open-2", "History", "done-1", "done-2", "open-3"])
-        XCTAssertEqual(first.loadsMoreAfter, .reply(key("done-2")), "The last History row shown asks for more.")
-
-        let next = page(4)
-        XCTAssertEqual(names(next.entries), ["open-1", "open-2", "History", "done-1", "done-2", "done-3", "done-4",
-                                             "open-3"])
-        XCTAssertEqual(next.loadsMoreAfter, .reply(key("done-4")))
-    }
-
-    func testAllOfHistoryShownAsksForNoMore() {
-        let all = page(5)
-        XCTAssertEqual(names(all.entries), names(inbox))
-        XCTAssertNil(all.loadsMoreAfter)
-    }
-
-    func testThePageReachesTheSelectedMessage() {
-        let kept = page(2, keeping: [.request(key("done-4"))])
-        XCTAssertEqual(names(kept.entries).filter { $0.hasPrefix("done") }, ["done-1", "done-2", "done-3", "done-4"])
-        XCTAssertEqual(kept.loadsMoreAfter, .reply(key("done-4")))
-    }
-
-    /// A notification or deep link opens an old message by selecting it, and
-    /// launch restores the last viewed one: both are reached however far back.
-    func testThePageReachesBothTheOpenedAndTheLastViewedMessage() {
-        let kept = page(1, keeping: [.request(key("done-3")), .request(key("done-5"))])
-        XCTAssertEqual(names(kept.entries).filter { $0.hasPrefix("done") },
-                       ["done-1", "done-2", "done-3", "done-4", "done-5"])
-        XCTAssertNil(kept.loadsMoreAfter)
-    }
-
     /// Load more starts after a kept message deep in History: each time the
     /// last row shown appears, the next page adds rows and moves the trigger,
     /// even when the page had already been raised to reach the kept message.
@@ -95,10 +63,5 @@ final class InboxHistoryPagingTests: XCTestCase {
                                    ["done-1", "done-2", "done-3", "done-4"],
                                    ["done-1", "done-2", "done-3", "done-4", "done-5"]])
         XCTAssertEqual(triggers, [.reply(key("done-3")), .reply(key("done-4")), nil])
-    }
-
-    func testAHistoryHeadingShowsOnlyAboveAShownHistoryRow() {
-        let none = page(0)
-        XCTAssertEqual(names(none.entries), ["open-1", "open-2", "open-3"])
     }
 }

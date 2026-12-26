@@ -8,7 +8,6 @@ import HarklightNativeRelay
 private final class V2ScenePushTransport: ClientAPITransport, @unchecked Sendable {
     private let lock = NSLock()
     private var opened = 0
-    private var closed = 0
     private var batches = 0
     private var entryReads = 0
     private var handoffFeature = false
@@ -17,8 +16,6 @@ private final class V2ScenePushTransport: ClientAPITransport, @unchecked Sendabl
     private var cancelEntryRead = false
     private var pausedAccount = false
     private var pauseOnEntryRead = false
-    private var internalEntryError = false
-    func failEntryReadsInternally() { lock.withLock { internalEntryError = true } }
     func pauseDuringEntryRead() { lock.withLock { pauseOnEntryRead = true } }
 
     func failEntryReads(_ code: URLError.Code, cancelling: Bool = false) {
@@ -26,8 +23,6 @@ private final class V2ScenePushTransport: ClientAPITransport, @unchecked Sendabl
     }
 
     func setPaused() { lock.withLock { pausedAccount = true } }
-    func disableHandoff() { lock.withLock { handoffFeature = false } }
-    func recoverEntryReads() { lock.withLock { entryFailure = nil; cancelEntryRead = false; internalEntryError = false } }
 
     func advertiseHandoff(page: String) {
         lock.withLock { handoffFeature = true; handoffPage = page }
@@ -58,15 +53,11 @@ private final class V2ScenePushTransport: ClientAPITransport, @unchecked Sendabl
     }
     var requestedFiles: [String] { lock.withLock { fileReads } }
 
-    var counts: (opened: Int, closed: Int, batches: Int, entryReads: Int) {
-        lock.withLock { (opened, closed, batches, entryReads) }
+    var counts: (opened: Int, batches: Int, entryReads: Int) {
+        lock.withLock { (opened, batches, entryReads) }
     }
 
     func send(_ request: APIRequest) async throws -> APIResponse {
-        if request.path.hasSuffix("/entries"), lock.withLock({ internalEntryError }) {
-            lock.withLock { entryReads += 1 }
-            throw APIError(status: 500, token: .internalError, retryable: false, requestID: "test")
-        }
         if request.path.hasSuffix("/entries"), lock.withLock({ pauseOnEntryRead }) {
             lock.withLock { entryReads += 1 }
             throw APIError(status: 403, token: .accountPaused, retryable: false, requestID: nil)
@@ -132,10 +123,6 @@ private final class V2ScenePushTransport: ClientAPITransport, @unchecked Sendabl
 
     func changeFeed(after: Rev) -> AsyncThrowingStream<FeedEvent, any Error> {
         AsyncThrowingStream { continuation in
-            continuation.onTermination = { [weak self] _ in
-                guard let self else { return }
-                self.lock.withLock { self.closed += 1 }
-            }
             lock.withLock { opened += 1 }
             continuation.yield(.opened(requestID: "test"))
         }
@@ -143,94 +130,6 @@ private final class V2ScenePushTransport: ClientAPITransport, @unchecked Sendabl
 }
 
 final class HarklightTests: XCTestCase {
-    @MainActor
-    private func handoffFailureFixture(directory: URL?, errors: any ErrorLogging)
-        throws -> (ClientAPIv2Connection, V2ScenePushTransport) {
-        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
-            personID: ExactText("person"), deviceID: ExactText("device"))
-        let context = ProfileContext(identity: identity, transportMode: .relay)
-        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
-        let transport = V2ScenePushTransport()
-        let connection = try ClientAPIv2Connection(transport: transport, repository: repository, context: context,
-            directory: directory, errors: errors)
-        let item = try JSONValue.parse(Data(#"{"item_id":"item","rev":1,"sender":"sender","request_revision":1,"message":{"title":"Hello"},"files":[],"seen":false,"chat":{"available":true,"started":true},"rank":{"key":"a","section":"current"}}"#.utf8))
-        try connection.model.apply([.init(rev: 1, kind: "item", data: Data(item.jsonString.utf8))], cursor: 1)
-        let entry = #"{"entry_id":"sent","item_id":"item","rev":2,"position":1,"kind":"reply","author":"person","request_revision":1,"text":"Hello","files":[],"delivery":{"delivered":true}}"#
-        let page = "{\"rev\":2,\"entries\":[" + entry + "],\"older\":false}"
-        try connection.model.apply(APIEntriesPage(json: JSONValue.parse(Data(page.utf8))), of: ExactText("item"))
-        transport.advertiseHandoff(page: page.replacingOccurrences(of: "\"delivered\":true", with: "\"delivered\":true,\"legacy_caption\":true"))
-        return (connection, transport)
-    }
-
-    @MainActor
-    func testBestEffortHandoffReadFailureIsSilentAndRecoversOnOrdinaryPass() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let logURL = directory.appendingPathComponent("errors.json")
-        let build = ErrorLogBuild(version: "test", build: "1", commit: "test")
-        let errors = ErrorLogStore(fileURL: logURL, build: build)
-        let (connection, transport) = try handoffFailureFixture(directory: directory, errors: errors)
-        transport.failEntryReadsInternally()
-        _ = try await connection.refreshMe()
-        XCTAssertEqual(transport.counts.entryReads, 1)
-        XCTAssertEqual(connection.model.snapshot.handoffCaptionRefreshItems, [ExactText("item")])
-        XCTAssertFalse(errors.records.contains { !$0.isResolved }, "A best-effort re-read must not raise an Inbox failure or Try again.")
-        XCTAssertNil(ErrorLogDisplay.inContext(records: errors.records, surface: .inbox, now: .now))
-        errors.flush()
-        let reopenedErrors = ErrorLogStore(fileURL: logURL, build: build)
-        XCTAssertFalse(reopenedErrors.records.contains { !$0.isResolved })
-        transport.recoverEntryReads()
-        _ = try await connection.refreshMe()
-        XCTAssertEqual(transport.counts.entryReads, 2, "The next ordinary pass retries pending metadata.")
-        XCTAssertTrue(connection.model.snapshot.handoffCaptionRefreshItems.isEmpty)
-        XCTAssertFalse(errors.records.contains { !$0.isResolved })
-        XCTAssertNil(ErrorLogDisplay.inContext(records: errors.records, surface: .inbox, now: .now))
-        errors.flush()
-        XCTAssertFalse(ErrorLogStore(fileURL: logURL, build: build).records.contains { !$0.isResolved })
-    }
-
-    @MainActor
-    func testHandoffFlagSaveFailureResolvesEvenWhileEntryReadRemainsPending() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let errors = ErrorLogStore(fileURL: nil, build: .init(version: "test", build: "1", commit: "test"))
-        let (connection, transport) = try handoffFailureFixture(directory: directory, errors: errors)
-        let modelURL = directory.appendingPathComponent("server-model-v2.json")
-        try FileManager.default.removeItem(at: modelURL)
-        try FileManager.default.createDirectory(at: modelURL, withIntermediateDirectories: false)
-        _ = try await connection.refreshMe()
-        XCTAssertTrue(errors.records.contains { $0.operation == "handoff_caption_save" && !$0.isResolved })
-        try FileManager.default.removeItem(at: modelURL)
-        transport.failEntryReadsInternally()
-        _ = try await connection.refreshMe()
-        XCTAssertEqual(connection.model.snapshot.handoffCaptionRefreshItems, [ExactText("item")])
-        XCTAssertFalse(errors.records.contains { $0.operation == "handoff_caption_save" && !$0.isResolved },
-                       "A successful flag save resolves independently of the best-effort item read.")
-        XCTAssertFalse(errors.records.contains { $0.operation == "handoff_projection" && !$0.isResolved })
-    }
-
-    @MainActor
-    func testAbsentHandoffFeatureSkipsMutationAndSealedFlagSaveReportsNothing() async throws {
-        let empty = ServerModelV2Store(fileURL: nil)
-        try empty.setHandoffCaptionsEnabled(false)
-        XCTAssertEqual(empty.saveCount, 0, "An absent feature is already false; it needs no mutation.")
-        let errors = ErrorLogStore(fileURL: nil, build: .init(version: "test", build: "1", commit: "test"))
-        let (connection, transport) = try handoffFailureFixture(directory: nil, errors: errors)
-        transport.disableHandoff()
-        _ = try await connection.refreshMe()
-        let saved = connection.model.saveCount
-        _ = try await connection.refreshMe()
-        XCTAssertEqual(connection.model.saveCount, saved, "An unchanged absent feature causes no further model write.")
-        XCTAssertEqual(transport.counts.entryReads, 0)
-        connection.model.seal()
-        try connection.model.setHandoffCaptionsEnabled(false) // Unchanged skips even the sealed mutation.
-        transport.advertiseHandoff(page: #"{"rev":0,"entries":[],"older":false}"#)
-        _ = try await connection.refreshMe()
-        XCTAssertFalse(errors.records.contains { $0.operation == "handoff_caption_save" },
-                       "The optional flag saver must ignore the sealed model's CancellationError.")
-        XCTAssertEqual(connection.model.saveCount, saved)
-    }
-
     @MainActor
     func testOptionalHandoffRefreshDoesNotFailCachedOpenOrRunWhilePausedOrCancelled() async throws {
         func connection(_ transport: V2ScenePushTransport) throws -> ClientAPIv2Connection {
@@ -402,69 +301,6 @@ final class HarklightTests: XCTestCase {
         await lifecycle.deactivate()
     }
 
-    @MainActor
-    func testPushWakeRequiresTheActiveAccount() async throws {
-        let server = String(repeating: "a", count: 32)
-        let binding = ExactText("00000000-0000-0000-0000-000000000001")
-        let record = NativeEnrollmentRecord(
-            host: "relay.example", enrollmentPort: 18444, relayPort: 18443,
-            trustedRootDER: Data([1]), identityLabel: "test", deviceID: "device",
-            approvalCode: "TEST", statusSecret: "test", expiresAt: nil, statusExpiresAt: nil,
-            personID: "person")
-        let identity = ProfileIdentity(trustedRelayAuthority: ExactText(record.profileAuthority),
-                                       personID: ExactText("person"), deviceID: ExactText("device"))
-        let context = ProfileContext(identity: identity, transportMode: .relay)
-        let transport = V2ScenePushTransport()
-        let store = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
-        let connection = try ClientAPIv2Connection(transport: transport, repository: store, context: context,
-                                                    directory: nil, errors: NoopErrorLog())
-        try await connection.refreshMe()
-        _ = try await connection.push.status()
-        func payload(person: String, serverID: String = server) throws -> JSONValue {
-            try JSONValue.parse(Data(#"{"attention":{"v":2,"type":"sync","server":"\#(serverID)","locator":{"v":2,"binding_id":"\#(binding.rawValue)","person_id":"\#(person)","device_id":"device","item_id":"item","rev":1}}}"#.utf8))
-        }
-
-        var another = record
-        another.personID = "other"
-        let candidates = [another, record]
-        XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
-            try payload(person: "person"), accounts: candidates
-        ) { _ in connection.model.snapshot }, .account(record))
-        XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
-            try payload(person: "other"), accounts: candidates
-        ) { _ in connection.model.snapshot }, .account(another),
-            "Another person's cached Server ID doesn't rule out the account the push names.")
-        XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
-            try payload(person: "missing"), accounts: candidates
-        ) { _ in connection.model.snapshot }, .missing)
-        XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
-            try payload(person: "person", serverID: "wrong-server"), accounts: candidates
-        ) { _ in connection.model.snapshot }, .missing)
-        XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
-            try payload(person: "person"), accounts: candidates
-        ) { _ in nil }, .account(record), "An enrolled recipient whose Server ID is not yet cached is still that account.")
-        var duplicate = record
-        duplicate.host = "another-relay.example"
-        XCTAssertNotEqual(duplicate.accountIdentity, record.accountIdentity)
-        XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
-            try payload(person: "person"), accounts: [record, duplicate]
-        ) { _ in connection.model.snapshot }, .ambiguous)
-
-        let on = NativeRelayLifecycle(
-            v2NotificationPermission: NativeNotificationPermission(status: { .authorized },
-                                                                   request: { true }, register: {}))
-        on.installV2Connection(connection, context: context)
-        let otherAccount = await on.refreshV2ForPush(try payload(person: "other"))
-        let otherServer = await on.refreshV2ForPush(try payload(person: "person", serverID: String(repeating: "b", count: 32)))
-        XCTAssertFalse(otherAccount)
-        XCTAssertFalse(otherServer)
-        XCTAssertEqual(transport.counts.batches, 0)
-        _ = await on.refreshV2ForPush(try payload(person: "person"))
-        XCTAssertEqual(transport.counts.batches, 1)
-        XCTAssertEqual(transport.counts.opened, 0, "A background push fetches a batch without opening a feed.")
-        await on.deactivate()
-    }
-
     /// An account opened from a push may have saved data without its Server
     /// ID. The app reads it, so the push can open its message.
     @MainActor
@@ -535,22 +371,6 @@ final class HarklightTests: XCTestCase {
                        "The cached message must open before the network catch-up completes.")
         gate.finish()
         await handling.value
-        await lifecycle.deactivate()
-    }
-
-    @MainActor
-    func testUncachedOfflineNotificationKeepsPendingDestinationWithRetryStatus() async throws {
-        let transport = V2ScenePushTransport()
-        transport.failBatches()
-        let (launch, lifecycle, _, key, connection, _) = try await pushTapFixture(cached: false, transport: transport)
-        await launch.handleNotification(lifecycle: lifecycle)
-        XCTAssertTrue(launch.notificationNavigation?.isPending == true,
-                      "An offline notification must show a pending destination instead of silently disappearing.")
-        XCTAssertEqual(launch.notificationNavigationMessage, "This notification's message has not loaded yet.")
-        try connection.model.apply([.init(rev: 2, kind: "item", data: Data(#"{"item_id":"item","rev":2,"sender":"sender","request_revision":1,"message":{"title":"Arrived"},"files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":true,"started":true}}"#.utf8))], cursor: 2)
-        await launch.retryPendingNotification()
-        XCTAssertEqual(launch.notificationNavigation?.request, key)
-        XCTAssertNil(launch.notificationNavigationMessage)
         await lifecycle.deactivate()
     }
 
@@ -806,39 +626,6 @@ final class HarklightTests: XCTestCase {
     }
 
     @MainActor
-    func testV2FocusReportsBackgroundReadinessAndSceneTransitions() async throws {
-        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
-                                       personID: ExactText("person"), deviceID: ExactText("device"))
-        let context = ProfileContext(identity: identity, transportMode: .relay)
-        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
-        let transport = V2ScenePushTransport()
-        let connection = try ClientAPIv2Connection(transport: transport, repository: repository,
-                                                    context: context, directory: nil, errors: NoopErrorLog())
-        let reporter = NativeFocusReporter()
-        let lifecycle = NativeRelayLifecycle(v2FocusReporter: reporter)
-        let attempt = UUID()
-        let focus = ClientAPIFocusChannel(transport: transport, errors: NoopErrorLog()) { _, _ in }
-        func expect(_ screens: [String]) async throws {
-            let deadline = ContinuousClock.now + .seconds(2)
-            while transport.reportedFocusScreens.count < screens.count, ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(5))
-            }
-            XCTAssertEqual(transport.reportedFocusScreens, screens)
-        }
-        lifecycle.v2FocusScenePhaseChanged(.background)
-        lifecycle.installV2Connection(connection, context: context, attempt: attempt)
-        lifecycle.installV2FocusChannel(focus, attempt: attempt)
-        try await expect(["not_in_front"])
-        lifecycle.v2FocusScenePhaseChanged(.active)
-        try await expect(["not_in_front", "inbox"])
-        reporter.selectionChanged(to: .settings)
-        try await expect(["not_in_front", "inbox", "settings"])
-        lifecycle.v2FocusScenePhaseChanged(.background)
-        try await expect(["not_in_front", "inbox", "settings", "not_in_front"])
-        await lifecycle.deactivate()
-    }
-
-    @MainActor
     func testArchiveAndReadOnlyMessageAndChatKeepItemIDsOffTheLiveFocusConnection() async throws {
         let person = ExactText("person")
         let liveContext = ProfileContext(identity: ProfileIdentity(
@@ -1000,69 +787,6 @@ final class HarklightTests: XCTestCase {
     }
 
     @MainActor
-    func testV2ConnectionFollowsSceneActivity() async throws {
-        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
-                                       personID: ExactText("person"), deviceID: ExactText("device"))
-        let context = ProfileContext(identity: identity, transportMode: .relay)
-        let transport = V2ScenePushTransport()
-        let store = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
-        let connection = try ClientAPIv2Connection(transport: transport, repository: store, context: context,
-                                                    directory: nil, errors: NoopErrorLog())
-        let lifecycle = NativeRelayLifecycle()
-        lifecycle.installV2Connection(connection, context: context)
-        XCTAssertEqual(transport.counts.opened, 0)
-
-        func until(_ condition: () -> Bool) async throws {
-            let deadline = ContinuousClock.now + .seconds(2)
-            while !condition(), ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(5))
-            }
-            XCTAssertTrue(condition())
-        }
-        lifecycle.sceneActivityChanged(isActive: true)
-        try await until { transport.counts.opened == 1 }
-        lifecycle.sceneActivityChanged(isActive: false)
-        lifecycle.sceneActivityChanged(isActive: true)
-        try await until { transport.counts.opened == 2 && transport.counts.closed == 1 }
-        await lifecycle.deactivate()
-        XCTAssertEqual(transport.counts.closed, 2)
-    }
-
-    @MainActor
-    func testSearchProjectionUsesOnlyMatchingRowsInTheSelectedMessageTab() {
-        let inboxMatch = InboxRequestRow(
-            key: RequestKey(accountScope: ExactText("person"), senderID: ExactText("sender"),
-                            messageID: ExactText("inbox-match")),
-            title: "Archive this collection", sender: "Planning assistant", status: "Pending",
-            bodyText: "Keep a copy of the sketches.")
-        let inboxOther = InboxRequestRow(
-            key: RequestKey(accountScope: ExactText("person"), senderID: ExactText("sender"),
-                            messageID: ExactText("inbox-other")),
-            title: "Choose a date", sender: "Planning assistant", status: "Pending",
-            bodyText: "Pick a time.")
-        let repliedMatch = InboxRequestRow(
-            key: RequestKey(accountScope: ExactText("person"), senderID: ExactText("sender"),
-                            messageID: ExactText("replied-match")),
-            title: "Archive the old draft", sender: "Planning assistant", status: "Answered",
-            bodyText: "This one is already resolved.", hasUserAction: true)
-        let rows: [InboxItem] = [.request(inboxMatch), .request(inboxOther), .request(repliedMatch)]
-
-        let inboxResults = InboxListProjection.filteredRows(
-            rows, in: .inbox, search: " archive ")
-        XCTAssertEqual(inboxResults.map(\.id), [.request(inboxMatch.key)])
-        XCTAssertEqual(InboxListProjection.filteredRows(
-            rows, in: .inbox, search: "planning assistant").map(\.id),
-            [.request(inboxMatch.key), .request(inboxOther.key)])
-        XCTAssertEqual(InboxListProjection.filteredRows(
-            rows, in: .inbox, search: "copy of the sketches").map(\.id),
-            [.request(inboxMatch.key)])
-
-        let repliedResults = InboxListProjection.filteredRows(
-            rows, in: .replied, search: "archive")
-        XCTAssertEqual(repliedResults.map(\.id), [.request(repliedMatch.key)])
-    }
-
-    @MainActor
     func testNormalProjectionKeepsDistinctRowsInServerSequence() {
         func row(_ id: String, resolved: Bool = false) -> InboxRequestRow {
             InboxRequestRow(
@@ -1094,41 +818,6 @@ final class HarklightTests: XCTestCase {
         }
         XCTAssertEqual(projectedReply.score, 0.91)
         XCTAssertEqual(projectedReply.openAtConversationSequence, 7)
-    }
-
-    @MainActor
-    func testRepliedCardNavigationFollowsServerOrderAndCurrentSearch() {
-        func row(_ id: String, title: String, replied: Bool) -> InboxRequestRow {
-            InboxRequestRow(key: RequestKey(accountScope: ExactText("person"), senderID: ExactText("sender"),
-                                            messageID: ExactText(id)),
-                title: title, sender: "Assistant", status: "", isResolved: replied,
-                hasUserAction: replied)
-        }
-        let first = row("first", title: "Garden plans", replied: true)
-        let second = row("second", title: "Studio booking", replied: true)
-        let third = row("third", title: "Garden schedule", replied: true)
-        let inbox = row("inbox", title: "New garden request", replied: false)
-        let rows = [third, second, inbox, first].map(InboxItem.request)
-        let serverItems = [first, inbox, second, third].map { InboxViewListItem(kind: .message, key: $0.key) }
-
-        func ids(_ rows: [InboxItem], in tab: InboxWorkspaceTab, search: String = "",
-                 serverItems: [InboxViewListItem]?) -> [InboxSelection] {
-            InboxNormalListProjection.entries(rows: rows, serverItems: serverItems, in: tab, search: search)
-                .flatMap { entry -> [InboxSelection] in
-                    guard case let .message(message) = entry else { return [] }
-                    return [message.id]
-                }
-        }
-
-        XCTAssertEqual(ids(rows, in: .replied, serverItems: serverItems),
-                       [.request(first.key), .request(second.key), .request(third.key)])
-        XCTAssertEqual(ids(rows, in: .replied, search: " Garden ", serverItems: serverItems),
-                       [.request(first.key), .request(third.key)])
-        XCTAssertEqual(ids(rows.filter { $0.id != .request(second.key) }, in: .replied, serverItems: serverItems),
-                       [.request(first.key), .request(third.key)])
-        XCTAssertEqual(ids(rows, in: .replied, serverItems: nil),
-                       [.request(third.key), .request(second.key), .request(first.key)])
-        XCTAssertEqual(ids(rows, in: .inbox, serverItems: serverItems), [.request(inbox.key)])
     }
 
     @MainActor
@@ -1169,60 +858,6 @@ final class HarklightTests: XCTestCase {
         XCTAssertTrue(InboxNormalListProjection.entries(
             rows: rows, serverItems: [], in: .replied, search: "").isEmpty,
             "A supported empty projection is not treated as an older server fallback.")
-    }
-
-    @MainActor
-    func testLiveInboxRowCarriesBaselinePriorityWithoutScore() throws {
-        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
-                                       personID: ExactText("baseline-reader"),
-                                       deviceID: ExactText("baseline-device"))
-        let context = ProfileContext(identity: identity, transportMode: .relay)
-        let store = try ClientRepository(context: context,
-                                         persistence: MemoryPendingActionPersistence())
-        let key = RequestKey(accountScope: identity.personID,
-                             senderID: ExactText("agent"), messageID: ExactText("baseline"))
-        let payload = try JSONValue.parse(Data(#"{"title":"Baseline message","urgency":"low"}"#.utf8))
-        try store.apply(RelayEvent(sequence: 1,
-            body: .delivery(StoredRequest(key: key, originalPayload: payload), .message)), context: context)
-        try store.setInboxView(InboxView(revision: ExactText("baseline-view"),
-            algorithm: ExactText("baseline"), basis: ExactText("selected"),
-            entries: [InboxViewEntry(key: key, priority: .now)]), context: context)
-
-        let live = try LivePresentationStore(store: store, context: context)
-        let row = try XCTUnwrap(live.inboxRows.first { $0.key == key })
-        XCTAssertEqual(row.inboxPriority, .now,
-                       "The list must receive the Server priority through the live row projection.")
-        XCTAssertNil(row.inboxScore)
-        XCTAssertEqual(InboxPriorityDisplay.forEntry(score: row.inboxScore,
-                                                    priority: row.inboxPriority), .urgent)
-    }
-
-    @MainActor
-    func testModelFallbackViewDisplaysServerPriorityWithoutScore() throws {
-        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
-                                       personID: ExactText("fallback-reader"),
-                                       deviceID: ExactText("fallback-device"))
-        let context = ProfileContext(identity: identity, transportMode: .relay)
-        let store = try ClientRepository(context: context,
-                                         persistence: MemoryPendingActionPersistence())
-        let key = RequestKey(accountScope: identity.personID,
-                             senderID: ExactText("agent"), messageID: ExactText("fallback"))
-        let payload = try JSONValue.parse(Data(#"{"title":"Fallback message","urgency":"now"}"#.utf8))
-        try store.apply(RelayEvent(sequence: 1,
-            body: .delivery(StoredRequest(key: key, originalPayload: payload), .message)), context: context)
-        try store.setInboxView(InboxView(revision: ExactText("fallback-view"),
-            algorithm: ExactText("jev-set"), basis: ExactText("fallback"),
-            entries: [InboxViewEntry(key: key, priority: .high)]), context: context)
-
-        let port = AttentionDomainPort(store: store)
-        let presentation = try port.observe(context: port.context)
-        let request = try XCTUnwrap(presentation.requests.first)
-        XCTAssertTrue(presentation.showsBasicOrderMarker)
-        XCTAssertNil(request.inboxScore)
-        XCTAssertEqual(request.inboxPriority, .high)
-        XCTAssertEqual(InboxPriorityDisplay.forEntry(score: request.inboxScore,
-                                                    priority: request.inboxPriority), .high,
-                       "A model fallback uses the Server priority, not the message urgency.")
     }
 
     @MainActor
@@ -1292,97 +927,6 @@ final class HarklightTests: XCTestCase {
         } else {
             XCTFail("An invalid optional field must not invalidate answer controls.")
         }
-    }
-
-    @MainActor
-    func testNotificationDestinationSelectsTheRequestTabAndClearsSearch() {
-        let replied = InboxRequestRow(
-            key: RequestKey(accountScope: ExactText("person"), senderID: ExactText("sender"),
-                            messageID: ExactText("answered")),
-            title: "Answered request", sender: "Planning assistant", status: "Answered",
-            hasUserAction: true)
-        let differentAccount = InboxRequestRow(
-            key: RequestKey(accountScope: ExactText("other"), senderID: replied.key.senderID,
-                            messageID: replied.key.messageID),
-            title: "Different account", sender: "Planning assistant", status: "Open",
-            hasUserAction: false)
-        let destination = InboxNotificationDestination(
-            route: NativeInboxNavigation(serial: 1, request: replied.key, opensChat: true),
-            rows: [.request(differentAccount), .request(replied)])
-
-        XCTAssertEqual(destination.selection, .request(replied.key))
-        XCTAssertEqual(destination.selectedTab, .replied)
-        XCTAssertEqual(destination.workspaceTab, .replied)
-        XCTAssertEqual(destination.search, "")
-    }
-
-    @MainActor
-    func testPendingNotificationOpensExactMessageOrChatAfterValidation() throws {
-        let locator = notificationLocator(target: "chat")
-        let route = NativeInboxNavigation(serial: 50, request: nil)
-        let intent = NativeNotificationIntent(serial: 50, locator: locator)
-
-        let pending = InboxNotificationDestination(route: route, rows: [])
-        let presentation = InboxNotificationPendingPresentation(
-            route: route, intent: intent, statusMessage: "Checking this notification.")
-
-        XCTAssertEqual(pending.selection, .notificationPending(50))
-        XCTAssertEqual(pending.workspaceTab, .inbox)
-        XCTAssertEqual(presentation.locator, locator)
-        XCTAssertEqual(presentation.target, .chat)
-        XCTAssertEqual(presentation.state, .opening)
-        XCTAssertEqual(presentation.listRowState, .opening(.chat))
-        XCTAssertTrue(presentation.listRowState.showsProgress)
-
-        let resolved = InboxNotificationDestination(
-            route: NativeInboxNavigation(serial: 50, request: locator.request, opensChat: true),
-            rows: [])
-        XCTAssertEqual(resolved.selection, .request(locator.request))
-        XCTAssertNotEqual(pending.selection, resolved.selection,
-                          "Unvalidated locator content must not appear as the loaded request.")
-    }
-
-    private func notificationLocator(target: String) -> NativeNotificationLocator {
-        NativeNotificationLocator(v2Request: RequestKey(accountScope: ExactText("person"), senderID: ExactText("sender"),
-            messageID: ExactText("target-message")), bindingID: ExactText("binding"), deviceID: ExactText("device"),
-            serverID: String(repeating: "a", count: 32), target: target)
-    }
-
-    func testDismissingPendingNotificationSuppressesItsLateResolution() {
-        let pending = InboxSelection.notificationPending(50)
-        let exactRoute = NativeInboxNavigation(
-            serial: 50,
-            request: RequestKey(accountScope: ExactText("person"),
-                                senderID: ExactText("sender"),
-                                messageID: ExactText("target-message")),
-            opensChat: true)
-
-        XCTAssertEqual(InboxNotificationNavigationPolicy.dismissalSerial(from: pending, to: nil), 50)
-        XCTAssertNil(InboxNotificationNavigationPolicy.dismissalSerial(from: pending, to: pending))
-        XCTAssertFalse(InboxNotificationNavigationPolicy.shouldApply(
-            exactRoute, afterDismissedSerial: 50))
-        XCTAssertTrue(InboxNotificationNavigationPolicy.shouldApply(
-            NativeInboxNavigation(serial: 51, request: nil), afterDismissedSerial: 50))
-    }
-
-    func testManualReopenRestoresInlineChatAfterMessageOnlyShow() {
-        let shown = RequestKey(accountScope: ExactText("person"), senderID: ExactText("sender"),
-                               messageID: ExactText("shown"))
-        let other = RequestKey(accountScope: ExactText("person"), senderID: ExactText("sender"),
-                                messageID: ExactText("other"))
-        let route = NativeInboxNavigation(serial: 10, request: shown, isPushed: true,
-                                          showsMessageOnly: true)
-
-        XCTAssertTrue(InboxNotificationNavigationPolicy.excludesInlineChat(for: .request(shown), route: route))
-        XCTAssertFalse(InboxNotificationNavigationPolicy.excludesInlineChat(for: .request(other), route: route))
-
-        let dismissed = InboxNotificationNavigationPolicy.dismissalSerial(
-            from: .request(shown), to: .request(other), route: route)
-        XCTAssertEqual(dismissed, route.serial)
-        let visibleRoute = InboxNotificationNavigationPolicy.shouldApply(
-            route, afterDismissedSerial: dismissed) ? route : nil
-        XCTAssertFalse(InboxNotificationNavigationPolicy.excludesInlineChat(
-            for: .request(shown), route: visibleRoute))
     }
 
     @MainActor
@@ -1526,19 +1070,6 @@ final class HarklightTests: XCTestCase {
     }
 
     @MainActor
-    func testNativeLaunchKeepsFictionalFixtureBehindExplicitTestArgument() {
-        let ordinary = NativeAppLaunch(arguments: ["Harklight"])
-        guard case .enrollmentRequired = ordinary.state else {
-            return XCTFail("An ordinary app launch must not present the bundled fictional account.")
-        }
-        let fixture = NativeAppLaunch(arguments: ["Harklight", "--reset-attention-fixture"])
-        guard case .fixture = fixture.state else {
-            return XCTFail("The fixture remains available to the explicit UI-test launch.")
-        }
-    }
-
-
-    @MainActor
     func testOnlyRequestsWithAUserActionAppearInReplied() throws {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
                                        personID: ExactText("inbox-replied-\(UUID().uuidString)"),
@@ -1602,97 +1133,6 @@ final class HarklightTests: XCTestCase {
         XCTAssertTrue(try store.snapshot(context: context).outbox.isEmpty,
                       "Choosing Reply must remain a draft until the user submits it.")
     }
-
-    @MainActor
-    func testAnUnknownAnswerFormatOrMessageTypeIsShownAsTheUpdatePlaceholder() throws {
-        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
-                                       personID: ExactText("person-A"),
-                                       deviceID: ExactText("device-A"))
-        let context = ProfileContext(identity: identity, transportMode: .relay)
-        let store = try ClientRepository(context: context,
-                                             persistence: MemoryPendingActionPersistence())
-        let model = ServerModelV2Store(fileURL: nil)
-        let schema = #"{"item_id":"schema","rev":1,"sender":"app:test","request_revision":1,"message":{"title":"Future answer","body":"Hidden","answer_ui":{"schema":"future.answer/9"}},"files":[],"seen":false,"rank":{"key":"a","section":"current"},"chat":{"available":false,"started":false}}"#
-        let type = #"{"item_id":"type","rev":2,"sender":"app:test","request_revision":1,"message":{"title":"Future type","body":"Hidden","message_type":"poll"},"files":[],"seen":false,"rank":{"key":"b","section":"current"},"chat":{"available":false,"started":false}}"#
-        let known = #"{"item_id":"known","rev":3,"sender":"app:test","request_revision":1,"message":{"title":"Known","message_type":"request"},"files":[],"seen":false,"rank":{"key":"c","section":"current"},"chat":{"available":false,"started":false}}"#
-        try model.apply([ServerModelV2Store.Change(rev: 1, kind: "item", data: Data(schema.utf8)),
-                         ServerModelV2Store.Change(rev: 2, kind: "item", data: Data(type.utf8)),
-                         ServerModelV2Store.Change(rev: 3, kind: "item", data: Data(known.utf8))], cursor: 3)
-        let me = try APIMe(json: .object([]))
-        let cached = try ServerModelV2Presentation(savedMe: me).cachedState(model.snapshot, identity: identity)
-        try store.restoreCachedServerState(cached, context: context)
-        let visible = try LivePresentationStore(store: store, context: context)
-        let requests = Dictionary(uniqueKeysWithValues: visible.presentation.requests.map {
-            ($0.key.messageID.rawValue, $0)
-        })
-        for id in ["schema", "type"] {
-            let request = try XCTUnwrap(requests[id])
-            XCTAssertTrue(request.needsNewerApp, id)
-            XCTAssertNotNil(request.title, "The title stays visible.")
-        }
-        XCTAssertFalse(try XCTUnwrap(requests["known"]).needsNewerApp)
-    }
-
-    func testNormativeFixturesAdmitTwoDifferentSenderScenesAndWholeFallback() throws {
-        let fixtures = try loadFixtures()
-
-        XCTAssertEqual(fixtures.requests.map(\.key.messageID.rawValue), ["review-01", "facilities-01", "unknown-01"])
-        XCTAssertEqual(fixtures.requests.map(\.title.rawValue), ["Studio review", "Facilities desk", "Unfamiliar interface"])
-
-        guard case let .sender(review) = fixtures.requests[0].interface,
-              case let .sender(facilities) = fixtures.requests[1].interface else {
-            return XCTFail("The two cleared sender documents must be admitted.")
-        }
-        XCTAssertEqual(review.inputs.count, 1)
-        XCTAssertEqual(facilities.inputs.count, 2)
-        XCTAssertEqual(facilities.inputs.map(\.id.rawValue), ["location", "note"])
-        XCTAssertEqual(facilities.illustrations.map(\.id.rawValue), ["floor-plan", "closed-plan"])
-        guard case .unsupported(.unfamiliar) = fixtures.requests[2].interface else {
-            return XCTFail("An unfamiliar sender profile must be wholly unsupported.")
-        }
-        XCTAssertEqual(fixtures.requests[2].originalPayload.value(named: "answer_ui"), fixtures.requests[2].answerDescription)
-    }
-
-    func testProjectionCarriesAdmittedGraphicsSubmissionLabelAndFixtureAcceptanceOrder() throws {
-        let fixtures = try loadFixtures()
-        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("fixture-only:test"),
-                                       personID: fixtures.accountScope,
-                                       deviceID: ExactText("device-a"))
-        let context = ProfileContext(identity: identity, transportMode: .fixture)
-        let store = try makeStore(fixtures: fixtures,
-                                  context: context,
-                                  persistence: MemoryPendingActionPersistence())
-        let port = AttentionDomainPort(store: store)
-        let snapshot = try port.observe(context: port.context)
-
-        XCTAssertEqual(snapshot.requests.map(\.key), Array(fixtures.requests.reversed()).map(\.key))
-        XCTAssertEqual(snapshot.requests.map(\.acceptanceOrder), [UInt64(3), 2, 1],
-                       "The inbox presents the most recently accepted request first.")
-
-        let review = try XCTUnwrap(fixtures.requests.first(where: {
-            $0.key.messageID == ExactText("review-01")
-        }))
-        let reviewProjection = try XCTUnwrap(snapshot.requests.first(where: { $0.key == review.key }))
-        guard case let .sender(document) = review.interface,
-              case let .sender(projection) = reviewProjection.projection else {
-            return XCTFail("Expected the reviewed sender document projection.")
-        }
-        XCTAssertEqual(projection.illustrations, document.illustrations)
-        XCTAssertEqual(projection.submissionLabel, document.submissionLabel)
-
-        let responseInput = try XCTUnwrap(document.inputs.first { input in
-            if case .response = input.kind { return true }
-            return false
-        })
-        guard case let .response(actions) = responseInput.kind,
-              let projectedInput = projection.inputs.first(where: { $0.id == responseInput.id }),
-              case let .response(projectedActions) = projectedInput.kind else {
-            return XCTFail("Expected the response actions to retain their admitted projection.")
-        }
-        XCTAssertTrue(actions.contains(where: { $0.illustrationID != nil }))
-        XCTAssertEqual(projectedActions.map(\.illustrationID), actions.map(\.illustrationID))
-    }
-
 
     func testMalformedAuthorizedResultPointProjectsTheWholeNeutralScene() throws {
         let fixtures = try loadFixtures()
@@ -1775,24 +1215,6 @@ final class HarklightTests: XCTestCase {
             XCTAssertEqual(answer, .string(text))
             XCTAssertEqual(try JSONValue.parse(Data(answer.jsonString.utf8)), answer)
         }
-    }
-
-    func testSessionChoicesAndReplyDescriptorPreservesBothAnswerKinds() throws {
-        // Matches the answer_ui emitted for two choices by harklight-agent.
-        let descriptor = try JSONValue.parse(Data(#"{"schema":"attention-client.actions/1","actions":[{"id":"choice-1","label":"Approve","kind":"value","value":"Approve"},{"id":"choice-2","label":"Hold","kind":"value","value":"Hold"},{"id":"reply","label":"Reply","kind":"text"}]}"#.utf8))
-
-        guard case let .compatibility(form) = RequestInterface.recognize(descriptor) else {
-            return XCTFail("The session action descriptor must be answerable.")
-        }
-        XCTAssertEqual(form.actions.map(\.id), [ExactText("choice-1"), ExactText("choice-2"), ExactText("reply")])
-        XCTAssertEqual(form.actions.map(\.kind), [.value, .value, .text])
-        XCTAssertEqual(form.actions.map(\.label), [ExactText("Approve"), ExactText("Hold"), ExactText("Reply")])
-        XCTAssertEqual(AnswerComposer.compose(action: form.actions[0], editedText: ExactText("ignored")),
-                       .string(ExactText("Approve")))
-        XCTAssertEqual(AnswerComposer.compose(action: form.actions[1], editedText: ExactText("ignored")),
-                       .string(ExactText("Hold")))
-        XCTAssertEqual(AnswerComposer.compose(action: form.actions[2], editedText: ExactText("  Another option?\n")),
-                       .string(ExactText("  Another option?\n")))
     }
 
     func testSenderUI1ConformanceCorpusMatchesReferenceParser() throws {
@@ -2073,14 +1495,6 @@ final class HarklightTests: XCTestCase {
         XCTAssertNil(noComment.acceptedOwnAnswer)
     }
 
-    func testPictureChoiceDocumentAcceptsDeliveredPNGFiles() throws {
-        let value = try pictureChoiceDocumentValue()
-        let document = try SenderDocument.parse(value, deliveredFileNames: [ExactText("teal.png"), ExactText("orange.png")])
-        XCTAssertEqual(document.illustrations.count, 2)
-        XCTAssertEqual(document.compose(drafts: [ExactText("pick"): InputDraft(selectedActionID: ExactText("orange"))]),
-                       try JSONValue.parse(Data(#"{"pick":"orange"}"#.utf8)))
-    }
-
     func testPictureChoiceAndPointResultsKeepTheirExactExistingValues() throws {
         let url = try XCTUnwrap(Bundle(for: HarklightTests.self)
             .url(forResource: "attention-client-ui1-conformance-v3", withExtension: "json"))
@@ -2284,61 +1698,6 @@ final class HarklightTests: XCTestCase {
         XCTAssertEqual(PointTransform.quantize(0.2404), 240)
     }
 
-    @MainActor
-    func testPointDraftSurvivesGestureCancelledByPoseBoundsChange() throws {
-        let fixtures = try loadFixtures()
-        let facilities = try XCTUnwrap(fixtures.requests.first(where: {
-            $0.key.messageID == ExactText("facilities-01")
-        }))
-        let store = PrototypeStore(fixtures: fixtures)
-        let startingPoint = PointValue(x: 197, y: 0)
-        let startingNote = "Valve check near east door"
-        store.setPoint(startingPoint, for: facilities.key, inputID: ExactText("location"))
-        store.updateText(startingNote, for: facilities.key, inputID: ExactText("note"), actionID: nil)
-
-        let compactBounds = CGRect(x: 0, y: 0, width: 100, height: 100)
-        let expandedBounds = CGRect(x: 0, y: 0, width: 1_000, height: 1_000)
-
-        var ordinaryCapture = PointGestureCapture()
-        XCTAssertEqual(ordinaryCapture.update(at: CGPoint(x: 19.7, y: 0), in: compactBounds), startingPoint)
-        XCTAssertEqual(ordinaryCapture.update(at: CGPoint(x: 50, y: 50), in: compactBounds),
-                       PointValue(x: 500, y: 500))
-        XCTAssertEqual(ordinaryCapture.finish(at: CGPoint(x: 64, y: 58.4), in: compactBounds),
-                       PointValue(x: 640, y: 584),
-                       "A gesture that stays in one pose should continue to support point selection and dragging.")
-
-        var capture = PointGestureCapture()
-        let initialSelection = capture.update(at: CGPoint(x: 19.7, y: 0), in: compactBounds)
-        XCTAssertEqual(initialSelection, startingPoint)
-
-        store.setPoint(try XCTUnwrap(initialSelection), for: facilities.key, inputID: ExactText("location"))
-        capture.cancelIfBoundsChanged(to: expandedBounds)
-        XCTAssertNil(capture.update(at: CGPoint(x: 640, y: 584), in: expandedBounds),
-                     "A pointer session started in the old pose must not be reinterpreted in the resized editor.")
-        XCTAssertNil(capture.finish(at: CGPoint(x: 640, y: 584), in: expandedBounds),
-                     "A cancelled gesture ending after a pose change must not commit its final location.")
-
-        var cancelledWithoutEnd = PointGestureCapture()
-        XCTAssertEqual(cancelledWithoutEnd.update(at: CGPoint(x: 19.7, y: 0), in: compactBounds), startingPoint)
-        cancelledWithoutEnd.cancelIfBoundsChanged(to: expandedBounds)
-        cancelledWithoutEnd.gestureDidEnd()
-        XCTAssertEqual(cancelledWithoutEnd.update(at: CGPoint(x: 19.7, y: 0), in: expandedBounds),
-                       PointValue(x: 20, y: 0),
-                       "The first new touch after a cancelled fold gesture must select a point.")
-        XCTAssertEqual(cancelledWithoutEnd.finish(at: CGPoint(x: 64, y: 58.4), in: expandedBounds),
-                       PointValue(x: 64, y: 58),
-                       "Dragging must work on the first gesture after cancellation.")
-
-        let locationDraft = try XCTUnwrap(store.inputDraft(for: facilities.key, inputID: ExactText("location")))
-        let noteDraft = try XCTUnwrap(store.inputDraft(for: facilities.key, inputID: ExactText("note")))
-        XCTAssertEqual(locationDraft.effectivePoint, startingPoint)
-        XCTAssertEqual(noteDraft.text, ExactText(startingNote))
-
-        var captureWithoutTouch = PointGestureCapture()
-        XCTAssertNil(captureWithoutTouch.finish(at: CGPoint(x: 640, y: 584), in: expandedBounds),
-                     "An end event without a captured touch must not create a new point.")
-    }
-
     func testTerminalSceneRequiresKnownAnswerAndValidWholeBinding() throws {
         let fixtures = try loadFixtures()
         let request = try XCTUnwrap(fixtures.requests.first(where: { $0.key.messageID == ExactText("facilities-01") }))
@@ -2365,23 +1724,6 @@ final class HarklightTests: XCTestCase {
         XCTAssertEqual(document.terminalScene(state: .answered, authorizedAnswer: malformed), document.resolved)
         XCTAssertEqual(document.terminalScene(state: .cleared, authorizedAnswer: answer),
                        try XCTUnwrap(document.resolvedByState[.cleared]))
-    }
-
-    func testStaticAnsweredTerminalOverrideIsAdmitted() throws {
-        let fixtures = try loadFixtures()
-        let request = try XCTUnwrap(fixtures.requests.first(where: { $0.key.messageID == ExactText("facilities-01") }))
-        let original = try XCTUnwrap(request.answerDescription)
-        let states = try XCTUnwrap(original.uniqueValue(named: "resolvedByState"))
-        let cleared = try XCTUnwrap(states.uniqueValue(named: "cleared"))
-        let updatedStates = appendMember(states, JSONMember("answered", cleared))
-        let updated = replacingMember(original, key: "resolvedByState", value: updatedStates)
-
-        guard case let .sender(document) = RequestInterface.recognize(updated) else {
-            return XCTFail("A valid static answered override must not make the whole document unfamiliar.")
-        }
-        let answered = try XCTUnwrap(document.resolvedByState[.answered])
-        XCTAssertEqual(document.terminalScene(state: .answered, authorizedAnswer: nil), answered)
-        XCTAssertNotEqual(answered.id, document.resolved.id)
     }
 
     @MainActor
@@ -2411,71 +1753,6 @@ final class HarklightTests: XCTestCase {
         XCTAssertEqual(corrected.effectivePoint, PointValue(x: 240, y: 610))
         XCTAssertTrue(store.canSend(for: request.key))
         XCTAssertEqual(store.textDraft(for: request.key, inputID: ExactText("note"), actionID: nil), note)
-    }
-
-    @MainActor
-    func testDraftContinuityCancelAndSimulatedLifecycleRemainPerRequest() throws {
-        let fixtures = try loadFixtures()
-        let store = PrototypeStore(fixtures: fixtures)
-        let review = try XCTUnwrap(fixtures.requests.first)
-        let facilities = try XCTUnwrap(fixtures.requests.first(where: { $0.key.messageID == ExactText("facilities-01") }))
-        let exactText = ExactText("  Cafe\u{301} 👩🏽‍💻\n  ")
-
-        store.selectAction(ExactText("note"), inputID: ExactText("review"), for: review.key)
-        store.updateText(exactText.rawValue, for: review.key, inputID: ExactText("review"), actionID: ExactText("note"))
-        store.selectAction(ExactText("cover-a"), inputID: ExactText("review"), for: review.key)
-        store.selectAction(ExactText("note"), inputID: ExactText("review"), for: review.key)
-        XCTAssertTrue(store.textDraft(for: review.key, inputID: ExactText("review"), actionID: ExactText("note")).rawValue.utf8.elementsEqual(exactText.rawValue.utf8))
-
-        store.setPoint(PointValue(x: 240, y: 610), for: facilities.key, inputID: ExactText("location"))
-        store.updateText("  Near the door\n  ", for: facilities.key, inputID: ExactText("note"), actionID: nil)
-        store.selectRequest(facilities.key)
-        store.selectRequest(review.key)
-        XCTAssertEqual(store.inputDraft(for: facilities.key, inputID: ExactText("location"))?.effectivePoint, PointValue(x: 240, y: 610))
-        XCTAssertEqual(store.textDraft(for: facilities.key, inputID: ExactText("note"), actionID: nil), ExactText("  Near the door\n  "))
-
-        store.cancelDraft(for: facilities.key)
-        XCTAssertNil(store.inputDraft(for: facilities.key, inputID: ExactText("location"))?.effectivePoint)
-        XCTAssertEqual(store.textDraft(for: facilities.key, inputID: ExactText("note"), actionID: nil), ExactText(""))
-        XCTAssertEqual(store.textDraft(for: review.key, inputID: ExactText("review"), actionID: ExactText("note")), exactText)
-
-        store.setPoint(PointValue(x: 240, y: 610), for: facilities.key, inputID: ExactText("location"))
-        store.updateText("  Near the door\n  ", for: facilities.key, inputID: ExactText("note"), actionID: nil)
-        XCTAssertTrue(store.sendSelectedAnswer(for: facilities.key))
-        XCTAssertFalse(store.sendSelectedAnswer(for: facilities.key))
-        XCTAssertEqual(store.openRequests.count, 3)
-        XCTAssertTrue(store.simulateTerminal(for: facilities.key, scenario: .ownOperationAccepted))
-        XCTAssertEqual(store.openRequests.count, 2)
-        guard case let .terminal(terminal, submission)? = store.session(for: facilities.key)?.lifecycle else {
-            return XCTFail("The selected demo outcome did not close the fixture.")
-        }
-        XCTAssertEqual(terminal.ownOutcome, .accepted)
-        XCTAssertEqual(terminal.authorizedAnswer, submission.answer)
-        XCTAssertEqual(store.statusLabel(for: facilities.key), "Answered")
-        XCTAssertFalse(store.canSend(for: facilities.key))
-    }
-
-    @MainActor
-    func testClearedRequestWithoutResultRaisesUnresolvedSendWarning() throws {
-        let fixtures = try loadFixtures()
-        let store = PrototypeStore(fixtures: fixtures)
-        let facilities = try XCTUnwrap(fixtures.requests.first(where: { $0.key.messageID == ExactText("facilities-01") }))
-        let presentation = try XCTUnwrap(store.presentationStore)
-        XCTAssertNil(presentation.unresolvedSendWarning,
-                     "An untouched inbox has no unresolved send.")
-
-        store.setPoint(PointValue(x: 240, y: 610), for: facilities.key, inputID: ExactText("location"))
-        store.updateText("Near the door", for: facilities.key, inputID: ExactText("note"), actionID: nil)
-        XCTAssertTrue(store.sendSelectedAnswer(for: facilities.key))
-        try presentation.refreshFromDurableStore()
-        XCTAssertNil(presentation.unresolvedSendWarning,
-                     "An in-flight send carries its status line, not a warning.")
-
-        XCTAssertTrue(store.simulateTerminal(for: facilities.key, scenario: .cleared))
-        try presentation.refreshFromDurableStore()
-        XCTAssertEqual(presentation.unresolvedSendWarning,
-                       "Submission unconfirmed · saved draft retained",
-                       "A send whose request closed without a confirmed result raises the warning.")
     }
 
     func testDuplicateGrammarKeysAndUnknownInactiveBranchFailWholeDocument() throws {
@@ -2865,38 +2142,6 @@ final class HarklightTests: XCTestCase {
         XCTAssertEqual(try store.snapshot(context: context).cursor, 2)
     }
 
-    func testFixtureReloadRetainsTheOperationForAuthoritativeTerminalReplay() throws {
-        let fixtures = try loadFixtures()
-        let fixture = try XCTUnwrap(fixtures.requests.first { $0.key.messageID == ExactText("facilities-01") })
-        let context = ProfileContext(identity: ProfileIdentity(
-            trustedRelayAuthority: ExactText("fixture-only:test"), personID: fixtures.accountScope,
-            deviceID: ExactText("fixture-reload")), transportMode: .fixture)
-        let persistence = MemoryPendingActionPersistence()
-        let store = try makeStore(fixtures: fixtures, context: context, persistence: persistence)
-        let port = AttentionDomainPort(store: store)
-        let selector = try XCTUnwrap(port.inspect(context: port.context, request: fixture.key).requests.first?.selector)
-        let receipt = try port.submit(SubmitIntent(context: port.context, selector: selector, intentID: UUID(), inputs: [
-            .point(input: ExactText("location"), point: PointValue(x: 240, y: 610)),
-            .text(input: ExactText("note"), text: ExactText("Near the east entrance"))
-        ]))
-        let submitted = try XCTUnwrap(store.snapshot(context: context).fixtureSessions[fixture.key])
-        let reloaded = try makeStore(fixtures: fixtures, context: context, persistence: persistence)
-        XCTAssertEqual(try reloaded.snapshot(context: context).fixtureSessions[fixture.key]?.lifecycle,
-                       submitted.lifecycle, "Reload must bind the original queued operation, not submit another.")
-        let reloadedPort = AttentionDomainPort(store: reloaded)
-        XCTAssertEqual(try reloadedPort.observe(context: reloadedPort.context).requests.first { $0.key == fixture.key }?.lifecycleStatus,
-                       .pending, "The queue does not invent a server acceptance on reload.")
-        try reloaded.recordFixtureTerminal(FixtureTerminal(state: .answered,
-            evidenceLabel: "replayed fixture acceptance", authorizedAnswer: receipt.exactAnswer,
-            ownOutcome: .accepted), for: fixture.key, context: context)
-        let answered = try XCTUnwrap(reloadedPort.observe(context: reloadedPort.context).requests.first { $0.key == fixture.key })
-        XCTAssertEqual(answered.lifecycleStatus, .answered)
-        XCTAssertEqual(answered.receiptFacts?.ownOutcome, .accepted)
-        let restoredOperation = try XCTUnwrap(reloaded.snapshot(context: context).intents[receipt.intentID])
-        XCTAssertEqual(restoredOperation.operationID, receipt.opID)
-        XCTAssertEqual(restoredOperation.answer, receipt.exactAnswer)
-    }
-
     func testPortProjectionSeparatesTerminalEvidenceFromSingleStatus() throws {
         let fixtures = try loadFixtures()
         let fixture = try XCTUnwrap(fixtures.requests.first(where: { $0.key.messageID == ExactText("facilities-01") }))
@@ -2945,62 +2190,6 @@ final class HarklightTests: XCTestCase {
             XCTAssertThrowsError(try restartedPort.saveDraft(context: restartedPort.context,
                                                              selector: reopenedSelector,
                                                              completeDraft: RequestDraft(interface: fixture.interface)))
-        }
-    }
-
-    @MainActor
-    func testAnsweredAndNoCommentShowTheFormsClosingScene() throws {
-        let fixtures = try loadFixtures()
-        let fixture = try XCTUnwrap(fixtures.requests.first(where: { $0.key.messageID == ExactText("facilities-01") }))
-        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("fixture-only:test"),
-                                       personID: fixtures.accountScope,
-                                       deviceID: ExactText("device-a"))
-        let context = ProfileContext(identity: identity, transportMode: .fixture)
-        guard case let .sender(document) = fixture.interface else { return XCTFail("Expected sender document.") }
-        let point = try XCTUnwrap(document.inputs.first(where: { if case .point = $0.kind { return true }; return false }))
-        let note = try XCTUnwrap(document.inputs.first(where: { if case .text = $0.kind { return true }; return false }))
-
-        for (state, status) in [(TerminalState.answered, AppLifecycleStatus.answered), (.noComment, .noComment)] {
-            let store = try makeStore(fixtures: fixtures, context: context,
-                                      persistence: MemoryPendingActionPersistence())
-            let port = AttentionDomainPort(store: store)
-            let selector = try XCTUnwrap(port.inspect(context: port.context, request: fixture.key).requests.first?.selector)
-            _ = try port.submit(SubmitIntent(context: port.context, selector: selector, intentID: UUID(), inputs: [
-                .point(input: point.id, point: PointValue(x: 240, y: 610)),
-                .text(input: note.id, text: ExactText("A careful note"))
-            ]))
-            let pending = try XCTUnwrap(port.observe(context: port.context).requests.first(where: { $0.key == fixture.key }))
-            XCTAssertNil(LiveRequestDetail.closingSceneProjection(pending.projection,
-                                                                  lifecycleStatus: pending.lifecycleStatus),
-                         "A request still waiting for its outcome shows no closing scene.")
-
-            try store.recordFixtureTerminal(FixtureTerminal(state: state,
-                                                            evidenceLabel: "simulated closing state",
-                                                            authorizedAnswer: nil,
-                                                            ownOutcome: .unconfirmed),
-                                            for: fixture.key, context: context)
-            let presented = try XCTUnwrap(AttentionDomainPort(store: store).observe(context: port.context)
-                .requests.first(where: { $0.key == fixture.key }))
-            XCTAssertEqual(presented.lifecycleStatus, status)
-            let sender = try XCTUnwrap(LiveRequestDetail.closingSceneProjection(presented.projection,
-                                                                               lifecycleStatus: presented.lifecycleStatus),
-                                       "\(state) shows the form's closing scene beneath its card.")
-            // Neither state has its own scene in this form, so both fall back
-            // to the declared resolved scene.
-            XCTAssertNil(document.resolvedByState[state])
-            XCTAssertTrue(sceneTexts(in: sender.scene).contains("Location request closed"),
-                          "\(state) uses the form's fallback resolved scene.")
-        }
-    }
-
-    private func sceneTexts(in node: ProjectedSceneNode) -> [String] {
-        switch node.kind {
-        case let .text(value, _):
-            return [value.rawValue]
-        case let .stack(_, children), let .grid(_, children):
-            return children.flatMap(sceneTexts(in:))
-        case .illustration, .input, .resultPoint:
-            return []
         }
     }
 

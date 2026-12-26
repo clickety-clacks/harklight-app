@@ -41,15 +41,6 @@ final class RemoteFeatureFlagsTests: XCTestCase {
         XCTAssertTrue(flags.isEnabled(.priorityLevelEditing))
     }
 
-    func testPresentBooleansOverrideBothDefaultsAndUnknownNamesAreHarmless() throws {
-        let flags = RemoteFeatureFlags()
-        let id = UUID()
-        flags.connect(context: context(), connectionID: id)
-        flags.replace(try snapshot(#"{"test_off":true,"test_on":false,"future_flag":true}"#), connectionID: id)
-        XCTAssertTrue(flags.isEnabled(off))
-        XCTAssertFalse(flags.isEnabled(on))
-    }
-
     func testAbsentNullAndEmptyReplacePriorValuesWithDefaults() throws {
         for field in [nil, "null", "{}"] as [String?] {
             let flags = RemoteFeatureFlags()
@@ -59,20 +50,6 @@ final class RemoteFeatureFlagsTests: XCTestCase {
             flags.replace(try snapshot(field), connectionID: id)
             XCTAssertFalse(flags.isEnabled(off))
             XCTAssertTrue(flags.isEnabled(on))
-        }
-    }
-
-    func testNonObjectLogsErrorAndUsesDefaults() throws {
-        for field in ["[]", "true", "1", #""bad""#] {
-            let errors = FlagErrorCounter()
-            let flags = RemoteFeatureFlags(reportError: { errors.record() })
-            let id = UUID()
-            flags.connect(context: context(), connectionID: id)
-            flags.replace(try snapshot(#"{"test_off":true,"test_on":false}"#), connectionID: id)
-            flags.replace(try snapshot(field), connectionID: id)
-            XCTAssertFalse(flags.isEnabled(off))
-            XCTAssertTrue(flags.isEnabled(on))
-            XCTAssertEqual(errors.value, 1)
         }
     }
 

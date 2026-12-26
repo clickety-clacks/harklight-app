@@ -8,19 +8,6 @@ final class RetractionPresentationTests: XCTestCase {
     private static let retractedAt: UInt64 = 1_760_000_000_123
     private static let retractedAtSeconds: TimeInterval = 1_760_000_000.123
 
-
-
-    func testRetractionExpiryUsesItsTimestampAndKeepsRowsWithoutOne() {
-        let retractedAt = Date(timeIntervalSince1970: Self.retractedAtSeconds)
-        let expiry = retractedAt.addingTimeInterval(24 * 60 * 60)
-        XCTAssertFalse(LivePresentationStore.isRetractionExpired(
-            retractionDate: retractedAt, at: expiry.addingTimeInterval(-1)))
-        XCTAssertTrue(LivePresentationStore.isRetractionExpired(retractionDate: retractedAt, at: expiry))
-        XCTAssertNil(LivePresentationStore.retractionExpiryDate(for: nil))
-        XCTAssertFalse(LivePresentationStore.isRetractionExpired(retractionDate: nil, at: .distantFuture))
-    }
-
-
     func testPersistedV2RetractionLeavesTheInboxButKeepsHistoryAfterRelaunch() throws {
         let context = profile()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

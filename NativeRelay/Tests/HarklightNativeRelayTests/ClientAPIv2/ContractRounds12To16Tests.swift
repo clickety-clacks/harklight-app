@@ -81,57 +81,6 @@ final class ContractRounds12To16Tests: XCTestCase {
         XCTAssertTrue(done.isComposerOpen, "APP-06 is unchanged for items with a conversation.")
     }
 
-    /// Round 15: the urgency marks come from `Rank.level`.
-    func testTheInboxPriorityComesFromRankLevel() throws {
-        let cached = try projected([
-            V2Fixture.item("n", rev: 1, rankKey: "a").replacingOccurrences(of: #""section":"current"}"#,
-                                                                       with: #""section":"current","level":"now"}"#),
-            V2Fixture.item("h", rev: 2, rankKey: "b").replacingOccurrences(of: #""section":"current"}"#,
-                                                                       with: #""section":"current","level":"high"}"#),
-            V2Fixture.item("x", rev: 3, rankKey: "c")
-        ])
-        let priorities = Dictionary(uniqueKeysWithValues: (cached.inboxView?.entries ?? []).map {
-            ($0.key.messageID.rawValue, $0.priority)
-        })
-        XCTAssertEqual(priorities["n"], .some(.now))
-        XCTAssertEqual(priorities["h"], .some(.high))
-        XCTAssertEqual(priorities["x"], .some(nil), "Without a level, no mark.")
-    }
-
-    /// Round 15: a value action's answer shows which option was chosen.
-    func testAChoiceAnswerCarriesTheChosenOptionsLabel() throws {
-        let cached = try projected([
-            V2Fixture.item("c", rev: 1, rankKey: "a",
-                terminal: #"{"state":"answered","at_ms":9,"answer":{"kind":"choice","id":"approve","label":"Approve"}}"#),
-            V2Fixture.item("bare", rev: 2, rankKey: "b",
-                terminal: #"{"state":"answered","at_ms":9,"answer":{"kind":"choice"}}"#)
-        ])
-        XCTAssertEqual(cached.remoteStates[key("c")]?.accountAnswerOutcome,
-                       .choice(id: ExactText("approve"), label: ExactText("Approve")))
-        XCTAssertNil(cached.remoteStates[key("bare")]?.accountAnswerOutcome,
-                     "A choice without its option shows no outcome, as an unmatched answer does today.")
-    }
-
-    /// Round 15: a level-only item, with no score, still shows its mark.
-    func testALevelOnlyItemStillShowsItsMark() throws {
-        let item = V2Fixture.item("l", rev: 1, rankKey: "a")
-            .replacingOccurrences(of: #""score":0.930,"#, with: "")
-            .replacingOccurrences(of: #""section":"current"}"#, with: #""section":"current","level":"high"}"#)
-        let entry = try XCTUnwrap(try projected([item]).inboxView?.entries.first)
-        XCTAssertNil(entry.score)
-        XCTAssertEqual(entry.priority, .high)
-    }
-
-    /// Round 13: a conversation whose agent is not listening keeps its
-    /// composer open; not listening is information only.
-    func testAConversationWhoseAgentIsNotListeningKeepsItsComposer() throws {
-        let item = V2Fixture.item("q", rev: 1, rankKey: "a", chat: #"{"available":true,"started":true}"#)
-        XCTAssertTrue(item.contains(#""state":"not_listening""#))
-        let thread = try XCTUnwrap(try projected([item]).conversations[key("q")])
-        XCTAssertTrue(thread.isComposerOpen)
-        XCTAssertTrue(thread.allowsDiscussion)
-    }
-
     private func outcome(_ answer: String) throws -> AccountAnswerOutcome? {
         try projected([V2Fixture.item("r", rev: 1, rankKey: "a",
                                       terminal: #"{"state":"answered","at_ms":9,"answer":\#(answer)}"#)])

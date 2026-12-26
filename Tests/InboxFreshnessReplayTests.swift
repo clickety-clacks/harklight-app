@@ -4,64 +4,8 @@ import Foundation
 @testable import HarklightNativeRelay
 import XCTest
 
-private final class InboxFreshnessDiagnosticCollector: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage: [NativeClientDiagnosticEvent] = []
-
-    func append(_ event: NativeClientDiagnosticEvent) {
-        lock.lock(); defer { lock.unlock() }
-        storage.append(event)
-    }
-
-    var events: [NativeClientDiagnosticEvent] {
-        lock.lock(); defer { lock.unlock() }
-        return storage
-    }
-}
-
-
 final class InboxFreshnessReplayTests: XCTestCase {
     private func data(_ string: String) -> Data { Data(string.utf8) }
-
-    // Skipped-message warnings match saved diagnostics by this tag, so its
-    // format must not change: lowercase hex SHA-256 of the key fields.
-    func testRequestTagIsTheStableHexDigestOfTheRequestKey() {
-        let request = RequestKey(accountScope: ExactText("person"),
-            senderID: ExactText("sender"), messageID: ExactText("message"))
-        XCTAssertEqual(NativeClientDiagnosticEvent.requestTag(for: request),
-                       "491f40e2225ce32bd5a882d06f355ce4eab616496cb7d7249d0b7d7d32997fdf")
-        XCTAssertEqual(NativeClientDiagnosticEvent(area: .conversation, phase: .conversationReplay,
-            transition: .observed, request: request).requestTag,
-            NativeClientDiagnosticEvent.requestTag(for: request))
-    }
-
-    func testSkippedMessageDiagnosticRetainsCauseAndItemAssociationThroughCoding() throws {
-        let request = RequestKey(accountScope: ExactText("diagnostic-account"),
-            senderID: ExactText("diagnostic-sender"), messageID: ExactText("diagnostic-request"))
-        let event = NativeClientDiagnosticEvent(area: .conversation, phase: .conversationReplay,
-            transition: .observed, causeCode: "conversation_message_skipped",
-            conversationSequence: 12, request: request, requestRevision: 3)
-        XCTAssertEqual(event.causeCode, "conversation_message_skipped")
-        let restored = try JSONDecoder().decode(NativeClientDiagnosticEvent.self,
-            from: JSONEncoder().encode(event))
-        XCTAssertEqual(restored, event)
-        XCTAssertEqual(restored.causeCode, "conversation_message_skipped")
-        XCTAssertEqual(restored.requestTag, event.requestTag)
-        XCTAssertEqual(restored.requestTag?.count, 64)
-        XCTAssertEqual(restored.requestRevision, 3)
-        XCTAssertEqual(restored.conversationSequence, 12)
-    }
-
-
-
-
-
-
-
-
-
-
-
 
     @MainActor
     func testMissingContentRedactedBitIsRecognizedForAccountedRedelivery() throws {

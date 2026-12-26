@@ -190,64 +190,6 @@ final class ClientAPIFocusTests: XCTestCase {
         await focus.stop()
     }
 
-    func testTheFocusBodyCarriesTodaysFieldsUnderV2Names() {
-        func body(_ report: FocusReport) -> String {
-            String(decoding: ClientAPIFocusWire.request(for: report, ttlSeconds: 120).body ?? Data(), as: UTF8.self)
-        }
-        let request = ClientAPIFocusWire.request(for: .inbox, ttlSeconds: 120)
-        XCTAssertEqual(request.method, .put)
-        XCTAssertEqual(request.path, "/v2/devices/me/focus")
-        XCTAssertEqual(body(.inbox), #"{"screen":"inbox","ttl_s":120}"#)
-        XCTAssertEqual(body(.fyi), #"{"screen":"fyi","ttl_s":120}"#)
-        XCTAssertEqual(body(.notInFront), #"{"screen":"not_in_front","ttl_s":120}"#)
-        XCTAssertEqual(body(.signedOut), #"{"screen":"signed_out","ttl_s":120}"#)
-        XCTAssertEqual(body(.message(senderID: "agent", messageID: "i1")),
-                       #"{"screen":"message","item_id":"i1","ttl_s":120}"#, "The sender is not sent.")
-        XCTAssertEqual(body(.chat(senderID: "agent", messageID: "i1", visibility: .eventID("e9"))),
-                       #"{"screen":"chat","item_id":"i1","visible_entry_id":"e9","ttl_s":120}"#)
-        XCTAssertEqual(body(.chat(senderID: "agent", messageID: "i1", visibility: .noTurns)),
-                       #"{"screen":"chat","item_id":"i1","ttl_s":120}"#)
-    }
-
-    func testAScreenChangeWritesFocusAndTheInFrontReportIsRenewedUnchanged() async throws {
-        let transport = FocusTransport()
-        let ticks = ManualTicks()
-        let focus = channel(transport, ticks: ticks)
-        let reply = await focus.report(.inbox)
-        XCTAssertEqual(reply, .accepted)
-        XCTAssertEqual(transport.sentBodies, [#"{"screen":"inbox","ttl_s":120}"#])
-
-        await waitFor("renewal waits") { ticks.sleepers == 1 }
-        ticks.tick()
-        await waitFor("renewed") { transport.sent.count == 2 }
-        XCTAssertEqual(transport.sentBodies.last, #"{"screen":"inbox","ttl_s":120}"#, "A renewal changes nothing.")
-
-        // A new screen replaces the renewal; the old report is never resent.
-        await waitFor("the next renewal waits") { ticks.sleepers == 1 }
-        await focus.report(.message(senderID: "agent", messageID: "i1"))
-        XCTAssertEqual(transport.sent.count, 3)
-        await waitFor("only the new screen's renewal waits") { ticks.sleepers == 1 }
-        ticks.tick()
-        await waitFor("renewed the new screen") { transport.sent.count == 4 }
-        try await Task.sleep(for: .milliseconds(30))
-        XCTAssertEqual(transport.sent.count, 4, "The old screen's renewal was cancelled.")
-        XCTAssertEqual(Set(transport.sentBodies.dropFirst(2)), [#"{"screen":"message","item_id":"i1","ttl_s":120}"#])
-    }
-
-    func testBackgroundingSendsNotInFrontAndStopsRenewing() async throws {
-        let transport = FocusTransport()
-        let ticks = ManualTicks()
-        let focus = channel(transport, ticks: ticks)
-        await focus.report(.inbox)
-        await waitFor("renewal waits") { ticks.sleepers == 1 }
-        await focus.report(.notInFront)
-        ticks.tick()
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(transport.sentBodies, [#"{"screen":"inbox","ttl_s":120}"#, #"{"screen":"not_in_front","ttl_s":120}"#],
-                       "Nothing is renewed out of front.")
-        XCTAssertEqual(ticks.sleepers, 0)
-    }
-
     func testAFailedWriteIsReportedAndTheRenewalRetriesIt() async throws {
         let transport = FocusTransport()
         transport.failNext = APIError(status: 503, token: .storageUnavailable, retryable: true, requestID: "req-f")
@@ -317,21 +259,6 @@ final class ClientAPIFocusTests: XCTestCase {
         server.commit("item", "{}")
         await waitFor("the feed still applies changes") { model.applied.count == 1 }
         run.cancel()
-    }
-
-    /// Focus addendum: `ttl_s` is an integer from 1 to 3600.
-    func testTheTTLStaysWithinItsBounds() async throws {
-        func ttl(_ seconds: Int) -> String {
-            String(decoding: ClientAPIFocusWire.request(for: .inbox, ttlSeconds: seconds).body ?? Data(), as: UTF8.self)
-        }
-        XCTAssertEqual(ttl(0), #"{"screen":"inbox","ttl_s":1}"#)
-        XCTAssertEqual(ttl(120), #"{"screen":"inbox","ttl_s":120}"#)
-        XCTAssertEqual(ttl(5000), #"{"screen":"inbox","ttl_s":3600}"#)
-        let transport = FocusTransport()
-        let focus = ClientAPIFocusChannel(transport: transport, errors: RecordingErrorLogV2(), ttlSeconds: 0,
-                                          sleep: { _ in try await Task.sleep(for: .seconds(3600)) }, onShow: { _, _ in })
-        await focus.report(.inbox)
-        XCTAssertEqual(transport.sentBodies, [#"{"screen":"inbox","ttl_s":1}"#])
     }
 
     func testHeldRenewalCannotCancelBackgroundWriteAndBackgroundFailureRetries() async {

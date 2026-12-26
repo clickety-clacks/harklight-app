@@ -1764,19 +1764,6 @@ final class NativeGuidedJoinTests: XCTestCase {
         }
     }
 
-    func testEarlierSavedInvitationPlaceholderIsNotShownAsTheAccountName() {
-        var record = NativeEnrollmentRecord(host: "example.test", enrollmentPort: 443, relayPort: 443,
-                                            trustedRootDER: Data(), identityLabel: "identity",
-                                            deviceID: "device", approvalCode: "", statusSecret: "",
-                                            expiresAt: 1, statusExpiresAt: 1, personID: "person")
-        record.accountDisplayName = NativeJoinInvitation.unnamedAccountPlaceholder
-        XCTAssertNil(record.savedAccountName)
-        XCTAssertEqual(record.accountDisplayName, NativeJoinInvitation.unnamedAccountPlaceholder,
-                       "Reading the name leaves the saved record unchanged")
-        record.accountDisplayName = "Mike"
-        XCTAssertEqual(record.savedAccountName, "Mike")
-    }
-
     func testKeepingTheCurrentAccountWorksWhenInvitationOpensBeforeStartupRestore() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }

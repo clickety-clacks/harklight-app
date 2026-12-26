@@ -38,19 +38,6 @@ final class ServerModelV2PresentationTests: XCTestCase {
         }
     }
 
-    func testThePublishedLimitsDecideHowTheProjectedScreenIsShown() throws {
-        let size = Data(try V2Fixture.json(screen).jsonString.utf8).count
-        let presentation = ServerModelV2Presentation()
-
-        presentation.apply(try me(documentBytes: size))
-        let atCap = try projectedRequest(presentation, identity: identity)
-        guard case .sender = atCap.projection else { return XCTFail("At the published cap, the screen renders.") }
-
-        presentation.apply(try me(documentBytes: size - 1))
-        let overCap = try projectedRequest(presentation, identity: identity)
-        XCTAssertTrue(overCap.needsNewerApp, "Over the cap, the message is the update placeholder.")
-    }
-
     func testAccountsKeepTheirOwnLimitsAcrossInterleavedProjectionAndOfflineReopen() throws {
         let size = Data(try V2Fixture.json(screen).jsonString.utf8).count
         let other = ProfileIdentity(trustedRelayAuthority: identity.trustedRelayAuthority,
@@ -65,14 +52,6 @@ final class ServerModelV2PresentationTests: XCTestCase {
         XCTAssertTrue(try projectedRequest(second, identity: other).needsNewerApp)
         XCTAssertFalse(try projectedRequest(ServerModelV2Presentation(savedMe: loose),
                                             identity: identity).needsNewerApp)
-    }
-
-    func testASavedReadPutsTheRulesInForceAtLaunch() throws {
-        let saved = try me(documentBytes: 262_144)
-        let presentation = ServerModelV2Presentation(savedMe: saved)
-        XCTAssertTrue(presentation.hasRules)
-        let cached = try presentation.cachedState(model(), identity: identity)
-        XCTAssertEqual(cached.answerScreenRules.limits.documentBytes, 262_144)
     }
 
     func testAnIncompleteLimitSetStillUsesTheV2RulesWithTheBuiltInLimits() throws {

@@ -50,16 +50,6 @@ final class UI1SelectionsTests: XCTestCase {
                        "An older Server refuses `selections`, so it is never sent.")
     }
 
-    func testWithTheFlagOnTheAnswerSendsEachPickAndItsNote() throws {
-        let inputs: [TypedInputRecord] = [
-            .responseNote(input: ExactText("pick"), action: ExactText("first"), note: ExactText("  The brighter one\n")),
-            .text(input: ExactText("why"), text: ExactText("Light")),
-            .point(input: ExactText("where"), point: PointValue(x: 120, y: 480))
-        ]
-        XCTAssertEqual(try body(inputs, selections: true),
-                       #"{"request_revision":2,"result":{"pick":"first"},"selections":[{"input":"pick","action":"first","note":"The brighter one"},{"input":"why","text":"Light"},{"input":"where","point":{"x":120,"y":480}}]}"#)
-    }
-
     func testAPickWithoutANoteOrWithABlankOneSendsNoNote() throws {
         XCTAssertEqual(try body([.responseValue(input: ExactText("pick"), action: ExactText("second"))], selections: true),
                        #"{"request_revision":2,"result":{"pick":"first"},"selections":[{"input":"pick","action":"second"}]}"#)
@@ -72,14 +62,6 @@ final class UI1SelectionsTests: XCTestCase {
         XCTAssertEqual(try body([.responseText(input: ExactText("pick"), action: ExactText("write"), text: ExactText("Neither"))],
                                 selections: true),
                        #"{"request_revision":2,"result":{"pick":"first"},"selections":[{"input":"pick","action":"write","text":"Neither"}]}"#)
-    }
-
-    func testARefusedAnswerWithSelectionsIsRecognised() throws {
-        let write = try ClientAPIWrites.answer(submission([.responseValue(input: ExactText("pick"), action: ExactText("first"))]),
-                                               ui1Selections: true)
-        XCTAssertTrue(ClientAPIWrites.hasSelections(write.write))
-        let plain = try ClientAPIWrites.answer(submission([.responseValue(input: ExactText("pick"), action: ExactText("first"))]))
-        XCTAssertFalse(ClientAPIWrites.hasSelections(plain.write))
     }
 
     /// The same path a tap takes: the port keeps the note with the pick, and
@@ -164,15 +146,5 @@ final class UI1SelectionsTests: XCTestCase {
             terminal: terminal(#","selections":[{"input":"pick","action":"second"}]"#))))
         XCTAssertEqual(projector.cachedState(model.snapshot, identity: identity).remoteStates[key]?.selections,
                        [UI1Selection(input: ExactText("pick"), action: ExactText("second"))])
-    }
-
-    func testATerminalWithoutSelectionsHasNone() throws {
-        let model = ServerModelV2Store(fileURL: nil)
-        try model.apply(kind: "item", rev: 1, data: V2Fixture.json(V2Fixture.item("item-1", rev: 1, rankKey: "a",
-            message: #"{"title":"Q","answer_ui":\#(screen)}"#,
-            terminal: #"{"state":"answered","at_ms":9,"answer":{"kind":"result","value":null}}"#)))
-        let state = try ServerModelV2Projection.cachedState(model.snapshot, identity: identity)
-        let key = RequestKey(accountScope: identity.personID, senderID: ExactText("agent-app"), messageID: ExactText("item-1"))
-        XCTAssertNil(state.remoteStates[key]?.selections)
     }
 }

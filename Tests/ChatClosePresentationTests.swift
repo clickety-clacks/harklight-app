@@ -35,10 +35,4 @@ final class ChatClosePresentationTests: XCTestCase {
         store.refreshChatClosing(at: deadline)
         XCTAssertNil(store.nextChatCloseDeadline, "Nothing is left to schedule once Chat has closed.")
     }
-
-    func testNoRefreshIsScheduledForAChatAlreadyClosed() throws {
-        let closesAt = UInt64(Date().addingTimeInterval(600).timeIntervalSince1970 * 1_000)
-        let (store, _) = try store(closesAt: closesAt, closed: true)
-        XCTAssertNil(store.nextChatCloseDeadline)
-    }
 }

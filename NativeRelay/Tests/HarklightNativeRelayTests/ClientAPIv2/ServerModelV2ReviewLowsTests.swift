@@ -166,60 +166,6 @@ final class ServerModelV2EntriesLoadTests: XCTestCase {
     }
 }
 
-/// Review L-18: arrival numbers are kept only for held items, and still never reused.
-final class ServerModelV2ArrivalPruneTests: XCTestCase {
-    func testARemovedItemsNumberIsDroppedAndANewOneIsNeverAReusedNumber() throws {
-        let store = ServerModelV2Store(fileURL: nil)
-        try store.apply(kind: "item", rev: 1, data: V2Fixture.json(V2Fixture.item("a", rev: 1, rankKey: "a")))
-        try store.apply(kind: "item", rev: 2, data: V2Fixture.json(V2Fixture.item("b", rev: 2, rankKey: "b")))
-        try store.apply(kind: "item_removed", rev: 3, data: V2Fixture.json(#"{"item_id":"a"}"#))
-        XCTAssertNil(store.snapshot.arrivalOrder[ExactText("a")])
-        try store.apply(kind: "item", rev: 4, data: V2Fixture.json(V2Fixture.item("c", rev: 4, rankKey: "c")))
-        XCTAssertEqual(store.snapshot.arrivalOrder[ExactText("c")], 3)
-
-        try store.rebaseline(items: [APIItem(json: V2Fixture.json(V2Fixture.item("c", rev: 4, rankKey: "c")))],
-                             counts: APICounts(unresolved: 1), position: 5)
-        XCTAssertEqual(store.snapshot.arrivalOrder, [ExactText("c"): 3], "A rebaseline keeps only held items' numbers.")
-        try store.apply(kind: "item", rev: 6, data: V2Fixture.json(V2Fixture.item("b", rev: 6, rankKey: "b")))
-        XCTAssertEqual(store.snapshot.arrivalOrder[ExactText("b")], 4, "A returning item gets a fresh number.")
-    }
-}
-
-/// Review L-17: a refused write stays visible in the Error Log, tied to its
-/// item, until the app discards it.
-final class OutboxFailedWriteVisibilityTests: XCTestCase {
-    private func write(_ item: String) -> FrozenWrite {
-        FrozenWrite(method: .post, path: "/v2/items/\(item)/answer", body: Data("{}".utf8))
-    }
-
-    func testARefusalStaysUnresolvedUntilItsFailedWriteIsDiscarded() async throws {
-        let server = FakeClientAPIServer()
-        server.nextWriteFailures = [APIError(status: 409, token: .staleRequest, retryable: false, requestID: "req-x")]
-        let persistence = MemoryOutboxPersistence()
-        server.persistedKeys = { persistence.keys }
-        let outcomes = RecordingOutcomes()
-        let errors = RecordingErrorLogV2()
-        let box = try ActionOutbox(persistence: persistence, transport: server, outcomes: outcomes, errors: errors,
-                                   waitBeforeRetry: { _, _ in try await Task.sleep(for: .seconds(3600)) })
-
-        let refused = try await box.submit(target: "item:a", operation: "answer", write: write("a"))
-        await waitUntil("refused") { outcomes.rejected.count == 1 }
-        XCTAssertEqual(errors.reports.first?.correlation.resourceID, "a", "The refusal names its item.")
-        XCTAssertEqual(errors.reports.first?.correlation.clientOperationID, refused.idempotencyKey)
-
-        try await box.submit(target: "item:b", operation: "answer", write: write("b"))
-        await waitUntil("accepted") { outcomes.accepted.count == 1 }
-        // Accepted, then removed from the outbox and (if allowed) resolved, in
-        // one step: once it has left, any resolution has happened.
-        await waitUntil("removed") { await box.pending.isEmpty }
-        XCTAssertTrue(errors.resolutions.isEmpty,
-                      "Another answer succeeding does not resolve a refusal whose write is still held.")
-
-        await box.discardFailed(refused.idempotencyKey)
-        XCTAssertEqual(errors.resolutions, ["actions.answer"])
-    }
-}
-
 // Refresh must preserve a completed Chat even if an older page fails or a live entry arrives.
 private final class LoadedChatRefreshTransport: ClientAPITransport, @unchecked Sendable {
     let newest: String

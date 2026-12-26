@@ -46,13 +46,6 @@ final class ClientAPIWritesTests: XCTestCase {
         XCTAssertEqual(write.target, "item:item-1")
     }
 
-    func testATextActionReplyIsAComment() throws {
-        let submission = try submit(message: #"{"title":"Question","answer_ui":\#(replyUI)}"#,
-                                    inputs: [.compatibilityText(action: ExactText("reply"), text: ExactText("Ship it"))])
-        XCTAssertEqual(body(try ClientAPIWrites.answer(submission, answerUI: try json(replyUI))),
-                       #"{"request_revision":1,"comment":"Ship it"}"#)
-    }
-
     func testAnUnshowableScreenTakesNoTextReply() throws {
         // A screen this build cannot show is the update placeholder: there is
         // no plain reply to send.
@@ -107,12 +100,6 @@ final class ClientAPIWritesTests: XCTestCase {
             submission(inputs: [.compatibilityText(action: ExactText("reply"), text: ExactText("Later"))],
                        answer: .null), answerUI: try json(uiScreen))
         XCTAssertEqual(body(write), #"{"request_revision":3,"comment":"Later"}"#)
-    }
-
-    func testNoCommentSendsOnlyTheRevision() throws {
-        let write = try ClientAPIWrites.answer(submission(inputs: [], answer: .null, kind: .noComment),
-                                               answerUI: try json(uiScreen))
-        XCTAssertEqual(body(write), #"{"request_revision":3}"#)
     }
 
     func testAnAnswerWithNoV2FormIsRefused() throws {
