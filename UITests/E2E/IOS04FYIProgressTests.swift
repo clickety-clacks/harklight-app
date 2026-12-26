@@ -35,15 +35,17 @@ final class IOS04FYIProgressTests: XCTestCase {
         // A grouped FYI card shows a sender once: a later FYI from the same
         // sender as the one above leaves the sender out, a different sender
         // shows again, and a lone FYI keeps its sender.
-        let earliest = try agent.send("fyi", title: "Grouped FYI earliest", extra: ["--display-name", "Garden Planner"])
+        let snippets = ["Newest grouped snippet", "Repeated sender snippet", "Changed sender snippet", "Returning sender snippet"]
+        let earliest = try agent.send("fyi", title: "Grouped FYI earliest", body: snippets[3],
+                                      extra: ["--display-name", "Garden Planner"])
         guard let thread = E2EUIAgent.find(earliest.raw, "thread") else {
             throw XCTSkip("does not apply: this Server gives a message no thread of its own")
         }
-        let first = try agent.send("fyi", title: "Grouped FYI one",
+        let first = try agent.send("fyi", title: "Grouped FYI one", body: snippets[2],
                                    extra: ["--display-name", "Budget Reviewer", "--thread", thread])
-        let second = try agent.send("fyi", title: "Grouped FYI two",
+        let second = try agent.send("fyi", title: "Grouped FYI two", body: snippets[1],
                                     extra: ["--display-name", "Garden Planner", "--thread", thread])
-        let third = try agent.send("fyi", title: "Grouped FYI three",
+        let third = try agent.send("fyi", title: "Grouped FYI three", body: snippets[0],
                                    extra: ["--display-name", "Garden Planner", "--thread", thread])
         let lone = try agent.send("fyi", title: "Lone FYI", extra: ["--display-name", "Garden Planner"])
         // Newest first: the lone card, then Garden, Garden, Budget, Garden.
@@ -80,16 +82,17 @@ final class IOS04FYIProgressTests: XCTestCase {
             XCTAssertTrue(row.waitForExistence(timeout: E2EApp.timeout), phone.app.debugDescription)
             XCTAssertNotNil(row.label.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression),
                             "Every FYI keeps its timestamp: \(row.label)")
-            // SwiftUI exposes the dot and body as siblings of the heading,
-            // all carrying the row identifier (as in the Seen swipe journey).
+            // SwiftUI exposes the dot beside the heading under the row's
+            // identifier, as in the Seen swipe journey.
             let parts = list.descendants(matching: .any)
                 .matching(identifier: "fyi-row-\(sentRows[index].itemID)")
             let unread = NSPredicate(format: "label == 'Unseen' OR label ENDSWITH ', Unseen' OR label CONTAINS ', Unseen,'")
             XCTAssertTrue(parts.matching(unread).firstMatch.exists,
                           "Every newly arrived FYI keeps its unread dot, including repeated-sender rows.")
-            XCTAssertTrue(parts.matching(
-                NSPredicate(format: "label CONTAINS %@", "e2e body")).firstMatch.exists,
-                          "Every FYI keeps its snippet.")
+            let snippet = list.textViews.matching(
+                NSPredicate(format: "value CONTAINS %@", snippets[index])).firstMatch
+            for _ in 0..<4 where !snippet.exists { list.swipeUp() }
+            XCTAssertTrue(snippet.exists, "Every FYI keeps its own snippet. \(phone.app.debugDescription)")
         }
         XCTAssertTrue(rows[3].label.contains("Garden Planner"),
                       "A sender returning after a different sender shows its header again.")
