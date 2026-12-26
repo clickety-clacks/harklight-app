@@ -277,7 +277,7 @@ final class E2EClient: @unchecked Sendable {
     private var states: [ChangeFeedSync.LiveState] = []
     private var foreground: Task<Void, Never>?
 
-    init(device: E2EDevice, directory: URL? = nil) throws {
+    init(device: E2EDevice, directory: URL? = nil, errors: any ErrorLogging = NoopErrorLog()) throws {
         self.device = device
         self.directory = directory ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("e2e-client-\(UUID().uuidString)")
@@ -285,7 +285,7 @@ final class E2EClient: @unchecked Sendable {
         repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
         let box = StateBox()
         connection = try ClientAPIv2Connection(transport: device.transport(), repository: repository,
-            context: context, directory: self.directory, errors: NoopErrorLog(), foregroundOnlyWrites: true,
+            context: context, directory: self.directory, errors: errors, foregroundOnlyWrites: true,
             onLiveState: { box.client?.record($0) },
             onShow: { data in box.client?.recordShow(data) })
         box.client = self
