@@ -83,7 +83,7 @@ local stand-in for the ranking provider (`lib/ranker.mjs`) gives them. They need
 | IOS-01 join by invitation, owner approves, inbox, cold relaunch; a signed-in phone and an invited device reopen their account after an unreadable store | `enroll` |
 | IOS-02 answer: choice with note, Other, Seen, No comment; each in Replied | `answer` |
 | IOS-03 single line breaks shown as written; chat with a picture, explicit receipts, identical queued messages retaining their cards, and a second-image upload failure with reuse of the first upload | `chat`, `files` |
-| IOS-04 progress to dismissal; supersede and retract; the Progress detail widget: scrub to an earlier report, pick plan steps, one-report fallback | `fyi-progress` |
+| IOS-04 progress to dismissal; supersede and retract; the byline names the sending agent, and a grouped FYI card shows each sender once; the Progress detail widget: scrub to an earlier report, pick plan steps, one-report fallback | `fyi-progress` |
 | IOS-05 inbox order, badge, history paging, search | `inbox` |
 | IOS-06 a second device stays in step; Seen from either swipe and the toolbar; a replacement keeps the earlier chat read-only | `feed` |
 | IOS-07 disconnect, sign out, the owner revokes this device | `enroll` |

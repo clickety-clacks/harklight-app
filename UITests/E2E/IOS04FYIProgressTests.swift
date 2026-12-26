@@ -32,6 +32,71 @@ final class IOS04FYIProgressTests: XCTestCase {
             XCTAssertTrue(card.buttons["copy-message-id"].exists)
             phone.goBack()
         }
+
+        // A grouped FYI card shows a sender once: a later FYI from the same
+        // sender as the one above leaves the sender out, a different sender
+        // shows again, and a lone FYI keeps its sender.
+        let snippets = ["Newest grouped snippet", "Repeated sender snippet", "Changed sender snippet", "Returning sender snippet"]
+        let earliest = try agent.send("fyi", title: "Grouped FYI earliest", body: snippets[3],
+                                      extra: ["--display-name", "Garden Planner"])
+        guard let thread = E2EUIAgent.find(earliest.raw, "thread") else {
+            throw XCTSkip("does not apply: this Server gives a message no thread of its own")
+        }
+        let first = try agent.send("fyi", title: "Grouped FYI one", body: snippets[2],
+                                   extra: ["--display-name", "Budget Reviewer", "--thread", thread])
+        let second = try agent.send("fyi", title: "Grouped FYI two", body: snippets[1],
+                                    extra: ["--display-name", "Garden Planner", "--thread", thread])
+        let third = try agent.send("fyi", title: "Grouped FYI three", body: snippets[0],
+                                   extra: ["--display-name", "Garden Planner", "--thread", thread])
+        let lone = try agent.send("fyi", title: "Lone FYI", extra: ["--display-name", "Garden Planner"])
+        // Newest first: the lone card, then Garden, Garden, Budget, Garden.
+        let loneRow = phone.fyiRow(lone)
+        let sentRows = [third, second, first, earliest]
+        let list = phone.app.collectionViews["fyi-list"]
+        let rows = sentRows.map { sent in
+            phone.app.collectionViews["fyi-list"].descendants(matching: .any)
+                .matching(identifier: "fyi-row-\(sent.itemID)")
+                .matching(NSPredicate(format: "label CONTAINS %@", sent.title)).firstMatch
+        }
+        for row in rows.prefix(2) {
+            XCTAssertTrue(row.waitForExistence(timeout: E2EApp.timeout), phone.app.debugDescription)
+        }
+        phone.attachScreen("fyi-group-sender-once")
+        XCTAssertTrue(loneRow.label.contains("Garden Planner"), "A lone FYI shows its sender: \(loneRow.label)")
+        XCTAssertTrue(rows[0].label.contains("Garden Planner"), "The card's first FYI shows its sender: \(rows[0].label)")
+        XCTAssertFalse(rows[1].label.contains("Garden Planner"),
+                       "The same sender as the FYI above isn't repeated: \(rows[1].label)")
+        // On a phone the card's last FYI can sit below the fold.
+        for _ in 0..<4 where !rows[2].exists { phone.app.collectionViews["fyi-list"].swipeUp() }
+        XCTAssertTrue(rows[2].waitForExistence(timeout: E2EApp.timeout), phone.app.debugDescription)
+        phone.attachScreen("fyi-group-sender-changes")
+        XCTAssertTrue(rows[2].label.contains("Budget Reviewer"), "A different sender shows: \(rows[2].label)")
+
+        // Each FYI retains its own time, unread dot and snippet, including
+        // the row whose repeated sender header has been omitted.
+        for (index, row) in rows.enumerated() {
+            let snippet = list.textViews.matching(
+                NSPredicate(format: "label == %@", snippets[index])).firstMatch
+            if index < 2 {
+                for _ in 0..<4 where !row.exists || !snippet.exists { list.swipeDown() }
+            } else {
+                for _ in 0..<4 where !row.exists || !snippet.exists { list.swipeUp() }
+            }
+            XCTAssertTrue(row.waitForExistence(timeout: E2EApp.timeout), phone.app.debugDescription)
+            XCTAssertNotNil(row.label.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression),
+                            "Every FYI keeps its timestamp: \(row.label)")
+            // SwiftUI exposes the dot beside the heading under the row's
+            // identifier, as in the Seen swipe journey.
+            let parts = list.descendants(matching: .any)
+                .matching(identifier: "fyi-row-\(sentRows[index].itemID)")
+            let unread = NSPredicate(format: "label == 'Unseen' OR label ENDSWITH ', Unseen' OR label CONTAINS ', Unseen,'")
+            XCTAssertTrue(parts.matching(unread).firstMatch.exists,
+                          "Every newly arrived FYI keeps its unread dot, including repeated-sender rows.")
+            XCTAssertTrue(snippet.exists, "Every FYI keeps its own snippet. \(phone.app.debugDescription)")
+        }
+        XCTAssertTrue(rows[3].label.contains("Garden Planner"),
+                      "A sender returning after a different sender shows its header again.")
+        phone.attachScreen("fyi-group-retained-metadata-and-returning-sender")
     }
 
     func testProgressSupersedeAndRetract() throws {

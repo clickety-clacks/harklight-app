@@ -213,7 +213,7 @@
         "test": "HarklightE2EUITests/IOS03ChatTests/testUnsentPromptSurvivesMessageRevision"
       },
       {
-        "name": "IOS-04 message byline identifies the sending agent",
+        "name": "IOS-04 message byline identifies the sending agent; a grouped FYI card shows each sender once",
         "areas": [
           "fyi-progress"
         ],
@@ -485,7 +485,7 @@
         "test": "HarklightE2EUITests/IOS03ChatTests/testUnsentPromptSurvivesMessageRevision"
       },
       {
-        "name": "IOS-04 message byline identifies the sending agent",
+        "name": "IOS-04 message byline identifies the sending agent; a grouped FYI card shows each sender once",
         "areas": [
           "fyi-progress"
         ],

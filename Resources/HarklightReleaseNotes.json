@@ -1525,6 +1525,12 @@
           "symbol": "chart.bar.xaxis",
           "title": "Explore a Progress message from its bar",
           "detail": "An open Progress message shows one large bar with the latest note beneath it and every plan step below. Drag the bar or tap a step to read earlier updates."
+        },
+        {
+          "id": "fyi-group-sender-once",
+          "symbol": "rectangle.stack",
+          "title": "Less repetition in grouped FYI cards",
+          "detail": "When several FYIs in a card come from the same sender, the sender’s name shows once."
         }
       ]
     }

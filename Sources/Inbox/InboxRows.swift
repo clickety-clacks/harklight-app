@@ -242,6 +242,11 @@ struct InboxRequestRow: Identifiable {
     /// The sender label followed by the connection the message came through.
     var senderLine: String { SenderLine.text(label: senderLabel, via: senderVia) }
 
+    /// Same sender display name and via, so a shared FYI card can show the sender once.
+    func hasSameSender(as other: InboxRequestRow) -> Bool {
+        senderLabel == other.senderLabel && senderVia == other.senderVia
+    }
+
     /// Chat-reply rows: the item's connection is the origin connection that
     /// authors its replies, so they show the parent's sender line. Without a
     /// parent row, the sender label alone.
