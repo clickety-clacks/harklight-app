@@ -244,7 +244,8 @@ final class ProgressRenderedUITests: XCTestCase {
             XCTAssertTrue(regression.exists)
             regression.tap()
             XCTAssertEqual(detail.staticTexts["progress-widget-note-headline"].label, "packaging")
-            XCTAssertEqual(detail.staticTexts["progress-widget-note-context"].label, "60% → 45% · −15%")
+            let when = detail.staticTexts["progress-widget-note-when"].label
+            XCTAssertTrue(when.contains("45%") && when.contains("↓15"), when)
             capture("progress-detail-\(appearance)-backwards", app)
             app.terminate()
         }
@@ -273,7 +274,8 @@ final class ProgressRenderedUITests: XCTestCase {
         XCTAssertTrue(detail.waitForExistence(timeout: 5))
         let reason = detail.staticTexts["progress-blocked-reason"]
         XCTAssertTrue(reason.waitForExistence(timeout: 5))
-        XCTAssertEqual(reason.label, "Waiting for the corrected artwork.")
+        XCTAssertTrue(reason.label.hasPrefix("Blocked"), reason.label)
+        XCTAssertTrue(reason.label.contains("Waiting for the corrected artwork."), reason.label)
         XCTAssertEqual(detail.staticTexts["progress-widget-note-headline"].label, "packaging")
         capture("progress-blocked-detail-with-timeout", app)
     }
@@ -450,10 +452,11 @@ final class ProgressRenderedUITests: XCTestCase {
             var detail = open(0)
             let bar = element(detail, "progress-widget-bar")
             XCTAssertEqual(detail.staticTexts["progress-widget-percent"].label, "96%")
-            XCTAssertEqual(detail.staticTexts["progress-blocked-reason"].label, "Waiting on the live-check go-ahead")
+            XCTAssertEqual(detail.staticTexts["progress-blocked-reason"].label, "Blocked. Waiting on the live-check go-ahead")
             XCTAssertEqual(headline(detail), "Black screen: awaiting live check")
             XCTAssertTrue((bar.value as? String ?? "").hasPrefix("Update 13 of 13, 96 percent"), "\(bar.value ?? "")")
-            XCTAssertTrue(detail.buttons["progress-widget-stack"].label.hasPrefix("4 updates at 96"))
+            XCTAssertTrue(detail.buttons["progress-widget-history"].label.hasSuffix("Show all 13 updates"))
+            XCTAssertFalse(detail.buttons["progress-widget-latest"].exists, "The stepper waits until the reader leaves the latest update.")
             XCTAssertFalse(element(detail, "progress-widget-log").exists, "Earlier reports stay hidden until asked for.")
             XCTAssertEqual(element(detail, "progress-plan-step-3").value as? String, "Current step, blocked")
             XCTAssertEqual(element(detail, "progress-plan-step-0").value as? String, "Done")
@@ -473,10 +476,13 @@ final class ProgressRenderedUITests: XCTestCase {
             XCTAssertTrue((bar.value as? String ?? "").hasPrefix("Update 2 of 13, 68 percent"))
             capture("progress-widget-step-tapped-\(mode)", app)
 
-            // The fall from 98% to 96% opens directly, and the index lists every report.
+            // Back at the latest update, the fall from 98% to 96% opens directly,
+            // and the index lists every report.
+            detail.buttons["progress-widget-latest"].tap()
             detail.buttons["progress-widget-regression"].tap()
             XCTAssertEqual(headline(detail), "Soak found one fault")
-            XCTAssertEqual(detail.staticTexts["progress-widget-note-context"].label, "98% → 96% · −2%")
+            let when = detail.staticTexts["progress-widget-note-when"].label
+            XCTAssertTrue(when.contains("96%") && when.contains("↓2"), when)
             detail.buttons["progress-widget-history"].tap()
             XCTAssertTrue(element(detail, "progress-widget-log").waitForExistence(timeout: 2))
             XCTAssertTrue(element(detail, "progress-widget-entry-0").exists)
@@ -499,7 +505,7 @@ final class ProgressRenderedUITests: XCTestCase {
             // No plan: the bar alone.
             detail = open(3)
             XCTAssertFalse(element(detail, "progress-plan").exists)
-            XCTAssertEqual(detail.staticTexts["progress-widget-hint"].label, "Drag the bar to read updates")
+            XCTAssertTrue(element(detail, "progress-widget-due").exists)
             capture("progress-widget-no-plan-\(mode)", app)
             app.terminate()
 
@@ -512,12 +518,14 @@ final class ProgressRenderedUITests: XCTestCase {
             capture("progress-widget-one-report-\(mode)", app)
             app.terminate()
 
-            // Eight reports at one percentage: a strip of times; a report without a note offers the last one.
+            // Eight reports at one percentage: the update list reaches each one; a report
+            // without a note offers the last one.
             detail = open(5)
-            XCTAssertTrue(element(detail, "progress-widget-strip").exists)
-            element(detail, "progress-widget-strip-0").tap()
+            detail.buttons["progress-widget-history"].tap()
+            element(detail, "progress-widget-entry-0").tap()
             XCTAssertEqual(headline(detail), "Submitted for signing")
-            element(detail, "progress-widget-strip-2").tap()
+            detail.buttons["progress-widget-history"].tap()
+            element(detail, "progress-widget-entry-2").tap()
             XCTAssertEqual(headline(detail), "In the queue")
             XCTAssertTrue(detail.buttons["progress-widget-prior-note"].exists)
             capture("progress-widget-stuck-\(mode)", app)
@@ -543,7 +551,6 @@ final class ProgressRenderedUITests: XCTestCase {
             let olderBar = element(detail, "progress-widget-bar")
             olderBar.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
             XCTAssertEqual(headline(detail), "Spec & contract agreed")
-            XCTAssertFalse(detail.staticTexts["progress-widget-note-context"].exists)
             XCTAssertFalse(detail.staticTexts["progress-widget-note-when"].exists)
             capture("progress-widget-older-\(mode)", app)
             app.terminate()
@@ -559,6 +566,58 @@ final class ProgressRenderedUITests: XCTestCase {
             XCTAssertEqual(detail.staticTexts["progress-widget-note-copy"].label, "No report has named this step yet.")
             capture("progress-widget-renamed-\(mode)", app)
             app.terminate()
+        }
+    }
+
+    /// The calmer hierarchy at rest, browsing and with the update list open, for the
+    /// blocked, active and complete cases in Light and Dusk. On iPad it also runs in
+    /// the unfolded Duo viewport. The page's last line stays clear of the Chat button.
+    func testProgressWidgetHierarchyScreens() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let layouts = UIDevice.current.userInterfaceIdiom == .pad ? ["ipad", "duo"] : ["iphone"]
+        for layout in layouts {
+            for mode in ["light", "dark"] {
+                for index in [0, 1, 2] {
+                    let app = XCUIApplication()
+                    app.launchArguments = ["--progress-rendered", "--progress-widget-cases", "--progress-page",
+                                           "--harklight-test-inbox-list-\(mode)"]
+                    if layout == "duo" { configureUnfoldedDuoViewport(in: app) }
+                    app.launch()
+                    let entry = app.buttons["inbox-progress"].firstMatch
+                    XCTAssertTrue(entry.waitForExistence(timeout: 10), app.debugDescription)
+                    entry.tap()
+                    let card = app.descendants(matching: .any)["progress-bar-widget-\(index)"].firstMatch
+                    XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
+                    for _ in 0..<4 where !card.isHittable { app.swipeUp() }
+                    card.tap()
+                    let detail = app.scrollViews["progress.detail"]
+                    XCTAssertTrue(detail.waitForExistence(timeout: 5), app.debugDescription)
+                    func element(_ id: String) -> XCUIElement { detail.descendants(matching: .any)[id].firstMatch }
+                    let name = "progress-hierarchy-\(layout)-\(mode)-\(index)"
+                    XCTAssertFalse(detail.buttons["progress-widget-latest"].exists, "At rest the stepper stays hidden.")
+                    capture("\(name)-rest", app)
+
+                    let bar = element("progress-widget-bar")
+                    bar.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+                        .press(forDuration: 0.05, thenDragTo: bar.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)))
+                    XCTAssertTrue(detail.buttons["progress-widget-latest"].waitForExistence(timeout: 2),
+                                  "Leaving the latest update shows the stepper and Latest.")
+                    capture("\(name)-browsing", app)
+                    detail.buttons["progress-widget-history"].tap()
+                    XCTAssertTrue(element("progress-widget-log").waitForExistence(timeout: 2))
+                    capture("\(name)-updates", app)
+                    detail.buttons["progress-widget-history"].tap()
+
+                    for _ in 0..<6 { detail.swipeUp() }
+                    let chat = app.buttons["Chat"].firstMatch
+                    for id in ["progress-widget-due", "copy-message-id"] where element(id).exists && chat.exists {
+                        XCTAssertFalse(element(id).frame.intersects(chat.frame),
+                                       "\(id) \(element(id).frame) overlaps Chat \(chat.frame)")
+                    }
+                    capture("\(name)-end", app)
+                    app.terminate()
+                }
+            }
         }
     }
 

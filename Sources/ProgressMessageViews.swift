@@ -67,12 +67,14 @@ private struct ProgressMessageTitle: View {
     let style: HarklightTextStyle
     let messageType: HarklightMessageType
     let metadata: MessageMetadataPresentation
+    /// The Progress detail marks the type once, on the sender line above.
+    var showsTypeIcon = true
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let text = Text(title)
         HStack(alignment: .firstTextBaseline, spacing: HarklightDesignSystem.shape(.rowTypeColumnGap)) {
-            if !metadata.accessibilityLabels.isEmpty {
+            if showsTypeIcon, !metadata.accessibilityLabels.isEmpty {
                 Image(systemName: metadata.iconRole(for: messageType).token.sfSymbol)
                     .font(style == .messageTitle ? .title3 : .body)
                     .foregroundStyle(HarklightDesignSystem.palette(for: colorScheme).typeColor(messageType))
@@ -157,6 +159,7 @@ struct ProgressMessageDetail: View {
     @State private var chatOpenAwaitingSettle = false
     @State private var savedHistoryExpanded = false
     @State private var chatScrollTarget: ConversationScrollTarget?
+    @State private var contentWidth: CGFloat = 390
 
     private var title: String { request.title?.rawValue ?? "Message" }
     private var sender: String { request.senderDisplayName?.rawValue ?? request.key.senderID.rawValue }
@@ -174,27 +177,25 @@ struct ProgressMessageDetail: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ProgressMessageTitle(title: title, style: .messageTitle,
-                            messageType: context.messageType,
-                            metadata: .init(declaredType: request.messageType, kind: request.messageKind,
-                                            hasSeenDescriptor: request.informationalSeenStatus != nil))
-                        if let itemID {
-                            MessageIDByline(identity: byline, itemID: itemID)
-                                .id(itemID)
-                        } else {
-                            byline
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    if let snapshot = progress.snapshot {
-                        ProgressWidgetPercent(percent: snapshot.percent)
-                    }
-                }
                 if let snapshot = progress.snapshot {
-                    ProgressWidget(model: ProgressWidgetModel(snapshot: snapshot, dueAt: progressNextUpdateDueAt))
+                    VStack(alignment: .leading, spacing: 12) {
+                        progressHeading(percent: snapshot.percent)
+                        ProgressWidget(model: ProgressWidgetModel(snapshot: snapshot, dueAt: progressNextUpdateDueAt),
+                                       itemID: itemID, inset: inset)
+                    }
                 } else {
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            titleView()
+                            if let itemID {
+                                MessageIDByline(identity: byline, itemID: itemID)
+                                    .id(itemID)
+                            } else {
+                                byline
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     Text("Progress unavailable")
                         .harklightType(.messageBody, scalesWithMessageText: true)
                         .foregroundStyle(.hkSecondary)
@@ -222,9 +223,13 @@ struct ProgressMessageDetail: View {
                     .accessibilityIdentifier("progress-saved-history")
                 }
             }
-            .padding(18)
+            .padding(.horizontal, inset)
+            .padding(.top, contentWidth >= 600 ? 14 : 8)
+            // Room below the last line for the floating Chat button.
+            .padding(.bottom, 32)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { contentWidth = $0 }
         .background(.hkBackground)
         .accessibilityIdentifier("progress.detail")
         .navigationBarTitleDisplayMode(.inline)
@@ -363,6 +368,41 @@ struct ProgressMessageDetail: View {
                     ? ConversationPanelText.supersededReadOnlyReason : nil)
                 .onAppear { context.notificationChatRouteDidOpen?() }
                 .onDisappear { chatScrollTarget = nil }
+        }
+    }
+
+    /// The detail's side margin: wider on a wide screen, as the design's container does.
+    private var inset: CGFloat { contentWidth >= 600 ? 32 : 18 }
+
+    private func titleView(showsTypeIcon: Bool = true) -> some View {
+        ProgressMessageTitle(title: title, style: .messageTitle,
+            messageType: context.messageType,
+            metadata: .init(declaredType: request.messageType, kind: request.messageKind,
+                            hasSeenDescriptor: request.informationalSeenStatus != nil),
+            showsTypeIcon: showsTypeIcon)
+    }
+
+    /// A small sender line, then the title beside the large percentage.
+    private func progressHeading(percent: Double) -> some View {
+        let palette = HarklightDesignSystem.palette(for: colorScheme)
+        let percentSize: CGFloat = contentWidth >= 600 ? 48 : (contentWidth <= 430 ? 34 : 40)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 7) {
+                Image(systemName: "chart.bar.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.sky)
+                    .accessibilityHidden(true)
+                Text(verbatim: sender)
+                    .harklightType(.messageSender)
+                    .foregroundStyle(ProgressWidgetInk(colorScheme).quiet)
+                    .accessibilityIdentifier("message-sender-byline")
+            }
+            HStack(alignment: .top, spacing: 14) {
+                titleView(showsTypeIcon: false)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                ProgressWidgetPercent(percent: percent, size: percentSize)
+                    .padding(.top, 1)
+            }
         }
     }
 

@@ -199,7 +199,7 @@ final class IOS04FYIProgressTests: XCTestCase {
     func testProgressWidgetScrubsReportsAndPicksSteps() throws {
         let driver = try E2EDriver.connect()
         let agent = try driver.enrollAgent("ios04-widget")
-        let steps = ["Agree the scope", "Build the importer", "Review the results"]
+        let steps = ["Agree the scope, including every import format, the complete acceptance criteria, and the expected results for all supported source files", "Build the importer", "Review the results"]
         func plan(_ current: Int) -> String {
             let quoted = steps.map { "\"\($0)\"" }.joined(separator: ",")
             return "{\"steps\":[\(quoted)],\"current_step\":\"\(steps[current])\"}"
@@ -271,21 +271,26 @@ final class IOS04FYIProgressTests: XCTestCase {
         try eventually("the detail shows the latest report") { percent.label == "70%" }
         XCTAssertEqual(headline(detail), "Review", "the latest report's note sits under the bar")
         XCTAssertEqual(detail.staticTexts["progress-widget-note-copy"].label, "Checking the imported results.")
+        for id in ["progress-widget-previous", "progress-widget-next", "progress-widget-latest"] {
+            XCTAssertFalse(any(detail, id).exists, "History navigation stays hidden at the latest update")
+        }
+        XCTAssertFalse(detail.staticTexts["Done"].exists, "Checkmarks replace visible Done stamps")
         XCTAssertFalse(any(detail, "progress-widget-log").exists, "earlier reports stay hidden until asked for")
         XCTAssertEqual(any(detail, "progress-plan-step-2").value as? String, "Current step")
         XCTAssertEqual(any(detail, "progress-plan-step-0").value as? String, "Done")
         let stepsUI = (0..<3).map { any(detail, "progress-plan-step-\($0)") }
         XCTAssertTrue(stepsUI.allSatisfy(\.exists), "Every plan step remains visible")
         reveal(any(detail, "progress-plan"))
+        let collapsedStepHeight = stepsUI[0].frame.height
         let marks = try markFrames(stepsUI, app: app)
         XCTAssertTrue(marks.contains { $0[2] != marks[0][2] }, "The active step spins")
         XCTAssertTrue(marks.allSatisfy { $0[0] == marks[0][0] }, "The done step stays still")
         phone.attachScreen("progress-widget-latest")
 
-        // Keep the first point, away from the selected pin, to verify its highlight.
+        // Keep a point in the current step's stretch, away from the handle, to verify the highlight.
         let bar = any(detail, "progress-widget-bar")
         reveal(bar)
-        let unselectedPoint = try reportPoint(bar, fraction: 0.1, app: app)
+        let unselectedPoint = try reportPoint(bar, fraction: 0.55, app: app)
         // Scrub the bar back to the 40% report.
         bar.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: bar.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)))
@@ -295,6 +300,9 @@ final class IOS04FYIProgressTests: XCTestCase {
         XCTAssertFalse(stepsUI[0].isSelected)
         XCTAssertFalse(stepsUI[2].isSelected)
         XCTAssertTrue((bar.value as? String ?? "").hasPrefix("Update 3 of 4"), "\(bar.value ?? "")")
+        XCTAssertTrue(any(detail, "progress-widget-previous").exists)
+        XCTAssertTrue(any(detail, "progress-widget-next").exists)
+        XCTAssertTrue(any(detail, "progress-widget-latest").exists)
         phone.attachScreen("progress-widget-scrubbed")
 
         // A finished step selects its own linked report, never a fallback heading.
@@ -302,22 +310,28 @@ final class IOS04FYIProgressTests: XCTestCase {
         XCTAssertEqual(headline(detail), "Scope refined", "The Server must record step snapshots for this journey")
         XCTAssertEqual(detail.staticTexts["progress-widget-note-copy"].label, "The scope is ready to build.")
         XCTAssertTrue(stepsUI[0].isSelected)
+        XCTAssertGreaterThan(stepsUI[0].frame.height, collapsedStepHeight,
+                             "Tapping a finished step expands its long label")
         XCTAssertFalse(stepsUI[1].isSelected)
         XCTAssertTrue((bar.value as? String ?? "").hasPrefix("Update 2 of 4, 20 percent"))
         reveal(bar)
-        XCTAssertNotEqual(try reportPoint(bar, fraction: 0.1, app: app), unselectedPoint,
-                          "Tapping a step highlights its other observed point on the bar")
+        XCTAssertNotEqual(try reportPoint(bar, fraction: 0.55, app: app), unselectedPoint,
+                          "Tapping a step lights its own stretch and dims the rest of the bar")
         phone.attachScreen("progress-widget-step")
+        phone.tapScrolling(any(detail, "progress-widget-latest"))
+        XCTAssertEqual(headline(detail), "Review")
+        XCTAssertFalse(any(detail, "progress-widget-latest").exists,
+                       "Returning to latest hides history navigation again")
         // The current step opens the latest report.
         phone.tapScrolling(any(detail, "progress-plan-step-2"))
         XCTAssertEqual(headline(detail), "Review")
         detail.buttons["progress-widget-history"].tap()
         XCTAssertTrue(any(detail, "progress-widget-entry-0").waitForExistence(timeout: 5), "the index lists every report")
-        detail.buttons["progress-widget-log-close"].tap()
+        detail.buttons["progress-widget-history"].tap()
         // A plan-only reorder while this report is selected must keep its step identity.
         try agent.run(["progress", "--session", session, "--request", progress.itemID,
                        "--progress-plan-json",
-                       "{\"steps\":[\"Review the results\",\"Agree the scope\",\"Build the importer\"],\"current_step\":\"Review the results\"}"])
+                       "{\"steps\":[\"\(steps[2])\",\"\(steps[0])\",\"\(steps[1])\"],\"current_step\":\"\(steps[2])\"}"])
         try eventually("the reordered plan reaches the open detail") {
             any(detail, "progress-plan-step-0").label == steps[2]
         }
@@ -325,6 +339,23 @@ final class IOS04FYIProgressTests: XCTestCase {
                       "The selected report follows its step label through a plan reorder")
         XCTAssertFalse(any(detail, "progress-plan-step-2").isSelected)
         XCTAssertEqual(headline(detail), "Review")
+        try agent.run(["progress", "--session", session, "--request", progress.itemID,
+                       "--percent", "70", "--stage", "Review", "--blocked", "Waiting for the source files"])
+        let blocked = any(detail, "progress-blocked-reason")
+        try eventually("the blocked sentence reaches the open detail") {
+            blocked.label.hasPrefix("Blocked") && blocked.label.contains("Waiting for the source files")
+        }
+        let footer = any(detail, "copy-message-id")
+        reveal(footer)
+        let chat = app.buttons["Chat"].firstMatch
+        XCTAssertTrue(footer.exists)
+        if chat.exists {
+            XCTAssertFalse(footer.frame.intersects(chat.frame), "The message ID stays clear of Chat")
+            let due = any(detail, "progress-widget-due")
+            XCTAssertTrue(due.exists)
+            XCTAssertFalse(due.frame.intersects(chat.frame), "The next update time stays clear of Chat")
+        }
+        phone.attachScreen("progress-widget-blocked-hierarchy")
         phone.goBack()
 
         // Earlier reports stay unassigned even when a plan is added later.
