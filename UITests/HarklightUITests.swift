@@ -1140,6 +1140,15 @@ final class HarklightUITests: XCTestCase {
         // for the checkbox and its multiline label to settle before tapping.
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         attachScreenshot("Hosted release plan", from: app)
+        // The plan page asks for the current Terms when this account has not accepted them yet.
+        let terms = web.switches.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "I accept the current Terms")).firstMatch
+        if terms.exists, terms.value as? String == "0" {
+            let termsBounds = terms.frame
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: termsBounds.midX, dy: termsBounds.midY)).tap()
+            XCTAssertEqual(terms.value as? String, "1")
+        }
         let bounds = consent.frame
         // WebKit reports an invalid switch activation point. Use the associated label.
         app.coordinate(withNormalizedOffset: .zero)
@@ -1153,7 +1162,7 @@ final class HarklightUITests: XCTestCase {
 
         // These are Stripe's hosted Checkout controls inside the sign-in sheet.
         let disclosure = web.staticTexts.matching(NSPredicate(
-            format: "label CONTAINS %@ AND label CONTAINS %@", "$7/month on", "unless you cancel")).firstMatch
+            format: "label CONTAINS %@ AND label CONTAINS %@", "$7/month when your free trial ends", "unless you cancel")).firstMatch
         XCTAssertTrue(disclosure.waitForExistence(timeout: 45))
         attachScreenshot("Hosted release Checkout", from: app)
         func fill(_ label: String, _ value: String, file: StaticString = #filePath, line: UInt = #line) throws {
