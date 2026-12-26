@@ -67,12 +67,14 @@ private struct ProgressMessageTitle: View {
     let style: HarklightTextStyle
     let messageType: HarklightMessageType
     let metadata: MessageMetadataPresentation
+    /// The Progress detail marks the type once, on the sender line above.
+    var showsTypeIcon = true
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let text = Text(title)
         HStack(alignment: .firstTextBaseline, spacing: HarklightDesignSystem.shape(.rowTypeColumnGap)) {
-            if !metadata.accessibilityLabels.isEmpty {
+            if showsTypeIcon, !metadata.accessibilityLabels.isEmpty {
                 Image(systemName: metadata.iconRole(for: messageType).token.sfSymbol)
                     .font(style == .messageTitle ? .title3 : .body)
                     .foregroundStyle(HarklightDesignSystem.palette(for: colorScheme).typeColor(messageType))
@@ -184,7 +186,7 @@ struct ProgressMessageDetail: View {
                 } else {
                     HStack(alignment: .top, spacing: 12) {
                         VStack(alignment: .leading, spacing: 4) {
-                            titleView
+                            titleView()
                             if let itemID {
                                 MessageIDByline(identity: byline, itemID: itemID)
                                     .id(itemID)
@@ -372,11 +374,12 @@ struct ProgressMessageDetail: View {
     /// The detail's side margin: wider on a wide screen, as the design's container does.
     private var inset: CGFloat { contentWidth >= 600 ? 32 : 18 }
 
-    private var titleView: some View {
+    private func titleView(showsTypeIcon: Bool = true) -> some View {
         ProgressMessageTitle(title: title, style: .messageTitle,
             messageType: context.messageType,
             metadata: .init(declaredType: request.messageType, kind: request.messageKind,
-                            hasSeenDescriptor: request.informationalSeenStatus != nil))
+                            hasSeenDescriptor: request.informationalSeenStatus != nil),
+            showsTypeIcon: showsTypeIcon)
     }
 
     /// A small sender line, then the title beside the large percentage.
@@ -395,7 +398,7 @@ struct ProgressMessageDetail: View {
                     .accessibilityIdentifier("message-sender-byline")
             }
             HStack(alignment: .top, spacing: 14) {
-                titleView
+                titleView(showsTypeIcon: false)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 ProgressWidgetPercent(percent: percent, size: percentSize)
                     .padding(.top, 1)

@@ -223,6 +223,11 @@ extension ProgressWidgetModel {
 }
 
 extension ProgressWidgetText {
+    /// "9:02 AM", for the update list under a day heading.
+    static func clock(_ date: Date) -> String {
+        date.formatted(.dateTime.hour().minute())
+    }
+
     static func drop(_ delta: Double) -> String { "↓\(percent(abs(delta)))" }
     static func rise(_ delta: Double) -> String { "↑\(percent(delta))" }
 
@@ -1087,8 +1092,9 @@ private struct ProgressWidgetLog: View {
         let on = report.id == selection.report && !selection.unplaced
         return Button { select(report) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(report.time.map(ProgressWidgetText.time) ?? "")
+                Text(report.time.map(ProgressWidgetText.clock) ?? "")
                     .harklightScaledSystemFont(size: 12, relativeTo: .caption)
+                    .lineLimit(1)
                     .foregroundStyle(ink.quiet)
                     .frame(width: 62, alignment: .leading)
                 Text(ProgressWidgetText.stage(report.stage))
