@@ -255,14 +255,6 @@ public struct ConversationValidationRejection: Equatable, Codable, Sendable {
     public let guardID: ConversationValidationGuardID
     public let eventKind: ConversationValidationEventKind
     public let facts: ConversationValidationFacts
-
-    init(guardID: ConversationValidationGuardID,
-         eventKind: ConversationValidationEventKind,
-         facts: ConversationValidationFacts) {
-        self.guardID = guardID
-        self.eventKind = eventKind
-        self.facts = facts
-    }
 }
 
 struct ConversationValidationRejectionError: Error, Sendable {
@@ -902,18 +894,6 @@ public struct ConversationReadUpdate: Sendable {
     public let previousRevision: UInt64
     public let revision: UInt64
     public let didCommit: Bool
-
-    init(pendingPosition: PendingConversationReadPosition?,
-         thread: ConversationThread?,
-         previousRevision: UInt64,
-         revision: UInt64,
-         didCommit: Bool) {
-        self.pendingPosition = pendingPosition
-        self.thread = thread
-        self.previousRevision = previousRevision
-        self.revision = revision
-        self.didCommit = didCommit
-    }
 }
 
 struct ConversationState: Codable, Equatable {
@@ -1404,12 +1384,6 @@ struct ConversationState: Codable, Equatable {
                 throw error
             }
             thread = updated
-        }
-    }
-
-    static func sameOriginalFiles(_ left: [ConversationFile], _ right: [ConversationFile]) -> Bool {
-        left.count == right.count && zip(left, right).allSatisfy {
-            $0.name == $1.name && $0.byteCount == $1.byteCount && $0.sha256 == $1.sha256
         }
     }
 

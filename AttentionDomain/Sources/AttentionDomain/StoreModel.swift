@@ -896,15 +896,6 @@ public struct RelayEvent: Equatable, Codable, Sendable {
             try values.encode(attentionTier, forKey: .attentionTier)
         }
     }
-
-
-    private func optionalJSONEquals(_ left: JSONValue?, _ right: JSONValue?) -> Bool {
-        switch (left, right) {
-        case (nil, nil): return true
-        case let (.some(left), .some(right)): return left.semanticallyEquals(right)
-        default: return false
-        }
-    }
 }
 
 /// Additive ordinary-stream metadata initializes or closes a conversation without

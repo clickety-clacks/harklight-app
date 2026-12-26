@@ -556,7 +556,14 @@ struct ReplyEditorTarget: Hashable {
     /// The note on a UI/1 response pick (`features.ui1_selections`).
     var isNote: Bool = false
 
-    var actionIdentifier: String { actionID }
+    func replyText(in draft: RequestDraft) -> String {
+        guard let inputID else {
+            return draft.compatibility.textByActionID[ExactText(actionID)]?.rawValue ?? ""
+        }
+        let input = draft.inputs[ExactText(inputID)]
+        if isNote { return input?.note?.rawValue ?? "" }
+        return input?.textByActionID[ExactText(actionID)]?.rawValue ?? ""
+    }
 
     var fieldIdentifier: String {
         if let inputID { "request-input-\(inputID)-response" }
@@ -915,7 +922,7 @@ struct ReplyChoiceCard: View {
                            minHeight: HarklightDesignSystem.shape(.replyPaneMinHeight),
                            alignment: .topLeading)
                     .modifier(AnswerFieldStyle(colors: messageColors))
-                    .focused($focusedActionID, equals: target.actionIdentifier)
+                    .focused($focusedActionID, equals: target.actionID)
                     .accessibilityLabel(title)
                     .accessibilityIdentifier(target.fieldIdentifier)
                     .disabled(isReadOnly || !selected)

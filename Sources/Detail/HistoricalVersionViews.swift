@@ -11,20 +11,6 @@ struct HistoricalAnswerDraftView: View {
     var retracted = false
     @FocusState private var focusedReplyActionID: String?
 
-    private func replyTextBinding(for target: ReplyEditorTarget) -> Binding<String> {
-        let text: String
-        if let inputID = target.inputID, target.isNote {
-            text = request.draft.inputs[ExactText(inputID)]?.note?.rawValue ?? ""
-        } else if let inputID = target.inputID {
-            text = request.draft.inputs[ExactText(inputID)]?
-                .textByActionID[ExactText(target.actionID)]?.rawValue ?? ""
-        } else {
-            text = request.draft.compatibility
-                .textByActionID[ExactText(target.actionID)]?.rawValue ?? ""
-        }
-        return .constant(text)
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(MessageMarkdown.title(request.title?.rawValue ?? "Earlier question"))
@@ -48,18 +34,18 @@ struct HistoricalAnswerDraftView: View {
                 LiveProjectedSceneView(request: request, sender: sender, node: sender.scene,
                                        store: store, readOnly: true,
                                        focusedReplyActionID: $focusedReplyActionID,
-                                       replyTextBinding: { replyTextBinding(for: $0) })
+                                       replyTextBinding: { .constant($0.replyText(in: request.draft)) })
             case let .compatibility(actions):
                 LiveCompatibilityActions(request: request, actions: actions, store: store,
                                          readOnly: true,
                                          sendDisabled: true,
                                          focusedReplyActionID: $focusedReplyActionID,
-                                         replyTextBinding: { replyTextBinding(for: $0) })
+                                         replyTextBinding: { .constant($0.replyText(in: request.draft)) })
             case let .groups(groups):
                 LiveChoiceGroupsView(request: request, groups: groups, store: store,
                                      readOnly: true,
                                      focusedReplyActionID: $focusedReplyActionID,
-                                     replyTextBinding: { replyTextBinding(for: $0) })
+                                     replyTextBinding: { .constant($0.replyText(in: request.draft)) })
             case .unsupported:
                 Text("This saved answer format cannot be displayed.").font(.caption)
             }
@@ -257,20 +243,6 @@ private struct HistoricalMessageReadOnlyResponse: View {
     let store: LivePresentationStore
     @FocusState private var focusedReplyActionID: String?
 
-    private func replyTextBinding(for target: ReplyEditorTarget) -> Binding<String> {
-        let text: String
-        if let inputID = target.inputID, target.isNote {
-            text = request.draft.inputs[ExactText(inputID)]?.note?.rawValue ?? ""
-        } else if let inputID = target.inputID {
-            text = request.draft.inputs[ExactText(inputID)]?
-                .textByActionID[ExactText(target.actionID)]?.rawValue ?? ""
-        } else {
-            text = request.draft.compatibility
-                .textByActionID[ExactText(target.actionID)]?.rawValue ?? ""
-        }
-        return .constant(text)
-    }
-
     @ViewBuilder
     var body: some View {
         switch request.projection {
@@ -278,17 +250,17 @@ private struct HistoricalMessageReadOnlyResponse: View {
             LiveProjectedSceneView(request: request, sender: sender,
                 node: sender.scene, store: store, readOnly: true,
                 focusedReplyActionID: $focusedReplyActionID,
-                replyTextBinding: replyTextBinding)
+                replyTextBinding: { .constant($0.replyText(in: request.draft)) })
         case let .compatibility(actions):
             LiveCompatibilityActions(request: request, actions: actions,
                 store: store, readOnly: true, sendDisabled: true,
                 focusedReplyActionID: $focusedReplyActionID,
-                replyTextBinding: replyTextBinding)
+                replyTextBinding: { .constant($0.replyText(in: request.draft)) })
         case let .groups(groups):
             LiveChoiceGroupsView(request: request, groups: groups,
                 store: store, readOnly: true,
                 focusedReplyActionID: $focusedReplyActionID,
-                replyTextBinding: replyTextBinding)
+                replyTextBinding: { .constant($0.replyText(in: request.draft)) })
         case .unsupported:
             UpdateHarklightPlaceholder(secondaryTextColor: .hkSecondary)
         }

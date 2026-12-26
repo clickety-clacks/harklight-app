@@ -67,12 +67,7 @@ final class NativeClientDiagnosticJournal {
     private(set) var persistenceCauseCode: String?
     private let fileURL: URL?
 
-    init() {
-        fileURL = Self.defaultFileURL()
-        load()
-    }
-
-    init(fileURL: URL?) {
+    init(fileURL: URL? = NativeClientDiagnosticJournal.defaultFileURL()) {
         self.fileURL = fileURL
         load()
     }
@@ -192,8 +187,8 @@ final class NativeClientDiagnosticJournal {
         var lines = [
             "Harklight client diagnostics",
             "format_version=1",
-            "app_version=\(bundleValue("CFBundleShortVersionString"))",
-            "app_build=\(bundleValue("CFBundleVersion"))",
+            "app_version=\(NativeForegroundConnectDiagnostic.bundleValue("CFBundleShortVersionString"))",
+            "app_build=\(NativeForegroundConnectDiagnostic.bundleValue("CFBundleVersion"))",
             "app_executable_sha256=\(NativeForegroundConnectDiagnostic.executableSHA256(for: Bundle.main.executableURL))",
             "app_source_commit=\(source.commit)",
             "app_source_tree=\(source.tree)",
@@ -333,14 +328,7 @@ final class NativeClientDiagnosticJournal {
             .appendingPathComponent("native-client-diagnostics-v1.json", isDirectory: false)
     }
 
-    private func bundleValue(_ key: String) -> String {
-        guard let value = Bundle.main.object(forInfoDictionaryKey: key) as? String,
-              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "unavailable" }
-        return value
-    }
-
     nonisolated static func causeCode(for error: Error) -> String {
-        if error is CancellationError { return "cancelled" }
         if let value = error as? NativeEnrollmentError {
             switch value {
             case .emptyAPNsToken: return "notification_empty_token"
@@ -382,66 +370,7 @@ final class NativeClientDiagnosticJournal {
             case .unsupported: return "answer_projection_unsupported"
             }
         }
-        if let value = error as? URLError { return "url_session_error_code_\(value.errorCode)" }
-        if let value = error as? ClientConnectionError {
-            switch value {
-            case .invalidEndpoint: return "invalid_relay_endpoint"
-            case .invalidTrustAnchor: return "invalid_trust_anchor"
-            case .inactive: return "relay_inactive"
-            }
-        }
-        if let value = error as? ConversationError {
-            switch value {
-            case .invalidBinding: return "conversation_invalid_binding"
-            case .missingRequest: return "conversation_request_missing"
-            case .conflict: return "conversation_conflict"
-            case .gap: return "conversation_event_gap"
-            case .closed: return "conversation_closed"
-            case .staleRevision: return "conversation_stale_revision"
-            case .pendingSubmission: return "conversation_submission_pending"
-            case .emptyDraft: return "conversation_empty_draft"
-            case .fileMismatch: return "conversation_file_mismatch"
-            case .fileMediaTypeMismatch: return "conversation_file_media_type_mismatch"
-            case .retainedAttachmentUnavailable: return "conversation_attachment_unavailable"
-            case .uploadRequired: return "conversation_upload_required"
-            case .uploadCapExceeded: return "conversation_upload_cap_exceeded"
-            }
-        }
-        if let value = error as? AttentionStoreError {
-            switch value {
-            case .staleProfile: return "store_stale_profile"
-            case .wrongAccount: return "store_wrong_account"
-            case .requestMissing: return "store_request_missing"
-            case .selectorExpired: return "store_selector_expired"
-            case .invalidDraft: return "store_invalid_draft"
-            case .invalidSubmission: return "store_invalid_submission"
-            case .unsupportedInterface: return "store_unsupported_interface"
-            case .requestClosed: return "store_request_closed"
-            case .competingIntent: return "store_competing_intent"
-            case .intentConflict: return "store_intent_conflict"
-            case .intentMissing: return "store_intent_missing"
-            case .eventGap: return "store_event_gap"
-            case .missingOriginContent: return "store_origin_content_missing"
-            case .replayAlreadyActive: return "store_replay_already_active"
-            case .replayNotActive: return "store_replay_not_active"
-            case .replayIncomplete: return "store_replay_incomplete"
-            case .fixtureOnlyOperation: return "store_fixture_operation"
-            case .missingAcceptanceOrder: return "store_acceptance_order_missing"
-            case .duplicateAcceptanceOrder: return "store_acceptance_order_duplicate"
-            case .invalidProjection: return "store_invalid_projection"
-            case .inboxPageConflict: return "store_inbox_page_conflict"
-            case .inboxStateUnrefreshed: return "store_inbox_state_unrefreshed"
-            case .persistence: return "store_persistence_failure"
-            }
-        }
-        let value = error as NSError
-        switch value.domain {
-        case NSURLErrorDomain: return "url_session_error_code_\(value.code)"
-        case NSCocoaErrorDomain: return "cocoa_error_code_\(value.code)"
-        case NSPOSIXErrorDomain: return "posix_error_code_\(value.code)"
-        case "NSOSStatusErrorDomain": return "security_status_code_\(value.code)"
-        default: return "unknown_error"
-        }
+        return NativeDiagnosticCauseCode.forError(error)
     }
 }
 

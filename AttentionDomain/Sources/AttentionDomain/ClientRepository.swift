@@ -3634,15 +3634,6 @@ public final class ClientRepository: @unchecked Sendable {
         changeObservers.removeValue(forKey: id)
     }
 
-    private func firstDeliverySequence(for requestKey: RequestKey,
-                                       in events: [UInt64: RelayEvent]) -> UInt64? {
-        events.compactMap { sequence, event in
-            guard case let .delivery(request, _) = event.body,
-                  request.key == requestKey else { return nil }
-            return sequence
-        }.min()
-    }
-
     private func storeAnswerDraft(_ draft: RequestDraft,
                                   for request: RequestKey,
                                   revision: UInt64,

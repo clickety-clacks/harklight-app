@@ -1004,14 +1004,6 @@ final class NativeAppLaunch {
         }
     }
 
-    func showDisconnectedArchive() {
-        guard canOpenDisconnectedArchive else { return }
-        cancelPendingNotification()
-        selectedArchivedAccount = nil
-        selectedArchivedPresentation = nil
-        isShowingDisconnectedArchive = true
-    }
-
     func showArchivedAccount(_ departure: NativeAccountDeparture) {
         guard departure.removed,
               availableDisconnectedAccounts.contains(where: { $0.archiveID == departure.archiveID }) else { return }

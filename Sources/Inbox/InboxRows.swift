@@ -3,6 +3,54 @@ import UIKit
 import AttentionDomain
 import HarklightNativeRelay
 
+struct InboxResponseState {
+    let serverReportedFinalResponse: Bool
+    let hasUnconfirmedOutcome: Bool
+    let receiptStatus: InboxResponseReceiptStatus?
+    let hasUserAction: Bool
+
+    init(_ request: PresentedRequest) {
+        let final = request.lifecycleStatus == .answered || request.lifecycleStatus == .noComment
+        let ownOutcome = request.receiptFacts?.ownOutcome
+        serverReportedFinalResponse = request.inboxStateIsCurrent && final
+        hasUnconfirmedOutcome = request.intentReceipt != nil && ownOutcome == .unconfirmed &&
+            request.lifecycleStatus != .pending
+
+        if request.answerNotDelivered {
+            receiptStatus = .failed
+        } else if serverReportedFinalResponse {
+            // A final server answer settles routing, but only an accepted receipt confirms our send.
+            receiptStatus = ownOutcome == .accepted ? .pendingOrAccepted : nil
+        } else if hasUnconfirmedOutcome {
+            receiptStatus = .failed
+        } else {
+            receiptStatus = switch request.intentReceipt?.localState {
+            case .durable, .queuedForRelay, .accepted: .pendingOrAccepted
+            case .refusedByRetraction, .refusedClosed, .refusedNotFound, .terminalUnconfirmed,
+                 .notDelivered, .unsupported, .repairRequired: .failed
+            case nil: nil
+            }
+        }
+        hasUserAction = receiptStatus == .pendingOrAccepted || final
+    }
+}
+
+extension LocalIntentState {
+    var inboxStatusText: String? {
+        switch self {
+        case .durable, .queuedForRelay: nil
+        case .accepted: "Answer accepted"
+        case .refusedByRetraction: "This message was retracted."
+        case .terminalUnconfirmed: "Submission unconfirmed · saved draft retained"
+        case .notDelivered: "Answer not delivered"
+        case .refusedClosed: "This message was closed."
+        case .refusedNotFound: "This request is no longer available"
+        case .unsupported: "No comment was not accepted"
+        case .repairRequired: "Answer needs recovery"
+        }
+    }
+}
+
 struct InboxRequestRow: Identifiable {
     let key: RequestKey
     var requestRevision: UInt64 = 1
@@ -263,23 +311,6 @@ struct InboxRequestRow: Identifiable {
     var messageMetadata: MessageMetadataPresentation {
         MessageMetadataPresentation(declaredType: declaredMessageType, kind: declaredMessageKind,
                                     hasSeenDescriptor: informationalSeenStatus != nil)
-    }
-
-    static func responseReceiptStatus(_ receipt: IntentReceipt?,
-                                      hasUnconfirmedOutcome: Bool = false,
-                                      serverReportedFinalResponse: Bool = false,
-                                      hasAcceptedOwnSubmission: Bool = false) -> InboxResponseReceiptStatus? {
-        if serverReportedFinalResponse {
-            // A current answered or no-comment lifecycle settles list routing. Only an accepted
-            // own-operation receipt identifies this device's answer as confirmed.
-            return hasAcceptedOwnSubmission ? .pendingOrAccepted : nil
-        }
-        if hasUnconfirmedOutcome { return .failed }
-        guard let state = receipt?.localState else { return nil }
-        return switch state {
-        case .durable, .queuedForRelay, .accepted: .pendingOrAccepted
-        case .refusedByRetraction, .refusedClosed, .refusedNotFound, .terminalUnconfirmed, .notDelivered, .unsupported, .repairRequired: .failed
-        }
     }
 
     /// Replied also shows in-flight submissions. A thread only gathers

@@ -27,6 +27,13 @@ struct StaleAnswerDialog: Identifiable, Equatable, Sendable {
     }
 }
 
+private extension IntentReceipt {
+    var retractionTimestamp: UInt64? {
+        guard case let .refusedByRetraction(timestamp) = relayOutcome else { return nil }
+        return timestamp
+    }
+}
+
 private struct NoReplyRoutingState: Sendable {
     let requestRevision: UInt64
     let isNoReply: Bool
@@ -113,12 +120,6 @@ final class LivePresentationStore {
         let eventID: UUID
         let requestRevision: UInt64
         let conversationSequence: UInt64
-    }
-
-    enum InboxPageAvailability: Equatable {
-        case more
-        case exhausted
-        case unknown
     }
 
     private struct DraftBufferKey: Hashable, Sendable {
@@ -269,60 +270,14 @@ final class LivePresentationStore {
         }
     }
 
-    private struct DiscussionSubmissionNotice {
-        let context: ProfileContext
-        let operation: UUID
-        var text: String?
-        var transient = true
-    }
-    private var discussionSubmissionNotices: [ConversationBinding: DiscussionSubmissionNotice] = [:]
-
     func conversationError(for key: RequestKey, revision: UInt64) -> String? {
         if let error = conversationErrors[key] { return error.text }
         let binding = ConversationBinding(request: key, revision: revision)
         if let notice = conversationImportNotices[binding],
            !permitsDelivery || NativeRelayLifecycle.shared.isActive(for: profileContext) { return notice }
-        guard let notice = discussionSubmissionNotices[binding], notice.context == profileContext else { return nil }
-        return notice.text
+        return nil
     }
 
-    private func updateDiscussionNotice(_ text: String?, transient: Bool = true,
-        binding: ConversationBinding, operation: UUID, context: ProfileContext) {
-        guard context == profileContext, var notice = discussionSubmissionNotices[binding],
-              notice.context == context, notice.operation == operation else { return }
-        notice.text = text
-        notice.transient = transient
-        if text == nil { discussionSubmissionNotices.removeValue(forKey: binding) }
-        else { discussionSubmissionNotices[binding] = notice }
-        // Refresh may already have adopted the receipt before this callback.
-        reconcileDiscussionNotices()
-    }
-
-    private func reconcileDiscussionNotices() {
-        for (binding, notice) in discussionSubmissionNotices {
-            guard notice.context == profileContext, notice.transient,
-                  let thread = conversationThreads[binding.request] else { continue }
-            let draft = thread.drafts[binding.revision]
-            let accepted: Bool
-            if case let .acceptedPendingReplay(operation, _) = draft?.disposition,
-               operation == notice.operation { accepted = true }
-            else {
-                accepted = thread.turns.contains {
-                    $0.binding == binding && $0.operationID == notice.operation &&
-                        $0.kind == .discussion && $0.author == .person
-                }
-            }
-            if accepted {
-                discussionSubmissionNotices.removeValue(forKey: binding)
-            } else if draft?.operationID == notice.operation,
-                      case let .rejected(reason) = draft?.disposition {
-                var rejected = notice
-                rejected.text = ConversationDraftPresentationText.rejectionMessage(reason)
-                rejected.transient = false
-                discussionSubmissionNotices[binding] = rejected
-            }
-        }
-    }
     @ObservationIgnored private let conversationAvailability: NativeConversationAvailability
     var conversationAvailabilityState: NativeConversationAvailability.State {
         if isLocalExample { return .available }
@@ -884,32 +839,22 @@ final class LivePresentationStore {
 
     func isRetracted(_ key: RequestKey, thread: ConversationThread?) -> Bool {
         if thread?.isRetracted == true { return true }
-        if request(for: key)?.ownAnswerWasRefusedByRetraction == true { return true }
-        if let outcome = request(for: key)?.intentReceipt?.relayOutcome,
-           case .refusedByRetraction = outcome { return true }
-        return false
+        guard let request = request(for: key) else { return false }
+        return request.ownAnswerWasRefusedByRetraction || request.intentReceipt?.retractionTimestamp != nil
     }
 
     func retractionDate(_ key: RequestKey) -> Date? {
-        let thread = conversationThreads[key]
-        let timestamp = thread?.retraction?.retractedAtMilliseconds ?? thread?.reportedRetractedAtMilliseconds ?? {
-            guard let outcome = request(for: key)?.intentReceipt?.relayOutcome,
-                  case let .refusedByRetraction(retractedAtMilliseconds) = outcome else { return nil }
-            return retractedAtMilliseconds
-        }()
-        guard let timestamp else { return nil }
-        return Date(timeIntervalSince1970: Double(timestamp) / 1_000)
+        Self.retractionDate(thread: conversationThreads[key], receipt: request(for: key)?.intentReceipt)
     }
 
     private func retractionDate(_ request: PresentedRequest) -> Date? {
-        let thread = conversationThreads[request.key]
-        let timestamp = thread?.retraction?.retractedAtMilliseconds ?? thread?.reportedRetractedAtMilliseconds ?? {
-            guard let outcome = request.intentReceipt?.relayOutcome,
-                  case let .refusedByRetraction(retractedAtMilliseconds) = outcome else { return nil }
-            return retractedAtMilliseconds
-        }()
-        guard let timestamp else { return nil }
-        return Date(timeIntervalSince1970: Double(timestamp) / 1_000)
+        Self.retractionDate(thread: conversationThreads[request.key], receipt: request.intentReceipt)
+    }
+
+    static func retractionDate(thread: ConversationThread?, receipt: @autoclosure () -> IntentReceipt?) -> Date? {
+        let timestamp = thread?.retraction?.retractedAtMilliseconds ??
+            thread?.reportedRetractedAtMilliseconds ?? receipt()?.retractionTimestamp
+        return timestamp.map { Date(timeIntervalSince1970: Double($0) / 1_000) }
     }
 
     static func retractionExpiryDate(for retractionDate: Date?) -> Date? {
@@ -970,9 +915,12 @@ final class LivePresentationStore {
         refreshRetractionVisibility()
     }
 
-
     func retractionLabel(_ key: RequestKey) -> String {
-        guard let date = retractionDate(key) else { return "Retracted" }
+        Self.retractionLabel(for: retractionDate(key))
+    }
+
+    static func retractionLabel(for date: Date?) -> String {
+        guard let date else { return "Retracted" }
         return "Retracted · " + date.formatted(date: .abbreviated, time: .shortened)
     }
 
@@ -999,11 +947,7 @@ final class LivePresentationStore {
         guard request.messageType == .progress,
               request.informationalSeenStatus == .available else { return false }
         let thread = observedConversation(for: request.key)
-        if clearedRetractions.contains(request.key) {
-            if thread?.isRetracted == true { return false }
-            if let outcome = request.intentReceipt?.relayOutcome,
-               case .refusedByRetraction = outcome { return false }
-        }
+        if clearedRetractions.contains(request.key), Self.isRetracted(request, thread: thread) { return false }
         return request.fyiInboxEntry?.itemSeen == true
     }
 
@@ -1185,35 +1129,6 @@ final class LivePresentationStore {
         pendingConversationTextByBinding[binding]
     }
 
-    func retainedConversationText(for key: RequestKey) -> [UInt64: ExactText] {
-        // Observe presentation adoption as well as transient failed-save input.
-        _ = conversationThreads[key]
-        var retained = (try? attentionStore.retainedConversationText(for: key, context: profileContext)) ?? [:]
-        for (binding, text) in pendingConversationTextByBinding where binding.request == key {
-            retained[binding.revision] = ExactText(text)
-        }
-        return retained
-    }
-
-    func dismissRetainedConversationText(for key: RequestKey, revision: UInt64) {
-        let binding = ConversationBinding(request: key, revision: revision)
-        do {
-            try attentionStore.retainConversationText(nil, for: binding, context: profileContext)
-            pendingConversationTextByBinding.removeValue(forKey: binding)
-            try refreshFromDurableStore()
-            setConversationError(nil, for: key)
-        } catch {
-            setConversationError("Your unsent text could not be dismissed. It remains available in this chat.", for: key)
-            diagnose(.localStore, .draftSave, .failed, error: error, request: key, revision: revision)
-        }
-    }
-
-    func copyRetainedConversationText(for key: RequestKey, revision: UInt64) {
-        guard let text = retainedConversationText(for: key)[revision] else { return }
-        UIPasteboard.general.string = text.rawValue
-        dismissRetainedConversationText(for: key, revision: revision)
-    }
-
     @discardableResult
     func updateConversation(for key: RequestKey, revision: UInt64, text: String? = nil,
                             files: [ConversationFile]? = nil, appendingFile: ConversationFile? = nil) -> Bool {
@@ -1246,11 +1161,9 @@ final class LivePresentationStore {
             if let thread = textOnly {
                 conversationThreads[key] = thread
                 pendingConversationTextByBinding.removeValue(forKey: writeBinding)
-                discussionSubmissionNotices.removeValue(forKey: writeBinding)
                 setConversationError(nil, for: key)
                 return true
             }
-            discussionSubmissionNotices.removeValue(forKey: writeBinding)
             try refreshFromDurableStore()
             setConversationError(nil, for: key)
             return true
@@ -1344,9 +1257,6 @@ final class LivePresentationStore {
             if pendingConversationTextByBinding[binding] != nil {
                 pendingConversationTextByBinding.removeValue(forKey: binding)
             }
-            if discussionSubmissionNotices[binding] != nil {
-                discussionSubmissionNotices.removeValue(forKey: binding)
-            }
             setConversationError(nil, for: key)
             return true
         case .superseded:
@@ -1413,14 +1323,6 @@ final class LivePresentationStore {
     func hasUnreadyUploadReference(for key: RequestKey, revision: UInt64) -> Bool {
         conversationDraft(for: key, revision: revision).files.contains {
             uploadNeedsReselection($0, for: key, revision: revision)
-        }
-    }
-
-    func uploadHistoryNeedsReconciliation(for key: RequestKey, revision: UInt64) -> Bool {
-        hasUnreadyUploadReference(for: key, revision: revision) &&
-        (conversationThreads[key]?.uploadCleanups ?? [:]).values.contains {
-            guard $0.binding.revision == revision, case let .acknowledged(result) = $0.outcome else { return false }
-            return result.state == .committed
         }
     }
 
@@ -1545,25 +1447,19 @@ final class LivePresentationStore {
             let binding = ConversationBinding(request: key, revision: revision)
             clearConversationTextOverride(binding)
             // Read and write under one immediate write (see updateConversation).
-            let edited = try conversationDraftWrites.immediate(binding) { () throws -> (draft: ConversationDraft, rejectedOperation: UUID?)? in
+            let editedBinding = try conversationDraftWrites.immediate(binding) { () throws -> ConversationBinding? in
                 guard let thread = try attentionStore.conversationSnapshot(context: profileContext).threads[key],
                       thread.isComposerOpen else { throw ConversationError.closed }
                 var draft = thread.drafts[revision] ?? ConversationDraft(binding: binding)
                 guard case .rejected = draft.disposition else { return nil }
-                let rejectedOperation = draft.operationID
                 draft.disposition = .saved
                 // The repository clears the failed operation's frozen identity.
                 // Retry retains that identity; Edit begins a different submission.
                 try port.saveConversationDraft(draft, context: port.context)
-                return (draft, rejectedOperation)
+                return draft.binding
             }
-            guard let (draft, rejectedOperation) = edited else { return }
-            if let operation = rejectedOperation,
-               let notice = discussionSubmissionNotices[draft.binding],
-               notice.context == profileContext, notice.operation == operation {
-                discussionSubmissionNotices.removeValue(forKey: draft.binding)
-            }
-            if conversationErrors[key]?.editBinding == draft.binding { setConversationError(nil, for: key) }
+            guard let editedBinding else { return }
+            if conversationErrors[key]?.editBinding == editedBinding { setConversationError(nil, for: key) }
             try refreshFromDurableStore()
         } catch {
             setConversationError("Your message could not be opened for editing. It is still saved.", for: key,
@@ -2194,22 +2090,12 @@ final class LivePresentationStore {
         let hasMessageLoadWarning = !skippedMessageRequestTags.isEmpty &&
             (requestTag(for: request.key).map(skippedMessageRequestTags.contains) ?? false)
         let hasAcceptedSenderRevision = hasAcceptedUpdate(for: request.key)
-        let hasUnconfirmedOwnSubmission = request.intentReceipt != nil &&
-            request.receiptFacts?.ownOutcome == .unconfirmed &&
-            request.lifecycleStatus != .pending
-        let serverReportedFinalResponse = request.inboxStateIsCurrent &&
-            (request.lifecycleStatus == .answered || request.lifecycleStatus == .noComment)
-        let hasAcceptedOwnSubmission = request.receiptFacts?.ownOutcome == .accepted
-        let receiptStatus = request.answerNotDelivered ? .some(.failed) :
-            InboxRequestRow.responseReceiptStatus(
-            request.intentReceipt,
-            hasUnconfirmedOutcome: hasUnconfirmedOwnSubmission,
-            serverReportedFinalResponse: serverReportedFinalResponse,
-            hasAcceptedOwnSubmission: hasAcceptedOwnSubmission)
+        let response = InboxResponseState(request)
+        let hasFailedResponse = response.receiptStatus == .failed || hasDeliveryWarning
         var statusParts: [String] = []
         if hasAcceptedSenderRevision { statusParts.append("Updated") }
         if request.inboxStateIsCurrent {
-            let lifecycle = retracted ? retractionLabel(for: request) :
+            let lifecycle = retracted ? Self.retractionLabel(for: retractionDate(request)) :
                 thread?.sharedAnswerStatusText ??
                     request.defaultAnswerStatusText ??
                     lifecycleLabel(request.lifecycleStatus)
@@ -2222,7 +2108,7 @@ final class LivePresentationStore {
             }
         } else {
             if !hasKnownDeliveryFailure, !request.answerNotDelivered,
-               let localStatus = cachedOperationStatus(request.intentReceipt?.localState) {
+               let localStatus = request.intentReceipt?.localState.inboxStatusText {
                 statusParts.append(localStatus)
             }
             if let defaultStatus = request.defaultAnswerStatusText {
@@ -2231,15 +2117,13 @@ final class LivePresentationStore {
             statusParts.append("Cached history · status not refreshed")
         }
         let localStatus: String?
-        if serverReportedFinalResponse || request.answerNotDelivered || hasKnownDeliveryFailure {
+        if response.serverReportedFinalResponse || request.answerNotDelivered || hasKnownDeliveryFailure {
             localStatus = nil
         } else if let sendStatus = answerOperationStatus(request.intentReceipt) {
             localStatus = sendStatus
-        } else if receiptStatus == .failed,
+        } else if response.receiptStatus == .failed,
                   request.receiptFacts?.ownOutcome == .unconfirmed {
             localStatus = "Submission unconfirmed · saved draft retained"
-        } else if receiptStatus == .failed && !hasKnownDeliveryFailure {
-            localStatus = cachedOperationStatus(request.intentReceipt?.localState)
         } else {
             localStatus = nil
         }
@@ -2254,9 +2138,7 @@ final class LivePresentationStore {
             senderVia: request.via,
             bodyText: request.needsNewerApp ? UpdateHarklight.message : request.body?.rawValue,
             symbol: request.informationalSeenStatus == nil ? "envelope" : "info.circle",
-            isResolved: progress != nil ? request.isResolved :
-                (request.answerNotDelivered || receiptStatus == .failed || hasDeliveryWarning
-                ? false : request.isResolved),
+            isResolved: request.isResolved && (progress != nil || !hasFailedResponse),
             createdAt: request.createdAt,
             localStatus: localStatus,
             informationalSeenStatus: request.informationalSeenStatus,
@@ -2266,12 +2148,10 @@ final class LivePresentationStore {
             canMarkSeen: !request.usesProgressControls && canAnswerSeen,
             canNoComment: progress == nil && canNoComment(request, isRetracted: retracted),
             noCommentUnavailable: request.noCommentUnavailable,
-            hasUserAction: receiptStatus == .pendingOrAccepted ||
-                request.lifecycleStatus == .answered ||
-                request.lifecycleStatus == .noComment,
+            hasUserAction: response.hasUserAction,
             inboxStateIsCurrent: request.inboxStateIsCurrent,
-            hasFinalServerAnswer: serverReportedFinalResponse || sharedAnswerSettled,
-            hasFailedResponse: receiptStatus == .failed || hasDeliveryWarning,
+            hasFinalServerAnswer: response.serverReportedFinalResponse || sharedAnswerSettled,
+            hasFailedResponse: hasFailedResponse,
             hasDeliveryWarning: hasDeliveryWarning,
             hasMessageLoadWarning: hasMessageLoadWarning,
             isRetracted: retracted,
@@ -2293,7 +2173,7 @@ final class LivePresentationStore {
             orderingReason: request.inboxReason?.rawValue,
             defaultAnswerStatus: request.defaultAnswerStatusText)
 
-        row.hidesDuringInboxSubmission = request.intentReceipt != nil && receiptStatus == .pendingOrAccepted
+        row.hidesDuringInboxSubmission = request.intentReceipt != nil && response.receiptStatus == .pendingOrAccepted
         let inboxEntry = request.fyiInboxEntry
         row.threadName = inboxEntry?.thread
         row.threadAsk = request.ask
@@ -2368,23 +2248,8 @@ final class LivePresentationStore {
         Self.isRetracted(request, thread: conversationThreads[request.key])
     }
 
-    private static func isRetracted(_ request: PresentedRequest, thread: ConversationThread?) -> Bool {
-        if thread?.isRetracted == true { return true }
-        if let outcome = request.intentReceipt?.relayOutcome,
-           case .refusedByRetraction = outcome { return true }
-        return false
-    }
-
-    private func retractionLabel(for request: PresentedRequest) -> String {
-        let thread = conversationThreads[request.key]
-        let timestamp = thread?.retraction?.retractedAtMilliseconds ?? thread?.reportedRetractedAtMilliseconds ?? {
-            guard let outcome = request.intentReceipt?.relayOutcome,
-                  case let .refusedByRetraction(retractedAtMilliseconds) = outcome else { return nil }
-            return retractedAtMilliseconds
-        }()
-        guard let timestamp else { return "Retracted" }
-        let date = Date(timeIntervalSince1970: Double(timestamp) / 1_000)
-        return "Retracted · " + date.formatted(date: .abbreviated, time: .shortened)
+    static func isRetracted(_ request: PresentedRequest, thread: ConversationThread?) -> Bool {
+        thread?.isRetracted == true || request.intentReceipt?.retractionTimestamp != nil
     }
 
     func canSubmitAnswer(for key: RequestKey) -> Bool {
@@ -2400,25 +2265,10 @@ final class LivePresentationStore {
         return true
     }
 
-    private func cachedOperationStatus(_ state: LocalIntentState?) -> String? {
-        guard let state else { return nil }
-        return switch state {
-        case .durable, .queuedForRelay: nil
-        case .accepted: "Answer accepted"
-        case .refusedByRetraction: "This message was retracted."
-        case .terminalUnconfirmed: "Submission unconfirmed · saved draft retained"
-        case .notDelivered: "Answer not delivered"
-        case .refusedClosed: "This message was closed."
-        case .refusedNotFound: "This request is no longer available"
-        case .unsupported: "No comment was not accepted"
-        case .repairRequired: "Answer needs recovery"
-        }
-    }
-
-    func answerOperationStatus(_ receipt: IntentReceipt?) -> String? {
+    private func answerOperationStatus(_ receipt: IntentReceipt?) -> String? {
         guard let receipt else { return nil }
         if sendingAnswerIntentIDs.contains(receipt.intentID) { return "Sending" }
-        return cachedOperationStatus(receipt.localState)
+        return receipt.localState.inboxStatusText
     }
 
     func isSendingAnswer(_ intentID: UUID) -> Bool {
@@ -3000,19 +2850,6 @@ final class LivePresentationStore {
                    requestRevision: requestRevision)
     }
 
-    /// Submits the Reply box's in-memory contents without first saving them as
-    /// a resumable draft. The displayed revision is still checked by the same
-    /// submit path before the answer is committed.
-    @discardableResult
-    func submit(_ key: RequestKey,
-                answerDraft: RequestDraft,
-                requestRevision: UInt64) throws -> IntentReceipt {
-        try submit(key,
-                   answerDraftOverride: answerDraft,
-                   explicitCompatibilityAction: nil,
-                   requestRevision: requestRevision)
-    }
-
     private func submit(_ key: RequestKey,
                         answerDraftOverride: RequestDraft?,
                         explicitCompatibilityAction: ExactText?,
@@ -3077,7 +2914,6 @@ final class LivePresentationStore {
                         explicitCompatibilityAction: ExactText? = nil,
                         requestRevision: UInt64? = nil) -> Bool {
         guard permitsDelivery, !isReadOnly else { return false }
-        let selectedNoComment: Bool
         guard let request = try? inspectedRequest(key, revision: requestRevision) else { return false }
         if explicitCompatibilityAction == ExactText("seen"), request.usesProgressControls {
             return markProgressSeen(key, requestRevision: request.requestRevision)
@@ -3087,8 +2923,7 @@ final class LivePresentationStore {
             return markFYISeen(key, requestRevision: request.requestRevision)
         }
         let bufferKey = DraftBufferKey(request: key, revision: request.requestRevision)
-        selectedNoComment = (pendingDrafts[bufferKey] ?? request.draft).noCommentSelected
-        if selectedNoComment {
+        if (pendingDrafts[bufferKey] ?? request.draft).noCommentSelected {
             return submitNoCommentFromUser(key, requestRevision: requestRevision)
         }
         return submitAnswerFromUser(key,
@@ -3120,51 +2955,15 @@ final class LivePresentationStore {
                                       requestRevision: UInt64?) -> Bool {
         releaseDefinitiveFailureBeforeChange(key)
         guard validateUserAction(for: key) else { return false }
+        guard answerDraftOverride == nil || requestRevision != nil else { return false }
         do {
-            let receipt: IntentReceipt
-            if let answerDraftOverride {
-                guard let requestRevision else { return false }
-                receipt = try submit(key, answerDraftOverride: answerDraftOverride,
+            let receipt = try submit(key, answerDraftOverride: answerDraftOverride,
                                      explicitCompatibilityAction: explicitCompatibilityAction,
                                      requestRevision: requestRevision)
-            } else {
-                receipt = try submit(key, explicitCompatibilityAction: explicitCompatibilityAction,
-                                     requestRevision: requestRevision)
-            }
             sendAnswerOperationForUserTap(receipt.intentID, request: key)
             return true
         } catch {
-            diagnose(.localStore, .draftSave, .failed, error: error, request: key,
-                     receiptState: .unknown)
-            do { try refreshFromDurableStore() }
-            catch { diagnose(.localStore, .projectionRefresh, .failed, error: error, request: key) }
-            // A stale Send callback can arrive after the original intent or
-            // its receipt. Never mint another intent or contradict that fact.
-            let current: PresentedRequest?
-            do { current = try inspectedRequest(key) }
-            catch {
-                diagnose(.localStore, .projectionRefresh, .failed, error: error, request: key)
-                current = nil
-            }
-            if let current, current.intentReceipt != nil ||
-                current.lifecycleStatus == .answered || current.lifecycleStatus == .noComment {
-                clearActionError()
-                return true
-            } else {
-                actionErrorRequest = key
-                if let current, current.lifecycleStatus != .open {
-                    actionError = "This request is no longer open for an answer."
-                } else if let requestRevision, let current,
-                          current.requestRevision != requestRevision {
-                    actionError = "This message changed. Review the latest version before answering."
-                } else if case .some(.incomplete) = error as? LiveReplyError {
-                    actionError = "Complete the response before sending your answer."
-                } else {
-                    // A thrown save/refresh is not proof of non-delivery.
-                    actionError = "Your answer could not be confirmed. Check its saved status before trying again."
-                }
-                return false
-            }
+            return recoverSubmission(.answer, for: key, revision: requestRevision, after: error)
         }
     }
 
@@ -3180,7 +2979,7 @@ final class LivePresentationStore {
         let revision: UInt64?
         if !selectionIsLocal {
             guard let request = try? inspectedRequest(key, revision: requestRevision),
-                      !isRetracted(key), request.lifecycleStatus == .open,
+                  !isRetracted(key), request.lifecycleStatus == .open,
                   request.intentReceipt == nil, request.informationalSeenStatus == nil else { return false }
             revision = request.requestRevision
             selectNoComment(for: key, requestRevision: revision)
@@ -3189,56 +2988,57 @@ final class LivePresentationStore {
             revision = requestRevision
         }
         do {
-            let receipt = try submitNoComment(key,
-                                             requestRevision: revision,
-                                             discardDraft: selectionIsLocal)
+            let request = try inspectedRequest(key, revision: revision)
+            let receipt = try submitNoComment(key, request: request, discardDraft: selectionIsLocal)
             sendAnswerOperationForUserTap(receipt.intentID, request: key)
             return true
         } catch {
-            diagnose(.localStore, .draftSave, .failed, error: error, request: key,
-                     receiptState: .unknown)
-            do { try refreshFromDurableStore() }
-            catch { diagnose(.localStore, .projectionRefresh, .failed, error: error, request: key) }
-            let current: PresentedRequest?
-            do { current = try inspectedRequest(key) }
-            catch {
-                diagnose(.localStore, .projectionRefresh, .failed, error: error, request: key)
-                current = nil
-            }
-            if current?.intentReceipt != nil {
-                clearActionError()
-                return true
-            } else {
-                actionErrorRequest = key
-                if let current, current.lifecycleStatus != .open {
-                    actionError = "This request is no longer open for an answer."
-                } else if let revision, let current, current.requestRevision != revision {
-                    actionError = "This message changed. Review the latest version before answering."
-                } else {
-                    actionError = "No comment could not be confirmed. Check its saved status before trying again."
-                }
-                return false
-            }
+            return recoverSubmission(.noComment, for: key, revision: revision, after: error)
         }
     }
 
-    @discardableResult
-    private func submitNoComment(_ key: RequestKey,
-                                 requestRevision: UInt64? = nil,
-                                 discardDraft: Bool = false) throws -> IntentReceipt {
-        let request = try inspectedRequest(key, revision: requestRevision)
-        return try submitNoComment(key, request: request, discardDraft: discardDraft)
+    private func recoverSubmission(_ kind: SubmissionAnswerKind, for key: RequestKey,
+                                   revision: UInt64?, after error: Error) -> Bool {
+        diagnose(.localStore, .draftSave, .failed, error: error, request: key, receiptState: .unknown)
+        do { try refreshFromDurableStore() }
+        catch { diagnose(.localStore, .projectionRefresh, .failed, error: error, request: key) }
+        let current: PresentedRequest?
+        do { current = try inspectedRequest(key) }
+        catch {
+            diagnose(.localStore, .projectionRefresh, .failed, error: error, request: key)
+            current = nil
+        }
+
+        // A stale Send may arrive after a final answer. No comment requires its own receipt.
+        if let current, current.intentReceipt != nil ||
+            (kind == .answer && (current.lifecycleStatus == .answered || current.lifecycleStatus == .noComment)) {
+            clearActionError()
+            return true
+        }
+        actionErrorRequest = key
+        if let current, current.lifecycleStatus != .open {
+            actionError = "This request is no longer open for an answer."
+        } else if let revision, let current, current.requestRevision != revision {
+            actionError = "This message changed. Review the latest version before answering."
+        } else if kind == .noComment {
+            actionError = "No comment could not be confirmed. Check its saved status before trying again."
+        } else if case .some(.incomplete) = error as? LiveReplyError {
+            actionError = "Complete the response before sending your answer."
+        } else {
+            // A thrown save/refresh is not proof of non-delivery.
+            actionError = "Your answer could not be confirmed. Check its saved status before trying again."
+        }
+        return false
     }
 
-    @discardableResult
     private func submitNoComment(_ key: RequestKey,
                                  request: PresentedRequest,
-                                 discardDraft: Bool = false) throws -> IntentReceipt {
+                                 discardDraft: Bool) throws -> IntentReceipt {
         guard !isRetracted(key),
               request.lifecycleStatus == .open, request.intentReceipt == nil,
               request.informationalSeenStatus == nil,
               let selector = request.selector,
-              canSubmitNoComment(request) else { throw LiveReplyError.notOpen }
+              canSubmitAnswer(for: request.key) else { throw LiveReplyError.notOpen }
         let receipt = try port.submitNoComment(context: port.context,
                                                selector: selector,
                                                intentID: UUID(),
@@ -3247,10 +3047,6 @@ final class LivePresentationStore {
         catch { diagnose(.localStore, .projectionRefresh, .failed, error: error, request: key) }
         clearActionError()
         return receipt
-    }
-
-    private func canSubmitNoComment(_ request: PresentedRequest) -> Bool {
-        request.informationalSeenStatus == nil && canSubmitAnswer(for: request.key)
     }
 
     func retryPendingDelivery() {
@@ -3717,7 +3513,6 @@ final class LivePresentationStore {
            !snapshot.requests.contains(where: { $0.key == selectedRequestKey }) {
             self.selectedRequestKey = nil
         }
-        reconcileDiscussionNotices()
         notificationProjectionDidChange?()
         fullyAdoptedRevision = snapshot.revision
     }
@@ -3856,7 +3651,6 @@ final class LivePresentationStore {
             if selectedRequestKey.map(prepared.requestKeys.contains) != true {
                 selectedRequestKey = nil
             }
-            reconcileDiscussionNotices()
             notificationProjectionDidChange?()
             fullyAdoptedRevision = snapshot.revision
             #if DEBUG
@@ -4176,22 +3970,10 @@ final class LivePresentationStore {
                 (failedResponseWarnings[request.key]?.requestRevision == request.requestRevision ||
                  request.answerNotDelivered || request.noCommentUnavailable)
             let hasDeliveryWarning = hasKnownDeliveryFailure || request.staleAnswerRevision != nil
-            let hasUnconfirmedOwnSubmission = request.intentReceipt != nil &&
-                request.receiptFacts?.ownOutcome == .unconfirmed &&
-                request.lifecycleStatus != .pending
-            let serverReportedFinalResponse = request.inboxStateIsCurrent &&
-                (request.lifecycleStatus == .answered || request.lifecycleStatus == .noComment)
-            let hasAcceptedOwnSubmission = request.receiptFacts?.ownOutcome == .accepted
-            let receiptStatus = request.answerNotDelivered ? .some(InboxResponseReceiptStatus.failed) :
-                InboxRequestRow.responseReceiptStatus(request.intentReceipt,
-                    hasUnconfirmedOutcome: hasUnconfirmedOwnSubmission,
-                    serverReportedFinalResponse: serverReportedFinalResponse,
-                    hasAcceptedOwnSubmission: hasAcceptedOwnSubmission)
-            let hasFailedResponse = receiptStatus == .failed || hasDeliveryWarning
-            let hasUserAction = receiptStatus == .pendingOrAccepted ||
-                request.lifecycleStatus == .answered || request.lifecycleStatus == .noComment
+            let response = InboxResponseState(request)
+            let hasFailedResponse = response.receiptStatus == .failed || hasDeliveryWarning
             let belongsToReplied = !hasFailedResponse &&
-                (hasUserAction || request.informationalSeenStatus == .pending ||
+                (response.hasUserAction || request.informationalSeenStatus == .pending ||
                  request.informationalSeenStatus == .confirmed)
             let route = isNoReply
                 ? (belongsToReplied ? NativeDiagnosticNoReplyRoute.replied : .inbox)
@@ -4299,16 +4081,6 @@ enum LiveReplyError: Error {
     case notOpen
     case incomplete
     case unsupported
-}
-
-extension AttentionTier {
-    var inboxRowStyleTier: InboxAttentionTier {
-        switch self {
-        case .top: .top
-        case .middle: .middle
-        case .low: .low
-        }
-    }
 }
 
 #if DEBUG

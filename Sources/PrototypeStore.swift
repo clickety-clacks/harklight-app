@@ -243,10 +243,6 @@ final class PrototypeStore {
         sessions[key]?.draft.inputs[inputID]
     }
 
-    func compatibilityActionSelected(for key: RequestKey) -> ExactText? {
-        sessions[key]?.draft.compatibility.selectedActionID
-    }
-
     func selectAction(_ actionID: ExactText, inputID: ExactText?, for key: RequestKey) {
         guard let request = request(for: key), var session = sessions[key], case .open = session.lifecycle else { return }
         switch request.interface {
@@ -512,11 +508,6 @@ final class PrototypeStore {
             persistenceError = error.localizedDescription
             return false
         }
-    }
-
-    @discardableResult
-    func simulateResolution(for key: RequestKey) -> Bool {
-        simulateTerminal(for: key, scenario: .answerOutcomeUnconfirmed)
     }
 
     private func persistDraft(_ draft: RequestDraft, for key: RequestKey) {

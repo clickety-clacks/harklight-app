@@ -254,10 +254,6 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         fyiProjection(for: tab).items
     }
 
-    private func visibleFYIs(for tab: InboxWorkspaceTab) -> [InboxRequestRow] {
-        fyiProjection(for: tab).visibleItems
-    }
-
     private var visibleWarnings: [String] {
         let messages = warnings + [samples.loadError].compactMap { $0 }
         guard let route = activeNotificationNavigation,

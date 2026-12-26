@@ -221,23 +221,12 @@ struct LiveRequestDetail: View {
     private static func storePresentationSnapshot(request: PresentedRequest,
                                                   store: LivePresentationStore) -> StorePresentationSnapshot {
         let thread = store.observedConversation(for: request.key)
-        let retractionOutcome: UInt64? = {
-            guard let outcome = request.intentReceipt?.relayOutcome,
-                  case let .refusedByRetraction(retractedAtMilliseconds) = outcome else { return nil }
-            return retractedAtMilliseconds
-        }()
-        let retractionTimestamp = thread?.retraction?.retractedAtMilliseconds
-            ?? thread?.reportedRetractedAtMilliseconds
-            ?? retractionOutcome
-        let label = retractionTimestamp.map {
-            "Retracted · " + Date(timeIntervalSince1970: Double($0) / 1_000)
-                .formatted(date: .abbreviated, time: .shortened)
-        } ?? "Retracted"
+        let date = LivePresentationStore.retractionDate(thread: thread, receipt: request.intentReceipt)
         return StorePresentationSnapshot(
             conversationRevision: thread?.currentRevision,
             hasAcceptedUpdate: thread?.acceptedUpdates.isEmpty == false,
-            isRetracted: thread?.isRetracted == true || retractionOutcome != nil,
-            retractionLabel: label,
+            isRetracted: LivePresentationStore.isRetracted(request, thread: thread),
+            retractionLabel: LivePresentationStore.retractionLabel(for: date),
             conversationIndicator: thread.map { $0.hasUnreadAgentReply },
             shared: thread?.shared,
             sharedAnswerStatusText: thread?.sharedAnswerStatusText)
@@ -269,7 +258,7 @@ struct LiveRequestDetail: View {
     private func openReplyEditor(_ target: ReplyEditorTarget) {
         markLocalReplyInteraction()
         activeReplyEditor = target
-        focusedReplyActionID = target.actionIdentifier
+        focusedReplyActionID = target.actionID
     }
 
     private func closeReplyEditor() {
@@ -280,16 +269,7 @@ struct LiveRequestDetail: View {
     private func replyTextBinding(for target: ReplyEditorTarget) -> Binding<String> {
         if let session = localReplySession {
             return Binding(
-                get: {
-                    if let inputID = target.inputID, target.isNote {
-                        return session.draft.inputs[ExactText(inputID)]?.note?.rawValue ?? ""
-                    }
-                    if let inputID = target.inputID {
-                        return session.draft.inputs[ExactText(inputID)]?
-                            .textByActionID[ExactText(target.actionID)]?.rawValue ?? ""
-                    }
-                    return session.draft.compatibility.textByActionID[ExactText(target.actionID)]?.rawValue ?? ""
-                },
+                get: { target.replyText(in: session.draft) },
                 set: { text in
                     guard !controlsReadOnly else { return }
                     NativePushedViewCoordinator.shared.noteReplyTextChanged()
@@ -302,17 +282,7 @@ struct LiveRequestDetail: View {
                 let draft = (controlsReadOnly ? request.submittedAnswer : nil)
                     ?? store.draft(for: request.key, revision: request.requestRevision)
                     ?? request.draft
-                guard draft.hasEdits else {
-                    return ""
-                }
-                if let inputID = target.inputID, target.isNote {
-                    return draft.inputs[ExactText(inputID)]?.note?.rawValue ?? ""
-                }
-                if let inputID = target.inputID {
-                    return draft.inputs[ExactText(inputID)]?
-                        .textByActionID[ExactText(target.actionID)]?.rawValue ?? ""
-                }
-                return draft.compatibility.textByActionID[ExactText(target.actionID)]?.rawValue ?? ""
+                return draft.hasEdits ? target.replyText(in: draft) : ""
             },
             set: { text in
                 guard !controlsReadOnly else { return }
@@ -503,7 +473,7 @@ struct LiveRequestDetail: View {
             LiveProjectedSceneView(request: request, sender: sender, node: sender.scene,
                                    store: store, readOnly: true, hideAnswerControls: true,
                                    focusedReplyActionID: $focusedReplyActionID,
-                                   replyTextBinding: { replyTextBinding(for: $0) },
+                                   replyTextBinding: replyTextBinding,
                                    enlargePicture: { enlargedPicture = $0 })
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .contain)
@@ -531,11 +501,6 @@ struct LiveRequestDetail: View {
     static func showsNoCommentConfirmation(lifecycleStatus: AppLifecycleStatus,
                                            isSupersedesReadOnly: Bool) -> Bool {
         lifecycleStatus == .noComment && !isSupersedesReadOnly
-    }
-
-    var showsPendingAnswerConfirmation: Bool {
-        !isSupersedesReadOnly && !storePresentationSnapshot.isRetracted &&
-            request.lifecycleStatus == .pending && request.intentReceipt != nil && !request.answerNotDelivered
     }
 
     private var showsNotAcceptedConfirmation: Bool {
@@ -590,8 +555,6 @@ struct LiveRequestDetail: View {
             projection: request.projection,
             defaultAnswerAction: request.defaultAnswerAction)
     }
-
-    var pendingAnswerText: String? { attemptedAnswerText }
 
     private var attemptedAnswerText: String? {
         AnswerConfirmationText.formatted(accountAnswerOutcome: nil,
@@ -1159,7 +1122,6 @@ struct LiveRequestDetail: View {
                         acknowledges: store.usesAcknowledgement,
                         sendDisabled: sendControlsDisabled,
                         textColor: detailColors.text,
-                        secondaryTextColor: detailColors.secondary,
                         onSeen: {
                             guard let action = actions.first else { return }
                             finishSeenAction(action.id, returnToList: returnToListAfterSeenMorph)
@@ -1185,7 +1147,7 @@ struct LiveRequestDetail: View {
                         activeReplyEditor: activeReplyEditor,
                         localReplySession: localReplySession,
                         openReplyEditor: openReplyEditor,
-                        replyTextBinding: { replyTextBinding(for: $0) },
+                        replyTextBinding: replyTextBinding,
                         closeReplyEditor: closeReplyEditor,
                         markLocalReplyInteraction: markLocalReplyInteraction,
                         selectNoCommentAction: selectNoCommentAction,
