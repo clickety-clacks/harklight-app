@@ -1531,6 +1531,12 @@
           "symbol": "rectangle.stack",
           "title": "Less repetition in grouped FYI cards",
           "detail": "When several FYIs in a card come from the same sender, the sender’s name shows once."
+        },
+        {
+          "id": "progress-calmer-hierarchy",
+          "symbol": "chart.bar.xaxis",
+          "title": "Progress messages are easier to read at a glance",
+          "detail": "A Progress message leads with its title, percentage and any blocker. The bar stays clean, and earlier updates appear when you reach for them."
         }
       ]
     }

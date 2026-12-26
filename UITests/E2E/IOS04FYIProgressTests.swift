@@ -282,10 +282,10 @@ final class IOS04FYIProgressTests: XCTestCase {
         XCTAssertTrue(marks.allSatisfy { $0[0] == marks[0][0] }, "The done step stays still")
         phone.attachScreen("progress-widget-latest")
 
-        // Keep the first point, away from the selected pin, to verify its highlight.
+        // Keep a point in the current step's stretch, away from the handle, to verify the highlight.
         let bar = any(detail, "progress-widget-bar")
         reveal(bar)
-        let unselectedPoint = try reportPoint(bar, fraction: 0.1, app: app)
+        let unselectedPoint = try reportPoint(bar, fraction: 0.55, app: app)
         // Scrub the bar back to the 40% report.
         bar.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: bar.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)))
@@ -305,15 +305,15 @@ final class IOS04FYIProgressTests: XCTestCase {
         XCTAssertFalse(stepsUI[1].isSelected)
         XCTAssertTrue((bar.value as? String ?? "").hasPrefix("Update 2 of 4, 20 percent"))
         reveal(bar)
-        XCTAssertNotEqual(try reportPoint(bar, fraction: 0.1, app: app), unselectedPoint,
-                          "Tapping a step highlights its other observed point on the bar")
+        XCTAssertNotEqual(try reportPoint(bar, fraction: 0.55, app: app), unselectedPoint,
+                          "Tapping a step lights its own stretch and dims the rest of the bar")
         phone.attachScreen("progress-widget-step")
         // The current step opens the latest report.
         phone.tapScrolling(any(detail, "progress-plan-step-2"))
         XCTAssertEqual(headline(detail), "Review")
         detail.buttons["progress-widget-history"].tap()
         XCTAssertTrue(any(detail, "progress-widget-entry-0").waitForExistence(timeout: 5), "the index lists every report")
-        detail.buttons["progress-widget-log-close"].tap()
+        detail.buttons["progress-widget-history"].tap()
         // A plan-only reorder while this report is selected must keep its step identity.
         try agent.run(["progress", "--session", session, "--request", progress.itemID,
                        "--progress-plan-json",
