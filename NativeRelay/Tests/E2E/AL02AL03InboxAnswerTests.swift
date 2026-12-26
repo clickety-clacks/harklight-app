@@ -188,8 +188,13 @@ final class AL03AnswerShapesTests: XCTestCase {
         let errors = ErrorLogStore(fileURL: nil, build: .unavailable)
         let client = try E2EClient(device: device, directory: directory, errors: errors)
         defer { client.stop() }
-        let writable = { try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path) }
-        defer { try? writable() }
+        func setMode(_ mode: Int) throws {
+            try FileManager.default.setAttributes([FileAttributeKey.posixPermissions: NSNumber(value: mode)],
+                                                  ofItemAtPath: directory.path)
+        }
+        // The Error Log's operation name for a failed outbox save.
+        let outcomeSave = "outbox_outcome_save"
+        defer { try? setMode(0o700) }
 
         let withdrawn = try agent.send("request", title: "AL-03 refused after save failure",
                                        extra: ["--choice", "Proceed", "--choice", "Defer"])
@@ -201,7 +206,8 @@ final class AL03AnswerShapesTests: XCTestCase {
         await client.connection.outbox.pauseSending()
         try agent.run(["retract", "--item-id", try XCTUnwrap(withdrawn.itemID)])
         try await answer(client, title: withdrawn.title) { actions in
-            [.compatibilityValue(action: try XCTUnwrap(actions.first { $0.label.rawValue == "Proceed" }).id)]
+            let proceed = try XCTUnwrap(actions.first { $0.label.rawValue == "Proceed" })
+            return [.compatibilityValue(action: proceed.id)]
         }
         let waiting = await client.connection.outbox.pending
         let queued = try XCTUnwrap(waiting.first { $0.operation == "answer" },
@@ -210,24 +216,31 @@ final class AL03AnswerShapesTests: XCTestCase {
         XCTAssertEqual(try saved.load().map(\.id), [queued.id])
 
         // The data folder can no longer be written when the refusal arrives.
-        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+        try setMode(0o500)
         await client.connection.outbox.resumeSending()
         await client.connection.outbox.flush()
         let refused = await client.connection.outbox.failedWrites
         XCTAssertEqual(refused.map(\.id), [queued.id], "the app keeps the refusal it saw")
-        XCTAssertNil(try saved.load().first?.failure, "the refusal really did not reach the disk")
-        let problem = try XCTUnwrap(errors.records.first {
-            $0.concern == .actions && $0.operation == ActionOutbox.outcomeSaveOperation && !$0.isResolved
-        }, "the Error Log shows the save problem")
+        let stale: [OutboxEntry] = try saved.load()
+        XCTAssertNil(stale.first?.failure, "the refusal really did not reach the disk")
+        let records: [ErrorLogRecord] = errors.records
+        let open: ErrorLogRecord? = records.first { (record: ErrorLogRecord) -> Bool in
+            record.concern == ErrorLogConcern.actions && record.operation == outcomeSave && !record.isResolved
+        }
+        let problem = try XCTUnwrap(open, "the Error Log shows the save problem")
         XCTAssertTrue(problem.retryable, "the Error Log offers Retry")
 
         // Space comes back; the person taps Retry in the Error Log.
-        try writable()
+        try setMode(0o700)
         try await client.connection.retryInternalError(problem)
-        XCTAssertNotNil(try saved.load().first { $0.id == queued.id }?.failure, "Retry saves the refusal")
-        XCTAssertTrue(errors.records.contains {
-            $0.operation == ActionOutbox.outcomeSaveOperation && $0.isResolved
-        }, "the save problem is resolved")
+        let onDisk: [OutboxEntry] = try saved.load()
+        let savedRefusal: OutboxEntry? = onDisk.first { (entry: OutboxEntry) -> Bool in entry.id == queued.id }
+        XCTAssertNotNil(savedRefusal?.failure, "Retry saves the refusal")
+        let after: [ErrorLogRecord] = errors.records
+        let resolved = after.contains { (record: ErrorLogRecord) -> Bool in
+            record.operation == outcomeSave && record.isResolved
+        }
+        XCTAssertTrue(resolved, "the save problem is resolved")
 
         // Relaunch: the refused answer is still stopped and nothing is sent again.
         client.stop()
