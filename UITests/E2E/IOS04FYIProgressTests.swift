@@ -74,10 +74,12 @@ final class IOS04FYIProgressTests: XCTestCase {
         // Each FYI retains its own time, unread dot and snippet, including
         // the row whose repeated sender header has been omitted.
         for (index, row) in rows.enumerated() {
+            let snippet = list.textViews.matching(
+                NSPredicate(format: "label == %@", snippets[index])).firstMatch
             if index < 2 {
-                for _ in 0..<4 where !row.exists { list.swipeDown() }
+                for _ in 0..<4 where !row.exists || !snippet.exists { list.swipeDown() }
             } else {
-                for _ in 0..<4 where !row.exists { list.swipeUp() }
+                for _ in 0..<4 where !row.exists || !snippet.exists { list.swipeUp() }
             }
             XCTAssertTrue(row.waitForExistence(timeout: E2EApp.timeout), phone.app.debugDescription)
             XCTAssertNotNil(row.label.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression),
@@ -89,9 +91,6 @@ final class IOS04FYIProgressTests: XCTestCase {
             let unread = NSPredicate(format: "label == 'Unseen' OR label ENDSWITH ', Unseen' OR label CONTAINS ', Unseen,'")
             XCTAssertTrue(parts.matching(unread).firstMatch.exists,
                           "Every newly arrived FYI keeps its unread dot, including repeated-sender rows.")
-            let snippet = list.textViews.matching(
-                NSPredicate(format: "value CONTAINS %@", snippets[index])).firstMatch
-            for _ in 0..<4 where !snippet.exists { list.swipeUp() }
             XCTAssertTrue(snippet.exists, "Every FYI keeps its own snippet. \(phone.app.debugDescription)")
         }
         XCTAssertTrue(rows[3].label.contains("Garden Planner"),
