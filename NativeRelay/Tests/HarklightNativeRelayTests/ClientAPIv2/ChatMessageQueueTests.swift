@@ -396,7 +396,8 @@ final class ChatMessageQueueTests: XCTestCase {
     }
 
     func testOneMessagesOutcomeLeavesTheOthersAlone() throws {
-        let (repository, context, binding) = try repository(v2: true)
+        let persistence = MemoryPendingActionPersistence()
+        let (repository, context, binding) = try repository(v2: true, persistence: persistence)
         var ids: [UUID] = []
         for text in ["one", "two"] {
             try type(text, repository, binding, context)
@@ -404,10 +405,24 @@ final class ChatMessageQueueTests: XCTestCase {
         }
         try repository.recordQueuedChatMessage(ids[0], in: binding.request,
                                                disposition: .rejected(ExactText("too_large")), context: context)
-        let queue = try XCTUnwrap(repository.conversationSnapshot(context: context).threads[binding.request]?.queuedMessages)
-        XCTAssertEqual(queue[0].disposition, .rejected(ExactText("too_large")))
-        XCTAssertEqual(queue[0].text, ExactText("one"), "A refused message keeps its text.")
-        XCTAssertEqual(queue[1].disposition, .submitting(ids[1]))
+
+        func checkMessages(in client: ClientRepository, line: UInt = #line) throws {
+            let messages = try queue(client, context)
+            XCTAssertEqual(messages.map(\.text.rawValue), ["one", "two"], line: line)
+            XCTAssertEqual(messages.first?.operationID, ids[0], line: line)
+            XCTAssertEqual(messages.map(\.disposition), [.rejected(ExactText("too_large")), .submitting(ids[1])], line: line)
+        }
+        try checkMessages(in: repository)
+
+        let store = ServerModelV2Store(fileURL: nil)
+        try store.apply(kind: "item", rev: 1, data: V2Fixture.json(V2Fixture.item("i", rev: 1, rankKey: "a")))
+        let projection = ServerModelV2Projection.cachedState(store.snapshot, identity: identity)
+        try repository.restoreCachedServerState(projection, context: context)
+        try checkMessages(in: repository)
+
+        let relaunched = try ClientRepository(context: context, persistence: persistence)
+        try relaunched.restoreCachedServerState(projection, context: context)
+        try checkMessages(in: relaunched)
     }
 
     func testTodaysThreadsDoNotQueueAndAnEmptyComposerSendsNothing() throws {

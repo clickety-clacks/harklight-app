@@ -190,6 +190,16 @@ final class ClientAPIFocusTests: XCTestCase {
         await focus.stop()
     }
 
+    func testChatFocusSendsTheVisibleEntryOnlyWhenThereAreTurns() throws {
+        func body(_ visibility: FocusReportChatVisibility) throws -> JSONValue {
+            let report = FocusReport.chat(senderID: "agent", messageID: "i1", visibility: visibility)
+            let request = ClientAPIFocusWire.request(for: report, ttlSeconds: 120)
+            return try JSONValue.parse(XCTUnwrap(request.body))
+        }
+        XCTAssertEqual(try body(.eventID("e9")).uniqueValue(named: "visible_entry_id")?.stringValue, ExactText("e9"))
+        XCTAssertNil(try body(.noTurns).value(named: "visible_entry_id"))
+    }
+
     func testAFailedWriteIsReportedAndTheRenewalRetriesIt() async throws {
         let transport = FocusTransport()
         transport.failNext = APIError(status: 503, token: .storageUnavailable, retryable: true, requestID: "req-f")

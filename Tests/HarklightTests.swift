@@ -8,6 +8,7 @@ import HarklightNativeRelay
 private final class V2ScenePushTransport: ClientAPITransport, @unchecked Sendable {
     private let lock = NSLock()
     private var opened = 0
+    private var closed = 0
     private var batches = 0
     private var entryReads = 0
     private var handoffFeature = false
@@ -53,8 +54,8 @@ private final class V2ScenePushTransport: ClientAPITransport, @unchecked Sendabl
     }
     var requestedFiles: [String] { lock.withLock { fileReads } }
 
-    var counts: (opened: Int, batches: Int, entryReads: Int) {
-        lock.withLock { (opened, batches, entryReads) }
+    var counts: (opened: Int, closed: Int, batches: Int, entryReads: Int) {
+        lock.withLock { (opened, closed, batches, entryReads) }
     }
 
     func send(_ request: APIRequest) async throws -> APIResponse {
@@ -123,6 +124,10 @@ private final class V2ScenePushTransport: ClientAPITransport, @unchecked Sendabl
 
     func changeFeed(after: Rev) -> AsyncThrowingStream<FeedEvent, any Error> {
         AsyncThrowingStream { continuation in
+            continuation.onTermination = { [weak self] _ in
+                guard let self else { return }
+                self.lock.withLock { self.closed += 1 }
+            }
             lock.withLock { opened += 1 }
             continuation.yield(.opened(requestID: "test"))
         }
@@ -326,6 +331,17 @@ final class HarklightTests: XCTestCase {
         await lifecycle.readMissingPushIdentity()
         let after = await lifecycle.v2DestinationForPush(payload, synchronize: false)
         XCTAssertNotNil(after)
+
+        let record = NativeEnrollmentRecord(
+            host: "relay.example", enrollmentPort: 18444, relayPort: 18443,
+            trustedRootDER: Data([1]), identityLabel: "test", deviceID: "device",
+            approvalCode: "TEST", statusSecret: "test", expiresAt: nil, statusExpiresAt: nil,
+            personID: "person")
+        var duplicate = record
+        duplicate.host = "another-relay.example"
+        XCTAssertEqual(NativeRelayLifecycle.pushRecipient(
+            payload, accounts: [record, duplicate]
+        ) { _ in connection.model.snapshot }, .ambiguous)
         await lifecycle.deactivate()
     }
 
@@ -784,6 +800,35 @@ final class HarklightTests: XCTestCase {
         XCTAssertFalse(NativeFocusSelection.canReportFYIItem(in: live, relay: lifecycle))
 
         await lifecycle.deactivate()
+    }
+
+    @MainActor
+    func testV2ConnectionFollowsSceneActivity() async throws {
+        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
+                                       personID: ExactText("person"), deviceID: ExactText("device"))
+        let context = ProfileContext(identity: identity, transportMode: .relay)
+        let transport = V2ScenePushTransport()
+        let store = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        let connection = try ClientAPIv2Connection(transport: transport, repository: store, context: context,
+                                                    directory: nil, errors: NoopErrorLog())
+        let lifecycle = NativeRelayLifecycle()
+        lifecycle.installV2Connection(connection, context: context)
+        XCTAssertEqual(transport.counts.opened, 0)
+
+        func until(_ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(2)
+            while !condition(), ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            XCTAssertTrue(condition())
+        }
+        lifecycle.sceneActivityChanged(isActive: true)
+        try await until { transport.counts.opened == 1 }
+        lifecycle.sceneActivityChanged(isActive: false)
+        lifecycle.sceneActivityChanged(isActive: true)
+        try await until { transport.counts.opened == 2 && transport.counts.closed == 1 }
+        await lifecycle.deactivate()
+        XCTAssertEqual(transport.counts.closed, 2)
     }
 
     @MainActor
