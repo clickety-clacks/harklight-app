@@ -1481,7 +1481,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
             await replyUploads?.retryInternalErrors()
             _ = await discardAbandonedReplyUploads()
         case (.actions, ActionOutbox.outcomeSaveOperation):
-            await outbox.retryOutcomeSave()
+            await outbox.retryOutcomeSave(force: true)
         case (.actions, _):
             await outbox.resumeSending()
             await outbox.retryInternalErrors(operation: record.operation, id: record.correlation.clientOperationID)

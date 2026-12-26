@@ -530,14 +530,14 @@ public actor ActionOutbox {
 
     /// A failed write to disk must not undo an outcome already observed from
     /// the server. Retry the latest snapshot without resending its operations.
-    func retryOutcomeSave() {
-        guard !closed, outcomeSavePending else { return }
-        saveOutcome(entries)
+    func retryOutcomeSave(force: Bool = false) {
+        guard !closed, outcomeSavePending || force else { return }
+        saveOutcome(entries, resolvingWarning: force)
     }
 
-    private func saveOutcome(_ next: [OutboxEntry]) {
+    private func saveOutcome(_ next: [OutboxEntry], resolvingWarning: Bool = false) {
         do {
-            try saveEntries(next)
+            try saveEntries(next, resolvingWarning: resolvingWarning)
         } catch {
             outcomeSavePending = true
             errors.report(ErrorLogReport(concern: .actions, connectionRole: .request,
@@ -545,9 +545,9 @@ public actor ActionOutbox {
         }
     }
 
-    private func saveEntries(_ next: [OutboxEntry]) throws {
+    private func saveEntries(_ next: [OutboxEntry], resolvingWarning: Bool = false) throws {
         try persistence.save(next)
-        if outcomeSavePending {
+        if outcomeSavePending || resolvingWarning {
             outcomeSavePending = false
             errors.resolve(concern: .actions, operation: Self.outcomeSaveOperation)
         }

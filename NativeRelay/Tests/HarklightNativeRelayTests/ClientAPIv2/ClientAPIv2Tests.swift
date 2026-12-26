@@ -957,6 +957,22 @@ final class ActionOutboxTests: XCTestCase {
         }
     }
 
+    func testOutcomeSaveRetryAttemptsTheWriteAfterRestart() async throws {
+        let server = FakeClientAPIServer()
+        let persistence = MemoryOutboxPersistence()
+        let log = RecordingErrorLogV2()
+        let reopened = try outbox(server, persistence, RecordingOutcomes(), errors: log)
+        persistence.failNextSave = true
+
+        await reopened.retryOutcomeSave(force: true)
+        XCTAssertEqual(log.reports.last?.operation, ActionOutbox.outcomeSaveOperation)
+        XCTAssertTrue(log.resolutions.isEmpty)
+
+        await reopened.retryOutcomeSave(force: true)
+        XCTAssertEqual(log.resolutions, ["actions.\(ActionOutbox.outcomeSaveOperation)"])
+        XCTAssertTrue(server.received.isEmpty)
+    }
+
     func testInternalErrorAfterACommittedReplyRetainsTextAndReplaysOnlyOnAction() async throws {
         let server = FakeClientAPIServer()
         server.nextWriteFailures = [CommittedThenLost(error: APIError(status: 500, token: .internalError,
