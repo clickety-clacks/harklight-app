@@ -1213,14 +1213,35 @@ final class HarklightUITests: XCTestCase {
         if address.waitForExistence(timeout: 15), !address.isHittable { address.tap() }
         try enterHostedField(address, text: "354 Oyster Point Blvd", stage: "checkout-address", in: app)
         let city = web.textFields["City"].firstMatch
+        // Stripe can hold back the rest of the address while Google's suggestions are open.
+        // Close the keyboard, then pick the typed address if the suggestion is still there.
+        if !city.waitForExistence(timeout: 3) {
+            let done = app.toolbars.buttons["Done"].firstMatch
+            if done.exists && done.isHittable { done.tap() }
+            if !city.waitForExistence(timeout: 3) {
+                let suggestion = web.descendants(matching: .any).matching(NSPredicate(
+                    format: "label BEGINSWITH %@ AND NOT (elementType IN %@)", "354 Oyster Point Blvd",
+                    [XCUIElement.ElementType.textField.rawValue])).firstMatch
+                if suggestion.waitForExistence(timeout: 10) { suggestion.tap() }
+            }
+        }
         let cityReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND enabled == true"),
                                                   object: city)
         try requireHostedField(XCTWaiter.wait(for: [cityReady], timeout: 15) == .completed,
                                stage: "checkout-city", category: "missing")
-        try fill("City", "South San Francisco")
-        web.buttons["State"].tap()
-        app.descendants(matching: .any)["California"].firstMatch.tap()
-        try fill("ZIP code", "94080")
+        attachScreenshot("Hosted release Checkout address", from: app)
+        // A chosen suggestion fills the city, state and ZIP code; type only what is still empty.
+        if !((city.value as? String) ?? "").contains("South San Francisco") {
+            try fill("City", "South San Francisco")
+        }
+        let state = web.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "State")).firstMatch
+        if !NSPredicate(format: "label CONTAINS %@ OR value == %@", "California", "California").evaluate(with: state) {
+            state.tap()
+            app.descendants(matching: .any)["California"].firstMatch.tap()
+        }
+        if !((web.textFields["ZIP code"].firstMatch.value as? String) ?? "").contains("94080") {
+            try fill("ZIP code", "94080")
+        }
         web.buttons.matching(NSPredicate(format: "label MATCHES[c] %@",
                                          "Start trial.*|Subscribe.*")).firstMatch.tap()
         XCTAssertTrue(app.textFields["account-name"].waitForExistence(timeout: 60),
