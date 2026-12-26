@@ -900,6 +900,79 @@ final class ActionOutboxTests: XCTestCase {
         XCTAssertTrue(server.received.isEmpty)
     }
 
+    func testFlushRepairsAnUnsavedOutcomeWithoutResendingAfterReopen() async throws {
+        let outcomes: [APIError?] = [
+            nil,
+            APIError(status: 409, token: .staleRequest, retryable: false, requestID: nil),
+            APIError(status: 500, token: .internalError, retryable: false, requestID: nil)
+        ]
+        let write = ClientAPIWrites.reply(itemID: ExactText("a"), text: ExactText("Frozen reply"))
+        for responseError in outcomes {
+            let server = FakeClientAPIServer()
+            let inFlight = AsyncGate()
+            defer { inFlight.release() }
+            server.holdWrites[write.write.path] = inFlight
+            server.nextWriteFailures = [responseError]
+            let persistence = MemoryOutboxPersistence()
+            let log = RecordingErrorLogV2()
+            let box = try outbox(server, persistence, RecordingOutcomes(), errors: log)
+            let entry = try await box.submit(target: write.target, operation: write.operation, write: write.write)
+            await eventually("the saved write reaches the server") {
+                server.received.contains { $0.idempotencyKey == entry.id }
+            }
+            persistence.failNextSave = true
+            inFlight.release()
+
+            await eventually("the failed outcome save reaches the Error Log") {
+                log.reports.contains { $0.operation == ActionOutbox.outcomeSaveOperation }
+            }
+            XCTAssertEqual(log.reports.first { $0.operation == ActionOutbox.outcomeSaveOperation }?.reason,
+                           .cocoa(CocoaError.Code.fileWriteOutOfSpace.rawValue))
+            let stale = try XCTUnwrap(persistence.load().first)
+            XCTAssertEqual(stale.id, entry.id)
+            XCTAssertNil(stale.failure)
+            XCTAssertNotEqual(stale.waitsForInternalErrorRetry, true)
+
+            await box.flush()
+            let saved = try persistence.load()
+            switch responseError?.token {
+            case .some(.staleRequest):
+                XCTAssertEqual(saved.first?.failure?.token, APIErrorToken.staleRequest.rawValue)
+            case .some(.internalError):
+                XCTAssertEqual(saved.first?.waitsForInternalErrorRetry, true)
+                XCTAssertEqual(saved.first?.outcomeUnknown, true)
+            default:
+                XCTAssertTrue(saved.isEmpty)
+            }
+            if responseError != nil {
+                XCTAssertEqual(saved.map(\.id), [entry.id])
+                XCTAssertEqual(saved.first?.write, entry.write)
+            }
+            XCTAssertTrue(log.resolutions.contains("actions.\(ActionOutbox.outcomeSaveOperation)"))
+            await box.close()
+            let reopened = try outbox(server, persistence, RecordingOutcomes())
+            await reopened.flush()
+            XCTAssertEqual(server.received.map(\.idempotencyKey), [entry.id])
+            await reopened.close()
+        }
+    }
+
+    func testOutcomeSaveRetryAttemptsTheWriteAfterRestart() async throws {
+        let server = FakeClientAPIServer()
+        let persistence = MemoryOutboxPersistence()
+        let log = RecordingErrorLogV2()
+        let reopened = try outbox(server, persistence, RecordingOutcomes(), errors: log)
+        persistence.failNextSave = true
+
+        await reopened.retryOutcomeSave(force: true)
+        XCTAssertEqual(log.reports.last?.operation, ActionOutbox.outcomeSaveOperation)
+        XCTAssertTrue(log.resolutions.isEmpty)
+
+        await reopened.retryOutcomeSave(force: true)
+        XCTAssertEqual(log.resolutions, ["actions.\(ActionOutbox.outcomeSaveOperation)"])
+        XCTAssertTrue(server.received.isEmpty)
+    }
+
     func testInternalErrorAfterACommittedReplyRetainsTextAndReplaysOnlyOnAction() async throws {
         let server = FakeClientAPIServer()
         server.nextWriteFailures = [CommittedThenLost(error: APIError(status: 500, token: .internalError,

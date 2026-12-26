@@ -61,7 +61,7 @@ conditions with deadlines, never fixed sleeps.
 |---|---|
 | AL-01 connect, sign in, sync the inbox, resume the feed (also across a Server stop and start) | `enroll`, `feed` |
 | AL-02 every message kind decoded and projected as the app shows it | `inbox`, `send`, `fyi-progress` |
-| AL-03 answer shapes reach the agent; answer limits come from the Server | `answer` |
+| AL-03 answer shapes reach the agent; answer limits come from the Server; a refusal the app could not save is shown in the Error Log with Retry and stays stopped after Retry and a relaunch | `answer` |
 | AL-04 chat both ways with files, bytes and digests intact | `chat`, `files` |
 | AL-05 push registration; focus and show; inbox order and priority; Progress dismissal | `push`, `focus-priority`, `inbox`, `fyi-progress` |
 | AL-06 a message type or answer format from a newer Server is shown as the update placeholder (the message type through a stand-in, since a real Server refuses one it does not know) | `inbox` |

@@ -176,6 +176,84 @@ final class AL03AnswerShapesTests: XCTestCase {
         }
     }
 
+    /// A refusal the app could not save (a full disk, here a read-only data
+    /// folder) is kept as seen: the Error Log shows the save problem with
+    /// Retry, Retry saves it, and after a relaunch the refused answer stays
+    /// stopped instead of being sent again.
+    func testARefusalThatFailedToSaveStaysStoppedAfterRetryAndRelaunch() async throws {
+        let stack = try E2EStack.load()
+        let agent = try stack.enrollAgent("al03s-bot")
+        let device = try stack.enrollDevice("al03s-phone")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("al03s-\(E2E.run)")
+        let errors = ErrorLogStore(fileURL: nil, build: .unavailable)
+        let client = try E2EClient(device: device, directory: directory, errors: errors)
+        defer { client.stop() }
+        func setMode(_ mode: Int) throws {
+            try FileManager.default.setAttributes([FileAttributeKey.posixPermissions: NSNumber(value: mode)],
+                                                  ofItemAtPath: directory.path)
+        }
+        // The Error Log's operation name for a failed outbox save.
+        let outcomeSave = "outbox_outcome_save"
+        defer { try? setMode(0o700) }
+
+        let withdrawn = try agent.send("request", title: "AL-03 refused after save failure",
+                                       extra: ["--choice", "Proceed", "--choice", "Defer"])
+        try await client.connectAndCatchUp()
+
+        // The answer is saved but held back (as while the app is in the
+        // background); meanwhile the agent withdraws the request, so the
+        // Server will refuse it.
+        await client.connection.outbox.pauseSending()
+        try agent.run(["retract", "--item-id", try XCTUnwrap(withdrawn.itemID)])
+        try await answer(client, title: withdrawn.title) { actions in
+            let proceed = try XCTUnwrap(actions.first { $0.label.rawValue == "Proceed" })
+            return [.compatibilityValue(action: proceed.id)]
+        }
+        let waiting = await client.connection.outbox.pending
+        let queued = try XCTUnwrap(waiting.first { $0.operation == "answer" },
+                                   "the answer is saved and waiting to send")
+        let saved = FileOutboxPersistence(url: directory.appendingPathComponent("outbox-v2.json"))
+        XCTAssertEqual(try saved.load().map(\.id), [queued.id])
+
+        // The data folder can no longer be written when the refusal arrives.
+        try setMode(0o500)
+        await client.connection.outbox.resumeSending()
+        await client.connection.outbox.flush()
+        let refused = await client.connection.outbox.failedWrites
+        XCTAssertEqual(refused.map(\.id), [queued.id], "the app keeps the refusal it saw")
+        let stale: [OutboxEntry] = try saved.load()
+        XCTAssertNil(stale.first?.failure, "the refusal really did not reach the disk")
+        let records: [ErrorLogRecord] = errors.records
+        let open: ErrorLogRecord? = records.first { (record: ErrorLogRecord) -> Bool in
+            record.concern == ErrorLogConcern.actions && record.operation == outcomeSave && !record.isResolved
+        }
+        let problem = try XCTUnwrap(open, "the Error Log shows the save problem")
+        XCTAssertTrue(problem.retryable, "the Error Log offers Retry")
+
+        // Space comes back; the person taps Retry in the Error Log.
+        try setMode(0o700)
+        try await client.connection.retryInternalError(problem)
+        let onDisk: [OutboxEntry] = try saved.load()
+        let savedRefusal: OutboxEntry? = onDisk.first { (entry: OutboxEntry) -> Bool in entry.id == queued.id }
+        XCTAssertNotNil(savedRefusal?.failure, "Retry saves the refusal")
+        let after: [ErrorLogRecord] = errors.records
+        let resolved = after.contains { (record: ErrorLogRecord) -> Bool in
+            record.operation == outcomeSave && record.isResolved
+        }
+        XCTAssertTrue(resolved, "the save problem is resolved")
+
+        // Relaunch: the refused answer is still stopped and nothing is sent again.
+        client.stop()
+        await client.connection.outbox.close()
+        let relaunched = try E2EClient(device: device, directory: directory)
+        defer { relaunched.stop() }
+        await relaunched.connection.outbox.flush()
+        let pendingAfter = await relaunched.connection.outbox.pending
+        let refusedAfter = await relaunched.connection.outbox.failedWrites
+        XCTAssertTrue(pendingAfter.isEmpty, "nothing is waiting to send after the relaunch")
+        XCTAssertEqual(refusedAfter.map(\.id), [queued.id], "the refused answer stays stopped")
+    }
+
     /// The answer limits come from the Server, not from built-in defaults.
     func testAnswerLimitsAreReadFromTheServer() async throws {
         let stack = try E2EStack.load()

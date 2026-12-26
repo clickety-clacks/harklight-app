@@ -49,6 +49,13 @@
         "test": "HarklightNativeRelayE2ETests.AL03AnswerShapesTests/testAnswerLimitsAreReadFromTheServer"
       },
       {
+        "name": "AL-03 a refusal that failed to save stays stopped after Retry and relaunch",
+        "areas": [
+          "answer"
+        ],
+        "test": "HarklightNativeRelayE2ETests.AL03AnswerShapesTests/testARefusalThatFailedToSaveStaysStoppedAfterRetryAndRelaunch"
+      },
+      {
         "name": "AL-04 chat both ways with files",
         "areas": [
           "chat",
