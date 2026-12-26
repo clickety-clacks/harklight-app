@@ -469,6 +469,7 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     /// follows the change feed until cancelled or stopped by the server.
     public func runForeground() async {
         guard access.state != .revoked else { return }
+        await outbox.retryOutcomeSave()
         publishModel()
         await publishQueuedUploadCancellation()
         lock.withLock { negotiatingForegroundScope = true }
@@ -1479,6 +1480,8 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
         case (.actions, "discard_reply_upload"):
             await replyUploads?.retryInternalErrors()
             _ = await discardAbandonedReplyUploads()
+        case (.actions, ActionOutbox.outcomeSaveOperation):
+            await outbox.retryOutcomeSave()
         case (.actions, _):
             await outbox.resumeSending()
             await outbox.retryInternalErrors(operation: record.operation, id: record.correlation.clientOperationID)

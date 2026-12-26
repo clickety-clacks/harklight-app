@@ -113,6 +113,8 @@ private struct ProtectedWriteOutcome: OutboxOutcomeHandling {
 /// Actions (design section 4) over the r2 API: the durable outbox. Writes
 /// never wait for, or depend on, Sync or the change feed.
 public actor ActionOutbox {
+    static let outcomeSaveOperation = "outbox_outcome_save"
+
     private var reconciling: Set<UUID> = []
     private let onReconcile: @Sendable (OutboxEntry) async -> Bool
     private let persistence: any OutboxPersisting
@@ -127,6 +129,7 @@ public actor ActionOutbox {
     private var entries: [OutboxEntry] {
         didSet { onEntriesChanged(oldValue, entries) }
     }
+    private var outcomeSavePending = false
     private var sendingTasks: [String: Task<Void, Never>] = [:]
     private var sendingPaused: Bool
     private var closed = false
@@ -218,7 +221,7 @@ public actor ActionOutbox {
         next[index].write = write
         next[index].failure = nil
         next[index].outsideContractFailures = nil
-        try persistence.save(next)
+        try saveEntries(next)
         entries = next
         startSending(entry.sendingLane)
     }
@@ -265,7 +268,7 @@ public actor ActionOutbox {
             next[index].failure = nil
             next[index].outsideContractFailures = nil
             next[index].waitsForInternalErrorRetry = nil
-            try persistence.save(next)
+            try saveEntries(next)
             entries = next
             startSending(existing.sendingLane)
             return next[index]
@@ -283,7 +286,7 @@ public actor ActionOutbox {
         } else {
             next.append(entry)
         }
-        try persistence.save(next)
+        try saveEntries(next)
         entries = next
         startSending(entry.sendingLane)
         return entry
@@ -292,6 +295,7 @@ public actor ActionOutbox {
     /// Sends everything queued, each target in order and targets in parallel,
     /// and returns once every target has stopped (empty or waiting to retry).
     public func flush() async {
+        retryOutcomeSave()
         let tasks = Set(pending.map(\.sendingLane)).compactMap { startSending($0) }
         for task in tasks { await task.value }
     }
@@ -349,6 +353,7 @@ public actor ActionOutbox {
         let tasks = Array(sendingTasks.values)
         for task in tasks { task.cancel() }
         for task in tasks { await task.value }
+        retryOutcomeSave()
     }
 
     /// Clears the refusal after the device is enrolled again.
@@ -513,15 +518,39 @@ public actor ActionOutbox {
         guard let index = entries.firstIndex(where: { $0.id == key }) else { return }
         var next = entries
         change(&next[index])
-        // A failed save keeps the in-memory state; the key is unchanged either way.
-        try? persistence.save(next)
+        saveOutcome(next)
         entries = next
     }
 
     private func remove(_ key: UUID) {
         let next = entries.filter { $0.id != key }
-        try? persistence.save(next)
+        saveOutcome(next)
         entries = next
+    }
+
+    /// A failed write to disk must not undo an outcome already observed from
+    /// the server. Retry the latest snapshot without resending its operations.
+    func retryOutcomeSave() {
+        guard !closed, outcomeSavePending else { return }
+        saveOutcome(entries)
+    }
+
+    private func saveOutcome(_ next: [OutboxEntry]) {
+        do {
+            try saveEntries(next)
+        } catch {
+            outcomeSavePending = true
+            errors.report(ErrorLogReport(concern: .actions, connectionRole: .request,
+                operation: Self.outcomeSaveOperation, phase: "save", reason: .from(error: error), retryable: true))
+        }
+    }
+
+    private func saveEntries(_ next: [OutboxEntry]) throws {
+        try persistence.save(next)
+        if outcomeSavePending {
+            outcomeSavePending = false
+            errors.resolve(concern: .actions, operation: Self.outcomeSaveOperation)
+        }
     }
 
     private func report(_ entry: OutboxEntry, phase: String, error: any Error, initiator: ErrorLogInitiator,

@@ -353,11 +353,15 @@ final class MemoryRevCursor: @unchecked Sendable {
 final class MemoryOutboxPersistence: OutboxPersisting, @unchecked Sendable {
     private let lock = NSLock()
     private var entries: [OutboxEntry] = []
-    var failNextSave = false
+    private var _failNextSave = false
+    var failNextSave: Bool {
+        get { lock.withLock { _failNextSave } }
+        set { lock.withLock { _failNextSave = newValue } }
+    }
     func load() throws -> [OutboxEntry] { lock.withLock { entries } }
     func save(_ next: [OutboxEntry]) throws {
         try lock.withLock {
-            if failNextSave { failNextSave = false; throw CocoaError(.fileWriteOutOfSpace) }
+            if _failNextSave { _failNextSave = false; throw CocoaError(.fileWriteOutOfSpace) }
             entries = next
         }
     }
