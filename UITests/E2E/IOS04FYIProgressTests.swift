@@ -88,25 +88,8 @@ final class IOS04FYIProgressTests: XCTestCase {
                            "the dismissed progress leaves the Inbox")
         }
 
-        // A newer message replaces the original: the new one links back to it.
-        XCTAssertNotNil(phone.row(titled: original.title), "the original arrives")
-        let replacement = try agent.send("request", title: "IOS-04 replacement",
-                                         extra: ["--choice", "Proceed", "--supersedes", original.itemID])
-        try phone.open(titled: replacement.title)
-        // The link is named by the original's message id; following it opens the original.
-        let link = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "request-supersedes-")).firstMatch
-        try eventually("the replacement links to what it replaces") {
-            if link.exists { return true }
-            app.scrollViews["message-card-scroll"].swipeUp()
-            return link.exists
-        }
-        phone.attachScreen("supersedes-link")
-        phone.tapScrolling(link)
-        let originalTitle = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", original.title)).firstMatch
-        XCTAssertTrue(originalTitle.waitForExistence(timeout: E2EApp.timeout), "the link opens the message it replaces")
-        phone.goBack()
-
-        // The agent withdraws a message: the app marks it retracted.
+        // Check the separate withdrawal from the Inbox before entering the
+        // replacement thread, whose sidebar can stay on that thread on iPad.
         XCTAssertNotNil(phone.row(titled: withdrawn.title), "the message to be withdrawn arrives")
         try agent.run(["retract", "--item-id", withdrawn.itemID])
         // Retracted messages are gathered under a Retracted heading; the row says Retracted.
@@ -125,6 +108,23 @@ final class IOS04FYIProgressTests: XCTestCase {
             return marked.waitForExistence(timeout: 3)
         }
         phone.attachScreen("retracted")
+
+        // A newer message replaces the original: the new one links back to it.
+        XCTAssertNotNil(phone.row(titled: original.title), "the original arrives")
+        let replacement = try agent.send("request", title: "IOS-04 replacement",
+                                         extra: ["--choice", "Proceed", "--supersedes", original.itemID])
+        try phone.open(titled: replacement.title)
+        // The link is named by the original's message id; following it opens the original.
+        let link = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "request-supersedes-")).firstMatch
+        try eventually("the replacement links to what it replaces") {
+            if link.exists { return true }
+            app.scrollViews["message-card-scroll"].swipeUp()
+            return link.exists
+        }
+        phone.attachScreen("supersedes-link")
+        phone.tapScrolling(link)
+        let originalTitle = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", original.title)).firstMatch
+        XCTAssertTrue(originalTitle.waitForExistence(timeout: E2EApp.timeout), "the link opens the message it replaces")
     }
 
     /// The Progress detail widget against a real Server: the latest note under the bar,
