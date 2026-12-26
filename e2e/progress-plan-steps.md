@@ -86,7 +86,9 @@ blocked"; the picked step carries the selected trait.
   `.../testProgressPlanEditsRefreshTheOpenDetailAndPreserveBlockedProgress`:
   step states, the spinner, and a plan edit on an open detail.
 - E2E `IOS04FYIProgressTests/testProgressWidgetScrubsReportsAndPicksSteps`
-  against a real Server and Agent.
+  against a real Server and Agent: latest-only navigation visibility, scrubbing,
+  finished-step expansion, step snapshots and reorder, spinner motion, a live
+  blocked sentence, footer clearance when Chat is available, and sparse reports.
 
 Run through `Scripts/verify.sh test` with `HARKLIGHT_ONLY_TESTING` set to the
 test, on isolated iPhone and iPad simulators.
