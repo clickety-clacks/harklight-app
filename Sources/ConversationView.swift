@@ -1722,18 +1722,9 @@ enum ConversationSendButtonState: Equatable {
         if connectionWarning != nil { return .connecting }
         switch availability?.state {
         case .unsupported?, .gone?: return .unavailable
-        default: break
+        case .notListening?: return .waitingForListener
+        default: return .ready
         }
-        if case .notListening? = availability?.state { return .waitingForListener }
-        return .ready
-    }
-
-    /// Plain-language explanation shown when the red send button is tapped.
-    static func unavailableReason(for availability: ConversationAvailabilityObservation?) -> String {
-        if case .gone? = availability?.state {
-            return "This chat has ended, so nobody can receive new messages in it. Your draft is kept."
-        }
-        return "The agent can't receive chat messages right now. Your draft is kept. Retry checks again and sends it if someone can receive it."
     }
 }
 
@@ -2467,12 +2458,6 @@ enum ConversationSentChatStatusPresentation {
     static func failureCaption(_ reason: String) -> String {
         reason.isEmpty ? "Not delivered" : "Not delivered: " + reason
     }
-
-    static func usesDeliveryAckPresentation(turn: ConversationTurn,
-                                            facts: ConversationTurnFacts) -> Bool {
-        turn.author == .person && turn.kind == .discussion &&
-            (turn.deliveryAcks == true || facts.deliveryAck1 != nil || facts.deliveryAck2 != nil)
-    }
 }
 
 private struct ConversationSentChatStatus: View {
@@ -2982,11 +2967,6 @@ private struct ConversationAttachmentThumbnail: View {
 
     @State private var thumbnail: UIImage?
     @State private var loadedFile: ConversationFile?
-
-    private var inlineBytes: Data? {
-        if case let .inline(bytes) = file.content { return bytes }
-        return nil
-    }
 
     private var fileLabel: String {
         let ext = (file.name.rawValue as NSString).pathExtension

@@ -16,10 +16,6 @@ final class NativeFocusVisibleTurnTracker {
         framesByEventID[eventID] = frame
     }
 
-    func removeFrame(for eventID: String) {
-        framesByEventID[eventID] = nil
-    }
-
     func updateVisibleRect(_ rect: CGRect) {
         visibleRect = rect
     }

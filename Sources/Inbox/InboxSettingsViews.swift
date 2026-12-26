@@ -68,28 +68,6 @@ struct InboxTierReferenceScreen: View {
     }
 }
 
-struct InboxSettings: View {
-    var launch: NativeAppLaunch? = nil
-    @Environment(\.dismiss) private var dismiss
-    var body: some View {
-        NavigationStack {
-            Form {
-                MessageTextSizeSettingsSection()
-                if let launch {
-                    InboxDiagnosticsSettingsSection(launch: launch, closeSettings: { dismiss() })
-                }
-                ReleaseNotesSettingsSection(notes: HarklightReleaseNotes.settingsNotes())
-            }
-            .harklightListSurface(.sheet)
-            .harklightSheetTitle("Settings")
-            .toolbar { ToolbarItem(placement: .confirmationAction) {
-                HarklightDoneButton { dismiss() }
-            } }
-        }
-        .harklightSheetSurface()
-    }
-}
-
 struct MessageTextSizeSettingsSection: View {
     @AppStorage(MessageTextSize.preferenceKey) private var messageTextSize = MessageTextSize.standard
 

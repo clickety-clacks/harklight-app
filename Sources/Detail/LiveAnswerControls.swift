@@ -69,8 +69,8 @@ struct LiveRequestAnswerControls: View {
                                        focusedReplyActionID: $focusedReplyActionID,
                                        activeReplyEditor: activeReplyEditor,
                                        localReplyDraftSession: localReplySession,
-                                       openReplyEditor: { openReplyEditor($0) },
-                                       replyTextBinding: { replyTextBinding($0) },
+                                       openReplyEditor: openReplyEditor,
+                                       replyTextBinding: replyTextBinding,
                                        closeReplyEditor: closeReplyEditor,
                                        onLocalReplyInteraction: markLocalReplyInteraction,
                                        localExample: localExample,
@@ -95,10 +95,10 @@ struct LiveRequestAnswerControls: View {
                                      canOpenFailureDetails: canOpenFailureDetails,
                                      onSelectNoComment: selectNoCommentAction,
                                      focusedReplyActionID: $focusedReplyActionID,
-                                     replyTextBinding: { replyTextBinding($0) },
+                                     replyTextBinding: replyTextBinding,
                                      localReplyDraftSession: localReplySession,
                                      activeReplyEditor: activeReplyEditor,
-                                     openReplyEditor: { openReplyEditor($0) },
+                                     openReplyEditor: openReplyEditor,
                                      closeReplyEditor: closeReplyEditor,
                                      onLocalReplyInteraction: markLocalReplyInteraction)
         case let .groups(groups):
@@ -109,10 +109,10 @@ struct LiveRequestAnswerControls: View {
                                      readOnly: controlsReadOnly,
                                      hideAnswerControls: hideAnswerControls,
                                      focusedReplyActionID: $focusedReplyActionID,
-                                     replyTextBinding: { replyTextBinding($0) },
+                                     replyTextBinding: replyTextBinding,
                                      localReplyDraftSession: localReplySession,
                                      activeReplyEditor: activeReplyEditor,
-                                     openReplyEditor: { openReplyEditor($0) },
+                                     openReplyEditor: openReplyEditor,
                                      closeReplyEditor: closeReplyEditor,
                                      onLocalReplyInteraction: markLocalReplyInteraction)
                 if canOfferNoComment { noCommentChoice }
@@ -170,11 +170,10 @@ struct LiveProjectedSceneView: View {
                     .accessibilityHidden(false)
                     .accessibilityLabel(illustration.label.rawValue)
             }
-        case let .input(id, layout):
+        case let .input(id, _):
             if let input = sender.inputs.first(where: { $0.id == id }) {
                 LiveProjectedInputView(request: request,
                                        input: input,
-                                       layout: layout,
                                        sender: sender,
                                        store: store,
                                        readOnly: readOnly,
@@ -225,7 +224,6 @@ struct LiveProjectedSceneView: View {
 private struct LiveProjectedInputView: View {
     let request: PresentedRequest
     let input: ProjectedInput
-    let layout: InputLayout
     let sender: AdmittedSenderProjection
     let store: LivePresentationStore
     let readOnly: Bool
@@ -352,14 +350,11 @@ private struct LiveProjectedInputView: View {
             .modifier(AnswerFieldStyle(colors: detailColors))
             .accessibilityLabel(input.label.rawValue)
             .accessibilityIdentifier("request-input-" + input.id.rawValue)
-            .focused($focusedReplyActionID, equals: target.actionIdentifier)
+            .focused($focusedReplyActionID, equals: target.actionID)
             .onChange(of: focusedReplyActionID) { _, focused in
-                if focused == target.actionIdentifier {
-                    NativePushedViewCoordinator.shared.replyEditorFocusChanged(true,
-                                                                               resetActivity: true)
-                    activatePassivePushContent()
-                }
-                guard focused == target.actionIdentifier else { return }
+                guard focused == target.actionID else { return }
+                NativePushedViewCoordinator.shared.replyEditorFocusChanged(true, resetActivity: true)
+                activatePassivePushContent()
                 onLocalReplyInteraction()
                 openReplyEditor(target)
             }
@@ -687,32 +682,36 @@ struct InformationalSeenControl: View {
     var acknowledges = false
     let sendDisabled: Bool
     let textColor: Color
-    let secondaryTextColor: Color
     let onSeen: () -> Void
 
     @Environment(\.harklightSubmissionDisplay) private var submission
     @Environment(\.harklightDisplayedSeenStage) private var displayedStage
-    @Environment(\.colorScheme) private var colorScheme
 
     private var seenActionPresentation: SeenActionPresentation {
         SeenActionPresentation(status: status)
     }
 
-    /// The Seen button while its send is in flight: a spinner in place.
-    private var sendingSeenButton: some View {
-        Button {} label: {
-            HStack(spacing: 8) {
-                SubmissionStatusMark(state: .sending, tint: textColor)
-                Text(acknowledges ? "Acknowledge" : "Seen")
-            }
-            .font(.body.weight(.semibold))
-            .foregroundStyle(textColor)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 6)
+    private func seenButton<Content: View>(action: @escaping () -> Void,
+                                           @ViewBuilder label: () -> Content) -> some View {
+        Button(action: action) {
+            label()
+                .font(.body.weight(.semibold))
+                .foregroundStyle(textColor)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 6)
         }
         .buttonStyle(.glass)
         .controlSize(.large)
         .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var sendingSeenButton: some View {
+        seenButton(action: {}) {
+            HStack(spacing: 8) {
+                SubmissionStatusMark(state: .sending, tint: textColor)
+                Text(acknowledges ? "Acknowledge" : "Seen")
+            }
+        }
         .disabled(true)
         .accessibilityLabel(acknowledges ? "Acknowledgment, sending" : "Seen, sending")
         .accessibilityIdentifier("request-seen-action")
@@ -760,37 +759,23 @@ struct InformationalSeenControl: View {
                     sendingSeenButton
                 case .available where submission.isFailed(.seen), .pending where submission.isFailed(.seen):
                     // It did not go through: the button itself offers Retry.
-                    Button(action: submission.retryAction(.seen) ?? onSeen) {
+                    seenButton(action: submission.retryAction(.seen) ?? onSeen) {
                         Label {
                             Text(acknowledges ? "Acknowledge" : "Seen")
                         } icon: {
                             SubmissionStatusMark(state: .failed, tint: textColor)
                         }
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(textColor)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 6)
                     }
-                    .buttonStyle(.glass)
-                    .controlSize(.large)
-                    .fixedSize(horizontal: true, vertical: false)
                     .disabled(submission.retryAction(.seen) == nil && sendDisabled)
                     .answerMorph(acknowledges, idleID: "seen")
                     .accessibilityLabel(acknowledges ? "Retry Acknowledgment" : "Retry Seen")
                     .accessibilityValue("Did not send")
                     .accessibilityIdentifier("request-seen-action")
                 case .available:
-                    Button(action: onSeen) {
+                    seenButton(action: onSeen) {
                         Label(acknowledges ? "Acknowledge" : "Seen",
                               systemImage: acknowledges ? "checkmark" : "eye")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(textColor)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 6)
                     }
-                    .buttonStyle(.glass)
-                    .controlSize(.large)
-                    .fixedSize(horizontal: true, vertical: false)
                     .disabled(sendDisabled)
                     .answerMorph(acknowledges, idleID: "seen")
                     .accessibilityLabel(Text(acknowledges ? "Acknowledge" : seenActionPresentation.accessibilityLabel))
@@ -930,14 +915,6 @@ struct LiveCompatibilityActions: View {
             .compatibility.textByActionID[action.id]?.rawValue ?? "").isEmpty
     }
 
-    private var seenActionPresentation: SeenActionPresentation {
-        SeenActionPresentation(status: request.informationalSeenStatus ?? .available)
-    }
-
-    private var seenActionIsComplete: Bool {
-        localExample?.localSeenSelected == true || seenActionPresentation.isCompleted
-    }
-
     private func activate(_ action: ProjectedAction) {
         withAnimation(.smooth(duration: 0.25), completionCriteria: .logicallyComplete) {
             if let localReplyDraftSession {
@@ -1032,7 +1009,6 @@ struct LiveCompatibilityActions: View {
                 acknowledges: store.usesAcknowledgement,
                 sendDisabled: sendDisabled,
                 textColor: detailColors.text,
-                secondaryTextColor: detailColors.secondary,
                 onSeen: {
                     guard seenStatus == .available, let action = actions.first else { return }
                     if let onSeen {
@@ -1048,7 +1024,7 @@ struct LiveCompatibilityActions: View {
                     Text(action.label.rawValue)
                 }
             }
-        } else if seenActionIsComplete {
+        } else if localExample?.localSeenSelected == true {
             // A seen item carries no mark.
             EmptyView()
         } else {
@@ -1326,16 +1302,10 @@ private struct NoCommentChoiceRow: View {
 }
 
 struct FailedResponseDialogCopyContent: Equatable {
-    static let buttonAccessibilityIdentifier = "failed-response-copy"
-
     let summary: String
     let detail: String
 
     var text: String { "\(summary)\n\n\(detail)" }
-
-    func copy(using action: (String) -> Void) {
-        action(text)
-    }
 }
 
 struct FailedResponseDialog: View {
@@ -1377,7 +1347,7 @@ struct FailedResponseDialog: View {
                     .font(.headline)
                     .accessibilityIdentifier("\(accessibilityPrefix)-title")
                 Spacer(minLength: 8)
-                Button("Copy") { copyContent.copy(using: onCopy) }
+                Button("Copy") { onCopy(copyContent.text) }
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("\(accessibilityPrefix)-copy")
                 if let onRetry {

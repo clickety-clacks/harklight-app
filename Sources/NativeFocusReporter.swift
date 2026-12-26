@@ -29,12 +29,9 @@ final class NativeFocusReporter {
     private var selectionFocus: FocusReport = .inbox
     private var reportTransportID: UUID?
     private var readyTransportID: UUID?
-    private var unsupportedTransportID: UUID?
     private var lastReportedFocus: FocusReport?
     private var reportHandlerGeneration = UUID()
     private var reportHandler: ReportHandler?
-
-    init() {}
 
     func installReportHandler(for transportID: UUID?, handler: ReportHandler?) {
         cancelPendingReport()
@@ -42,7 +39,6 @@ final class NativeFocusReporter {
         reportHandler = handler
         reportTransportID = handler == nil ? nil : transportID
         readyTransportID = nil
-        unsupportedTransportID = nil
         lastReportedFocus = nil
         reportDeliveryTask = nil
         reportHandlerGeneration = UUID()
@@ -174,19 +170,11 @@ final class NativeFocusReporter {
         }
     }
 
-    func relaySessionDoesNotSupportFocus(_ transportID: UUID) {
-        guard reportTransportID == transportID,
-              readyTransportID == transportID else { return }
-        unsupportedTransportID = transportID
-    }
-
     func accountConnectionWillBeRemoved(sendSignedOut: Bool = true) async {
         cancelPendingReport()
         pendingReportRestoreFocus = nil
         NativePushedViewCoordinator.shared.accountConnectionWillBeRemoved()
         if sendSignedOut, let transportID = reportTransportID,
-           readyTransportID == transportID,
-           unsupportedTransportID != transportID,
            let delivery = enqueue(.signedOut, transportID: transportID) {
             lastReportedFocus = .signedOut
             await delivery.value
@@ -252,9 +240,7 @@ final class NativeFocusReporter {
 
     @discardableResult
     private func enqueue(_ report: FocusReport?, transportID: UUID) -> Task<Void, Never>? {
-        guard let reportHandler,
-              readyTransportID == transportID,
-              unsupportedTransportID != transportID else { return nil }
+        guard let reportHandler, readyTransportID == transportID else { return nil }
         let handlerGeneration = reportHandlerGeneration
         let previousDelivery = reportDeliveryTask
         let delivery = Task.detached { [weak self] in
@@ -273,7 +259,6 @@ final class NativeFocusReporter {
         (report == nil || report == .signedOut || reportsVisiblePresentation) &&
         reportHandlerGeneration == generation &&
         reportTransportID == transportID &&
-        readyTransportID == transportID &&
-        unsupportedTransportID != transportID
+        readyTransportID == transportID
     }
 }

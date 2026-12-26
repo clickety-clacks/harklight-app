@@ -112,9 +112,6 @@ struct NativeRelayRefreshResult: Equatable, Sendable {
             confirmedTransportAttemptID == transportAttemptID
     }
 
-    // No pending registration is not proof of notification permission/delivery.
-    var completedWithoutError: Bool { relayConfirmed && pushRegistration != .unconfirmed }
-
     @MainActor
     static func afterConfirmedRelay(
         context: ProfileContext? = nil,
@@ -139,28 +136,6 @@ struct NativeForegroundConnectProgress: Equatable, Sendable {
         case notChecked = "not_checked"
         case passed
         case failed
-    }
-
-    enum TerminalReason: String, Equatable, Sendable {
-        case confirmed = "foreground_confirmed"
-        case connectionNotConfirmed = "connection_not_confirmed"
-        case deadlineExceeded = "foreground_deadline"
-        case cancelled
-        case generationInvalidated = "generation_invalidated"
-        case profileContextChanged = "profile_context_changed"
-        case relayContextUnconfirmed = "relay_context_unconfirmed"
-
-        var journalValue: NativeDiagnosticTerminalReason {
-            switch self {
-            case .confirmed: .confirmed
-            case .connectionNotConfirmed: .connectionNotConfirmed
-            case .deadlineExceeded: .deadlineExceeded
-            case .cancelled: .cancelled
-            case .generationInvalidated: .generationInvalidated
-            case .profileContextChanged: .profileContextChanged
-            case .relayContextUnconfirmed: .relayContextUnconfirmed
-            }
-        }
     }
 
     enum Stage: Equatable, Sendable {
@@ -195,7 +170,7 @@ struct NativeForegroundConnectProgress: Equatable, Sendable {
         let generationValidation: Validation
         let profileContextValidation: Validation
         let relayContextValidation: Validation
-        let terminalReason: TerminalReason?
+        let terminalReason: NativeDiagnosticTerminalReason?
     }
 
     enum FailureClass: Equatable, Sendable {
@@ -240,7 +215,7 @@ struct NativeForegroundConnectProgress: Equatable, Sendable {
     var generationValidation: Validation = .notChecked
     var profileContextValidation: Validation = .notChecked
     var relayContextValidation: Validation = .notChecked
-    var terminalReason: TerminalReason? = nil
+    var terminalReason: NativeDiagnosticTerminalReason? = nil
 
     private var observedCauseText: String {
         if let observedErrorMessage, !observedErrorMessage.isEmpty {
@@ -287,22 +262,13 @@ struct NativeForegroundOperationDiagnostic: Equatable, Sendable {
     let senderID: String
     let messageID: String
     let requestRevision: UInt64?
-    let receiptState: String
+    var receiptState: String
 
     init(submission: Submission, receiptState: String) {
         operationID = submission.operationID
         senderID = submission.requestKey.senderID.rawValue
         messageID = submission.requestKey.messageID.rawValue
         requestRevision = submission.requestRevision
-        self.receiptState = receiptState
-    }
-
-    init(operationID: UUID, senderID: String, messageID: String,
-         requestRevision: UInt64?, receiptState: String) {
-        self.operationID = operationID
-        self.senderID = senderID
-        self.messageID = messageID
-        self.requestRevision = requestRevision
         self.receiptState = receiptState
     }
 }
@@ -326,29 +292,12 @@ struct NativeForegroundConnectDiagnostic: Equatable, Sendable {
 
     private static let mainExecutableSHA256 = executableSHA256(for: Bundle.main.executableURL)
 
-    init(progress: NativeForegroundConnectProgress,
-         operationSnapshot: NativeForegroundOperationSnapshot,
-         appVersion: String,
-         buildNumber: String,
-         executableSHA256: String = "unavailable") {
+    init(progress: NativeForegroundConnectProgress, operationSnapshot: NativeForegroundOperationSnapshot) {
         self.progress = progress
         self.operationSnapshot = operationSnapshot
-        self.appVersion = appVersion
-        self.buildNumber = buildNumber
-        self.executableSHA256 = executableSHA256
-    }
-
-    init(progress: NativeForegroundConnectProgress,
-         operationSnapshot: NativeForegroundOperationSnapshot,
-         bundle: Bundle = .main) {
-        let executableSHA256 = bundle.bundleURL.standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL
-            ? Self.mainExecutableSHA256
-            : Self.executableSHA256(for: bundle.executableURL)
-        self.init(progress: progress,
-                  operationSnapshot: operationSnapshot,
-                  appVersion: Self.bundleValue("CFBundleShortVersionString", bundle: bundle),
-                  buildNumber: Self.bundleValue("CFBundleVersion", bundle: bundle),
-                  executableSHA256: executableSHA256)
+        executableSHA256 = Self.mainExecutableSHA256
+        appVersion = Self.bundleValue("CFBundleShortVersionString")
+        buildNumber = Self.bundleValue("CFBundleVersion")
     }
 
     var shareText: String {
@@ -360,12 +309,7 @@ struct NativeForegroundConnectDiagnostic: Equatable, Sendable {
         case .timedOut: outcome = "timed_out"
         case .confirmed: outcome = "confirmed"
         }
-        let issue: String
-        switch progress.issue {
-        case .serverTrustRejected: issue = "server_trust_rejected"
-        case .clientIdentityChallengeRejected: issue = "client_identity_challenge_rejected"
-        case nil: issue = "none_observed"
-        }
+        let issue = Self.issueValue(progress.issue)
         let terminal = progress.terminalReason?.rawValue ?? "none_observed"
         let failure = Self.failureValue(progress.failureClass, details: progress.errorDetails)
         var lines = [
@@ -416,8 +360,8 @@ struct NativeForegroundConnectDiagnostic: Equatable, Sendable {
         return lines.joined(separator: "\n")
     }
 
-    private static func bundleValue(_ key: String, bundle: Bundle) -> String {
-        guard let value = bundle.object(forInfoDictionaryKey: key) as? String,
+    static func bundleValue(_ key: String) -> String {
+        guard let value = Bundle.main.object(forInfoDictionaryKey: key) as? String,
               !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "unavailable" }
         return value
     }
@@ -454,7 +398,6 @@ final class ForegroundConnectProgressTracker {
     private struct Attempt {
         let id: UUID
         let onProgress: @MainActor (NativeForegroundConnectProgress) -> Void
-        var progress: NativeForegroundConnectProgress
     }
 
     private var attempt: Attempt?
@@ -512,7 +455,7 @@ final class ForegroundConnectProgressTracker {
         progress.failureClass = nil
         progress.errorDetails = nil
         progress.outcome = .connecting
-        attempt = Attempt(id: id, onProgress: onProgress, progress: progress)
+        attempt = Attempt(id: id, onProgress: onProgress)
         onBegin(id)
         onProgress(progress)
         let connected = await operation()
@@ -520,13 +463,8 @@ final class ForegroundConnectProgressTracker {
         return progress
     }
 
-    func finishWithoutAttempt(confirmed: Bool) -> NativeForegroundConnectProgress {
-        finishWithoutAttempt(confirmed: confirmed,
-                             terminalReason: confirmed ? .confirmed : .connectionNotConfirmed)
-    }
-
     func finishWithoutAttempt(confirmed: Bool,
-                              terminalReason: NativeForegroundConnectProgress.TerminalReason) -> NativeForegroundConnectProgress {
+                              terminalReason: NativeDiagnosticTerminalReason) -> NativeForegroundConnectProgress {
         guard attempt == nil else { return progress }
         acceptsEvents = false
         progress.outcome = confirmed ? .confirmed : .incomplete
@@ -566,10 +504,7 @@ final class ForegroundConnectProgressTracker {
     }
 
     private func publishProgress() {
-        guard var active = attempt else { return }
-        active.progress = progress
-        attempt = active
-        active.onProgress(progress)
+        attempt?.onProgress(progress)
     }
 
     private func finish(_ id: UUID, connected: Bool) {
@@ -1728,15 +1663,8 @@ final class NativeRelayLifecycle {
         await v2Task?.value
     }
 
-    /// APNs data is a wake hint only. The payload cannot choose account,
-    /// sender, message, cursor, operation or answer.
-    @discardableResult
     /// Whether the relay is currently configured for this account context.
     func isActive(for expected: ProfileContext) -> Bool { context == expected }
-
-    func refreshFromTrustedRelay() async -> Bool {
-        return await refreshResultFromTrustedRelay().relayConfirmed
-    }
 
     func refreshResultFromTrustedRelay(checkBlockedPush: Bool = false) async -> NativeRelayRefreshResult {
         if checkBlockedPush {
@@ -1888,7 +1816,7 @@ final class NativeRelayLifecycle {
         let transition: NativeDiagnosticTransition = timedOut ? .timedOut :
             (confirmed ? .completed : (cancelled ? .cancelled : .failed))
         let terminalReason = confirmed ? NativeDiagnosticTerminalReason.confirmed :
-            progress.terminalReason?.journalValue
+            progress.terminalReason
 
         return [
             NativeClientDiagnosticEvent(area: .connection, phase: .foregroundGenerationValidation,
@@ -2022,7 +1950,7 @@ final class NativeRelayLifecycle {
         }
         recordDiagnostic(.connection, .approvedConnection, transition,
                          causeCode: result.failureClass?.diagnosticValue,
-                         terminalReason: result.terminalReason?.journalValue,
+                         terminalReason: result.terminalReason,
                          attemptID: result.attemptID ?? activeTransportAttemptID,
                          receipt: nil)
         await progressDelivery?.value
@@ -2049,16 +1977,13 @@ final class NativeRelayLifecycle {
         let (snapshot, failures) = await Task.detached(priority: .utility) {
             var failures: [NativeClientDiagnosticEvent] = []
             let operations = initialOperations.values.map { initial in
-                let unknown = NativeForegroundOperationDiagnostic(operationID: initial.operationID,
-                    senderID: initial.senderID, messageID: initial.messageID,
-                    requestRevision: initial.requestRevision, receiptState: "unknown_after_attempt")
-                guard let intentID = intentIDs[initial.operationID] else { return unknown }
+                var operation = initial
+                operation.receiptState = "unknown_after_attempt"
+                guard let intentID = intentIDs[initial.operationID] else { return operation }
                 do {
-                    guard let submission = try store.lookupIntent(intentID, context: expected) else { return unknown }
-                    return NativeForegroundOperationDiagnostic(operationID: initial.operationID,
-                        senderID: initial.senderID, messageID: initial.messageID,
-                        requestRevision: initial.requestRevision,
-                        receiptState: Self.receiptState(for: submission.disposition))
+                    if let submission = try store.lookupIntent(intentID, context: expected) {
+                        operation.receiptState = Self.receiptState(for: submission.disposition)
+                    }
                 } catch {
                     failures.append(NativeClientDiagnosticEvent(area: .localStore, phase: .projectionRefresh,
                         transition: NativeDiagnosticCauseCode.failureTransition(for: error),
@@ -2066,8 +1991,8 @@ final class NativeRelayLifecycle {
                         attemptID: transportAttemptID, transportAttemptID: transportAttemptID,
                         operationID: initial.operationID, requestRevision: initial.requestRevision,
                         receiptState: .unknown))
-                    return unknown
                 }
+                return operation
             }.sorted { $0.operationID.uuidString < $1.operationID.uuidString }
             return (NativeForegroundOperationSnapshot(available: true, operations: operations), failures)
         }.value

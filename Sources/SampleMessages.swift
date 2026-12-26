@@ -101,7 +101,8 @@ final class SampleResponse {
         guard let request = viewModel.request(for: key) else { return nil }
         var statusParts: [String] = []
         if viewModel.hasAcceptedUpdate(for: key) { statusParts.append("Updated") }
-        statusParts.append(viewModel.isRetracted(key)
+        let retracted = viewModel.isRetracted(key)
+        statusParts.append(retracted
             ? "Retracted"
             : String(localized: LiveLifecycleTitle(request.lifecycleStatus).label))
         if request.answerNotDelivered { statusParts.append("Answer not delivered") }
@@ -109,39 +110,19 @@ final class SampleResponse {
            seen != .available, !localSeenSelected {
             statusParts.append(LiveRequestDetail.informationalSeenText(seen))
         }
-        let hasUnconfirmedOutcome = request.intentReceipt != nil &&
-            request.receiptFacts?.ownOutcome == .unconfirmed &&
-            request.lifecycleStatus != .pending
-        let serverReportedFinalResponse = request.inboxStateIsCurrent &&
-            (request.lifecycleStatus == .answered || request.lifecycleStatus == .noComment)
-        let hasAcceptedOwnSubmission = request.receiptFacts?.ownOutcome == .accepted
-        let receiptStatus = request.answerNotDelivered ? .some(.failed) :
-            InboxRequestRow.responseReceiptStatus(
-            request.intentReceipt,
-            hasUnconfirmedOutcome: hasUnconfirmedOutcome,
-            serverReportedFinalResponse: serverReportedFinalResponse,
-            hasAcceptedOwnSubmission: hasAcceptedOwnSubmission)
+        let response = InboxResponseState(request)
         let localStatus: String?
-        if serverReportedFinalResponse {
+        if response.serverReportedFinalResponse {
             localStatus = nil
         } else if request.answerNotDelivered {
             localStatus = "Answer not delivered"
-        } else if receiptStatus == .failed {
-            if hasUnconfirmedOutcome {
+        } else if response.receiptStatus == .failed {
+            if response.hasUnconfirmedOutcome {
                 localStatus = "Submission unconfirmed · saved draft retained"
             } else if request.noCommentUnavailable {
                 localStatus = "No comment was not accepted"
             } else {
-                switch request.intentReceipt?.localState {
-                case .some(.refusedByRetraction): localStatus = "This message was retracted."
-                case .some(.terminalUnconfirmed): localStatus = "Submission unconfirmed · saved draft retained"
-                case .some(.notDelivered): localStatus = "Answer not delivered"
-                case .some(.refusedClosed): localStatus = "This message was closed."
-                case .some(.refusedNotFound): localStatus = "This request is no longer available"
-                case .some(.unsupported): localStatus = "No comment was not accepted"
-                case .some(.repairRequired): localStatus = "Answer needs recovery"
-                default: localStatus = "Answer not delivered"
-                }
+                localStatus = request.intentReceipt?.localState.inboxStatusText ?? "Answer not delivered"
             }
         } else if finished {
             localStatus = noCommentSelected
@@ -164,7 +145,7 @@ final class SampleResponse {
             status: statusParts.joined(separator: " · "),
             bodyText: request.body?.rawValue,
             symbol: message.kind.symbol,
-            isResolved: request.answerNotDelivered || receiptStatus == .failed ? false : request.isResolved,
+            isResolved: request.isResolved && response.receiptStatus != .failed,
             createdAt: request.createdAt,
             isLocalExample: true, localStatus: localStatus,
             informationalSeenStatus: request.informationalSeenStatus,
@@ -172,10 +153,9 @@ final class SampleResponse {
             declaredMessageKind: request.messageKind,
             canNoComment: canDeclineLocally && request.informationalSeenStatus == nil,
             localSeenSelected: localSeenSelected,
-            hasUserAction: finished || receiptStatus == .pendingOrAccepted ||
-                request.lifecycleStatus == .answered || request.lifecycleStatus == .noComment,
-            hasFailedResponse: receiptStatus == .failed,
-            isRetracted: viewModel.isRetracted(key),
+            hasUserAction: finished || response.hasUserAction,
+            hasFailedResponse: response.receiptStatus == .failed,
+            isRetracted: retracted,
             chatUnread: message.hasChat ? message.chatUnread && !chatRead : nil,
             initials: message.initials,
             emphasis: emphasis,
@@ -438,14 +418,13 @@ final class SampleLibrary {
     private(set) var fixture: SampleFixtureDomain?
     private(set) var loadError: String?
     private(set) var responses: [String: SampleResponse] = [:]
-    private var reorderedIDs: [String] = []
     var selectedID: String?
     var lastViewedID: String?
 
     var messages: [SampleMessage] {
         guard let fixture else { return [] }
         let catalog = Dictionary(uniqueKeysWithValues: SampleCatalog.messages.map { ($0.id, $0) })
-        let projected = fixture.viewModel.presentation.requests.compactMap { request -> SampleMessage? in
+        return fixture.viewModel.presentation.requests.compactMap { request -> SampleMessage? in
             guard let metadata = catalog[request.key.messageID.rawValue] else { return nil }
             return SampleMessage(id: request.key.messageID.rawValue, kind: metadata.kind,
                 sender: metadata.sender, initials: metadata.initials,
@@ -456,9 +435,6 @@ final class SampleLibrary {
                 declaredMessageType: metadata.declaredMessageType,
                 declaredMessageKind: metadata.declaredMessageKind)
         }
-        guard !reorderedIDs.isEmpty else { return projected }
-        let byID = Dictionary(uniqueKeysWithValues: projected.map { ($0.id, $0) })
-        return reorderedIDs.compactMap { byID[$0] }
     }
 
     func populate() {
@@ -502,19 +478,6 @@ final class SampleLibrary {
             lastViewedID = id
             if let response = responses[id] { fixture?.viewModel.selectRequest(response.key) }
         }
-    }
-
-    func neighbor(of id: String, direction: Int) -> SampleMessage? {
-        guard let index = messages.firstIndex(where: { $0.id == id }),
-              messages.indices.contains(index + direction) else { return nil }
-        return messages[index + direction]
-    }
-
-    func demonstrateReorder() {
-        guard messages.count > 1 else { return }
-        let ids = messages.map(\.id)
-        reorderedIDs = Array(ids.dropFirst()) + [ids[0]]
-        // Selection remains identity-bound even when its position changes.
     }
 }
 
