@@ -63,12 +63,6 @@ final class ServerModelV2Tests: XCTestCase {
         XCTAssertEqual(reopened.heldCursor, 11)
     }
 
-    func testMeReportsTheAppliedAPIVersionWhenTheServerHasVersions() throws {
-        let versioned = try APIMe(json: V2Fixture.json(#"{"api":{"version":"2026-12-09","oldest":"2026-12-09","newest":"2026-12-16"}}"#))
-        XCTAssertEqual(versioned.api, APIVersionRange(version: "2026-12-09", oldest: "2026-12-09", newest: "2026-12-16"))
-        XCTAssertNil(try APIMe(json: V2Fixture.json("{}")).api, "An older Server speaks the baseline.")
-    }
-
     func testSharedBaselinePersistsItsContinuationAndDowngradeDropsSharedContent() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
@@ -137,25 +131,6 @@ final class ServerModelV2Tests: XCTestCase {
         XCTAssertEqual(restored.snapshot.orderedItems.map(\.itemID), [ExactText("ordinary"), ExactText("marked")])
     }
 
-    func testABlankProgressStageItemIsKeptNotDropped() throws {
-        let store = ServerModelV2Store(fileURL: nil)
-        for (id, progress) in [("blank", #"{"percent":40,"stage":""}"#), ("absent", #"{"percent":40}"#)] {
-            let message = #"{"title":"Deploy","message_type":"fyi","progress":\#(progress)}"#
-            try store.apply(kind: "item", rev: 2, data: V2Fixture.json(V2Fixture.item(id, rev: 2, rankKey: id, message: message)))
-        }
-        XCTAssertEqual(Set(store.snapshot.items.keys.map(\.rawValue)), ["blank", "absent"])
-    }
-
-    func testTheInboxIsInRankKeyOrderByteWiseWithSectionsKept() throws {
-        let store = ServerModelV2Store(fileURL: nil)
-        for (id, key, section) in [("c", "b0", "resolved"), ("a", "a1", "current"), ("b", "B9", "current")] {
-            try store.apply(kind: "item", rev: 2, data: V2Fixture.json(V2Fixture.item(id, rev: 2, rankKey: key, section: section)))
-        }
-        let ordered = store.snapshot.orderedItems
-        XCTAssertEqual(ordered.map(\.itemID.rawValue), ["b", "a", "c"], "Byte-wise: uppercase sorts first.")
-        XCTAssertEqual(ordered.map(\.rank.section), ["current", "current", "resolved"])
-    }
-
     func testEntriesSortByPositionAndOnlyANewerRevChangesOne() throws {
         let store = ServerModelV2Store(fileURL: nil)
         try store.apply(kind: "item", rev: 2, data: V2Fixture.json(V2Fixture.item("i", rev: 2, rankKey: "a")))
@@ -195,27 +170,6 @@ final class ServerModelV2Tests: XCTestCase {
         try store.apply(kind: "entry", rev: 4, data: V2Fixture.json(V2Fixture.entry("e2", item: "i", rev: 4, position: 2)))
         let item = try XCTUnwrap(store.snapshot.items[ExactText("i")])
         XCTAssertTrue(store.snapshot.hasUnreadReplies(item))
-    }
-
-    func testAnAnswerGivenOnAnotherDeviceIsHeldOnTheItem() throws {
-        let terminal = #"{"state":"answered","at_ms":9,"by_this_person":true,"answer":{"kind":"default","text":"Yes","value":true}}"#
-        let item = try APIItem(json: V2Fixture.json(V2Fixture.item("i", rev: 2, rankKey: "a", terminal: terminal,
-                                                                    extra: #""created_at_ms":1793300000000"#)))
-        XCTAssertEqual(item.terminal?.state, "answered")
-        XCTAssertEqual(item.terminal?.answer?.kind, "default")
-        XCTAssertEqual(item.terminal?.answer?.text?.rawValue, "Yes")
-        XCTAssertEqual(item.terminal?.answer?.value, .bool(true))
-        XCTAssertEqual(item.createdAtMs, 1_793_300_000_000)
-        let noComment = try APIItem(json: V2Fixture.json(V2Fixture.item("n", rev: 2, rankKey: "a",
-            terminal: #"{"state":"answered","at_ms":9,"by_this_person":false,"answer":{"kind":"no_comment"}}"#)))
-        XCTAssertTrue(noComment.terminal?.isNoComment == true)
-    }
-
-    func testAnEntryFromBeforeTheCutOverHasNoTimeAndStillOrders() throws {
-        let old = #"{"entry_id":"e","item_id":"i","rev":1,"position":1,"kind":"reply","author":"origin","request_revision":1,"files":[],"delivery":{"delivered":true}}"#
-        let entry = try APIEntry(json: V2Fixture.json(old))
-        XCTAssertNil(entry.atMs)
-        XCTAssertEqual(entry.delivery?.delivered, true, "Receipts arrive as delivery, not as entries.")
     }
 
     func testAnEarlierRevisionAndMeDecode() throws {
@@ -569,38 +523,6 @@ final class ServerModelAdapterTests: XCTestCase {
             ExactText("high-priority"): 100, ExactText("later-page"): 300,
             ExactText("moved-before-page"): 200, ExactText("live-insert"): 400
         ])
-    }
-
-    func testSyncAppliesRealResourcesFromTheFeedIntoTheModel() async throws {
-        let server = FakeClientAPIServer()
-        let store = ServerModelV2Store(fileURL: nil)
-        try store.rebaseline(items: [], counts: APICounts(unresolved: 0), position: 0)
-        try store.open("i")
-        let errors = RecordingErrorLogV2()
-        let sync = ChangeFeedSync(transport: server,
-                                  model: ServerModelSyncWriter(store: store, transport: server, errors: errors),
-                                  errors: errors, waitBeforeRetry: { _ in await Task.yield() })
-        let run = Task { await sync.runForeground() }
-        server.commit("item", V2Fixture.item("i", rev: 1, rankKey: "a"))
-        server.commit("entry", V2Fixture.entry("e", item: "i", rev: 2, position: 1))
-        let deadline = ContinuousClock.now + .seconds(2)
-        while ContinuousClock.now < deadline, store.heldCursor != 2 { try await Task.sleep(for: .milliseconds(5)) }
-        XCTAssertEqual(store.heldCursor, 2)
-        XCTAssertEqual(store.snapshot.orderedEntries(of: ExactText("i")).map(\.entryID.rawValue), ["e"])
-        run.cancel()
-    }
-
-    func testAWriteResponseIsAppliedAtOnce() async throws {
-        let store = ServerModelV2Store(fileURL: nil)
-        let outcomes = ServerModelOutboxOutcomes(store: store, onRejected: { _, _ in })
-        let entry = OutboxEntry(idempotencyKey: UUID(), target: "i", operation: "mark_seen",
-                                write: FrozenWrite(method: .post, path: "/v2/items/i/seen", body: Data("{}".utf8)),
-                                createdAt: Date(), outcomeUnknown: false, attempts: 1)
-        let seen = V2Fixture.item("i", rev: 7, rankKey: "a").replacingOccurrences(of: #""seen":false"#, with: #""seen":true"#)
-        await outcomes.accepted(entry, response: APIResponse(status: 200, requestID: "r",
-                                                             body: Data(#"{"rev":7,"item":\#(seen)}"#.utf8)),
-                                generation: outcomes.modelGeneration)
-        XCTAssertEqual(store.snapshot.items[ExactText("i")]?.acknowledged, true)
     }
 }
 

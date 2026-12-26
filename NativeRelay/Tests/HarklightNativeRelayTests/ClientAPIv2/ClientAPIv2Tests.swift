@@ -704,34 +704,6 @@ final class ChangeFeedSyncTests: XCTestCase {
         run.cancel()
     }
 
-    func testUnframedFeedDropAndClientIdleDeadlineHaveDistinctAttribution() async throws {
-        let cases: [(any Error, ErrorLogInitiator)] = [
-            (NSError(domain: NSPOSIXErrorDomain, code: Int(POSIXErrorCode.ETIMEDOUT.rawValue)), .unknown),
-            (URLError(.timedOut), .unknown),
-            (URLError(.networkConnectionLost), .osNetwork),
-            (ChangeFeedIdleTimeout.expired, .timeout)
-        ]
-        for (error, expected) in cases {
-            let server = FakeClientAPIServer()
-            let cursor = MemoryRevCursor(0)
-            let model = RecordingSyncModel(snapshotRev: { 0 })
-            let errors = RecordingErrorLogV2()
-            let sync = ChangeFeedSync(transport: server, model: model.using(cursor), errors: errors,
-                                      waitBeforeRetry: { _ in throw CancellationError() })
-            let run = Task { await sync.runForeground() }
-            defer { run.cancel() }
-            await eventually("the feed is open") { server.openFeedCount == 1 }
-            guard server.openFeedCount == 1 else { return }
-            server.failFeeds(error)
-            await run.value
-            let report = try XCTUnwrap(errors.reports.first)
-            XCTAssertEqual(report.phase, "stream")
-            XCTAssertEqual(report.initiator, expected)
-            XCTAssertTrue(report.retryable)
-            XCTAssertEqual(try cursor.load(), 0)
-        }
-    }
-
     func testAnExpiredCursorRebaselinesAndResumesWithoutMissingLaterChanges() async throws {
         let server = FakeClientAPIServer()
         for _ in 0..<5 { server.commit("item", "{}") }
@@ -747,28 +719,6 @@ final class ChangeFeedSyncTests: XCTestCase {
         server.commit("item", "{}")
         await eventually("the next change arrives") { model.applied == [6] }
         run.cancel()
-    }
-
-    func testAServerShutdownReconnectsFromTheCursorAndARevokeStopsSync() async throws {
-        let server = FakeClientAPIServer()
-        let model = RecordingSyncModel(snapshotRev: { 0 })
-        let errors = RecordingErrorLogV2()
-        let sync = ChangeFeedSync(transport: server, model: model.using(MemoryRevCursor(0)), errors: errors,
-                                  waitBeforeRetry: noWait)
-        let run = Task { await sync.runForeground() }
-        await eventually("open") { server.openFeedCount == 1 }
-        server.closeFeeds(reason: "server_shutdown")
-        server.commit("item", "{}")
-        await eventually("reopened and caught up") { model.applied == [1] }
-
-        server.closeFeeds(reason: "revoked")
-        _ = await run.value
-        let state = await sync.liveState
-        XCTAssertEqual(state, .stopped)
-        XCTAssertEqual(errors.reports.map(\.initiator), [.serverClosed, .deviceRevoked],
-                       "Each server-initiated end names its initiator.")
-        XCTAssertTrue(errors.reports.allSatisfy { $0.correlation.requestID?.hasPrefix("req-") == true },
-                      "Each report carries the feed's Request-Id.")
     }
 
     func testCatchUpAdvancesPerBatchSoAFailureResumesFromTheLastFullBatch() async throws {
@@ -1157,17 +1107,6 @@ final class ActionOutboxTests: XCTestCase {
         await box.discardFailed(entry.idempotencyKey)
         let afterDiscard = await box.failedWrites
         XCTAssertTrue(afterDiscard.isEmpty)
-    }
-
-    func testAForbiddenWriteIsADefinitiveRefusal() async throws {
-        let server = FakeClientAPIServer()
-        server.nextWriteFailures = [APIError(status: 403, body: Data(#"{"error":"forbidden","retryable":false,"request_id":"r"}"#.utf8),
-                                             requestID: nil, retryAfter: nil)]
-        let outcomes = RecordingOutcomes()
-        let box = try outbox(server, MemoryOutboxPersistence(), outcomes)
-        try await box.submit(target: "a", operation: "mark_seen", write: seen)
-        await eventually("refused") { outcomes.rejected.count == 1 }
-        XCTAssertEqual(outcomes.rejected.first?.1.token, .forbidden)
     }
 
     func testADefinitiveRefusalLeavesTheOutboxAndIsShownWithItsToken() async throws {

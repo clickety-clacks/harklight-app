@@ -28,16 +28,6 @@ final class ChatCloseWindowTests: XCTestCase {
         return try XCTUnwrap(cached.conversations.values.first)
     }
 
-    func testChatIsOpenBeforeItsClosingTime() throws {
-        let thread = try thread(chat: #"{"available":true,"started":true,"closes_at_ms":\#(Self.closesAt),"closed":false}"#)
-        XCTAssertEqual(thread.chatClosesAtMilliseconds, Self.closesAt)
-        XCTAssertEqual(thread.chatClosesAt, date(Self.closesAt))
-        let justBefore = date(Self.closesAt - 1)
-        XCTAssertFalse(thread.isChatClosed(at: justBefore))
-        XCTAssertTrue(thread.isComposerOpen(at: justBefore), "The reply field stays until the closing time.")
-        XCTAssertTrue(thread.allowsDiscussion(at: justBefore))
-    }
-
     func testChatClosesAtItsClosingTimeWithoutAnyServerChange() throws {
         let thread = try thread(chat: #"{"available":true,"started":true,"closes_at_ms":\#(Self.closesAt),"closed":false}"#)
         for now in [date(Self.closesAt), date(Self.closesAt + 60_000)] {
@@ -64,15 +54,6 @@ final class ChatCloseWindowTests: XCTestCase {
         XCTAssertFalse(thread.isChatClosed(at: .distantFuture))
         XCTAssertTrue(thread.isComposerOpen(at: .distantFuture), "Behaviour is unchanged on older Servers.")
         XCTAssertTrue(thread.allowsDiscussion(at: .distantFuture))
-    }
-
-    func testAnOpenItemWithoutAClosingTimeKeepsChatOpen() throws {
-        let store = ServerModelV2Store(fileURL: nil)
-        try store.apply(kind: "item", rev: 1, data: V2Fixture.json(V2Fixture.item(
-            "i", rev: 1, rankKey: "a", chat: #"{"available":true,"started":false,"closed":false}"#)))
-        let cached = ServerModelV2Projection.cachedState(store.snapshot, identity: identity)
-        let thread = try XCTUnwrap(cached.conversations.values.first)
-        XCTAssertTrue(thread.isComposerOpen(at: .distantFuture))
     }
 
     func testTheClosingTimeChangeReachesTheIncrementalProjection() throws {

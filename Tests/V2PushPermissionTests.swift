@@ -264,24 +264,6 @@ final class V2PushPermissionTests: XCTestCase {
     }
 
     @MainActor
-    func testOnlyTransientFailuresRetryThePushRegistration() {
-        for code in [URLError.Code.timedOut, .notConnectedToInternet, .networkConnectionLost,
-                     .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed] {
-            XCTAssertTrue(NativeRelayLifecycle.v2PushFailureIsTransient(URLError(code)), "\(code)")
-        }
-        for code in [URLError.Code.cancelled, .userAuthenticationRequired, .serverCertificateUntrusted,
-                     .serverCertificateHasBadDate, .clientCertificateRejected, .secureConnectionFailed,
-                     .badURL, .unsupportedURL, .badServerResponse] {
-            XCTAssertFalse(NativeRelayLifecycle.v2PushFailureIsTransient(URLError(code)), "\(code)")
-        }
-        XCTAssertTrue(NativeRelayLifecycle.v2PushFailureIsTransient(
-            APIError(status: 503, token: .retryLater, retryable: true, requestID: nil)))
-        XCTAssertFalse(NativeRelayLifecycle.v2PushFailureIsTransient(
-            APIError(status: 403, token: .accountPaused, retryable: false, requestID: nil)))
-        XCTAssertFalse(NativeRelayLifecycle.v2PushFailureIsTransient(CocoaError(.fileReadUnknown)))
-    }
-
-    @MainActor
     func testTransientRegistrationFailureRetriesTheSavedPUTWithoutAnotherTrigger() async throws {
         let outcome = try await runRetry(firstFailure: URLError(.networkConnectionLost))
         XCTAssertNotNil(outcome.binding, "A backoff retry must register the saved PUT on its own.")

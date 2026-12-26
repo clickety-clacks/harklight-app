@@ -126,44 +126,6 @@ final class ConversationPresentationTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(store.inboxRow(for: key)).belongsToReplied)
     }
 
-    /// `features.choice_notes`: another recipient's note shows under their
-    /// chosen label, as a written reply would; an answer without one is as before.
-    func testSharedRowsShowAPersonsNoteUnderTheirChoice() throws {
-        let answers = #"[{"person_id":"other","terminal":{"state":"answered","at_ms":300,"answer":{"kind":"choice","id":"yes","label":"Yes","note":"After lunch"},"by_this_person":false,"answer_id":"a1","speaker":{"kind":"person","id":"other","display_name":"Dana"}}},{"person_id":"third","terminal":{"state":"answered","at_ms":310,"answer":{"kind":"choice","id":"no","label":"No"},"by_this_person":false,"answer_id":"a2","speaker":{"kind":"person","id":"third","display_name":"Eli"}}}]"#
-        let item = try sharedItem(policy: #"{"kind":"everyone"}"#, canAnswer: true,
-                                  settled: false, answers: answers)
-        let (store, _, key) = try sharedStore(item)
-        let shared = try XCTUnwrap(store.conversation(for: key)?.shared)
-        let rows = SharedAnswerPresentation.rows(in: shared)
-        XCTAssertEqual(rows.map(\.answer), ["Yes", "No"])
-        XCTAssertEqual(rows.map(\.note), ["After lunch", nil])
-    }
-
-    /// Grouped questions: another recipient's grouped answer shows each
-    /// question with its pick and note, or its Other text.
-    func testSharedRowsShowEachQuestionOfAGroupedAnswer() throws {
-        let message = #"{"title":"Offsite","answer_ui":{"schema":"attention-client.choice-groups/1","groups":[{"id":"day","question":"Which day?","actions":[{"id":"tue","label":"Tuesday","kind":"value","value":"tue"},{"id":"thu","label":"Thursday","kind":"value","value":"thu"}]},{"id":"place","question":"Where?","actions":[{"id":"office","label":"Office","kind":"value","value":"office"}]}]}}"#
-        let answers = #"[{"person_id":"other","terminal":{"state":"answered","at_ms":300,"answer":{"kind":"groups","groups":[{"id":"day","answer":{"kind":"choice","id":"tue","label":"Tuesday","note":"Morning"}},{"id":"place","answer":{"kind":"reply","text":"The library"}}]},"by_this_person":false,"answer_id":"a1","speaker":{"kind":"person","id":"other","display_name":"Dana"}}}]"#
-        let item = try sharedItem(policy: #"{"kind":"everyone"}"#, canAnswer: true,
-                                  settled: false, answers: answers, message: message)
-        let (store, _, key) = try sharedStore(item)
-        let request = try XCTUnwrap(store.request(for: key))
-        let shared = try XCTUnwrap(store.conversation(for: key)?.shared)
-        let rows = SharedAnswerPresentation.rows(in: shared, projection: request.projection)
-        XCTAssertEqual(rows.map(\.name), ["Dana"])
-        XCTAssertEqual(rows.map(\.answer), ["Which day?\nTuesday\nMorning\n\nWhere?\nThe library"])
-        XCTAssertEqual(rows.map(\.note), [nil])
-    }
-
-    func testAnAnsweredCardTakesTheNoteOfAChoiceOutcomeOnly() {
-        let noted = AccountAnswerOutcome.choice(id: ExactText("yes"), label: ExactText("Yes"), note: ExactText("Friday"))
-        XCTAssertEqual(AnswerConfirmationText.note(accountAnswerOutcome: noted), "Friday")
-        XCTAssertNil(AnswerConfirmationText.note(
-            accountAnswerOutcome: .choice(id: ExactText("yes"), label: ExactText("Yes"))))
-        XCTAssertNil(AnswerConfirmationText.note(accountAnswerOutcome: .reply(ExactText("Friday"))))
-        XCTAssertNil(AnswerConfirmationText.note(accountAnswerOutcome: nil))
-    }
-
     func testNamedNonDeciderHasNoQuickActionAndCannotQueueAnAnswer() throws {
         let item = try sharedItem(policy: #"{"kind":"named","people":["other"]}"#, settled: false)
         let (store, repository, key) = try sharedStore(item)
@@ -314,96 +276,6 @@ final class ConversationPresentationTests: XCTestCase {
         XCTAssertTrue(otherAccount.snapshot.handoffCaptionRefreshItems.isEmpty)
     }
 
-
-    func testHandoffCaptionContractRequiresSameTurnEvidenceAndConfirmedIncapableReceipt() throws {
-        let binding = ConversationBinding(request: RequestKey(accountScope: ExactText("person"),
-            senderID: ExactText("Studio"), messageID: ExactText("item")), revision: 1)
-        let turn = ConversationTurn(id: ExactText("sent"), binding: binding, author: .person,
-            sessionHandle: ExactText("item"), text: ExactText("Hello"), kind: .discussion)
-        let cases: [(String, ConversationSentChatStatusPresentation.Delivery)] = [
-            // Server 0.2.21 migration projection, with no legacy_caption or outcome.
-            (#"{"delivered":true,"acted":false,"receipt_expected":false}"#, .saved),
-            (#"{"delivered":true,"receipt_expected":false,"legacy_caption":true}"#, .saved),
-            (#"{"delivered":true,"receipt_expected":false,"agent_seen":true}"#, .seenBy(nil)),
-            (#"{"delivered":true,"receipt_expected":false,"ack2_expected":false,"listener_received":true}"#, .receivedBy(nil)),
-            (#"{"delivered":true,"receipt_expected":false,"outcome":"not_handed","reason":"Try later"}"#, .handoffFailed(nil)),
-            (#"{"delivered":true,"receipt_expected":false,"outcome":"handed","rerouted":true,"agent":"Release"}"#, .pickedUpBy("Release")),
-            (#"{"delivered":true,"acted":true}"#, .awaitingPickup),
-            (#"{"delivered":true,"ack2_expected":null}"#, .awaitingPickup),
-            (#"{"delivered":true,"ack2_expected":true}"#, .awaitingPickup),
-            (#"{"delivered":true,"ack2_expected":false}"#, .awaitingPickup),
-            (#"{"delivered":true,"ack2_expected":false,"listener_received":false}"#, .awaitingPickup),
-            (#"{"delivered":true,"ack2_expected":false,"listener_received":true}"#, .receivedBy(nil)),
-            (#"{"delivered":true,"listener_received":true}"#, .receivedBy(nil)),
-            (#"{"delivered":true,"legacy_caption":true}"#, .awaitingPickup),
-            (#"{"delivered":true,"legacy_caption":false}"#, .awaitingPickup),
-            (#"{"delivered":true,"legacy_caption":null}"#, .awaitingPickup),
-            (#"{"delivered":false,"acted":true}"#, .saved),
-            (#"{"delivered":true,"outcome":"not_handed","acted":true,"agent_seen":true}"#, .seenBy(nil)),
-            (#"{"delivered":true,"outcome":"not_handed","acted":true,"agent_acted":true}"#, .actedBy(nil)),
-            (#"{"delivered":true,"outcome":"not_handed","acted":true,"legacy_caption":true}"#, .handoffFailed(nil)),
-            (#"{"delivered":true,"outcome":"not_handed","reason":"Try later"}"#, .handoffFailed(nil)),
-            (#"{"delivered":true,"outcome":"handed","rerouted":true,"agent":"Release"}"#, .pickedUpBy("Release"))
-        ]
-        for (wire, expected) in cases {
-            let delivery = try XCTUnwrap(APIEntry(json: receiptJSON(wire)).delivery)
-            var facts = ConversationTurnFacts(acceptedAtMilliseconds: 10)
-            facts.personDelivery = delivery
-            facts.delivered = delivery.delivered ?? false
-            // The ordinary projection supplies the existing ack2 fact.
-            switch delivery.outcome {
-            case "handed": facts.deliveryAck2 = .handed(atMilliseconds: 10,
-                rerouted: delivery.rerouted ?? false, acknowledgerSystem: nil, acknowledgerAgent: delivery.agent)
-            case "not_handed": facts.deliveryAck2 = .notHanded(atMilliseconds: 10,
-                reason: delivery.reason ?? ExactText(""), acknowledgerSystem: nil, acknowledgerAgent: delivery.agent)
-            default: break
-            }
-            let status = ConversationSentChatStatusPresentation.delivery(for: turn, facts: facts,
-                hasReply: false, conversationAgentName: "Studio", nowMilliseconds: 9_000_000,
-                personFeed: true, handoffCaptions: true)
-            XCTAssertEqual(status, expected, wire)
-            if delivery.outcome == "not_handed" {
-                XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: turn, facts: facts,
-                    hasReply: true, conversationAgentName: "Studio", nowMilliseconds: 9_000_000,
-                    personFeed: true, handoffCaptions: true), .repliedBy(nil))
-                XCTAssertEqual(facts.personDelivery?.outcome, "not_handed", "A reply never rewrites the receipt.")
-            }
-        }
-        var state = ConversationState()
-        try state.apply(ConversationEvent(sequence: 1, binding: binding,
-            fact: .request(sessionHandle: turn.sessionHandle, payload: .null)))
-        var thread = try XCTUnwrap(state.threads[binding.request])
-        thread.chatNeverCloses = true
-        thread.handoffCaptions = true
-        func reply(_ author: ConversationAuthor, to target: String) -> ConversationTurn {
-            ConversationTurn(id: ExactText("reply"), binding: binding, author: author,
-                sessionHandle: turn.sessionHandle, text: ExactText("Reply"),
-                inReplyTo: ExactText(target), kind: .reply)
-        }
-        thread.turns = [turn, reply(.origin, to: "other"), reply(.server, to: "sent")]
-        thread.turns.append(ConversationTurn(id: ExactText("withdrawn"), binding: binding,
-            author: .origin, sessionHandle: turn.sessionHandle, text: ExactText(""),
-            inReplyTo: turn.id, contentRedacted: true, kind: .reply))
-        XCTAssertFalse(ConversationSentChatStatusPresentation.replyTargets(in: thread).contains(turn.id))
-        thread.handoffCaptions = false
-        XCTAssertFalse(ConversationSentChatStatusPresentation.replyTargets(in: thread).contains(turn.id),
-                       "Withdrawn and Server-authored entries never prove an agent replied.")
-        thread.handoffCaptions = true
-        thread.turns.append(reply(.origin, to: "sent"))
-        XCTAssertTrue(ConversationSentChatStatusPresentation.replyTargets(in: thread).contains(turn.id))
-        var served = ConversationTurnFacts()
-        served.delivered = true
-        for state: ConversationAvailability in [.listening, .notListening(lastDetachedAt: nil), .gone,
-                                               .unsupported(reason: ExactText("old"))] {
-            let availability = ConversationAvailabilityObservation(state: state)
-            XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: turn, facts: served,
-                availability: availability, hasReply: false, conversationAgentName: "Studio",
-                nowMilliseconds: 9_000_000, personFeed: true, handoffCaptions: true),
-                state == .gone || state == .unsupported(reason: ExactText("old")) ? .saved :
-                    (state == .notListening(lastDetachedAt: nil) ? .waitingFor("Studio") : .awaitingPickup))
-        }
-    }
-
     func testHandoffFeatureRefreshIsConnectionScopedAndPreservesOlderServerHistory() throws {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
             personID: ExactText("person"), deviceID: ExactText("device"))
@@ -552,52 +424,6 @@ final class ConversationPresentationTests: XCTestCase {
         XCTAssertEqual(rows?.map(\.kind), [.message], "Handoff changes do not manufacture an inbox reply row.")
     }
 
-    func testPersonFeedCaptionPrecedenceKeepsLegacyReceiptRules() throws {
-        let binding = ConversationBinding(request: RequestKey(accountScope: ExactText("person"),
-            senderID: ExactText("Studio"), messageID: ExactText("item")), revision: 1)
-        let turn = ConversationTurn(id: ExactText("sent"), binding: binding, author: .person,
-            sessionHandle: ExactText("item"), text: ExactText("Hello"), kind: .discussion)
-        var facts = ConversationTurnFacts()
-        facts.delivered = true
-        facts.deliveryAck2 = .notHanded(atMilliseconds: 10, reason: ExactText("Try later"),
-            acknowledgerSystem: nil, acknowledgerAgent: nil)
-        func status(_ availability: ConversationAvailabilityObservation? = nil, reply: Bool = false,
-                    personFeed: Bool = true) -> ConversationSentChatStatusPresentation.Delivery {
-            ConversationSentChatStatusPresentation.delivery(for: turn, facts: facts,
-                availability: availability, hasReply: reply, conversationAgentName: "Studio",
-                nowMilliseconds: 10, personFeed: personFeed, handoffCaptions: personFeed)
-        }
-        XCTAssertEqual(status(), .handoffFailed(nil))
-        XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: turn, facts: facts,
-            hasReply: false, conversationAgentName: "Studio", nowMilliseconds: 10,
-            personFeed: true, handoffCaptions: false), .handoffFailed(nil),
-            "An explicit failed handoff remains visible regardless of the historical caption feature.")
-        for state: ConversationAvailability in [.gone, .unsupported(reason: ExactText("old"))] {
-            let availability = ConversationAvailabilityObservation(state: state)
-            XCTAssertEqual(status(availability), .handoffFailed(nil))
-            XCTAssertEqual(status(availability, reply: true), .repliedBy(nil))
-        }
-        XCTAssertEqual(status(personFeed: false), .handoffFailed(nil), "An explicit failed handoff outranks a device receipt.")
-        facts.deliveryAck2 = .notHanded(atMilliseconds: 10, reason: ExactText(""),
-            acknowledgerSystem: nil, acknowledgerAgent: nil)
-        XCTAssertEqual(status(), .handoffFailed(nil))
-        XCTAssertEqual(ConversationSentChatStatusPresentation.failureCaption(""), "Not delivered")
-        let reason = "**bold** [link](https://example.test) _text_ <tag>"
-        XCTAssertEqual(ConversationSentChatStatusPresentation.failureCaption(reason), "Not delivered: " + reason)
-        for rerouted in [false, true] {
-            facts.deliveryAck2 = .handed(atMilliseconds: 10, rerouted: rerouted,
-                acknowledgerSystem: nil, acknowledgerAgent: ExactText("Release"))
-            XCTAssertEqual(status(), .pickedUpBy("Release"))
-        }
-        XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: turn, facts: facts,
-            hasReply: false, conversationAgentName: "Studio", nowMilliseconds: 10,
-            personFeed: true, handoffCaptions: false), .pickedUpBy("Release"))
-        facts.deliveryAck2 = nil
-        facts.delivered = false
-        facts.actedBy = ExactText("action")
-        XCTAssertEqual(status(), .saved, "Acted is never evidence of handoff on the person feed.")
-    }
-
     func testFailedComposerSaveKeepsTheLatestTextAvailableForRetryInThisSession() throws {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
                                        personID: ExactText("person"), deviceID: ExactText("device"))
@@ -620,63 +446,6 @@ final class ConversationPresentationTests: XCTestCase {
         XCTAssertNil(model.unsavedConversationText(for: binding))
         XCTAssertEqual(model.conversationDraft(for: key, revision: 1).text,
                        ExactText("Latest unsent text"))
-    }
-
-
-    func testOpenChatModelPublishesPendingAndLiveTurnsWithoutReopening() async throws {
-        let context = ProfileContext(identity: ProfileIdentity(
-            trustedRelayAuthority: ExactText("relay.example"), personID: ExactText("person"),
-            deviceID: ExactText("device")), transportMode: .relay)
-        let key = RequestKey(accountScope: context.identity.personID,
-                             senderID: ExactText("sender"), messageID: ExactText("chat"))
-        let binding = ConversationBinding(request: key, revision: 1)
-        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
-        let payload = try JSONValue.parse(Data(#"{"title":"Chat"}"#.utf8))
-        _ = try domain.apply(RelayEvent(sequence: 1,
-            body: .delivery(StoredRequest(key: key, originalPayload: payload), .message),
-            conversation: RelayConversationMetadata(revision: 1, sessionHandle: ExactText("session"))),
-            context: context)
-        try domain.applyConversation(ConversationEvent(sequence: 1, binding: binding,
-            fact: .request(sessionHandle: ExactText("session"), payload: payload)), context: context)
-        let model = try LivePresentationStore(store: domain, context: context)
-        model.startObserving()
-        defer { model.stopObserving() }
-        let pendingShown = expectation(description: "open model shows submitted text before Server response")
-        var pendingObserved = false
-        model.notificationProjectionDidChange = {
-            guard !pendingObserved, let thread = model.conversation(for: key),
-                  ConversationPendingSubmission.rows(in: thread).first?.text == ExactText("Own chat") else { return }
-            pendingObserved = true
-            pendingShown.fulfill()
-        }
-        try domain.saveConversationDraft(ConversationDraft(binding: binding,
-            text: ExactText("Own chat")), context: context)
-        let operation = try domain.prepareDiscussion(binding, context: context)
-        await fulfillment(of: [pendingShown], timeout: 5)
-
-        let turnID = ExactText("own-turn")
-        try domain.markDiscussionAccepted(binding, operation: operation, turn: turnID, context: context)
-        let replyShown = expectation(description: "same open model receives own turn and agent reply")
-        var replyObserved = false
-        model.notificationProjectionDidChange = {
-            guard !replyObserved, let thread = model.conversation(for: key),
-                  thread.turns.map(\.text) == [ExactText("Own chat"), ExactText("Live reply")] else { return }
-            replyObserved = true
-            replyShown.fulfill()
-        }
-        let own = ConversationTurn(id: turnID, binding: binding, author: .person,
-            sessionHandle: ExactText("session"), text: ExactText("Own chat"), operationID: operation,
-            kind: .discussion)
-        let reply = ConversationTurn(id: ExactText("reply-turn"), binding: binding, author: .agent,
-            sessionHandle: ExactText("session"), text: ExactText("Live reply"), inReplyTo: turnID, kind: .reply)
-        try domain.applyConversation(ConversationEvent(sequence: 2, binding: binding,
-            fact: .turn(own)), context: context)
-        try domain.applyConversation(ConversationEvent(sequence: 3, binding: binding,
-            fact: .turn(reply)), context: context)
-        await fulfillment(of: [replyShown], timeout: 5)
-        let updated = try XCTUnwrap(model.conversation(for: key))
-        XCTAssertTrue(ConversationPendingSubmission.rows(in: updated).isEmpty)
-        XCTAssertEqual(updated.turns.map(\.id), [own.id, reply.id])
     }
 
     func testRejectedChatKeepsItsTextVisibleWithoutPublishingAnUnsentEditor() throws {
@@ -754,78 +523,6 @@ final class ConversationPresentationTests: XCTestCase {
         XCTAssertEqual(ConversationSubmittedText.afterResult(
             accepted: false, submitted: "Sent", submittedEdit: 3,
             current: "A later edit", currentEdit: 4), "A later edit")
-    }
-
-    func testSentChatDoesNotInferDeliveryFailureFromElapsedTime() {
-        var facts = ConversationTurnFacts(acceptedAtMilliseconds: 40_000)
-        let listening = ConversationAvailabilityObservation(
-            state: .listening)
-
-        XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: facts,
-            hasReply: false, nowMilliseconds: 39_999), .sent,
-            "A future local clock observation cannot age the message into a failure state.")
-        XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: facts,
-            availability: listening, hasReply: false, nowMilliseconds: 159_999), .sent)
-        XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: facts,
-            availability: listening, hasReply: false, nowMilliseconds: 160_000), .sent)
-        XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: facts,
-            hasReply: false, nowMilliseconds: 160_000), .sent,
-            "Elapsed time alone does not establish a delivery failure.")
-
-        facts.acceptedAtMilliseconds = nil
-        XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: facts,
-            hasReply: false, nowMilliseconds: 9_000_000), .sent,
-            "Legacy history without an acceptance time does not receive a fabricated age.")
-        facts.delivered = true
-        XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: facts,
-            hasReply: false, nowMilliseconds: 9_000_000), .delivered,
-            "A later delivery ACK replaces the waiting presentation.")
-    }
-
-    func testSentChatFoldsActionAndReplyIntoDeliveredWithoutChangingStoredFacts() {
-        var facts = ConversationTurnFacts()
-        XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: facts,
-            availability: ConversationAvailabilityObservation(state: .gone),
-            hasReply: true, nowMilliseconds: 0), .delivered,
-            "An actual reply is visible as the next turn and establishes delivery.")
-        XCTAssertNil(facts.actedBy, "A reply does not manufacture an acted fact.")
-        XCTAssertFalse(facts.delivered, "A reply does not manufacture a receipt ACK fact.")
-
-        facts.actedBy = ExactText("action")
-        XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: facts,
-            availability: ConversationAvailabilityObservation(
-                state: .unsupported(reason: ExactText("retired route"))),
-            hasReply: false, nowMilliseconds: 0), .delivered,
-            "An acted event folds into Delivered without inventing a reply.")
-        XCTAssertEqual(facts.actedBy, ExactText("action"))
-        XCTAssertFalse(facts.delivered,
-                       "The status label does not overwrite the independent receipt fact.")
-    }
-
-    func testUnreceivedSentChatUsesLatestAvailabilityAndReceiptStaysDelivered() {
-        let facts = ConversationTurnFacts(acceptedAtMilliseconds: 40_000)
-        let notListening = ConversationAvailabilityObservation(
-            state: .notListening(lastDetachedAt: nil))
-        let unsupported = ConversationAvailabilityObservation(
-            state: .unsupported(reason: ExactText("unsupported")))
-        let gone = ConversationAvailabilityObservation(
-            state: .gone)
-
-        XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: facts,
-            availability: notListening, hasReply: false, nowMilliseconds: 40_001), .notDeliveredYet,
-            "The latest not-listening report makes an unreceived message visibly delayed immediately.")
-        XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: facts,
-            availability: unsupported, hasReply: false, nowMilliseconds: 40_001), .noOneWillGetThis)
-        XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: facts,
-            availability: gone, hasReply: false, nowMilliseconds: 40_001), .noOneWillGetThis)
-
-        var received = facts
-        received.delivered = true
-        for availability in [notListening, unsupported, gone] {
-            XCTAssertEqual(ConversationSentChatStatusPresentation.delivery(for: received,
-                availability: availability, hasReply: false, nowMilliseconds: 40_001), .delivered,
-                "A receipt keeps its Delivered outcome when later availability changes.")
-        }
     }
 
     func testTwoAckStatusUsesReportedStageAndRerouteFactsWithoutChangingLegacyOrAnswerCaptions() {
@@ -925,34 +622,6 @@ final class ConversationPresentationTests: XCTestCase {
             conversationAgentName: "Studio", nowMilliseconds: 160_000), .sent,
             "Answers and No comment keep the existing presentation regardless of ack facts.")
     }
-
-    func testConversationAvailabilityMustBeConfirmedBeforeShowingNoChatState() {
-        let context = ProfileContext(identity: ProfileIdentity(
-            trustedRelayAuthority: ExactText("relay.example"),
-            personID: ExactText("availability-person"),
-            deviceID: ExactText("availability-device")), transportMode: .relay)
-        let otherContext = ProfileContext(identity: ProfileIdentity(
-            trustedRelayAuthority: ExactText("relay.example"),
-            personID: ExactText("other-person"),
-            deviceID: ExactText("availability-device")), transportMode: .relay)
-        let availability = NativeConversationAvailability()
-
-        XCTAssertEqual(availability.state(for: context), .unconfirmed)
-        availability.confirm(for: context, conversationsUnavailable: false)
-        XCTAssertEqual(availability.state(for: context), .available)
-        XCTAssertEqual(availability.state(for: otherContext), .unconfirmed,
-                       "A successful refresh for another profile cannot confirm this profile's chat state.")
-
-        availability.confirm(for: context, conversationsUnavailable: true)
-        XCTAssertEqual(availability.state(for: context), .unavailable)
-        XCTAssertNotNil(availability.message(for: context))
-
-        availability.reset()
-        XCTAssertEqual(availability.state(for: context), .unconfirmed)
-        XCTAssertNil(availability.message(for: context))
-    }
-
-
 
     func testClosurePreservesUncertainDiscussionIdentityAndContent() throws {
         let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
@@ -1158,70 +827,6 @@ final class ConversationPresentationTests: XCTestCase {
         XCTAssertNil(store.historicalRequest(for: key, revision: 2))
     }
 
-    func testImageBatchKeepsFailuresVisibleAfterSavingAValidAttachment() async throws {
-        let library = SampleLibrary()
-        library.populate()
-        let response = try XCTUnwrap(library.responses["sample-information-0"])
-        let store = response.viewModel
-        let revision = try XCTUnwrap(store.conversation(for: response.key)).currentRevision
-        let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { context in
-            UIColor.systemTeal.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
-        }
-        let inputs = [
-            ConversationImageInput(data: Data(), baseName: "Unreadable photo"),
-            ConversationImageInput(data: try XCTUnwrap(image.pngData()), baseName: "Valid photo")
-        ]
-
-        await store.importConversationImages(inputs, for: response.key, revision: revision, unreadableCount: 1)
-
-        XCTAssertEqual(response.attachments, ["Valid photo.png"])
-        let notice = try XCTUnwrap(store.conversationError(for: response.key, revision: revision))
-        XCTAssertTrue(notice.contains("One selected image could not be opened."))
-        XCTAssertTrue(notice.contains("Unreadable photo"))
-    }
-
-    func testImportNoticesStayInTheirChatAndClearWhenItsComposerExits() async throws {
-        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("fixture"),
-                                       personID: ExactText("person"), deviceID: ExactText("device"))
-        let context = ProfileContext(identity: identity, transportMode: .fixture)
-        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
-        let first = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"), messageID: ExactText("first"))
-        let second = RequestKey(accountScope: identity.personID, senderID: ExactText("sender"), messageID: ExactText("second"))
-        let payload = try JSONValue.parse(Data(#"{"title":"Open chat"}"#.utf8))
-        let revision: UInt64 = 1
-        try domain.registerFixtureRequests([first, second].map {
-            StoredRequest(key: $0, originalPayload: payload)
-        }, context: context)
-        for (index, key) in [first, second].enumerated() {
-            let binding = ConversationBinding(request: key, revision: revision)
-            try domain.applyConversation(ConversationEvent(sequence: UInt64(index + 1), binding: binding,
-                fact: .request(sessionHandle: key.messageID, payload: payload)), context: context)
-        }
-        let store = try LivePresentationStore(localFixtureStore: domain, context: context)
-        let generation = store.conversationImportGeneration(for: first, revision: revision)
-
-        XCTAssertTrue(store.updateConversation(for: second, revision: revision, text: "Draft in the second chat"))
-
-        let unreadable = ConversationImageInput(data: Data(), baseName: "First chat photo")
-        await store.importConversationImages([unreadable], for: first, revision: revision,
-                                             generation: generation)
-
-        let notice = try XCTUnwrap(store.conversationError(for: first, revision: revision))
-        XCTAssertTrue(notice.contains("First chat photo"))
-        XCTAssertNil(store.conversationError(for: second, revision: revision))
-
-        XCTAssertTrue(store.updateConversation(for: second, revision: revision, text: "Saved again"))
-        XCTAssertEqual(store.conversationError(for: first, revision: revision), notice)
-        XCTAssertNil(store.conversationError(for: second, revision: revision))
-
-        store.endConversationImports(for: first, revision: revision)
-        await store.importConversationImages([], for: first, revision: revision,
-                                             unreadableCount: 1, generation: generation)
-
-        XCTAssertNil(store.conversationError(for: first, revision: revision))
-    }
-
     func testOverlappingAttachmentImportsKeepNewFilesAndHonorRemoval() async throws {
         let library = SampleLibrary()
         library.populate()
@@ -1377,74 +982,6 @@ final class ConversationPresentationTests: XCTestCase {
         model.navigateMessage(from: nil, to: key)
         XCTAssertTrue(try domain.snapshot(context: context).pendingMessageOpens.isEmpty)
     }
-
-    func testInboxChatMarkerNeedsAChatTurnAndKeepsClosedUnreadRepliesVisible() async throws {
-        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
-            personID: ExactText("person"), deviceID: ExactText("device"))
-        let context = ProfileContext(identity: identity, transportMode: .relay)
-        let domain = try ClientRepository(context: context,
-            persistence: MemoryPendingActionPersistence())
-        let key = RequestKey(accountScope: identity.personID,
-            senderID: ExactText("sender"), messageID: ExactText("request"))
-        let binding = ConversationBinding(request: key, revision: 1)
-        let handle = ExactText("session")
-        let payload = try JSONValue.parse(Data(#"{"title":"A message"}"#.utf8))
-        try domain.apply(RelayEvent(sequence: 1, body: .delivery(
-            StoredRequest(key: key, originalPayload: payload), .message),
-            conversation: RelayConversationMetadata(revision: 1, sessionHandle: handle,
-                eventID: ExactText("delivery-revision"),
-                availability: .listening)), context: context)
-        let emptyKey = RequestKey(accountScope: identity.personID,
-            senderID: ExactText("sender"), messageID: ExactText("empty-chat"))
-        try domain.apply(RelayEvent(sequence: 2, body: .delivery(
-            StoredRequest(key: emptyKey, originalPayload: payload), .message),
-            conversation: RelayConversationMetadata(revision: 1,
-                sessionHandle: ExactText("empty-session"))), context: context)
-        let model = try LivePresentationStore(store: domain, context: context)
-        XCTAssertEqual(model.conversation(for: key)?.turns.first?.kind, .revision)
-        XCTAssertNil(model.inboxRow(for: emptyKey)?.chatUnread,
-                     "An opened session without turns does not display a Chat marker.")
-        XCTAssertNil(model.inboxRow(for: key)?.chatUnread,
-                     "A session with only request history does not display a Chat marker.")
-        XCTAssertEqual(model.inboxRow(for: key)?.symbol, "envelope")
-
-        let person = ConversationTurn(id: ExactText("person-turn"), binding: binding,
-            author: .person, sessionHandle: handle, text: ExactText("Hello"), kind: .discussion)
-        try domain.applyConversation(ConversationEvent(sequence: 1, binding: binding,
-            fact: .turn(person)), context: context)
-        try model.refreshFromDurableStore()
-        XCTAssertEqual(model.inboxRow(for: key)?.chatUnread, false)
-
-        let agent = ConversationTurn(id: ExactText("agent-turn"), binding: binding,
-            author: .agent, sessionHandle: handle, text: ExactText("Hi"),
-            inReplyTo: person.id, kind: .reply)
-        try domain.applyConversation(ConversationEvent(sequence: 2, binding: binding,
-            fact: .turn(agent)), context: context)
-        try model.refreshFromDurableStore()
-        XCTAssertEqual(model.inboxRow(for: key)?.chatUnread, true)
-        model.markConversationRead(key)
-        XCTAssertEqual(model.inboxRow(for: key)?.chatUnread, true,
-                       "An unconfirmed tap cannot override server read state.")
-        try domain.applyConversation(ConversationEvent(sequence: 3,
-            binding: ConversationBinding(request: key, revision: 0),
-            fact: .readPosition(eventID: ExactText("read-agent"), readThroughConversationSequence: 2)), context: context)
-        try model.refreshFromDurableStore()
-        XCTAssertEqual(model.inboxRow(for: key)?.chatUnread, false)
-
-        let later = ConversationTurn(id: ExactText("later-agent-turn"), binding: binding,
-            author: .agent, sessionHandle: handle, text: ExactText("One more thing"),
-            inReplyTo: person.id, kind: .reply)
-        try domain.applyConversation(ConversationEvent(sequence: 4, binding: binding,
-            fact: .turn(later)), context: context)
-        try domain.apply(RelayEvent(sequence: 3, body: .terminal(key, .answered, nil)), context: context)
-        try model.refreshFromDurableStore()
-        XCTAssertEqual(model.inboxRow(for: key)?.chatUnread, true,
-                       "A closed request must still show an unseen agent reply.")
-    }
-
-
-
-
 }
 
 private final class FailOncePendingActionPersistence: PendingActionPersistence, @unchecked Sendable {
@@ -1561,56 +1098,9 @@ extension ConversationPresentationTests {
             }
         }
     }
-
-    /// APP-06/APP-05 through the presentation store: a v2 item that has
-    /// expired, whose agent is not listening, still offers its chat draft.
-    func testV2ChatOffersTheComposerWhenExpiredAndTheAgentIsNotListening() throws {
-        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
-            personID: ExactText("person"), deviceID: ExactText("device"))
-        let context = ProfileContext(identity: identity, transportMode: .relay)
-        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
-        let item = #"{"item_id":"v2-item","rev":3,"sender":"agent-app","request_revision":1,"message":{"title":"Question"},"files":[],"seen":false,"chat":{"available":true,"started":true},"availability":{"state":"not_listening"},"terminal":{"state":"expired","at_ms":9},"rank":{"key":"a","section":"resolved"}}"#
-        var model = ServerModelV2()
-        _ = model.putForTesting(try APIItem(json: JSONValue.parse(Data(item.utf8))))
-        try domain.restoreCachedServerState(ServerModelV2Projection.cachedState(model, identity: identity),
-                                            context: context)
-        let presentation = try LivePresentationStore(store: domain, context: context)
-        let key = RequestKey(accountScope: identity.personID, senderID: ExactText("agent-app"),
-                             messageID: ExactText("v2-item"))
-        XCTAssertTrue(presentation.canEditDiscussionDraft(for: key),
-                      "Chat is never closed by the item's state under the v2 rules.")
-        XCTAssertTrue(presentation.updateConversation(for: key, revision: 1, text: "Still here", files: []))
-    }
 }
 
 extension ConversationPresentationTests {
-    /// APP-07 through the presentation store: several messages in flight at
-    /// once, each its own pending row, with the composer enabled throughout.
-    func testV2ChatKeepsTheComposerEnabledWithManyMessagesInFlight() throws {
-        let identity = ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
-            personID: ExactText("person"), deviceID: ExactText("device"))
-        let context = ProfileContext(identity: identity, transportMode: .relay)
-        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
-        let item = #"{"item_id":"v2","rev":1,"sender":"agent-app","request_revision":1,"message":{"title":"Q"},"files":[],"seen":false,"chat":{"available":true,"started":true},"rank":{"key":"a","section":"current"}}"#
-        var model = ServerModelV2()
-        _ = model.putForTesting(try APIItem(json: JSONValue.parse(Data(item.utf8))))
-        try domain.restoreCachedServerState(ServerModelV2Projection.cachedState(model, identity: identity),
-                                            context: context)
-        let presentation = try LivePresentationStore(store: domain, context: context)
-        let key = RequestKey(accountScope: identity.personID, senderID: ExactText("agent-app"),
-                             messageID: ExactText("v2"))
-        let binding = ConversationBinding(request: key, revision: 1)
-        for text in ["one", "two", "three"] {
-            XCTAssertTrue(presentation.updateConversation(for: key, revision: 1, text: text, files: []))
-            try domain.queueChatMessage(binding, context: context)
-            try presentation.refreshFromDurableStore()
-            XCTAssertTrue(presentation.canEditDiscussionDraft(for: key), "The composer never freezes.")
-            XCTAssertFalse(presentation.isSendingDiscussion(for: key, revision: 1))
-        }
-        let thread = try XCTUnwrap(presentation.conversation(for: key))
-        XCTAssertEqual(ConversationPendingSubmission.rows(in: thread).map(\.text.rawValue), ["one", "two", "three"])
-    }
-
     /// #384 review B-7: a refused queued message's row acts on that message
     /// by its id, never on the composer.
     func testV2PendingRowEditActsOnTheQueuedMessageNotTheComposer() throws {
@@ -1645,40 +1135,6 @@ extension ConversationPresentationTests {
         XCTAssertTrue(ConversationPendingSubmission.rows(in: edited).isEmpty)
     }
 }
-
-
-extension ConversationPresentationTests {
-    func testFailedChatEditNoticeStaysInItsConversation() throws {
-        let context = ProfileContext(identity: ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
-            personID: ExactText("chat-notices"), deviceID: ExactText("device")), transportMode: .fixture)
-        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
-        let first = RequestKey(accountScope: context.identity.personID, senderID: ExactText("sender"), messageID: ExactText("first"))
-        let second = RequestKey(accountScope: context.identity.personID, senderID: ExactText("sender"), messageID: ExactText("second"))
-        let payload = try JSONValue.parse(Data(#"{"title":"Open chat"}"#.utf8))
-        try domain.registerFixtureRequests([first, second].map { StoredRequest(key: $0, originalPayload: payload) }, context: context)
-        for (index, key) in [first, second].enumerated() {
-            try domain.applyConversation(ConversationEvent(sequence: UInt64(index + 1),
-                binding: ConversationBinding(request: key, revision: 1),
-                fact: .request(sessionHandle: key.messageID, payload: payload)), context: context)
-        }
-        let live = try LivePresentationStore(localFixtureStore: domain, context: context)
-        try domain.applyConversation(ConversationEvent(sequence: 3, binding: ConversationBinding(request: first, revision: 1),
-            fact: .terminal(turn: ExactText("closed"), author: .server, state: .answered)), context: context)
-        XCTAssertFalse(live.updateConversation(for: first, revision: 1, text: "Unsent words"))
-        let notice = try XCTUnwrap(live.conversationError(for: first, revision: 1))
-        XCTAssertNil(live.conversationError(for: second, revision: 1), "Another chat must not display this failure.")
-        XCTAssertTrue(live.updateConversation(for: second, revision: 1, text: "Independent draft"))
-        XCTAssertEqual(live.conversationError(for: first, revision: 1), notice,
-                       "Saving another chat must not clear this chat's failure notice.")
-        live.sendDiscussion(for: first, revision: 1)
-        let sendNotice = try XCTUnwrap(live.conversationError(for: first, revision: 1))
-        XCTAssertTrue(sendNotice.hasPrefix("Not delivered:"))
-        XCTAssertNil(live.conversationError(for: second, revision: 1))
-        XCTAssertTrue(live.updateConversation(for: second, revision: 1, text: "Still independent"))
-        XCTAssertEqual(live.conversationError(for: first, revision: 1), sendNotice)
-    }
-}
-
 
 extension ConversationPresentationTests {
     func testIdenticalQueuedMessagesReconcileOnlyByOperationOrExactPostEntryAndSurviveRestart() throws {

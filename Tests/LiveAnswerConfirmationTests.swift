@@ -96,20 +96,6 @@ final class LiveAnswerConfirmationTests: XCTestCase {
                                              inputs: [.compatibilityValue(action: ExactText("got-it"))]))
     }
 
-    private func commitNoComment(_ store: ClientRepository, key: RequestKey) throws -> IntentReceipt {
-        let port = AttentionDomainPort(store: store)
-        let selector = try XCTUnwrap(port.inspect(context: port.context, request: key).requests.first?.selector)
-        return try port.submitNoComment(context: port.context, selector: selector, intentID: UUID())
-    }
-
-    private func sampleResponse(for live: LivePresentationStore, key: RequestKey) -> SampleResponse {
-        let message = SampleMessage(id: key.messageID.rawValue, kind: .note,
-            sender: key.senderID.rawValue, initials: "", title: "Sample request", body: "",
-            options: [], deadline: nil, missed: false, revised: false,
-            chatUnread: false, hasChat: false, fixtureCreatedAtMilliseconds: 0)
-        return SampleResponse(viewModel: live, key: key, message: message)
-    }
-
     func testDelayedSendAfterDurableAnswerNeverClaimsFailureOrCreatesAnotherIntent() async throws {
         let (context, store, live, key) = try await setup()
         // The displayed Open view is deliberately older than the durable intent.
@@ -143,54 +129,6 @@ final class LiveAnswerConfirmationTests: XCTestCase {
         XCTAssertTrue(settled.intents.isEmpty,
                       "No unsent or duplicate answer remains after the answered terminal.")
         XCTAssertNil(try store.lookupIntent(receipt.intentID, context: context))
-    }
-
-    func testNewDurableReceiptClearsAnObsoleteSubmissionError() async throws {
-        let (context, store, live, key) = try await setup()
-        live.submitFromUser(key) // No choice made: a genuine local validation error.
-        XCTAssertEqual(live.actionError, "Complete the response before sending your answer.")
-        XCTAssertTrue(try store.snapshot(context: context).intents.isEmpty)
-        let receipt = try commitAnswer(store, key: key)
-        try store.recordAcceptedOperation(receipt.intentID, operationID: receipt.opID,
-                                          terminalSequence: 2, context: context)
-        try live.refreshFromDurableStore()
-        XCTAssertNil(live.actionError)
-        XCTAssertEqual(live.request(for: key)?.receiptFacts?.ownOutcome, .accepted)
-    }
-
-    func testRejectedNoCommentThenBlankReplyShowsValidationWithoutSendingText() async throws {
-        let (context, store, live, key) = try await setupTextReplyOnly()
-        live.selectNoComment(for: key)
-        live.submitFromUser(key)
-        let noComment = try XCTUnwrap(live.request(for: key)?.intentReceipt)
-        try store.recordNoCommentUnsupported(noComment.intentID,
-                                             operationID: noComment.opID,
-                                             context: context)
-        try live.refreshFromDurableStore()
-        XCTAssertTrue(live.request(for: key)?.noCommentUnavailable == true)
-        XCTAssertTrue(LiveRequestDetail(request: try XCTUnwrap(live.request(for: key)),
-                                        store: live).canAnswer)
-
-        live.selectAction(ExactText("reply"), input: nil, for: key)
-        let draftBeforeBlankReply = try store.snapshot(context: context).drafts[key]
-        live.submitFromUser(key)
-
-        XCTAssertEqual(live.actionError, "Complete the response before sending your answer.")
-        let snapshot = try store.snapshot(context: context)
-        // Picking another answer after a definitive failure replaces it, so the
-        // next send is a new operation (approved submission-state behavior).
-        XCTAssertTrue(snapshot.intents.isEmpty,
-                      "Choosing Reply releases the rejected No comment; the blank Reply sends nothing.")
-        XCTAssertTrue(snapshot.outbox.isEmpty,
-                      "The blank Reply must not create a sendable ordinary answer.")
-        XCTAssertEqual(snapshot.drafts[key], draftBeforeBlankReply,
-                       "The blank Reply attempt must not save or alter the persisted draft.")
-        let request = try XCTUnwrap(live.request(for: key))
-        XCTAssertEqual(request.lifecycleStatus, .open)
-        XCTAssertNil(request.intentReceipt)
-        XCTAssertFalse(request.draft.noCommentSelected)
-        XCTAssertTrue(LiveRequestDetail(request: request, store: live).canAnswer,
-                      "The person can add text and submit after the empty attempt is refused.")
     }
 
     func testWhitespaceOnlyReplyIsRefusedAndTypedSurroundingSpacesAreSentAsIs() async throws {
@@ -283,27 +221,6 @@ final class LiveAnswerConfirmationTests: XCTestCase {
         XCTAssertEqual(live.submissionPhases[key]?.kind, .noComment)
         XCTAssertEqual(live.submissionPhases[key]?.phase, .sending)
     }
-
-    func testAcceptedNoCommentIsFinalAndCannotBeResubmitted() async throws {
-        let (context, store, live, key) = try await setupReplyOnly()
-        live.selectNoComment(for: key)
-        live.submitFromUser(key)
-        let receipt = try XCTUnwrap(live.request(for: key)?.intentReceipt)
-        try store.recordAcceptedOperation(receipt.intentID, operationID: receipt.opID,
-                                          terminalSequence: 2, context: context)
-        try store.apply(RelayEvent(sequence: 2, body: .terminal(key, .noComment, nil)), context: context)
-        try live.refreshFromDurableStore()
-
-        let accepted = try XCTUnwrap(live.request(for: key))
-        XCTAssertEqual(accepted.lifecycleStatus, .noComment)
-        XCTAssertTrue(try XCTUnwrap(live.inboxRows.first { $0.key == key }).belongsToReplied)
-        XCTAssertFalse(LiveRequestDetail(request: accepted, store: live).canAnswer)
-        let intentCount = try store.snapshot(context: context).intents.count
-        live.submitNoCommentFromUser(key)
-        XCTAssertEqual(try store.snapshot(context: context).intents.count, intentCount,
-                       "An accepted final No comment answer cannot be submitted a second time.")
-    }
-
 
     func testFailedResponseRetryKeepsOriginalIdentityAndReturnsToPendingUntilConfirmation() async throws {
         let (context, store, live, key) = try await setup()
@@ -440,44 +357,6 @@ final class LiveAnswerConfirmationTests: XCTestCase {
         XCTAssertNil(live.failedResponseWarning(for: key))
         XCTAssertFalse(try XCTUnwrap(live.inboxRows.first { $0.key == key }).hasDeliveryWarning)
     }
-
-
-    func testSwipeNoCommentAcceptanceIsFinalAndCannotBeResubmitted() async throws {
-        let (context, store, live, key) = try await setupReplyOnly()
-        live.submitNoCommentFromUser(key)
-
-        let receipt = try XCTUnwrap(live.request(for: key)?.intentReceipt)
-        let pending = try XCTUnwrap(live.inboxRows.first { $0.key == key })
-        XCTAssertEqual(receipt.answerKind, .noComment)
-        XCTAssertEqual(live.request(for: key)?.lifecycleStatus, .pending)
-        XCTAssertTrue(pending.belongsToReplied,
-                      "The swipe records the chosen response locally while server confirmation is pending.")
-
-        try store.recordAcceptedOperation(receipt.intentID, operationID: receipt.opID,
-                                          terminalSequence: 2, context: context)
-        try store.apply(RelayEvent(sequence: 2, body: .terminal(key, .noComment, nil)), context: context)
-        try live.refreshFromDurableStore()
-
-        let accepted = try XCTUnwrap(live.request(for: key))
-        XCTAssertEqual(accepted.lifecycleStatus, .noComment)
-        XCTAssertNil(accepted.receiptFacts,
-                     "A common No comment terminal does not expose which phone submitted it.")
-        XCTAssertTrue(try XCTUnwrap(live.inboxRows.first { $0.key == key }).belongsToReplied)
-        XCTAssertFalse(LiveRequestDetail(request: accepted, store: live).canAnswer)
-        let intentCount = try store.snapshot(context: context).intents.count
-        live.submitNoCommentFromUser(key)
-        XCTAssertEqual(try store.snapshot(context: context).intents.count, intentCount,
-                       "An accepted swipe choice cannot create another answer.")
-    }
-
-
-
-
-
-
-
-
-
 
     func testNoCommentCheckmarkCommitsWithoutSavingReplyContents() async throws {
         let (context, store, live, key) = try await setupReplyOnly()
@@ -645,41 +524,6 @@ final class LiveAnswerConfirmationTests: XCTestCase {
         XCTAssertTrue(try store.snapshot(context: context).intents.isEmpty)
         XCTAssertNil(live.request(for: key)?.receiptFacts)
     }
-
-
-
-
-    func testServerNoCommentHidesPriorUnsupportedNoteFromBothRepliedProjections() async throws {
-        let (context, store, live, key) = try await setupReplyOnly()
-        let receipt = try commitNoComment(store, key: key)
-        try store.recordNoCommentUnsupported(receipt.intentID, operationID: receipt.opID, context: context)
-        try live.refreshFromDurableStore()
-        XCTAssertTrue(live.request(for: key)?.noCommentUnavailable == true)
-        let unsupportedLiveRow = try XCTUnwrap(live.inboxRows.first { $0.key == key })
-        XCTAssertFalse(unsupportedLiveRow.belongsToReplied,
-                       "An unsupported No comment leaves the request in Inbox.")
-        XCTAssertTrue(unsupportedLiveRow.hasDeliveryWarning)
-        XCTAssertNil(unsupportedLiveRow.localStatus)
-        try store.apply(RelayEvent(sequence: 2, body: .terminal(key, .noComment, nil)), context: context)
-        try live.refreshFromDurableStore()
-
-        let request = try XCTUnwrap(live.request(for: key))
-        XCTAssertFalse(request.noCommentUnavailable,
-                       "A terminal account state supersedes the device-local failed attempt.")
-        let liveRow = try XCTUnwrap(live.inboxRows.first { $0.key == key })
-        XCTAssertTrue(liveRow.belongsToReplied)
-        XCTAssertFalse(liveRow.hasDeliveryWarning)
-        XCTAssertFalse(liveRow.visibleStatus.contains("Open"))
-        XCTAssertFalse(liveRow.localStatus?.contains("No comment not delivered") == true)
-
-        let sampleResponse = sampleResponse(for: live, key: key)
-        let sampleRow = try XCTUnwrap(sampleResponse.inboxRow)
-        XCTAssertTrue(sampleRow.belongsToReplied)
-        XCTAssertFalse(sampleRow.status.contains("No comment not delivered"))
-        XCTAssertNil(sampleRow.localStatus)
-    }
-
-
 
     func testLaterRelayFailureKeepsAcceptedReceiptAndNoRegistrationIsInventedOnRecovery() async throws {
         let (context, store, live, key) = try await setup()

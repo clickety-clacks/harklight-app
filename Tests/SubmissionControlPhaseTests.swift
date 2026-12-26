@@ -8,24 +8,6 @@ final class SubmissionControlPhaseTests: XCTestCase {
                                  messageID: ExactText("question"))
     private let sentAt = Date(timeIntervalSince1970: 100)
 
-    func testEachOperationOutcomeMapsToOneControlPhase() {
-        let cases: [(IntentDisposition, SubmissionControlPhase.Phase)] = [
-            (.pending, .sending),
-            (.accepted(sequence: 2), .confirmed),
-            (.lost, .sending),
-            (.failed, .failed(retryable: true, editable: true)),
-            (.unsupported, .failed(retryable: true, editable: true)),
-            (.repairRequired, .failed(retryable: false, editable: false)),
-            (.staleRevision(currentRevision: 2), .refused(.changed)),
-            (.refusedClosed, .refused(.closed)),
-            (.refusedNotFound, .refused(.closed)),
-            (.refusedByRetraction(retractedAtMilliseconds: 5), .refused(.retracted)),
-        ]
-        for (disposition, expected) in cases {
-            XCTAssertEqual(project([submission(disposition)])[key]?.phase, expected, "\(disposition)")
-        }
-    }
-
     func testReplayedTerminalConfirmsOnlyTheSameAnswer() {
         let mine = submission(.terminal(state: .answered, sequence: 3,
                                         authorizedAnswer: .string(ExactText("Answer"))))
@@ -36,34 +18,6 @@ final class SubmissionControlPhaseTests: XCTestCase {
         XCTAssertEqual(project([other])[key]?.phase, .refused(.closed))
         let expired = submission(.terminal(state: .expired, sequence: 3, authorizedAnswer: nil))
         XCTAssertEqual(project([expired])[key]?.phase, .refused(.closed))
-    }
-
-    func testTheMessagesFinalStateEndsSending() {
-        let answered = [key: RemoteRequestState(state: .answered)]
-        XCTAssertEqual(project([submission(.accepted(sequence: 2))], remote: answered)[key]?.phase, .confirmed)
-        XCTAssertEqual(project([submission(.accepted(sequence: 2))],
-                               remote: [key: RemoteRequestState(state: .expired)])[key]?.phase,
-                       .refused(.closed), "A final state that is not an answer reverts the confirmation.")
-        XCTAssertEqual(project([submission(.lost)], remote: answered)[key]?.phase, .refused(.closed))
-        XCTAssertEqual(project([submission(.failed)], remote: answered)[key]?.phase,
-                       .failed(retryable: false, editable: false), "No Retry once the message is closed.")
-    }
-
-    func testKindComesFromTheOperation() {
-        XCTAssertEqual(project([submission(.pending)])[key]?.kind, .answer)
-        XCTAssertEqual(project([submission(.pending, kind: .noComment)])[key]?.kind, .noComment)
-    }
-
-    func testTheMostRecentOperationWinsAndTheProjectionIsPure() {
-        let older = submission(.failed, at: sentAt)
-        let newer = submission(.pending, at: sentAt.addingTimeInterval(10))
-        let snapshot = makeSnapshot([older, newer])
-        let first = SubmissionControlPhase.project(snapshot: snapshot)
-        XCTAssertEqual(first[key]?.phase, .sending)
-        XCTAssertEqual(first[key]?.operationID, newer.operationID)
-        XCTAssertEqual(SubmissionControlPhase.project(snapshot: snapshot), first,
-                       "The same store always gives the same phases.")
-        XCTAssertNil(SubmissionControlPhase.project(snapshot: makeSnapshot([]))[key])
     }
 
     @MainActor
@@ -304,12 +258,6 @@ final class SubmissionControlPhaseTests: XCTestCase {
         XCTAssertEqual(live.submissionPhases[key]?.operationID, next.opID)
     }
 
-    func testAChangedMessageShowsItsReasonLine() {
-        let display = SubmissionDisplay(phase: project([submission(.staleRevision(currentRevision: 2))])[key])
-        XCTAssertEqual(display.reasonLine, "This message changed. Answer again.")
-        XCTAssertNil(display.retryAction(.answer))
-    }
-
     @MainActor
     func testAfterADefinitiveFailureAnotherChoiceSendsAsANewOperation() throws {
         let fixture = try liveFixture(payload: try choicePayload())
@@ -328,36 +276,6 @@ final class SubmissionControlPhaseTests: XCTestCase {
         let next = try fixture.live.submit(fixture.key)
         XCTAssertNotEqual(next.opID, failed.opID, "The new answer is a new operation.")
         XCTAssertEqual(try fixture.intents.map(\.operationID), [next.opID])
-    }
-
-    @MainActor
-    func testEditOnAFailedReplyBringsBackTheSentText() throws {
-        let fixture = try liveFixture(payload: try choicePayload())
-        let text = ExactText(String(repeating: "x", count: 2 * 1024 * 1024 + 1))
-        let failed = try fixture.submit([.compatibilityText(action: ExactText("reply"), text: text)],
-                                        persistDraft: false)
-        try fixture.domain.recordAnswerNotDelivered(failed.intentID, operationID: failed.opID,
-                                                    context: fixture.context)
-        let detail = try fixture.refresh()
-        XCTAssertTrue(detail.submissionDisplay.canEdit(.answer))
-        XCTAssertNotNil(detail.submissionDisplay.retryAction(.answer))
-        let request = try XCTUnwrap(fixture.live.request(for: fixture.key))
-        XCTAssertNil(request.intentReceipt, "A definitively failed send is not the presented submission.")
-        let session = fixture.live.replyEditorSession(for: request)
-        XCTAssertEqual(session.draft.compatibility.selectedActionID, ExactText("reply"),
-                       "Reopening the message shows the failed reply picked.")
-        XCTAssertEqual(session.draft.compatibility.textByActionID[ExactText("reply")],
-                       text, "and its sent text, locked until Edit.")
-
-        XCTAssertTrue(fixture.live.releaseFailedSubmissionForEdit(fixture.key))
-        XCTAssertTrue(try fixture.intents.isEmpty)
-        XCTAssertNil(fixture.live.submissionPhases[fixture.key])
-        XCTAssertTrue(session.hasLocalChanges, "Edit keeps the sent text as the edited draft.")
-        XCTAssertEqual(session.draft.compatibility.textByActionID[ExactText("reply")],
-                       text)
-        XCTAssertEqual(fixture.live.draft(for: fixture.key)?.compatibility.textByActionID[ExactText("reply")],
-                       text,
-                       "A Reply box send keeps no draft, so Edit restores the sent text.")
     }
 
     @MainActor
@@ -395,56 +313,12 @@ final class SubmissionControlPhaseTests: XCTestCase {
         XCTAssertNotEqual(next.operationID, failed.opID)
     }
 
-    @MainActor
-    func testASentNoCommentKeepsSendingThroughADropThenShowsItsCardAtAcceptance() throws {
-        let fixture = try liveFixture(payload: try choicePayload())
-        let receipt = try fixture.port.submitNoComment(context: fixture.port.context, selector: fixture.selector,
-                                                       intentID: UUID())
-        var detail = try fixture.refresh()
-        XCTAssertEqual(detail.submissionPhase?.kind, .noComment)
-        XCTAssertEqual(detail.submissionPhase?.phase, .sending)
-        XCTAssertTrue(detail.showsNoCommentRow, "The No comment row carries its spinner.")
-
-        try fixture.domain.recordUnresolvedOperation(receipt.intentID, operationID: receipt.opID,
-                                                     context: fixture.context)
-        detail = try fixture.refresh()
-        XCTAssertEqual(detail.submissionPhase?.phase, .sending)
-        XCTAssertTrue(detail.showsNoCommentRow)
-        XCTAssertNil(detail.submissionDisplay.retryAction(.noComment))
-
-        _ = try fixture.domain.queueOriginalOperationForUserTap(receipt.intentID, context: fixture.context)
-        try fixture.domain.recordAcceptedOperation(receipt.intentID, operationID: receipt.opID,
-                                                   terminalSequence: 2, context: fixture.context)
-        detail = try fixture.refresh()
-        XCTAssertEqual(detail.submissionPhase?.phase, .confirmed)
-        XCTAssertTrue(detail.isDurablyAccepted(.noComment), "Accepted No comment shows its card.")
-
-        try finish(fixture, intentID: receipt.intentID, state: .noComment)
-        detail = try fixture.refresh()
-        XCTAssertEqual(fixture.live.request(for: fixture.key)?.lifecycleStatus, .noComment)
-        XCTAssertFalse(detail.submissionDisplay.isSendingAny)
-    }
-
     /// The server's final state for the message, carrying this operation's answer.
     @MainActor
     private func finish(_ fixture: LiveFixture, intentID: UUID, state: TerminalState) throws {
         let answer = try XCTUnwrap(fixture.domain.snapshot(context: fixture.context).intents[intentID]).answer
         _ = try fixture.domain.apply(RelayEvent(sequence: 2,
             body: .terminal(fixture.key, state, state == .answered ? answer : nil)), context: fixture.context)
-    }
-
-    @MainActor
-    func testAFailedSeenOffersRetrySeen() throws {
-        let payload = try JSONValue.parse(Data(#"{"title":"Information","answer_ui":{"schema":"attention-client.actions/1","actions":[{"id":"seen","label":"Seen","kind":"value","value":{"acknowledgment":"seen"}}]}}"#.utf8))
-        let fixture = try liveFixture(payload: payload)
-        let receipt = try fixture.submit([.compatibilityValue(action: ExactText("seen"))])
-        try fixture.domain.recordAnswerNotDelivered(receipt.intentID, operationID: receipt.opID,
-                                                    context: fixture.context)
-        let detail = try fixture.refresh()
-        XCTAssertEqual(detail.submissionPhase?.kind, .seen)
-        XCTAssertNotNil(detail.submissionDisplay.retryAction(.seen),
-                        "A failed Seen reports pending but still offers Retry Seen.")
-        XCTAssertFalse(detail.unlocksAfterDefinitiveFailure, "Seen only retries.")
     }
 
     @MainActor

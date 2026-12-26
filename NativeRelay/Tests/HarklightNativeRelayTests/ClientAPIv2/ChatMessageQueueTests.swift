@@ -34,22 +34,6 @@ final class ChatMessageQueueTests: XCTestCase {
         try repository.saveConversationDraft(ConversationDraft(binding: binding, text: ExactText(text)), context: context)
     }
 
-    func testEachMessageIsItsOwnSavedOperationAndTheComposerEmptiesForTheNext() throws {
-        let (repository, context, binding) = try repository(v2: true)
-        var ids: [UUID] = []
-        for text in ["one", "two", "three"] {
-            try type(text, repository, binding, context)
-            let message = try repository.queueChatMessage(binding, context: context)
-            ids.append(try XCTUnwrap(message.operationID))
-            let thread = try XCTUnwrap(repository.conversationSnapshot(context: context).threads[binding.request])
-            XCTAssertEqual(thread.drafts[1]?.text, ExactText(""), "The composer is free for the next message.")
-        }
-        XCTAssertEqual(Set(ids).count, 3, "Each message has its own operation id.")
-        let thread = try XCTUnwrap(repository.conversationSnapshot(context: context).threads[binding.request])
-        XCTAssertEqual(thread.queuedMessages?.map(\.text.rawValue), ["one", "two", "three"], "Kept in send order.")
-        XCTAssertEqual(thread.queuedMessages?.compactMap(\.operationID), ids, "Saved before anything is sent.")
-    }
-
     func testUpgradeKeepsUnmatchedTextCopyableAfterTheItemIDChangesAndAfterRelaunch() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -100,10 +84,6 @@ final class ChatMessageQueueTests: XCTestCase {
 
     func testAReplySavedBeforeOutboxHandoffSurvivesColdRelaunchWithDelayedBaseline() async throws {
         try await assertReplyRecovery(cold: true)
-    }
-
-    func testReplyAcceptedBeforeTheColdBaselineClearsTheOverlayWithoutResending() async throws {
-        try await assertReplyRecovery(cold: true, acceptBeforeBaseline: true)
     }
 
     func testAcceptedReplyConfirmationRetriesFailedReadWithoutResending() async throws {
@@ -416,7 +396,8 @@ final class ChatMessageQueueTests: XCTestCase {
     }
 
     func testOneMessagesOutcomeLeavesTheOthersAlone() throws {
-        let (repository, context, binding) = try repository(v2: true)
+        let persistence = MemoryPendingActionPersistence()
+        let (repository, context, binding) = try repository(v2: true, persistence: persistence)
         var ids: [UUID] = []
         for text in ["one", "two"] {
             try type(text, repository, binding, context)
@@ -424,10 +405,24 @@ final class ChatMessageQueueTests: XCTestCase {
         }
         try repository.recordQueuedChatMessage(ids[0], in: binding.request,
                                                disposition: .rejected(ExactText("too_large")), context: context)
-        let queue = try XCTUnwrap(repository.conversationSnapshot(context: context).threads[binding.request]?.queuedMessages)
-        XCTAssertEqual(queue[0].disposition, .rejected(ExactText("too_large")))
-        XCTAssertEqual(queue[0].text, ExactText("one"), "A refused message keeps its text.")
-        XCTAssertEqual(queue[1].disposition, .submitting(ids[1]))
+
+        func checkMessages(in client: ClientRepository, line: UInt = #line) throws {
+            let messages = try queue(client, context)
+            XCTAssertEqual(messages.map(\.text.rawValue), ["one", "two"], line: line)
+            XCTAssertEqual(messages.first?.operationID, ids[0], line: line)
+            XCTAssertEqual(messages.map(\.disposition), [.rejected(ExactText("too_large")), .submitting(ids[1])], line: line)
+        }
+        try checkMessages(in: repository)
+
+        let store = ServerModelV2Store(fileURL: nil)
+        try store.apply(kind: "item", rev: 1, data: V2Fixture.json(V2Fixture.item("i", rev: 1, rankKey: "a")))
+        let projection = ServerModelV2Projection.cachedState(store.snapshot, identity: identity)
+        try repository.restoreCachedServerState(projection, context: context)
+        try checkMessages(in: repository)
+
+        let relaunched = try ClientRepository(context: context, persistence: persistence)
+        try relaunched.restoreCachedServerState(projection, context: context)
+        try checkMessages(in: relaunched)
     }
 
     func testTodaysThreadsDoNotQueueAndAnEmptyComposerSendsNothing() throws {
@@ -463,57 +458,10 @@ final class ChatMessageQueueTests: XCTestCase {
 
     // MARK: #384 review B-6 and B-7, L-28 and L-30
 
-    private func restoreProjection(_ repository: ClientRepository, _ context: ProfileContext,
-                                   entries: [String] = []) throws {
-        let store = ServerModelV2Store(fileURL: nil)
-        try store.apply(kind: "item", rev: 1, data: V2Fixture.json(V2Fixture.item("i", rev: 1, rankKey: "a")))
-        if !entries.isEmpty { try store.open("i") }
-        for (index, entry) in entries.enumerated() {
-            try store.apply(kind: "entry", rev: UInt64(index + 2), data: V2Fixture.json(entry))
-        }
-        try repository.restoreCachedServerState(ServerModelV2Projection.cachedState(store.snapshot, identity: identity),
-                                                context: context)
-    }
-
     private func queue(_ repository: ClientRepository, _ context: ProfileContext) throws -> [ConversationDraft] {
         try repository.conversationSnapshot(context: context).threads[
             RequestKey(accountScope: identity.personID, senderID: ExactText("agent-app"), messageID: ExactText("i"))
         ]?.queuedMessages ?? []
-    }
-
-    func testQueuedMessagesSurviveTheNextProjectionRestoreAndARelaunch() throws {
-        let persistence = MemoryPendingActionPersistence()
-        let context = ProfileContext(identity: identity, transportMode: .relay)
-        let repository = try ClientRepository(context: context, persistence: persistence)
-        try restoreProjection(repository, context)
-        let key = RequestKey(accountScope: identity.personID, senderID: ExactText("agent-app"), messageID: ExactText("i"))
-        let binding = ConversationBinding(request: key, revision: 1)
-        try type("one", repository, binding, context)
-        let message = try repository.queueChatMessage(binding, context: context)
-        try repository.recordQueuedChatMessage(try XCTUnwrap(message.operationID), in: key,
-                                               disposition: .rejected(ExactText("too_large")), context: context)
-
-        try restoreProjection(repository, context)
-        XCTAssertEqual(try queue(repository, context).map(\.text.rawValue), ["one"],
-                       "The next projection restore keeps the queue.")
-
-        let relaunched = try ClientRepository(context: context, persistence: persistence)
-        try restoreProjection(relaunched, context)
-        let kept = try queue(relaunched, context)
-        XCTAssertEqual(kept.map(\.text.rawValue), ["one"], "A relaunch keeps the queue.")
-        XCTAssertEqual(kept.first?.operationID, message.operationID, "With the id it was saved under.")
-        XCTAssertEqual(kept.first?.disposition, .rejected(ExactText("too_large")), "And the refusal.")
-    }
-
-    func testAQueuedMessageLeavesTheQueueOnceItsEntryIsHeld() throws {
-        let (repository, context, binding) = try repository(v2: true)
-        try type("one", repository, binding, context)
-        let operation = try XCTUnwrap(repository.queueChatMessage(binding, context: context).operationID)
-        try repository.recordQueuedChatMessage(operation, in: binding.request,
-            disposition: .acceptedPendingReplay(operation: operation, turn: ExactText("e1")), context: context)
-        try restoreProjection(repository, context,
-                              entries: [V2Fixture.entry("e1", item: "i", rev: 2, position: 1, author: "person", text: "one")])
-        XCTAssertTrue(try queue(repository, context).isEmpty)
     }
 
     func testRetryActsOnTheRefusedMessageByItsIdAndLeavesTheComposerAlone() throws {

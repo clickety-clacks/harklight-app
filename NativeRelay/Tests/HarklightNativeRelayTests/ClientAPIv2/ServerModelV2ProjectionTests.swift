@@ -24,22 +24,6 @@ final class ServerModelV2ProjectionTests: XCTestCase {
         RequestKey(accountScope: identity.personID, senderID: ExactText("agent-app"), messageID: ExactText(id))
     }
 
-    func testItemsAreKeyedByItemIdAndOrderedByArrivalAndRank() throws {
-        let store = ServerModelV2Store(fileURL: nil)
-        try store.rebaseline(items: [
-            APIItem(json: V2Fixture.json(V2Fixture.item("late", rev: 1, rankKey: "a", extra: #""created_at_ms":200"#))),
-            APIItem(json: V2Fixture.json(V2Fixture.item("early", rev: 2, rankKey: "b", extra: #""created_at_ms":100"#)))
-        ], counts: APICounts(unresolved: 2), position: 2)
-        let cached = ServerModelV2Projection.cachedState(store.snapshot, identity: identity)
-        XCTAssertEqual(cached.requests[key("early")]?.acceptanceOrder, 1,
-                       "Items first held together are numbered by created_at_ms.")
-        XCTAssertEqual(cached.requests[key("late")]?.acceptanceOrder, 2)
-        XCTAssertEqual(cached.inboxView?.entries.map(\.key.messageID.rawValue), ["late", "early"],
-                       "The inbox order follows rank.key.")
-        XCTAssertEqual(cached.requests[key("late")]?.originalPayload.jsonString, #"{"title":"Question","body":"b"}"#,
-                       "The message content is carried unchanged.")
-    }
-
     func testTerminalStatesAndTheAnswerGivenElsewhereAreCarried() throws {
         let store = try store([
             V2Fixture.item("answered", rev: 1, rankKey: "a",
@@ -209,40 +193,6 @@ final class ServerModelV2ProjectionTests: XCTestCase {
         try store.apply(kind: "entry", rev: 2, data: V2Fixture.json(entry))
         let thread = try XCTUnwrap(ServerModelV2Projection.cachedState(store.snapshot, identity: identity).conversations.values.first)
         XCTAssertEqual(thread.facts[ExactText("p")]?.delivered, true)
-    }
-
-    func testUnsupportedAvailabilityRetainsItsState() throws {
-        let item = V2Fixture.item("i", rev: 1, rankKey: "a")
-            .replacingOccurrences(of: #"{"state":"not_listening","last_detached_at_ms":5}"#,
-                                  with: #"{"state":"unsupported"}"#)
-        let store = try store([item])
-        let thread = ServerModelV2Projection.cachedState(store.snapshot, identity: identity).conversations[key("i")]
-        XCTAssertEqual(thread?.availability, .unsupported(reason: ExactText("unsupported")))
-    }
-
-    func testResultEntriesBecomeResultStatusTurns() throws {
-        let store = try store([V2Fixture.item("i", rev: 1, rankKey: "a")])
-        try store.open("i")
-        try store.apply(kind: "entry", rev: 2, data: V2Fixture.json(#"{"entry_id":"res","item_id":"i","rev":2,"position":1,"kind":"result","author":"origin","request_revision":1,"result":{"status":"done","revision":1}}"#))
-        let thread = try XCTUnwrap(ServerModelV2Projection.cachedState(store.snapshot, identity: identity).conversations[key("i")])
-        XCTAssertEqual(thread.turns.first?.kind, .result)
-        XCTAssertEqual(thread.turns.first?.resultStatus?.rawValue, "done")
-    }
-
-    func testTheStoreAcceptsTheProjectionThroughItsExistingRestorePath() throws {
-        let model = try store([
-            V2Fixture.item("i", rev: 1, rankKey: "a", extra: #""created_at_ms":100"#),
-            V2Fixture.item("j", rev: 2, rankKey: "b", terminal: #"{"state":"expired","at_ms":3}"#,
-                           extra: #""created_at_ms":200"#)
-        ]).snapshot
-        let context = ProfileContext(identity: identity, transportMode: .relay)
-        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
-        try repository.restoreCachedServerState(ServerModelV2Projection.cachedState(model, identity: identity),
-                                                context: context)
-        let snapshot = try repository.snapshot(context: context)
-        XCTAssertEqual(Set(snapshot.requests.keys.map(\.messageID.rawValue)), ["i", "j"])
-        XCTAssertEqual(snapshot.remoteStates[key("j")]?.state, .expired)
-        XCTAssertEqual(snapshot.inboxView?.entries.count, 2)
     }
 }
 

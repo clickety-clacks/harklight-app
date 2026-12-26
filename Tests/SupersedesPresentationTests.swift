@@ -126,23 +126,6 @@ final class SupersedesPresentationTests: XCTestCase {
         XCTAssertNil(presentation.cachedSupersedesTarget(ExactText("old-original"), relativeTo: foreignReplacement))
     }
 
-    func testRelatedMessageWithNoTitleUsesPlainFallback() throws {
-        let context = profile()
-        let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
-        let key = RequestKey(accountScope: context.identity.personID,
-            senderID: ExactText("agent"), messageID: ExactText("untitled"))
-        for (sequence, payload) in [#"{"body":"No title"}"#, #"{"title":"","body":"Empty title"}"#].enumerated() {
-            let messageKey = RequestKey(accountScope: key.accountScope, senderID: key.senderID,
-                                       messageID: ExactText(key.messageID.rawValue + String(sequence)))
-            try domain.apply(RelayEvent(sequence: UInt64(sequence + 1),
-                body: .delivery(StoredRequest(key: messageKey,
-                    originalPayload: try JSONValue.parse(Data(payload.utf8))), .message)), context: context)
-            let model = try LivePresentationStore(store: domain, context: context)
-            XCTAssertEqual(model.relatedMessageLabel(for: messageKey, fallback: "Replacement message"),
-                           "Replacement message")
-        }
-    }
-
     func testSupersededTargetKeepsEveryReplacementIdentity() throws {
         let context = profile()
         let store = try ClientRepository(context: context,

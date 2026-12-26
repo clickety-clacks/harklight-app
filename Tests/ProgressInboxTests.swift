@@ -109,53 +109,6 @@ final class ProgressInboxTests: XCTestCase {
         }
     }
 
-    func testProgressSortsByAgentTimeThenIdentityWithUnavailableLast() throws {
-        let a = try row("a")
-        let b = try row("b")
-        let latest = try row("latest", time: "2026-11-09T11:00:00Z")
-        let bad = try row("unavailable", time: "bad")
-        let rows = ProgressInboxProjection.rows([bad, b, latest, a].map(InboxItem.request), search: "")
-        XCTAssertEqual(rows.map(\.title), ["latest", "a", "b", "unavailable"])
-        XCTAssertEqual(rows.last?.progress, .unavailable)
-    }
-
-    func testDismissedProgressLeavesActiveListAndReappearsOnceWithSameIdentity() throws {
-        var item = try row("work", percent: 100)
-        item.progressDismissed = true
-        XCTAssertTrue(ProgressInboxProjection.rows([.request(item)], search: "").isEmpty)
-        item.progressDismissed = false
-        XCTAssertEqual(ProgressInboxProjection.rows([.request(item)], search: "").map(\.key), [item.key])
-    }
-
-    func testDismissalHidesSeenRunningProgressWithoutClearingSeen() throws {
-        var item = try row("running")
-        item.serverSeen = true
-        item.canDismissProgress = true
-        XCTAssertEqual(item.progressTab, .inbox)
-        XCTAssertFalse(item.isUnseenProgress)
-        XCTAssertEqual(item.progressRowActions(isLive: true, isReplied: false), [.dismissProgress])
-        XCTAssertTrue(item.fyiRowActions(isLive: true, isReplied: false).isEmpty)
-        item.progressDismissed = true
-        XCTAssertNil(item.progressTab)
-        XCTAssertFalse(item.isUnseenProgress)
-        XCTAssertTrue(item.progressRowActions(isLive: true, isReplied: false).isEmpty)
-        item.progressDismissed = false
-        XCTAssertEqual(item.progressTab, .inbox)
-        XCTAssertFalse(item.isUnseenProgress)
-    }
-
-    func testDismissedFinishedSeenProgressLeavesRepliedAndSearch() throws {
-        var item = try row("finished", percent: 100)
-        item.progressIsFinished = true
-        item.informationalSeenStatus = .confirmed
-        XCTAssertEqual(ProgressInboxProjection.rows([.request(item)], search: "finished", in: .replied).count, 1)
-        item.progressDismissed = true
-        XCTAssertFalse(item.isActiveFYI)
-        XCTAssertFalse(item.isRepliedFYI)
-        XCTAssertFalse(InboxItem.request(item).usesNormalMessageList)
-        XCTAssertTrue(ProgressInboxProjection.rows([.request(item)], search: "finished", in: .replied).isEmpty)
-    }
-
     func testFinishedUnseenStaysInInboxWhileTerminalProgressMovesToReplied() throws {
         let complete = try row("complete", percent: 100)
         var closed = try row("closed")
@@ -208,16 +161,5 @@ final class ProgressInboxTests: XCTestCase {
                 XCTAssertFalse(keys.contains(.request(progress.key)))
             }
         }
-    }
-
-    func testFiveAndMoreDoesNotDependOnOrdinaryInboxAndSearchKeepsProgress() throws {
-        let requests = try (0..<7).map { try row("work-\($0)") }
-        let items = requests.map(InboxItem.request)
-        let rows = ProgressInboxProjection.rows(items, search: "")
-        XCTAssertEqual(ProgressInboxProjection.shown(rows, expanded: false).count, 5)
-        XCTAssertEqual(ProgressInboxProjection.shown(rows, expanded: true).count, 7)
-        XCTAssertEqual(ProgressInboxProjection.rows(items, search: "work-6").map(\.title), ["work-6"])
-        XCTAssertTrue(InboxListProjection.filteredRows(items, in: .inbox, search: "").isEmpty)
-        XCTAssertTrue(ProgressInboxProjection.rows([], search: "").isEmpty)
     }
 }

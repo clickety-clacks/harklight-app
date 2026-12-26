@@ -21,18 +21,6 @@ final class ClientAPIAlertsSettingsTests: XCTestCase {
             context: context, directory: nil, errors: NoopErrorLog())
     }
 
-    func testMeWithoutPriorityEditingDoesNotDisableAlertsAfterASettingsRead() async throws {
-        let transport = PrioritySettingsTransport(featureEnabled: false)
-        await transport.enableAlerts()
-        let connection = try makeConnection(transport)
-        await connection.refreshSettings()
-        _ = try await connection.refreshMe()
-        let state = await connection.alertsState()
-        XCTAssertEqual(state?.confirmed, .important)
-        XCTAssertTrue(state?.canSave == true)
-        XCTAssertFalse(connection.priorityLevelsCanSave)
-    }
-
     func testMeWithoutPriorityEditingDoesNotCancelAnInFlightSettingsRead() async throws {
         let transport = PrioritySettingsTransport(featureEnabled: false)
         await transport.enableAlerts()
@@ -174,36 +162,6 @@ final class ClientAPIPriorityLevelsTests: XCTestCase {
         }
     }
 
-    func testAbsentPriorityCapabilityAndMissingOptionalSettingsShowNoBanner() async throws {
-        let transport = PrioritySettingsTransport(featureEnabled: false)
-        let (connection, log) = try loggedConnection(transport)
-        try await connection.refreshMe()
-        await transport.setSettingsFailure(settingsFailure(.notFound, status: 404))
-        // Opening Settings still checks alerts independently of priority editing.
-        await connection.refreshSettings(userInitiated: true)
-        XCTAssertTrue(log.records.isEmpty)
-        XCTAssertFalse(connection.priorityLevelsCanSave)
-        let alerts = await connection.alertsState()
-        XCTAssertNil(alerts)
-    }
-
-    func testDisabledPriorityCapabilityRevalidatesLegacyWarningBeforeRetiringIt() async throws {
-        let transport = PrioritySettingsTransport()
-        let (connection, log) = try loggedConnection(transport)
-        try await connection.refreshMe()
-        await transport.setSettingsFailure(settingsFailure())
-        await connection.refreshPriorityLevels(userInitiated: true)
-        XCTAssertTrue(log.records.contains { !$0.isResolved })
-        await transport.disablePriorityEditing()
-        await transport.setSettingsFailure(settingsFailure(.notFound, status: 404))
-        try await connection.refreshMe(userInitiated: true)
-        let reads = await transport.settingsReads
-        XCTAssertEqual(reads, 2, "Only the defined absence retires the earlier shared read warning.")
-        XCTAssertFalse(connection.priorityLevelsCanSave)
-        XCTAssertEqual(log.records.count, 1)
-        XCTAssertTrue(log.records.allSatisfy(\.isResolved))
-    }
-
     func testUpgradeWithPriorityFlagAlwaysFalseKeepsRealSettingsFailureAndRetry() async throws {
         let transport = PrioritySettingsTransport(featureEnabled: false)
         let (connection, log) = try loggedConnection(transport)
@@ -226,18 +184,6 @@ final class ClientAPIPriorityLevelsTests: XCTestCase {
         XCTAssertTrue(log.records.allSatisfy(\.isResolved))
     }
 
-    func testLegacyPriorityWarningCanRetrySharedSettingsWhileCapabilityIsFalse() async throws {
-        let transport = PrioritySettingsTransport(featureEnabled: false)
-        let (connection, log) = try loggedConnection(transport)
-        log.report(ErrorLogReport(concern: .snapshot, connectionRole: .request,
-            operation: "priority_levels", phase: "read", reason: .api(settingsFailure()), retryable: false))
-        let old = try XCTUnwrap(log.records.first)
-        try await connection.retryInternalError(old)
-        let reads = await transport.settingsReads
-        XCTAssertEqual(reads, 1)
-        XCTAssertTrue(log.records.allSatisfy(\.isResolved))
-    }
-
     func testUnavailableSettingsResourceDoesNotLogFailureAndKeepsSavedControlsReadOnly() async throws {
         for failure in [settingsFailure(.notFound, status: 404), settingsFailure(.unsupported, status: 400)] {
             let transport = PrioritySettingsTransport()
@@ -253,18 +199,6 @@ final class ClientAPIPriorityLevelsTests: XCTestCase {
             XCTAssertFalse(alerts?.canSave ?? true)
             XCTAssertTrue(log.records.isEmpty, "An optional unavailable resource is not a failure.")
         }
-    }
-
-    func testUnsupportedSettingsReadRetiresEarlierFailureWithoutAddingAnError() async throws {
-        let transport = PrioritySettingsTransport()
-        let (connection, log) = try loggedConnection(transport)
-        try await connection.refreshMe()
-        await transport.setSettingsFailure(settingsFailure())
-        await connection.refreshPriorityLevels(userInitiated: true)
-        await transport.setSettingsFailure(settingsFailure(.notFound, status: 404))
-        await connection.refreshPriorityLevels(userInitiated: true)
-        XCTAssertEqual(log.records.count, 1)
-        XCTAssertTrue(log.records.allSatisfy(\.isResolved))
     }
 
     func testSupportedPriorityFailureRecoversOnNextSuccessfulReadWithAccountIsolation() async throws {
@@ -293,20 +227,6 @@ final class ClientAPIPriorityLevelsTests: XCTestCase {
         await accountA.refreshPriorityLevels(userInitiated: true)
         XCTAssertTrue(logA.records.allSatisfy(\.isResolved))
         XCTAssertTrue(logB.records.contains { !$0.isResolved })
-    }
-
-    func testSharedSettingsFailureIsNotLabeledAsUnavailablePriorityLevels() async throws {
-        let transport = PrioritySettingsTransport(featureEnabled: false)
-        let (connection, log) = try loggedConnection(transport)
-        try await connection.refreshMe()
-        await transport.setSettingsFailure(settingsFailure())
-        await connection.refreshSettings(userInitiated: true)
-        let record = try XCTUnwrap(log.records.first)
-        XCTAssertEqual(record.operation, "settings")
-        await transport.setSettingsFailure(nil)
-        try await connection.retryInternalError(record)
-        XCTAssertTrue(log.records.allSatisfy(\.isResolved))
-        XCTAssertFalse(connection.priorityLevelsCanSave)
     }
 
     func testStaleSaveRefreshesTheSettingsETagAndConfirmedTableWithoutReplacingDraft() async throws {

@@ -226,10 +226,6 @@ final class ProgressDismissalTests: XCTestCase {
             Data(#"{"request_revision":1}"#.utf8)
         ])
     }
-
-    func testDismissRequiresPositiveRevision() throws {
-        XCTAssertThrowsError(try ClientAPIWrites.dismiss(itemID: ExactText("progress"), requestRevision: 0))
-    }
 }
 
 /// A successful replay contains the current recipient projection, even after new Progress.

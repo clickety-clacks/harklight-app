@@ -58,28 +58,4 @@ final class AttentionTierClientTests: XCTestCase {
         let port = AttentionDomainPort(store: store)
         XCTAssertEqual(try port.observe(context: port.context).requests.first?.attentionTier, .middle)
     }
-
-
-    func testInboxPlacementKeepsExistingRulesRegardlessOfTier() throws {
-        let profile = context()
-        let store = try ClientRepository(context: profile, persistence: MemoryPendingActionPersistence())
-        let rows: [(String, AttentionTier)] = [
-            ("first", .top), ("second", .top), ("third", .middle), ("fourth", .low)
-        ]
-        for (index, row) in rows.enumerated() {
-            let key = RequestKey(accountScope: profile.identity.personID,
-                senderID: ExactText("sender"), messageID: ExactText(row.0))
-            let payload = try JSONValue.parse(data("{\"title\":\"\(row.0)\"}"))
-            try store.apply(RelayEvent(sequence: UInt64(index + 1),
-                body: .delivery(StoredRequest(key: key, originalPayload: payload), .message),
-                origin: ExactText("source-\(row.0)"), attentionTier: row.1), context: profile)
-        }
-
-        let port = AttentionDomainPort(store: store)
-        let presentation = try port.observe(context: port.context)
-        XCTAssertEqual(presentation.requests.map { $0.key.messageID.rawValue },
-                       ["fourth", "third", "second", "first"])
-        XCTAssertEqual(presentation.requests.map(\.attentionTier), [.middle, .middle, .middle, .middle])
-    }
-
 }

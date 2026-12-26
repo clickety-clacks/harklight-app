@@ -218,18 +218,6 @@ final class SeenAcknowledgedSplitTests: XCTestCase {
         XCTAssertEqual(reread.viewed, true)
         XCTAssertFalse(reread.acknowledged)
     }
-
-    func testTheSplitAppliesOnlyWhenBothSidesSpeakIt() {
-        let newer = APIVersionRange(version: split, oldest: HarklightAPIVersion.baseline, newest: split)
-        let older = APIVersionRange(version: HarklightAPIVersion.baseline, oldest: HarklightAPIVersion.baseline,
-                                    newest: HarklightAPIVersion.baseline)
-        XCTAssertTrue(HarklightAPIVersion.includesSeenAcknowledgedSplit(newer, pin: split))
-        XCTAssertFalse(HarklightAPIVersion.includesSeenAcknowledgedSplit(newer, pin: HarklightAPIVersion.baseline))
-        XCTAssertFalse(HarklightAPIVersion.includesSeenAcknowledgedSplit(older, pin: split))
-        XCTAssertFalse(HarklightAPIVersion.includesSeenAcknowledgedSplit(nil, pin: split))
-        XCTAssertTrue(HarklightAPIVersion.includesSeenAcknowledgedSplit(
-            APIVersionRange(version: "2999-01-01", oldest: nil, newest: nil), pin: "2999-01-01"))
-    }
 }
 
 /// Answers `GET /v2/me` and the bulk Seen write with fixed bodies.

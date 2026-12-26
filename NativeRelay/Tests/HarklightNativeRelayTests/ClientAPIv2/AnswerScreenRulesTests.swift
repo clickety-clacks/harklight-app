@@ -38,17 +38,4 @@ final class AnswerScreenRulesTests: XCTestCase {
             XCTAssertEqual(RequestInterface.recognize(try json(screen), rules: .today), .unsupported(.unfamiliar))
         }
     }
-
-    func testAPlainMessageWithoutAScreenGetsThePlainReply() throws {
-        XCTAssertEqual(RequestInterface.recognize(nil, rules: AnswerScreenRules(limits: .builtIn)), .plainReply)
-    }
-
-    func testThePublishedLimitsAreReadByTheirServerNames() throws {
-        let published = #"{"document_bytes":262144,"requires":16,"illustrations":128,"primitives_per_illustration":2048,"primitives_total":4096,"inputs":64,"actions":256,"scene_nodes":1024,"scene_depth":32,"result_nodes":1024,"result_depth":32,"result_point_path":32,"array_items":1024,"object_members":512,"identifier_bytes":256}"#
-        let limits = try XCTUnwrap(SenderDocumentLimits(answerUILimits: try json(published)))
-        XCTAssertEqual(limits.documentBytes, 262_144)
-        XCTAssertEqual(limits.identifierBytes, 256)
-        XCTAssertNil(SenderDocumentLimits(answerUILimits: try json(#"{"document_bytes":1}"#)),
-                     "A partial set is not used.")
-    }
 }

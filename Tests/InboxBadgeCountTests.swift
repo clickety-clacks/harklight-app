@@ -8,8 +8,7 @@ import AttentionDomain
 @MainActor
 final class InboxBadgeCountTests: XCTestCase {
     private func row(_ messageID: String, status: String = "Pending",
-                     hasUserAction: Bool = false, localSeenSelected: Bool = false,
-                     informationalSeenStatus: InformationalSeenStatus? = nil,
+                     hasUserAction: Bool = false,
                      hasFailedResponse: Bool = false,
                      isRetracted: Bool = false) -> InboxRequestRow {
         var row = InboxRequestRow(
@@ -17,32 +16,9 @@ final class InboxBadgeCountTests: XCTestCase {
                             messageID: ExactText(messageID)),
             title: "Message " + messageID, sender: "Planning assistant", status: status)
         row.hasUserAction = hasUserAction
-        row.localSeenSelected = localSeenSelected
-        row.informationalSeenStatus = informationalSeenStatus
         row.hasFailedResponse = hasFailedResponse
         row.isRetracted = isRetracted
         return row
-    }
-
-    func testEmptyInboxCountsZeroSoTheBadgeClears() {
-        XCTAssertEqual(InboxBadge.count(requests: [], samples: SampleLibrary(),
-                                        showsLocalExamples: true), 0)
-        XCTAssertEqual(InboxBadge.count(requests: [], samples: SampleLibrary(),
-                                        showsLocalExamples: false), 0)
-    }
-
-    func testOnlyRowsWithoutAnExplicitActionCount() {
-        let requests = [
-            row("open"),
-            row("answered", status: "Answered", hasUserAction: true),
-            row("seen-locally", localSeenSelected: true),
-            row("seen-pending", informationalSeenStatus: .pending),
-            row("seen-confirmed", informationalSeenStatus: .confirmed),
-            row("seen-available", informationalSeenStatus: .available),
-        ]
-        // The pending answer stays in Inbox FYIs and no longer needs attention.
-        XCTAssertEqual(InboxBadge.count(requests: requests, samples: SampleLibrary(),
-                                        showsLocalExamples: true), 2)
     }
 
     func testSharedItemCountsOnceForUnreadChatOrRequestAttention() {
@@ -69,25 +45,6 @@ final class InboxBadgeCountTests: XCTestCase {
                                         showsLocalExamples: false), 1)
     }
 
-    func testFailedDeliveryReturnsAnActedRowToTheCount() {
-        let failed = row("refused", status: "Answer not delivered",
-                         hasUserAction: true, hasFailedResponse: true)
-        XCTAssertEqual(InboxBadge.count(requests: [failed], samples: SampleLibrary(),
-                                        showsLocalExamples: true), 1)
-    }
-
-    func testRetractedRowsStayListedButStopCounting() {
-        let requests = [
-            row("open"),
-            row("retracted", status: "Retracted", isRetracted: true),
-        ]
-        let listed = InboxListProjection.filteredRows(requests.map(InboxItem.request),
-                                                      in: .inbox, search: "")
-        XCTAssertEqual(listed.count, 2)
-        XCTAssertEqual(InboxBadge.count(requests: requests, samples: SampleLibrary(),
-                                        showsLocalExamples: true), 1)
-    }
-
     func testAnAnswerRefusedByRetractionDoesNotReturnToTheCount() {
         // A failed delivery normally returns an acted row to the count, but a
         // retraction refusal means nothing is awaited from the person anymore.
@@ -95,27 +52,5 @@ final class InboxBadgeCountTests: XCTestCase {
                           hasUserAction: true, hasFailedResponse: true, isRetracted: true)
         XCTAssertEqual(InboxBadge.count(requests: [refused], samples: SampleLibrary(),
                                         showsLocalExamples: true), 0)
-    }
-
-    func testBadgeMatchesTheInboxTabListMinusRetractedRows() {
-        let samples = SampleLibrary()
-        samples.populate()
-        let requests = [
-            row("open"),
-            row("answered", status: "Answered", hasUserAction: true),
-            row("refused", hasUserAction: true, hasFailedResponse: true),
-            row("retracted", status: "Retracted", isRetracted: true),
-        ]
-        for showsLocalExamples in [true, false] {
-            let items = showsLocalExamples ? samples.inboxItems(appendingTo: requests)
-                : requests.map(InboxItem.request)
-            let listed = InboxListProjection.filteredRows(items, in: .inbox,
-                                                          search: "")
-            XCTAssertTrue(listed.contains { $0.isRetracted },
-                          "A retracted row must stay visible in the Inbox list")
-            XCTAssertEqual(InboxBadge.count(requests: requests, samples: samples,
-                                            showsLocalExamples: showsLocalExamples),
-                           listed.filter { !$0.isRetracted }.count)
-        }
     }
 }

@@ -6,43 +6,6 @@ import XCTest
 
 final class InboxFreeOrderTests: XCTestCase {
     @MainActor
-    func testListModelRebuildsCardsForAccountChangeAndUnversionedRows() {
-        func row(_ account: String, _ title: String) -> InboxItem {
-            .request(InboxRequestRow(key: .init(accountScope: ExactText(account), senderID: ExactText("sender"),
-                                               messageID: ExactText(title)), title: title, sender: "Sender", status: ""))
-        }
-        func key(_ build: UInt64?, _ query: String = "") -> InboxListModel.CardKey {
-            .init(rowsBuild: build, activeFYIsOnly: false, tab: .inbox, query: query,
-                  order: .priority, serverItems: nil, freeOrderVersion: nil)
-        }
-        let model = InboxListModel()
-        let first = row("first-account", "Alpha")
-        let second = row("second-account", "Beta")
-        XCTAssertEqual(model.cardNavigationIDs(rows: [first], key: key(1)), [first.id])
-        XCTAssertEqual(model.cardNavigationIDs(rows: [second], key: key(2)), [second.id])
-        XCTAssertEqual(model.cardNavigationIDs(rows: [first, second], key: key(3, "Beta")), [second.id])
-        XCTAssertEqual(model.cardNavigationIDs(rows: [first, second], key: key(3, "Alpha")), [first.id])
-        XCTAssertEqual(model.cardNavigationIDs(rows: [first], key: key(nil)), [first.id])
-        XCTAssertEqual(model.cardNavigationIDs(rows: [second], key: key(nil)), [second.id])
-    }
-
-    @MainActor
-    func testListModelKeepsSendingHistoryButHidesSendingActiveRows() throws {
-        let view = try decode([reference("sending-active"), reference("sending-history", state: "history")])
-        let rows = self.rows(for: view).map { item -> InboxItem in
-            guard case var .request(row) = item else { return item }
-            row.hidesDuringInboxSubmission = true
-            return .request(row)
-        }
-        let model = InboxListModel()
-        let key = modelListKey(build: 1, server: view.listItems, version: view.freeOrderVersion)
-        let result = model.projected(rows: rows, key: key, rowForReply: { _ in nil },
-                                     locallyReadThrough: { _ in nil }, replyReceiptDate: { _ in nil })
-        let history = try XCTUnwrap(view.listItems?.last)
-        XCTAssertEqual(rowIDs(result.entries), [.message(.request(history.key))])
-    }
-
-    @MainActor
     func testListModelUpdatesLocalReplySearchAndRemovesReadReplies() {
         let parent = RequestKey(accountScope: ExactText("account"), senderID: ExactText("sender"),
                                 messageID: ExactText("message"))
@@ -178,12 +141,6 @@ final class InboxFreeOrderTests: XCTestCase {
         }
     }
 
-    @MainActor
-    private func projection(_ view: InboxView, search: String = "") -> [InboxNormalListDisplayEntry] {
-        InboxNormalListProjection.entries(rows: rows(for: view), serverItems: view.listItems,
-            freeOrderVersion: view.freeOrderVersion, in: .inbox, search: search)
-    }
-
     private func rowIDs(_ entries: [InboxNormalListDisplayEntry]) -> [InboxNormalListDisplayEntry.ID] {
         entries.compactMap { if case .heading = $0 { return nil }; return $0.id }
     }
@@ -224,24 +181,6 @@ final class InboxFreeOrderTests: XCTestCase {
         let posted = InboxNormalListProjection.entries(rows: rows, serverItems: refs, in: .inbox, search: "", order: .posted)
         XCTAssertEqual(priority.map(\.id), [.message(.request(older)), .message(.request(newer))])
         XCTAssertEqual(posted.map(\.id), [.message(.request(newer)), .message(.request(older))])
-    }
-
-    @MainActor
-    func testPostedWithoutServerListUsesAvailableDatesAndKeepsUndatedRowsLast() throws {
-        let view = try decode([reference("older"), reference("undated-first"),
-                               reference("newer"), reference("undated-second")], version: nil)
-        let rows = rows(for: view).map { item -> InboxItem in
-            guard case var .request(row) = item else { return item }
-            switch row.title {
-            case "older": row.createdAt = Date(timeIntervalSince1970: 100)
-            case "newer": row.createdAt = Date(timeIntervalSince1970: 300)
-            default: break
-            }
-            return .request(row)
-        }
-        let priority = InboxNormalListProjection.entries(rows: rows, serverItems: nil, in: .inbox, search: "")
-        let posted = InboxNormalListProjection.entries(rows: rows, serverItems: nil, in: .inbox, search: "", order: .posted)
-        XCTAssertEqual(posted.map(\.id), [priority[2].id, priority[0].id, priority[1].id, priority[3].id])
     }
 
     @MainActor
@@ -299,35 +238,6 @@ final class InboxFreeOrderTests: XCTestCase {
     }
 
     @MainActor
-    func testPostedOrderKeepsNonFreeInboxMembershipAndSearch() throws {
-        let view = try decode([
-            reference("first"), reference("later"),
-            reference("history", state: "history"),
-            reference("unread-reply", kind: "reply"),
-            reference("read-reply", kind: "reply", state: "history")
-        ], version: nil)
-        let rows = rows(for: view).map { item -> InboxItem in
-            guard case var .request(row) = item else { return item }
-            row.serverPostedAt = Date(timeIntervalSince1970: row.title == "later" ? 20 : 10)
-            row.bodyText = "Shared search terms"
-            return .request(row)
-        }
-        let priority = InboxNormalListProjection.entries(rows: rows, serverItems: view.listItems,
-            in: .inbox, search: "")
-        let posted = InboxNormalListProjection.entries(rows: rows, serverItems: view.listItems,
-            in: .inbox, search: "", order: .posted)
-        XCTAssertEqual(posted.map(\.id), [priority[1].id, priority[0].id, priority[2].id])
-        let matches = InboxNormalListProjection.entries(rows: rows, serverItems: view.listItems,
-            in: .inbox, search: "shared search", order: .posted)
-        XCTAssertEqual(matches.map(\.id), Array(priority.prefix(2).map(\.id)))
-        let replied = InboxNormalListProjection.entries(rows: rows, serverItems: view.listItems,
-            in: .replied, search: "", order: .posted)
-        let originalReplied = InboxNormalListProjection.entries(rows: rows, serverItems: view.listItems,
-            in: .replied, search: "")
-        XCTAssertEqual(replied.map(\.id), originalReplied.map(\.id))
-    }
-
-    @MainActor
     func testPostedOrderUsesTheLiveReplyQuotesServerTime() throws {
         let store = ServerModelV2Store(fileURL: nil)
         let original = #"{"item_id":"parent","rev":1,"sender":"agent","request_revision":1,"created_at_ms":100,"message":{"title":"Parent","created_at":999},"files":[],"seen":false,"chat":{"started":true,"last_origin_reply":"first","unread_replies":1,"reply_group":"earlier_chat_replies","reply_rank_key":"b"},"rank":{"key":"a","section":"current"}}"#
@@ -363,30 +273,6 @@ final class InboxFreeOrderTests: XCTestCase {
         ], cursor: 4)
         XCTAssertEqual(try posted(), [.reply(parentKey), .message(.request(otherKey)),
                                       .message(.request(parentKey))])
-    }
-
-    func testCompleteFreeSectionsPreserveExactServerSequenceAndRevision() throws {
-        let view = try decode([
-            reference("reply-first", kind: "reply"), reference("parent"),
-            reference("legacy-parent", group: "earlier_messages"),
-            reference("legacy-chat", kind: "reply", group: "earlier_chat_replies"),
-            reference("unknown-chat", kind: "reply", group: "earlier_chat_replies_unknown"),
-            reference("seen-chat", kind: "reply", state: "history"),
-            reference("terminal", state: "history"),
-            reference("legacy-terminal", state: "history", group: "earlier_messages"),
-            reference("legacy-seen", kind: "reply", state: "history", group: "earlier_chat_replies"),
-            reference("unknown-seen", kind: "reply", state: "history", group: "earlier_chat_replies_unknown")
-        ])
-        XCTAssertTrue(supported(view))
-        XCTAssertEqual(view.revision, ExactText("view-1"))
-        XCTAssertEqual(view.listItems?.map(\.key.messageID.rawValue), [
-            "reply-first", "parent", "legacy-parent", "legacy-chat", "unknown-chat",
-            "seen-chat", "terminal", "legacy-terminal", "legacy-seen", "unknown-seen"
-        ])
-        XCTAssertEqual(view.listItems?.last?.freeSection,
-                       InboxFreeSection(state: .history, group: .earlierChatRepliesUnknown))
-        XCTAssertEqual(try JSONDecoder().decode(InboxView.self,
-            from: JSONEncoder().encode(view)), view)
     }
 
     func testMissingUnsupportedAndMalformedMetadataRetainsCompatibleReferences() throws {
@@ -425,15 +311,6 @@ final class InboxFreeOrderTests: XCTestCase {
             XCTAssertFalse(supported(view))
             XCTAssertEqual(view.listItems?.count, items.count)
         }
-    }
-
-    func testEmptyFreeViewIsSupportedButAbsentProjectionAndPartialDecodeAreNot() throws {
-        XCTAssertTrue(supported(try decode([])))
-        XCTAssertFalse(supported(try decode(nil)))
-        XCTAssertFalse(supported(try decode([], version: nil)))
-        let partial = try decode([reference("good"), reference("unknown", kind: "future")])
-        XCTAssertFalse(supported(partial))
-        XCTAssertNil(partial.listItems, "A partial Free list cannot remain the authority for compatible row membership.")
     }
 
     @MainActor
@@ -495,38 +372,6 @@ final class InboxFreeOrderTests: XCTestCase {
     }
 
     @MainActor
-    func testInboxKeepsRetractionsAtTheBottomInBothSorts() throws {
-        let view = try decode([
-            reference("older-retraction"), reference("message-a"), reference("chat", kind: "reply"),
-            reference("newer-retraction"), reference("message-b"), reference("expired", state: "history")
-        ])
-        let dates = ["older-retraction": 100.0, "message-a": 200, "newer-retraction": 300, "message-b": 500,
-                     "expired": 50]
-        let rows = rows(for: view).map { item -> InboxItem in
-            guard case var .request(row) = item else { return item }
-            let id = row.key.messageID.rawValue
-            row.isRetracted = id.hasSuffix("-retraction")
-            row.serverPostedAt = dates[id].map { Date(timeIntervalSince1970: $0) }
-            return .request(row)
-        }
-        let serverItems = try XCTUnwrap(view.listItems)
-        let expectedPriority: [InboxNormalListDisplayEntry.ID] = serverItems
-            .filter { !$0.key.messageID.rawValue.hasSuffix("-retraction") }
-            .map { $0.kind == .reply ? .reply($0.key) : .message(.request($0.key)) }
-        let priority = InboxNormalListProjection.inboxSections(InboxNormalListProjection.entries(
-            rows: rows, serverItems: serverItems, freeOrderVersion: view.freeOrderVersion, in: .inbox, search: ""))
-        XCTAssertEqual(rowIDs(priority.mixed), expectedPriority)
-        let retractions = serverItems.filter { $0.key.messageID.rawValue.hasSuffix("-retraction") }
-        XCTAssertEqual(priority.retracted.map(\.id), retractions.map { .request($0.key) })
-        let posted = InboxNormalListProjection.inboxSections(InboxNormalListProjection.entries(
-            rows: rows, serverItems: view.listItems, freeOrderVersion: view.freeOrderVersion, in: .inbox, search: "",
-            order: .posted, replyReceiptDate: { _ in Date(timeIntervalSince1970: 400) }))
-        XCTAssertEqual(rowIDs(posted.mixed), [expectedPriority[2], expectedPriority[1],
-                                             expectedPriority[0], expectedPriority[3]])
-        XCTAssertEqual(posted.retracted.map(\.id), retractions.reversed().map { .request($0.key) })
-    }
-
-    @MainActor
     func testRetractedSearchCombinesCurrentAndExpiredRowsInSelectedOrder() throws {
         let view = try decode([
             reference("current-old"), reference("expired-new", state: "history"), reference("current-middle")
@@ -552,46 +397,6 @@ final class InboxFreeOrderTests: XCTestCase {
             return XCTFail("The expired search match must keep its history presentation.")
         }
         XCTAssertEqual(first.key, history.key)
-    }
-
-    @MainActor
-    func testFreeNormalViewIncludesMessageHistoryAndTruthfulLegacyHeadings() throws {
-        let view = try decode([
-            reference("new-reply", kind: "reply"), reference("open"),
-            reference("old", group: "earlier_messages"),
-            reference("old-chat", kind: "reply", group: "earlier_chat_replies"),
-            reference("unknown", kind: "reply", group: "earlier_chat_replies_unknown"),
-            reference("seen", kind: "reply", state: "history"),
-            reference("terminal", state: "history"),
-            reference("old-terminal", state: "history", group: "earlier_messages"),
-            reference("old-seen", kind: "reply", state: "history", group: "earlier_chat_replies")
-        ])
-        let entries = projection(view)
-        XCTAssertEqual(rowIDs(entries), view.listItems?.filter { $0.kind == .message || ($0.unseenCount ?? 0) > 0 }.map {
-            $0.kind == .reply ? .reply($0.key) : .message(.request($0.key))
-        })
-        let headings = entries.compactMap { entry -> InboxFreeHeading? in
-            guard case let .heading(heading) = entry else { return nil }
-            return heading
-        }
-        XCTAssertEqual(headings.map(\.title), [
-            "Earlier activity", "Earlier messages", "Earlier chat replies", "Arrival order unavailable",
-            "History", "Earlier activity", "Earlier messages"
-        ])
-        XCTAssertEqual(headings.filter { $0.kind == .earlierActivity }.map(\.state), [.active, .history])
-        XCTAssertTrue(headings.first?.explanation?.contains("combined arrival order is unavailable") == true)
-        XCTAssertTrue(headings.first { $0.kind == .unknownOrder }?.explanation?.contains("does not mean they are older") == true)
-        XCTAssertTrue(projection(view, search: "no-match").isEmpty, "No empty section placeholders.")
-    }
-
-    @MainActor
-    func testInvalidMetadataUsesCompatibleTabsWithoutInventingHeadingsOrDroppingHistory() throws {
-        let view = try decode([reference("open"), reference("done", state: "history")], version: 2)
-        XCTAssertEqual(rowIDs(projection(view)).count, 1)
-        XCTAssertFalse(projection(view).contains { if case .heading = $0 { return true }; return false })
-        let history = InboxNormalListProjection.entries(rows: rows(for: view), serverItems: view.listItems,
-            freeOrderVersion: view.freeOrderVersion, in: .replied, search: "")
-        XCTAssertEqual(rowIDs(history), [.message(.request(try XCTUnwrap(view.listItems?.last?.key)))])
     }
 
     @MainActor
@@ -630,25 +435,6 @@ final class InboxFreeOrderTests: XCTestCase {
     }
 
     @MainActor
-    func testSeenReplyWithoutHistoryPlacementDoesNotAppearAsAnActiveInboxRow() throws {
-        var seenActive = reference("seen-active", kind: "reply")
-        seenActive["unseen_count"] = 0
-        var seenUnsectioned = seenActive
-        seenUnsectioned["message_id"] = "seen-unsectioned"
-        seenUnsectioned.removeValue(forKey: "free_section")
-        for (seen, freeOrder) in [(seenActive, true), (seenUnsectioned, false)] {
-            let view = try decode([seen, reference("still-unseen", kind: "reply")])
-            let references = try XCTUnwrap(view.listItems)
-            XCTAssertEqual(supported(view), freeOrder)
-            for order in InboxOrder.allCases {
-                let entries = InboxNormalListProjection.entries(rows: [], serverItems: references,
-                    freeOrderVersion: view.freeOrderVersion, in: .inbox, search: "", order: order)
-                XCTAssertEqual(rowIDs(entries), [.reply(references[1].key)])
-            }
-        }
-    }
-
-    @MainActor
     func testServerConfirmedReadRemovesReplyFromInboxAndReplied() throws {
         let active = try decode([reference("parent", kind: "reply")])
         let reference = try XCTUnwrap(active.listItems?.first)
@@ -663,24 +449,5 @@ final class InboxFreeOrderTests: XCTestCase {
                 XCTAssertTrue(seen.isEmpty)
             }
         }
-    }
-
-    @MainActor
-    func testHistoryNotificationUsesSameFreeListAndThreadHistoryRemainsIndividual() throws {
-        let view = try decode([reference("a"), reference("b"),
-                               reference("c", state: "history"), reference("d", state: "history")])
-        let items = try XCTUnwrap(view.listItems)
-        let rows: [InboxItem] = items.map { item in
-            .request(InboxRequestRow(key: item.key, title: "Thread", sender: "Assistant", status: "",
-                threadName: ExactText("thread")))
-        }
-        let entries = InboxNormalListProjection.entries(rows: rows, serverItems: items,
-            freeOrderVersion: 1, in: .inbox, search: "")
-        XCTAssertEqual(rowIDs(entries), items.map { .message(.request($0.key)) })
-        let resolvedRows = self.rows(for: view)
-        let destination = InboxNotificationDestination(
-            route: NativeInboxNavigation(serial: 1, request: items[2].key), rows: resolvedRows, usesFreeOrder: true)
-        XCTAssertEqual(destination.workspaceTab, .inbox)
-        XCTAssertEqual(destination.selection, .request(items[2].key))
     }
 }

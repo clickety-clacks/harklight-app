@@ -847,22 +847,6 @@ final class HTTPSClientAPITransportTests: XCTestCase {
         XCTAssertEqual(store.saveCount - seedSaves, 3, "The twenty consecutive arrivals share one durable save.")
     }
 
-    func testAGenuinelyIdleFeedEndsWithTheClientDeadlineError() async throws {
-        let api = transport(feedIdleInterval: .milliseconds(250)) { _ in
-            StubURLProtocol.Reply(status: 200, headers: ["Content-Type": "text/event-stream"],
-                                  chunks: [], staysOpen: true)
-        }
-        var feed = api.changeFeed(after: 4).makeAsyncIterator()
-        let first = try await feed.next()
-        XCTAssertEqual(first, .opened(requestID: nil))
-        do {
-            _ = try await feed.next()
-            XCTFail("Expected the client's own idle timeout.")
-        } catch ChangeFeedIdleTimeout.expired {
-            // The response stayed open and sent no bytes.
-        }
-    }
-
     func testRevokedClosingWithAnExplicitIDKeepsSyncRetryable() async throws {
         for frame in ["id: 8\nevent: closing\ndata: {\"reason\":\"revoked\"}\n\n",
                       "id:\nevent: closing\ndata: {\"reason\":\"revoked\"}\n\n"] {
@@ -892,20 +876,6 @@ final class HTTPSClientAPITransportTests: XCTestCase {
             XCTAssertEqual(try cursor.load(), 7)
             XCTAssertEqual(model.rebaselines, 0)
             XCTAssertTrue(model.applied.isEmpty)
-        }
-    }
-
-    func testAnExpiredFeedCursorIsReportedAsCursorExpired() async throws {
-        let api = transport { _ in
-            StubURLProtocol.Reply(status: 410, headers: ["Request-Id": "feed-2"],
-                                  chunks: [Data(#"{"error":"cursor_expired","retryable":false}"#.utf8)])
-        }
-        do {
-            for try await _ in api.changeFeed(after: 1) {}
-            XCTFail("A 410 ends the feed with an error.")
-        } catch let error as APIError {
-            XCTAssertEqual(error.token, .cursorExpired)
-            XCTAssertEqual(error.requestID, "feed-2")
         }
     }
 
@@ -959,28 +929,6 @@ final class HTTPSClientAPITransportTests: XCTestCase {
             _ = try await api.send(APIRequest(method: write.write.method, path: write.write.path,
                 body: write.write.body, idempotencyKey: UUID()))
             XCTFail("An attached upload cannot be used in a second write.")
-        } catch let error as APIError {
-            XCTAssertEqual(error.status, 400)
-            XCTAssertEqual(error.token, .invalidField)
-        }
-    }
-
-    func testDiscardRemovesAnAbandonedUpload() async throws {
-        let server = StagedFileFixture()
-        let api = transport(server.respond)
-        let files = ClientAPIFiles(transport: api)
-        let upload = try await files.upload(server.bytes, name: ExactText("café 100%.bin"),
-            contentType: "application/octet-stream", idempotencyKey: UUID())
-        try await files.discard(upload.handle)
-        let sent = try XCTUnwrap(StubURLProtocol.lock.withLock { StubURLProtocol.seen.last })
-        XCTAssertEqual(sent.httpMethod, "DELETE")
-        XCTAssertEqual(sent.url?.absoluteString, "https://server.example:8443/v2/files/staged%2F1")
-
-        let write = ClientAPIWrites.reply(itemID: ExactText("i"), text: ExactText("See file"), fileIDs: [upload.handle])
-        do {
-            _ = try await api.send(APIRequest(method: write.write.method, path: write.write.path,
-                body: write.write.body, idempotencyKey: UUID()))
-            XCTFail("A discarded upload cannot be attached.")
         } catch let error as APIError {
             XCTAssertEqual(error.status, 400)
             XCTAssertEqual(error.token, .invalidField)

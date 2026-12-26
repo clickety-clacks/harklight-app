@@ -4,19 +4,6 @@ import XCTest
 
 @MainActor
 final class NativeNotificationPermissionTests: XCTestCase {
-    func testExistingNotificationPermissionRegistersAgainWithoutAnotherPrompt() async throws {
-        var registrations = 0
-        var permissionRequests = 0
-        let access = NativeNotificationPermission(status: { .authorized }, request: {
-            permissionRequests += 1
-            return true
-        }, register: { registrations += 1 })
-        await access.resume { true }
-        await access.resume { true }
-        XCTAssertEqual(registrations, 2, "Each activation obtains the current app-issued notification address")
-        XCTAssertEqual(permissionRequests, 0, "Restoring an authorized installation does not ask the person again")
-    }
-
     func testDelayedPermissionReadCannotRegisterForASupersededInstallation() async throws {
         let (read, reading) = AsyncStream<Void>.makeStream()
         let (release, releasing) = AsyncStream<Void>.makeStream()

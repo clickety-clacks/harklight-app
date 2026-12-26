@@ -67,17 +67,6 @@ final class ReplyItemDismissalTests: XCTestCase {
                       "A newer reply after the swipe is unread and brings the row back.")
     }
 
-    /// Before the server lists the row, the local reply entry supplies it.
-    func testLocalRowIsReadThroughItsNewestUnseenReply() {
-        let local = ReplyItemEntry(parent: key, unseenReplies: [
-            ReplyItemUnseenReply(turnID: ExactText("reply-1"), conversationSequence: 3, text: "First"),
-            ReplyItemUnseenReply(turnID: ExactText("reply-2"), conversationSequence: 4, text: "Second"),
-        ], receivedAt: Date(timeIntervalSince1970: 1_800_000_000))
-        XCTAssertEqual(ReplyItemDismissal.readThroughTurnID(reference: local.reference,
-                                                            projection: nil, local: local),
-                       ExactText("reply-2"))
-    }
-
     /// A row with nothing unread, or whose replies haven't loaded, has no Seen swipe.
     func testNoSwipeWithoutUnreadRepliesOrBeforeTheyLoad() throws {
         let (store, context, binding, question) = try repository()

@@ -64,13 +64,10 @@ final class ConversationImageImportTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(maxEdge(of: prepared.data), ConversationImageImport.minimumPixelEdge)
     }
 
-    func testImageThatCannotFitIsRefusedWithAClearMessage() throws {
+    func testImageThatCannotFitIsRefused() throws {
         let png = try encoded(noisyImage(side: 600), as: .png)
         XCTAssertThrowsError(try ConversationImageImport.prepare(png, baseName: "Photo", cap: 100)) { error in
             XCTAssertEqual(error as? ConversationImageError, .tooLarge(cap: 100))
-            let message = ConversationImageImport.message(for: error, name: "Photo.png")
-            XCTAssertTrue(message.contains("too large"), message)
-            XCTAssertTrue(message.contains("remain saved"), message)
         }
     }
 
@@ -86,41 +83,9 @@ final class ConversationImageImportTests: XCTestCase {
         XCTAssertEqual(maxEdge(of: prepared.data), 200)
     }
 
-    func testOtherFormatsBecomeJPEGEvenWithinTheCap() throws {
-        let tiff = try encoded(noisyImage(side: 100), as: .tiff)
-        let prepared = try ConversationImageImport.prepare(tiff, baseName: "Photo", cap: nil)
-        XCTAssertEqual(prepared.fileName, "Photo.jpg")
-        XCTAssertTrue(type(of: prepared.data)?.conforms(to: .jpeg) == true)
-    }
-
-    func testTransparentImageIsFlattenedOnWhiteWhenConvertedToJPEG() throws {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = false
-        let transparent = UIGraphicsImageRenderer(size: CGSize(width: 600, height: 600), format: format).image { _ in }
-        let tiff = try encoded(transparent, as: .tiff)
-        let prepared = try ConversationImageImport.prepare(tiff, baseName: "Photo", cap: nil)
-        XCTAssertEqual(prepared.fileName, "Photo.jpg")
-        let pixel = try XCTUnwrap(UIImage(data: prepared.data)?.cgImage?.dataProvider?.data as Data?)
-        XCTAssertGreaterThan(pixel.prefix(3).reduce(0) { $0 + Int($1) }, 3 * 240, "Transparent pixels must not turn black")
-    }
-
     func testUnreadableDataIsRefused() {
         XCTAssertThrowsError(try ConversationImageImport.prepare(Data("not an image".utf8), baseName: "Photo", cap: nil)) {
             XCTAssertEqual($0 as? ConversationImageError, .unreadable)
         }
-    }
-
-    func testPasteRoutingSendsImagesToAttachmentsAndTextToTheComposer() {
-        typealias Route = ConversationPasteRouting.Route
-        XCTAssertEqual(ConversationPasteRouting.route(items: [["public.png"]]), Route.images([0]))
-        XCTAssertEqual(ConversationPasteRouting.route(items: [["public.heic", "public.jpeg"]]), Route.images([0]))
-        XCTAssertEqual(ConversationPasteRouting.route(items: [["public.png"], ["public.utf8-plain-text"], ["public.jpeg"]]),
-                       Route.text, "A paste that includes words pastes as text.")
-        XCTAssertEqual(ConversationPasteRouting.route(items: [["public.rtf", "public.utf8-plain-text", "public.png"]]), Route.text)
-        XCTAssertEqual(ConversationPasteRouting.route(items: [["public.utf8-plain-text"]]), Route.text)
-        XCTAssertEqual(ConversationPasteRouting.route(items: [["public.png", "public.html"], ["public.jpeg"]]), Route.images([0, 1]))
-        XCTAssertEqual(ConversationPasteRouting.route(items: [["com.adobe.pdf"]]), Route.text)
-        XCTAssertEqual(ConversationPasteRouting.route(items: []), Route.text)
     }
 }

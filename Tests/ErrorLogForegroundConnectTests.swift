@@ -32,79 +32,6 @@ final class ErrorLogForegroundConnectTests: XCTestCase {
         progress.terminalReason = .cancelled
         return progress
     }
-
-    func testCancelledConnectionIsRecordedWithObservedCodeAndIDs() throws {
-        let log = makeLog()
-        let attempt = UUID()
-        let transport = UUID()
-        let record = try XCTUnwrap(ErrorLogForegroundConnectBridge.report(
-            for: cancelledConnection(attempt: attempt, transport: transport)))
-        log.report(record)
-
-        let stored = try XCTUnwrap(log.records.first)
-        XCTAssertEqual(stored.concern, .sync)
-        XCTAssertEqual(stored.operation, "foreground_connect")
-        XCTAssertEqual(stored.phase, "none_confirmed")
-        XCTAssertEqual(stored.domain, "POSIX")
-        XCTAssertEqual(stored.code, "89")
-        XCTAssertEqual(stored.initiator, .unknown, "a bare cancel has no observed initiator")
-        XCTAssertEqual(stored.correlation.attemptID, attempt)
-        XCTAssertEqual(stored.correlation.transportAttemptID, transport)
-    }
-
-    func testOnlyObservedInitiatorsAreAttributed() {
-        var progress = cancelledConnection(attempt: UUID(), transport: UUID())
-        progress.terminalReason = .generationInvalidated
-        XCTAssertEqual(ErrorLogForegroundConnectBridge.initiator(for: progress), .appLifecycle)
-        progress.terminalReason = .deadlineExceeded
-        XCTAssertEqual(ErrorLogForegroundConnectBridge.initiator(for: progress), .timeout)
-        progress.terminalReason = .connectionNotConfirmed
-        XCTAssertEqual(ErrorLogForegroundConnectBridge.initiator(for: progress), .unknown)
-    }
-
-    func testConnectingAttemptReportsNothing() {
-        let progress = NativeForegroundConnectProgress(lastConfirmedStage: nil,
-            issue: nil, outcome: .connecting, attemptID: UUID())
-        XCTAssertNil(ErrorLogForegroundConnectBridge.report(for: progress))
-    }
-
-    func testRecoveryResolvesButNeverErasesTheFailure() throws {
-        let log = makeLog()
-        let failed = cancelledConnection(attempt: UUID(), transport: UUID())
-        ErrorLogForegroundConnectBridge.record(failed, in: log)
-        let before = try XCTUnwrap(log.records.first)
-
-        let confirmed = NativeForegroundConnectProgress(lastConfirmedStage: .foregroundConfirmed,
-            issue: nil, outcome: .confirmed, attemptID: UUID())
-        ErrorLogForegroundConnectBridge.record(confirmed, in: log)
-
-        let after = try XCTUnwrap(log.records.first)
-        XCTAssertEqual(log.records.count, 1)
-        XCTAssertNotNil(after.resolvedAt)
-        XCTAssertEqual(after.phase, before.phase)
-        XCTAssertEqual(after.code, before.code)
-        XCTAssertEqual(after.correlation, before.correlation)
-        XCTAssertTrue(ErrorLogDetails.text(for: after).contains("code: 89"))
-    }
-
-    func testLaunchKeepsFailureAfterTheNextAttemptReplacesLiveProgress() throws {
-        let log = makeLog()
-        let launch = NativeAppLaunch(arguments: ["Harklight"], errorLog: log)
-        let failed = cancelledConnection(attempt: UUID(), transport: UUID())
-        launch.recordForegroundConnectProgress(failed, operationSnapshot: .unavailable)
-        let next = NativeForegroundConnectProgress(lastConfirmedStage: nil,
-            issue: nil, outcome: .connecting, attemptID: UUID())
-        launch.recordForegroundConnectProgress(next, operationSnapshot: .unavailable)
-        let confirmed = NativeForegroundConnectProgress(lastConfirmedStage: .foregroundConfirmed,
-            issue: nil, outcome: .confirmed, attemptID: next.attemptID)
-        launch.recordForegroundConnectProgress(confirmed, operationSnapshot: .unavailable)
-
-        launch.errorLogModel.refresh()
-        XCTAssertNotEqual(launch.foregroundConnectProgress, failed, "live progress moved on")
-        let kept = try XCTUnwrap(launch.errorLogModel.records.first)
-        XCTAssertEqual(kept.code, "89")
-        XCTAssertTrue(kept.isResolved)
-    }
 }
 
 extension ErrorLogForegroundConnectTests {
@@ -253,96 +180,6 @@ extension ErrorLogForegroundConnectTests {
         await lifecycle.deactivate()
     }
 
-    func testFeedOpeningPreservesAccountAndActionFailures() async throws {
-        let log = makeLog()
-        let context = ProfileContext(identity: ProfileIdentity(trustedRelayAuthority: ExactText("relay.example"),
-            personID: ExactText("person"), deviceID: ExactText("device")), transportMode: .relay)
-        let repository = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
-        let store = try LivePresentationStore(store: repository, context: context)
-        let launch = NativeAppLaunch(arguments: ["Harklight"], initialState: .live(store), errorLog: log)
-        let lifecycle = NativeRelayLifecycle()
-        launch.observeV2Connection(lifecycle)
-        let attempt = UUID()
-        let transport = ReconnectingFeedTransport()
-        defer { transport.feedEvents.finish() }
-        let connection = try ClientAPIv2Connection(transport: transport, repository: repository, context: context,
-            directory: nil, errors: log, foregroundOnlyWrites: true, onLiveState: { state in
-                Task { @MainActor in await lifecycle.v2FeedStateChanged(state, context: context, attempt: attempt) }
-            })
-        lifecycle.installV2Connection(connection, context: context, attempt: attempt)
-        try connection.model.apply([], cursor: 1)
-        transport.restoreRequests()
-        log.report(ErrorLogReport(concern: .sync, connectionRole: .stream,
-            operation: "catch_up", phase: "batch", reason: .urlError(NSURLErrorSecureConnectionFailed),
-            initiator: .unknown, retryable: true))
-        log.report(ErrorLogReport(concern: .sync, connectionRole: .stream,
-            operation: "foreground_connect", phase: "none_confirmed", reason: .app("relay_context_unconfirmed"),
-            retryable: true, correlation: .init(attemptID: UUID(), transportAttemptID: UUID())))
-        lifecycle.sceneActivityChanged(isActive: true)
-
-        let item = RequestKey(accountScope: context.identity.personID, senderID: ExactText("agent"),
-                              messageID: ExactText("refused"))
-        try repository.enqueueMessageOpen(item, requestRevision: 1, context: context)
-        await connection.sendSavedContentOpens()
-        try await waitUntil { await connection.outbox.failedWrites.count == 1 }
-        let failedBefore = await connection.outbox.failedWrites
-        XCTAssertEqual(failedBefore.count, 1)
-        for reason in ["internal_error", "account_paused", "revoked", "apply_failed"] {
-            log.report(ErrorLogReport(concern: .sync, connectionRole: .stream,
-                operation: "catch_up", phase: "batch", reason: .serverReason(reason),
-                initiator: .serverClosed, retryable: true))
-        }
-        try await waitUntil { transport.feedRequested }
-        transport.failNextBatch()
-        let newerRefresh = await lifecycle.refreshResultFromTrustedRelay()
-        transport.feedEvents.yield(.opened(requestID: "feed-opened"))
-        try await waitUntil {
-            log.records.contains {
-                $0.operation == "foreground_connect" && $0.isResolved
-            }
-        }
-        XCTAssertTrue(lifecycle.hasConfirmedServerSnapshot(for: context))
-
-        let active = log.records.filter { !$0.isResolved }
-        XCTAssertEqual(Set(active.filter { $0.concern == .sync }.map(\.code)),
-                       ["internal_error", "account_paused", "revoked", "apply_failed"])
-        XCTAssertTrue(showsLiveUpdatesPaused(log))
-        XCTAssertTrue(lifecycle.didRecover(newerRefresh, for: context))
-        XCTAssertNil(lifecycle.refreshFailureMessage(for: context))
-
-        transport.failNextBatch()
-        let whileOpen = await lifecycle.refreshResultFromTrustedRelay()
-        XCTAssertTrue(lifecycle.didRecover(whileOpen, for: context))
-        XCTAssertNil(lifecycle.refreshFailureMessage(for: context))
-        XCTAssertEqual(Set(log.records.filter { $0.concern == .sync && !$0.isResolved }.map(\.code)),
-                       ["internal_error", "account_paused", "revoked", "apply_failed"])
-        XCTAssertEqual(active.filter { $0.concern == .actions }.map(\.operation), ["mark_seen"])
-        let failedAfter = await connection.outbox.failedWrites
-        XCTAssertEqual(failedAfter, failedBefore)
-        await lifecycle.deactivate()
-    }
-
-    func testLiveCatchUpInternalErrorShowsBanner() async throws {
-        try await withOpenFeed { connection, transport, log in
-            let error = APIError(status: 500, body: Data(#"{"error":"internal_error","retryable":false}"#.utf8),
-                                 requestID: "internal-failure", retryAfter: nil)
-            transport.nextBatch { _ in throw error }
-            let failure = try await catchUpFailure(connection)
-            XCTAssertEqual(failure as? APIError, error)
-            assertCatchUpBanner(log, phase: "batch", code: "internal_error", status: 500)
-        }
-    }
-
-    func testLiveCatchUpMalformedBatchShowsBanner() async throws {
-        try await withOpenFeed { connection, transport, log in
-            // A batch claiming more data without advancing the cursor is invalid.
-            transport.nextBatch { cursor in FeedBatch(changes: [], rev: cursor, more: true) }
-            let failure = try await catchUpFailure(connection)
-            XCTAssertEqual(failure as? FeedDecodingError, .outOfOrder)
-            assertCatchUpBanner(log, phase: "batch")
-        }
-    }
-
     func testLiveCatchUpSaveFailureShowsBanner() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -356,26 +193,6 @@ extension ErrorLogForegroundConnectTests {
             XCTAssertEqual((failure as NSError).domain, NSCocoaErrorDomain)
             XCTAssertEqual(connection.model.heldCursor, 1, "A failed save must leave the durable cursor unchanged.")
             assertCatchUpBanner(log, phase: "apply")
-        }
-    }
-
-    func testLiveCatchUpConnectivityWarnsOnlyAfterFeedDrops() async throws {
-        try await withOpenFeed { connection, transport, log in
-            transport.failNextBatch()
-            let whileOpen = try await catchUpFailure(connection)
-            XCTAssertEqual((whileOpen as? URLError)?.code, .cannotConnectToHost)
-            XCTAssertTrue(log.records.isEmpty, "A live feed suppresses the redundant connectivity diagnostic.")
-            XCTAssertFalse(showsLiveUpdatesPaused(log))
-
-            transport.feedEvents.finish(throwing: URLError(.networkConnectionLost))
-            try await waitUntil { !connection.sync.hasOpenFeed }
-            XCTAssertEqual(unresolvedSync(in: log), ["change_feed"])
-            XCTAssertFalse(showsLiveUpdatesPaused(log), "A single drop of an opened feed is quiet.")
-
-            transport.failNextBatch()
-            let afterDrop = try await catchUpFailure(connection)
-            XCTAssertEqual((afterDrop as? URLError)?.code, .cannotConnectToHost)
-            assertCatchUpBanner(log, phase: "batch", code: String(NSURLErrorCannotConnectToHost))
         }
     }
 
@@ -525,7 +342,6 @@ private final class ReconnectingFeedTransport: ClientAPITransport, @unchecked Se
     var successfulWrites: Int { lock.withLock { writes } }
     var meReads: Int { lock.withLock { meReadCount } }
     func refuseNextMe(_ error: APIError) { lock.withLock { nextMeFailure = error } }
-    var feedRequested: Bool { lock.withLock { requestedFeed } }
     func failNextBatch() { nextBatch { _ in throw URLError(.cannotConnectToHost) } }
     func nextBatch(_ response: @escaping @Sendable (Rev) throws -> FeedBatch) {
         lock.withLock { batchOverride = response }

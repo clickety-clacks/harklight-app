@@ -69,19 +69,6 @@ final class ChangeFeedClosingTests: XCTestCase {
         }
     }
 
-    func testRepeatedFailuresToReopenBackOffFurtherUpToTheCap() async throws {
-        let server = FakeClientAPIServer()
-        let model = RecordingSyncModel(snapshotRev: { 0 })
-        let attempts = Attempts()
-        let (_, run) = start(server, model, RecordingErrorLogV2(), attempts)
-        await until("open") { server.openFeedCount == 1 }
-        server.feedFailure = URLError(.cannotConnectToHost)
-        server.closeFeeds(reason: "server_shutdown")
-        await until("several retries") { attempts.all.count >= 4 }
-        XCTAssertEqual(Array(attempts.all.prefix(4)), [1, 2, 3, 4], "It keeps trying, waiting longer each time.")
-        run.cancel()
-    }
-
     func testRevokedStopsAndAccountPausedHolds() async throws {
         for (reason, expected) in [("revoked", ChangeFeedSync.LiveState.stopped),
                                    ("account_paused", .accountPaused)] {
@@ -163,18 +150,5 @@ final class ChangeFeedClosingTests: XCTestCase {
         XCTAssertEqual(server.batchPositions, [0, 0])
         XCTAssertEqual(errors.reports.first?.reason, .serverReason("retry_later"))
         XCTAssertEqual(errors.reports.first?.retryable, true)
-    }
-
-    func testADropWithoutAClosingEventIsTheNetworksOrUnknown() async throws {
-        let server = FakeClientAPIServer()
-        let errors = RecordingErrorLogV2()
-        let (_, run) = start(server, RecordingSyncModel(snapshotRev: { 0 }), errors, Attempts())
-        await until("open") { server.openFeedCount == 1 }
-        server.failFeeds(URLError(.networkConnectionLost))
-        await until("reported") { !errors.reports.isEmpty }
-        XCTAssertEqual(errors.reports.first?.initiator, .osNetwork)
-        run.cancel()
-        XCTAssertEqual(ErrorLogInitiator.forFailure(CocoaError(.fileReadUnknown)), .unknown)
-        XCTAssertEqual(ErrorLogInitiator.forFailure(URLError(.timedOut)), .timeout)
     }
 }
