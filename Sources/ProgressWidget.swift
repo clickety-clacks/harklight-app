@@ -462,7 +462,7 @@ private struct ProgressWidgetStatus: View {
         }
         let icon = mark.map { Text("\(Image(systemName: $0)) ") } ?? Text("")
         let lead = Text("\(icon)\(label)").fontWeight(.semibold).foregroundStyle(palette.color(model.tone))
-        let reason = model.blockedReason.map { Text("  \($0)") } ?? Text("")
+        let reason = model.blockedReason.map { Text(verbatim: "  " + $0) } ?? Text(verbatim: "")
         Text("\(lead)\(reason)")
             .font(.subheadline)
             .foregroundStyle(.hkSecondary)
@@ -815,14 +815,15 @@ private struct ProgressWidgetNote: View {
             .fontWeight(.medium)
             .foregroundStyle(.hkText)
             .lineLimit(selection.expanded ? nil : 3)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("progress-widget-note-headline")
             .background(alignment: .top) {
                 ZStack(alignment: .top) {
                     measured(3).onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { shownHeadline = $0 }
                     measured(nil).onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { fullHeadline = $0 }
                 }
+                .accessibilityHidden(true)
             }
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("progress-widget-note-headline")
     }
 
     /// A headline longer than three lines can be read in full.
@@ -895,23 +896,29 @@ private struct ProgressWidgetNote: View {
                     }
                 }
             } else {
-                let stamp = report.time.map { Text(ProgressWidgetText.stamp($0)) }
-                let percent = report.percent.map { Text("\(ProgressWidgetText.percent($0))%").fontWeight(.semibold) }
-                let move: Text? = report.delta.flatMap { delta in
-                    if delta < 0 { return Text(" \(ProgressWidgetText.drop(delta))").fontWeight(.semibold).foregroundStyle(.hkCoral) }
-                    if delta > 0, report.id > 0 { return Text(" \(ProgressWidgetText.rise(delta))") }
-                    return nil
-                }
-                let parts = [stamp, percent].compactMap { $0 }
-                if !parts.isEmpty {
-                    Text("\(parts.count == 2 ? Text("\(parts[0]) · \(parts[1])") : parts[0])\(percent != nil ? (move ?? Text("")) : Text(""))")
-                        .accessibilityIdentifier("progress-widget-note-when")
+                if let line = browsingLine {
+                    line.accessibilityIdentifier("progress-widget-note-when")
                 }
             }
         }
         .harklightScaledSystemFont(size: 12.5, relativeTo: .caption)
         .monospacedDigit()
         .foregroundStyle(ink.quiet)
+    }
+
+    /// "Dec 21, 3:44 AM PST · 96% ↓2" for the report being browsed.
+    private var browsingLine: Text? {
+        let stamp = report.time.map { Text(ProgressWidgetText.stamp($0)) }
+        guard let percent = report.percent else { return stamp }
+        var line = Text("\(ProgressWidgetText.percent(percent))%").fontWeight(.semibold)
+        if let stamp { line = Text("\(stamp) · \(line)") }
+        if let delta = report.delta, delta < 0 {
+            let drop = Text(ProgressWidgetText.drop(delta)).fontWeight(.semibold).foregroundStyle(.hkCoral)
+            line = Text("\(line) \(drop)")
+        } else if let delta = report.delta, delta > 0, report.id > 0 {
+            line = Text("\(line) \(ProgressWidgetText.rise(delta))")
+        }
+        return line
     }
 
     private var previous: some View {
@@ -1307,12 +1314,12 @@ private struct ProgressWidgetColophon: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
                     due
-                    id
+                    messageID
                     Spacer(minLength: 0)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     due
-                    id
+                    messageID
                 }
             }
             .harklightScaledSystemFont(size: 12.5, relativeTo: .caption)
@@ -1340,7 +1347,7 @@ private struct ProgressWidgetColophon: View {
         }
     }
 
-    @ViewBuilder private var id: some View {
+    @ViewBuilder private var messageID: some View {
         if let itemID {
             Button {
                 UIPasteboard.general.string = itemID.rawValue
