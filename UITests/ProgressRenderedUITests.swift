@@ -235,29 +235,17 @@ final class ProgressRenderedUITests: XCTestCase {
             card.tap()
             let detail = app.scrollViews["progress.detail"]
             XCTAssertTrue(detail.waitForExistence(timeout: 5))
-            let header = detail.descendants(matching: .any)["progress-update-bar"].firstMatch
-            let detailPixels = try barPixels(in: detail, fractions: fractions, app: app)
-            let markerLeadingEdge = header.frame.minX
-            XCTAssertEqual(detailPixels.prefix(3), listPixels.prefix(3),
-                           "The same compressed segments appear in the detail header.")
-            XCTAssertNotEqual(detailPixels[2], detailPixels[3], "The detail bar ends at the corrected percent.")
+            // The detail's one bar fills to the corrected percent and marks the fall.
+            let detailPixels = try barPixels(in: detail, fractions: [0.2, 0.38, 0.9], app: app,
+                                             identifier: "progress-widget-bar")
+            XCTAssertEqual(detailPixels[0], detailPixels[1], "The fill runs unbroken toward the current percent.")
+            XCTAssertNotEqual(detailPixels[1], detailPixels[2], "The fill ends at the corrected percent.")
+            let regression = detail.buttons["progress-widget-regression"]
+            XCTAssertTrue(regression.exists)
+            regression.tap()
+            XCTAssertEqual(detail.staticTexts["progress-widget-note-headline"].label, "packaging")
+            XCTAssertEqual(detail.staticTexts["progress-widget-note-context"].label, "60% → 45% · −15%")
             capture("progress-detail-\(appearance)-backwards", app)
-
-            for update in [1, 0] {
-                let note = detail.staticTexts["progress-update-note-\(update)"]
-                XCTAssertTrue(note.exists)
-                for _ in 0..<3 where !note.isHittable { detail.swipeUp() }
-                XCTAssertTrue(note.isHittable)
-                let screenshot = XCUIScreen.main.screenshot().image
-                let centerY = note.frame.midY
-                let markerPixels = (0...3).compactMap { offset in
-                    pixel(at: CGPoint(x: markerLeadingEdge + CGFloat(offset), y: centerY),
-                          screenshot: screenshot, app: app)
-                }
-                XCTAssertTrue(markerPixels.contains { $0.matches(detailPixels[update]) },
-                              "Update \(update) has a left marker matching its retained segment.")
-            }
-            capture("progress-note-markers-\(appearance)", app)
             app.terminate()
         }
     }
@@ -283,8 +271,10 @@ final class ProgressRenderedUITests: XCTestCase {
         blocked.tap()
         let detail = app.scrollViews["progress.detail"]
         XCTAssertTrue(detail.waitForExistence(timeout: 5))
-        try verifyBlockedBar(in: detail, app: app)
-        XCTAssertTrue(detail.staticTexts["progress-update-note-1"].exists)
+        let reason = detail.staticTexts["progress-blocked-reason"]
+        XCTAssertTrue(reason.waitForExistence(timeout: 5))
+        XCTAssertEqual(reason.label, "Waiting for the corrected artwork.")
+        XCTAssertEqual(detail.staticTexts["progress-widget-note-headline"].label, "packaging")
         capture("progress-blocked-detail-with-timeout", app)
     }
 
@@ -325,7 +315,7 @@ final class ProgressRenderedUITests: XCTestCase {
         }
 
         let ordinary = openProgress(0)
-        XCTAssertTrue(ordinary.descendants(matching: .any)["progress-update-bar"].firstMatch.exists)
+        XCTAssertTrue(ordinary.descendants(matching: .any)["progress-widget-bar"].firstMatch.exists)
         XCTAssertFalse(ordinary.descendants(matching: .any)["progress-plan"].exists)
         XCTAssertTrue(app.buttons["Chat"].exists)
         capture("progress-no-plan", app)
@@ -336,10 +326,9 @@ final class ProgressRenderedUITests: XCTestCase {
         XCTAssertEqual(current.label, "Collect artwork")
         XCTAssertEqual(current.value as? String, "Current step, blocked")
         XCTAssertTrue(detail.descendants(matching: .any)["progress-plan-step-1"].label.contains("Package the handoff"))
-        let bar = detail.descendants(matching: .any)["progress-update-bar"].firstMatch
-        XCTAssertEqual(bar.value as? String, "45 percent")
-        let before = try barPixels(in: detail, fractions: [0.04, 0.2, 0.49], app: app)
-        XCTAssertTrue(before[0].isGrey)
+        let percent = detail.staticTexts["progress-widget-percent"]
+        XCTAssertEqual(percent.label, "45%")
+        let before = try barPixels(in: detail, fractions: [0.04, 0.2, 0.9], app: app, identifier: "progress-widget-bar")
         XCTAssertTrue(detail.staticTexts["progress-blocked-reason"].exists)
         capture("progress-plan-blocked-before", app)
 
@@ -352,10 +341,11 @@ final class ProgressRenderedUITests: XCTestCase {
         XCTAssertEqual(current.value as? String, "Done")
         XCTAssertEqual(detail.descendants(matching: .any)["progress-plan-step-1"].value as? String,
                        "Current step, blocked")
-        XCTAssertEqual(bar.value as? String, "45 percent")
-        XCTAssertEqual(try barPixels(in: detail, fractions: [0.04, 0.2, 0.49], app: app), before)
+        XCTAssertEqual(percent.label, "45%")
+        XCTAssertEqual(try barPixels(in: detail, fractions: [0.04, 0.2, 0.9], app: app,
+                                     identifier: "progress-widget-bar"), before)
         XCTAssertTrue(detail.staticTexts["progress-blocked-reason"].label.contains("Waiting for the corrected artwork."))
-        XCTAssertTrue(detail.staticTexts["progress-update-note-1"].exists)
+        XCTAssertTrue(detail.staticTexts["progress-widget-note-headline"].exists)
         capture("progress-plan-blocked-after", app)
     }
 
@@ -426,6 +416,152 @@ final class ProgressRenderedUITests: XCTestCase {
         }
     }
 
+    /// The v3 Progress widget: one bar with the selected report's note beneath it and
+    /// the plan on the same scale, for each design case, in light and dark.
+    func testProgressWidgetCasesInBothAppearances() throws {
+        XCUIDevice.shared.orientation = .portrait
+        for mode in ["light", "dark"] {
+            let app = XCUIApplication()
+            func open(_ index: Int) -> XCUIElement {
+                app.launchArguments = ["--progress-rendered", "--progress-widget-cases", "--progress-page",
+                                       "--harklight-test-inbox-list-\(mode)"]
+                app.launch()
+                let entry = app.buttons["inbox-progress"].firstMatch
+                XCTAssertTrue(entry.waitForExistence(timeout: 10), app.debugDescription)
+                entry.tap()
+                let card = app.descendants(matching: .any)["progress-bar-widget-\(index)"].firstMatch
+                XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
+                for _ in 0..<4 where !card.isHittable { app.swipeUp() }
+                card.tap()
+                let detail = app.scrollViews["progress.detail"]
+                XCTAssertTrue(detail.waitForExistence(timeout: 5), app.debugDescription)
+                return detail
+            }
+            func element(_ detail: XCUIElement, _ id: String) -> XCUIElement {
+                detail.descendants(matching: .any)[id].firstMatch
+            }
+            func headline(_ detail: XCUIElement) -> String { detail.staticTexts["progress-widget-note-headline"].label }
+            func drag(_ bar: XCUIElement, from: CGFloat, to: CGFloat) {
+                bar.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.5))
+                    .press(forDuration: 0.05, thenDragTo: bar.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.5)))
+            }
+
+            // Blocked, with the Server's step snapshots: the latest note shows; the history stays hidden.
+            var detail = open(0)
+            let bar = element(detail, "progress-widget-bar")
+            XCTAssertEqual(detail.staticTexts["progress-widget-percent"].label, "96%")
+            XCTAssertEqual(detail.staticTexts["progress-blocked-reason"].label, "Waiting on the live-check go-ahead")
+            XCTAssertEqual(headline(detail), "Black screen: awaiting live check")
+            XCTAssertTrue((bar.value as? String ?? "").hasPrefix("Update 13 of 13, 96 percent"), "\(bar.value ?? "")")
+            XCTAssertTrue(detail.buttons["progress-widget-stack"].label.hasPrefix("4 updates at 96"))
+            XCTAssertFalse(element(detail, "progress-widget-log").exists, "Earlier reports stay hidden until asked for.")
+            XCTAssertEqual(element(detail, "progress-plan-step-3").value as? String, "Current step, blocked")
+            XCTAssertEqual(element(detail, "progress-plan-step-0").value as? String, "Done")
+            capture("progress-widget-blocked-\(mode)", app)
+
+            // Scrubbing the bar reads an earlier report and highlights its step.
+            drag(bar, from: 0.3, to: 0.705)
+            XCTAssertEqual(headline(detail), "Browser controls connected")
+            XCTAssertTrue((bar.value as? String ?? "").hasPrefix("Update 3 of 13, 71 percent"), "\(bar.value ?? "")")
+            XCTAssertTrue(element(detail, "progress-plan-step-2").isSelected, "The scrubbed report's step is highlighted.")
+            capture("progress-widget-scrubbed-\(mode)", app)
+
+            // Tapping a step opens its latest report.
+            element(detail, "progress-plan-step-1").tap()
+            XCTAssertEqual(headline(detail), "Core build complete")
+            XCTAssertTrue(element(detail, "progress-plan-step-1").isSelected)
+            XCTAssertTrue((bar.value as? String ?? "").hasPrefix("Update 2 of 13, 68 percent"))
+            capture("progress-widget-step-tapped-\(mode)", app)
+
+            // The fall from 98% to 96% opens directly, and the index lists every report.
+            detail.buttons["progress-widget-regression"].tap()
+            XCTAssertEqual(headline(detail), "Soak found one fault")
+            XCTAssertEqual(detail.staticTexts["progress-widget-note-context"].label, "98% → 96% · −2%")
+            detail.buttons["progress-widget-history"].tap()
+            XCTAssertTrue(element(detail, "progress-widget-log").waitForExistence(timeout: 2))
+            XCTAssertTrue(element(detail, "progress-widget-entry-0").exists)
+            XCTAssertTrue(element(detail, "progress-widget-entry-12").exists)
+            detail.buttons["progress-widget-latest"].tap()
+            XCTAssertEqual(headline(detail), "Black screen: awaiting live check")
+            app.terminate()
+
+            // Active and complete cases.
+            detail = open(1)
+            XCTAssertEqual(element(detail, "progress-plan-step-2").value as? String, "Current step")
+            XCTAssertTrue(element(detail, "progress-widget-due").exists)
+            capture("progress-widget-active-\(mode)", app)
+            app.terminate()
+            detail = open(2)
+            XCTAssertEqual((0..<4).filter { element(detail, "progress-plan-step-\($0)").value as? String == "Done" }.count, 4)
+            capture("progress-widget-complete-\(mode)", app)
+            app.terminate()
+
+            // No plan: the bar alone.
+            detail = open(3)
+            XCTAssertFalse(element(detail, "progress-plan").exists)
+            XCTAssertEqual(detail.staticTexts["progress-widget-hint"].label, "Drag the bar to read updates")
+            capture("progress-widget-no-plan-\(mode)", app)
+            app.terminate()
+
+            // One report: no history controls and no note panel.
+            detail = open(4)
+            XCTAssertFalse(element(detail, "progress-widget-note").exists)
+            XCTAssertFalse(detail.buttons["progress-widget-history"].exists)
+            XCTAssertTrue(detail.staticTexts["progress-widget-single-time"].exists)
+            XCTAssertEqual(element(detail, "progress-widget-bar").label, "Progress")
+            capture("progress-widget-one-report-\(mode)", app)
+            app.terminate()
+
+            // Eight reports at one percentage: a strip of times; a report without a note offers the last one.
+            detail = open(5)
+            XCTAssertTrue(element(detail, "progress-widget-strip").exists)
+            element(detail, "progress-widget-strip-0").tap()
+            XCTAssertEqual(headline(detail), "Submitted for signing")
+            element(detail, "progress-widget-strip-2").tap()
+            XCTAssertEqual(headline(detail), "In the queue")
+            XCTAssertTrue(detail.buttons["progress-widget-prior-note"].exists)
+            capture("progress-widget-stuck-\(mode)", app)
+            app.terminate()
+
+            // A plan with no current step: a plain numbered list.
+            detail = open(6)
+            XCTAssertTrue(element(detail, "progress-widget-static-plan").exists)
+            XCTAssertFalse(element(detail, "progress-plan").exists)
+            capture("progress-widget-list-only-\(mode)", app)
+            app.terminate()
+
+            // An older item without step snapshots: only the current step has a position.
+            detail = open(7)
+            XCTAssertEqual(headline(detail), "Black screen: awaiting live check")
+            element(detail, "progress-plan-step-1").tap()
+            XCTAssertEqual(headline(detail), "Core build")
+            XCTAssertTrue(detail.staticTexts["progress-widget-note-copy"].label.contains("weren’t linked to the plan"))
+            capture("progress-widget-older-step-\(mode)", app)
+            element(detail, "progress-plan-step-3").tap()
+            XCTAssertEqual(headline(detail), "Black screen: awaiting live check")
+            // Its first reports kept only their width: no percent or time is invented.
+            let olderBar = element(detail, "progress-widget-bar")
+            olderBar.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
+            XCTAssertEqual(headline(detail), "Spec & contract agreed")
+            XCTAssertFalse(detail.staticTexts["progress-widget-note-context"].exists)
+            XCTAssertFalse(detail.staticTexts["progress-widget-note-when"].exists)
+            capture("progress-widget-older-\(mode)", app)
+            app.terminate()
+
+            // Snapshots whose labels the plan no longer has: every report stays unassigned,
+            // and the current step takes no position from the latest one.
+            detail = open(8)
+            XCTAssertEqual(headline(detail), "Black screen: awaiting live check")
+            XCTAssertFalse(detail.staticTexts["progress-widget-note-step"].exists)
+            XCTAssertFalse(element(detail, "progress-plan-step-3").isSelected)
+            element(detail, "progress-plan-step-3").tap()
+            XCTAssertEqual(headline(detail), "Release & packaging")
+            XCTAssertEqual(detail.staticTexts["progress-widget-note-copy"].label, "No report has named this step yet.")
+            capture("progress-widget-renamed-\(mode)", app)
+            app.terminate()
+        }
+    }
+
     private struct RGB: Equatable {
         let red: UInt8
         let green: UInt8
@@ -443,8 +579,9 @@ final class ProgressRenderedUITests: XCTestCase {
         }
     }
 
-    private func barPixels(in container: XCUIElement, fractions: [CGFloat], app: XCUIApplication) throws -> [RGB] {
-        let bar = container.descendants(matching: .any)["progress-update-bar"].firstMatch
+    private func barPixels(in container: XCUIElement, fractions: [CGFloat], app: XCUIApplication,
+                           identifier: String = "progress-update-bar") throws -> [RGB] {
+        let bar = container.descendants(matching: .any)[identifier].firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 5))
         let frame = bar.frame
         let screenshot = XCUIScreen.main.screenshot().image
@@ -463,7 +600,7 @@ final class ProgressRenderedUITests: XCTestCase {
             return try steps.map { step in
                 let frame = step.frame
                 let mark = CGRect(x: frame.minX * scale, y: frame.minY * scale,
-                                  width: 18 * scale, height: min(frame.height, 22) * scale).integral
+                                  width: 24 * scale, height: min(frame.height, 36) * scale).integral
                 let crop = try XCTUnwrap(image.cropping(to: mark))
                 var bytes = [UInt8](repeating: 0, count: crop.width * crop.height * 4)
                 bytes.withUnsafeMutableBytes { buffer in

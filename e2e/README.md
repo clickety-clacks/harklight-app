@@ -83,7 +83,7 @@ local stand-in for the ranking provider (`lib/ranker.mjs`) gives them. They need
 | IOS-01 join by invitation, owner approves, inbox, cold relaunch; a signed-in phone and an invited device reopen their account after an unreadable store | `enroll` |
 | IOS-02 answer: choice with note, Other, Seen, No comment; each in Replied | `answer` |
 | IOS-03 single line breaks shown as written; chat with a picture, explicit receipts, identical queued messages retaining their cards, and a second-image upload failure with reuse of the first upload | `chat`, `files` |
-| IOS-04 progress to dismissal; supersede and retract; the byline names the sending agent, and a grouped FYI card shows each sender once | `fyi-progress` |
+| IOS-04 progress to dismissal; supersede and retract; the byline names the sending agent, and a grouped FYI card shows each sender once; the Progress detail widget: scrub to an earlier report, pick plan steps, one-report fallback | `fyi-progress` |
 | IOS-05 inbox order, badge, history paging, search | `inbox` |
 | IOS-06 a second device stays in step; Seen from either swipe and the toolbar; a replacement keeps the earlier chat read-only | `feed` |
 | IOS-07 disconnect, sign out, the owner revokes this device | `enroll` |
@@ -91,6 +91,11 @@ local stand-in for the ranking provider (`lib/ranker.mjs`) gives them. They need
 | IOS-09 an administrator marks messages Not pressing or Buried and undoes it; Buried follows how the message was opened; an ordinary account sees and sends nothing | `inbox`, `focus-priority` |
 | IOS-10 the open message joins a thread (a Server that gives each message its own thread): it stays open and shows its thread as a picked threaded message does, on iPhone, iPad and an unfolded Duo | `inbox` |
 | UP-03 a Server upgrade keeps messages, answers and chat; an app update keeps the account and messages | `upgrade` |
+
+The IOS-04 widget journey requires a Server that records `step` and
+`plan_revision` on new Progress segments. It also sends reports before adding
+a plan to exercise absent snapshots. It verifies note selection, step
+highlighting on the bar, and active-step spinner motion.
 
 `upgrade` belongs to version cell C and is never part of `all`. A cell C leg
 gets one input: `HARKLIGHT_E2E_UPGRADE_SERVER_PACKAGE` runs the Server upgrade,

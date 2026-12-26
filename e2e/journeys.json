@@ -227,6 +227,13 @@
         "test": "HarklightE2EUITests/IOS04FYIProgressTests/testProgressSupersedeAndRetract"
       },
       {
+        "name": "IOS-04 Progress widget: scrub reports, pick steps, one-report fallback",
+        "areas": [
+          "fyi-progress"
+        ],
+        "test": "HarklightE2EUITests/IOS04FYIProgressTests/testProgressWidgetScrubsReportsAndPicksSteps"
+      },
+      {
         "name": "IOS-05 inbox order, badge, history paging, search",
         "areas": [
           "inbox"
@@ -490,6 +497,13 @@
           "fyi-progress"
         ],
         "test": "HarklightE2EUITests/IOS04FYIProgressTests/testProgressSupersedeAndRetract"
+      },
+      {
+        "name": "IOS-04 Progress widget: scrub reports, pick steps, one-report fallback",
+        "areas": [
+          "fyi-progress"
+        ],
+        "test": "HarklightE2EUITests/IOS04FYIProgressTests/testProgressWidgetScrubsReportsAndPicksSteps"
       },
       {
         "name": "IOS-05 inbox order, badge, history paging, search",
