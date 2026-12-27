@@ -1123,6 +1123,22 @@ final class HarklightUITests: XCTestCase {
         print("Hosted auth diagnostic: signup_\(stage) observation=\(operation)")
     }
 
+    /// A fresh simulator can show the keyboard's slide-to-type tip over the page.
+    /// While it shows, taps miss the page and typing stays in the previous field.
+    private func dismissKeyboardTip(in app: XCUIApplication) {
+        let tip = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Speed up your typing")).firstMatch
+        guard tip.exists else { return }
+        let below = tip.frame.maxY
+        let continueButtons = app.buttons.matching(NSPredicate(format: "label == %@", "Continue")).allElementsBoundByIndex
+        if let button = continueButtons.first(where: { $0.frame.minY >= below }) {
+            button.tap()
+        } else {
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: tip.frame.midX, dy: below + 40)).tap()
+        }
+        _ = tip.waitForNonExistence(timeout: 5)
+    }
+
     private func dismissCheckoutKeyboard(in app: XCUIApplication) {
         let done = app.toolbars.buttons["Done"].firstMatch
         if done.exists && done.isHittable { done.tap() }
@@ -1179,8 +1195,10 @@ final class HarklightUITests: XCTestCase {
             )).firstMatch
             _ = try XCTUnwrap(input.waitForExistence(timeout: 15) ? input : nil,
                               "Missing Checkout field: \(label)", file: file, line: line)
+            dismissKeyboardTip(in: app)
             input.tap()
             app.typeText(value)
+            dismissKeyboardTip(in: app)
         }
         try fill("Email", email)
         try fill("Business name", "Harklight Trial Test")
@@ -1218,18 +1236,24 @@ final class HarklightUITests: XCTestCase {
         let address = web.textFields["Address"].firstMatch
         // Let XCTest scroll an offscreen field into view before using its visible center.
         if address.waitForExistence(timeout: 15), !address.isHittable { address.tap() }
+        dismissKeyboardTip(in: app)
         try enterHostedField(address, text: "354 Oyster Point Blvd", stage: "checkout-address", in: app)
+        dismissKeyboardTip(in: app)
         let city = web.textFields["City"].firstMatch
         // Stripe can hold back the rest of the address while Google's suggestions are open.
         // Close the keyboard, then choose manual entry if the fields are still hidden.
         if !city.waitForExistence(timeout: 3) {
             dismissCheckoutKeyboard(in: app)
             if !city.waitForExistence(timeout: 3) {
+                // WebKit reports these rows as not hittable; tap their visible centers.
                 let manual = web.descendants(matching: .any)
-                    .matching(NSPredicate(format: "label == %@", "Enter address manually")).firstMatch
-                if manual.waitForExistence(timeout: 10) {
-                    // WebKit can report this row as not hittable; tap its visible center.
-                    let frame = manual.frame
+                    .matching(NSPredicate(format: "label CONTAINS[c] %@", "address manually")).firstMatch
+                let suggestion = web.staticTexts.matching(NSPredicate(
+                    format: "label BEGINSWITH %@", "354 Oyster Point Blvd")).firstMatch
+                let row = manual.waitForExistence(timeout: 5) ? manual
+                    : (suggestion.waitForExistence(timeout: 5) ? suggestion : nil)
+                if let row {
+                    let frame = row.frame
                     app.coordinate(withNormalizedOffset: .zero)
                         .withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
                 }
@@ -1253,6 +1277,7 @@ final class HarklightUITests: XCTestCase {
             try fill("ZIP code", "94080")
         }
         // The keyboard's toolbar can cover the submit button.
+        dismissKeyboardTip(in: app)
         dismissCheckoutKeyboard(in: app)
         web.buttons.matching(NSPredicate(format: "label MATCHES[c] %@",
                                          "Start trial.*|Subscribe.*")).firstMatch.tap()
