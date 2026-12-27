@@ -267,7 +267,7 @@ struct E2EApp {
     }
 
     /// The inbox row for a message title. The list builds only the rows on
-    /// screen, so after each pull it also scrolls once toward older rows.
+    /// screen, so after each pull the iPhone list also scrolls once toward older rows.
     /// With `pull` false it only waits, so the app must bring the row by itself.
     func row(titled title: String, tab: String = "Inbox", timeout: TimeInterval = E2EApp.timeout,
              pull: Bool = true) -> XCUIElement? {
@@ -286,8 +286,11 @@ struct E2EApp {
             let list = app.collectionViews.firstMatch.exists ? app.collectionViews.firstMatch : app.scrollViews.firstMatch
             if pull, list.exists { list.swipeDown() }  // pull to refresh, as a person would
             if row.waitForExistence(timeout: 3) { return row }
-            if pull, list.exists {  // an older row can sit below the screen
-                list.swipeUp()
+            // On iPhone an older row can sit below the screen. The iPad split
+            // has no collection view; its first scroll view can be the open message.
+            let rows = app.collectionViews.firstMatch
+            if pull, rows.exists {
+                rows.swipeUp()
                 if row.waitForExistence(timeout: 1) { return row }
             }
         }
