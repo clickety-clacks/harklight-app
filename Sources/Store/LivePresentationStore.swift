@@ -3497,6 +3497,7 @@ final class LivePresentationStore {
         presentation = snapshot
         releaseAdoptedDrafts(at: snapshot.revision)
         requestsByKey = Dictionary(uniqueKeysWithValues: snapshot.requests.map { ($0.key, $0) })
+        ShakeDiagnostics.record("store snapshot revision=\(snapshot.revision) requests=\(snapshot.requests.count)")
         reconcileExplicitSeenFlags()
         reconcileLocalViewed()
         reportHeldOpen()
@@ -3635,6 +3636,7 @@ final class LivePresentationStore {
             presentation = snapshot
             releaseAdoptedDrafts(at: snapshot.revision)
             requestsByKey = prepared.requestsByKey
+            ShakeDiagnostics.record("store snapshot revision=\(snapshot.revision) requests=\(snapshot.requests.count)")
             reconcileExplicitSeenFlags()
             reconcileLocalViewed()
             failedResponseWarnings = prepared.failedResponseWarnings

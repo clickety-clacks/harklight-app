@@ -661,6 +661,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
 
     private var navigationSelection: Binding<InboxSelection?> {
         Binding(get: { threadPoppedFromOpenMessage ? nil : selection }, set: { next in
+            ShakeDiagnostics.record("tap list \(UIDiagnostics.describe(next)) thread=\(ShakeDiagnostics.describe(threadID(for: next))) "
+                + "selection=\(UIDiagnostics.describe(selection)) inStore=\(Self.diagnosticInStore(next, conversationStore))")
             guard next != selection else {
                 // Only reachable when Back popped the thread: picking its open
                 // message again pushes the thread back, as the first pick did.
@@ -689,6 +691,12 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         let layout = workspaceLayout
         return layout.horizontalSizeClass != .compact && usesThreadStack(layout)
             && navigation.compactThreadPath.isEmpty && threadID(for: selection) != nil
+    }
+
+    private static func diagnosticInStore(_ selection: InboxSelection?, _ store: LivePresentationStore?) -> String {
+        guard case let .request(key)? = selection else { return "n/a" }
+        guard let store else { return "no-store" }
+        return String(store.request(for: key) != nil)
     }
 
     private func threadID(for selection: InboxSelection?) -> InboxThreadID? {
@@ -761,6 +769,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     requestDetail(key, cardContext(for: .request(key),
                         inlineChat: inlineChat, hostsInlineChatColumn: true,
                         reopenInlineChat: reopenInlineChat))
+                        .onAppear { ShakeDiagnostics.noteRender("detail", "request \(ShakeDiagnostics.describe(key))") }
                         .id(key)
                         .simultaneousGesture(TapGesture().onEnded {
                             activatePassivePushContent(for: key)
@@ -776,8 +785,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     }
                 case .fyis?:
                     fyiDetail(for: tab)
+                        .onAppear { ShakeDiagnostics.noteRender("detail", "fyi list") }
                 case .progress?:
                     progressDetail
+                        .onAppear { ShakeDiagnostics.noteRender("detail", "progress page") }
                 case let .notificationPending(serial)?:
                     if let presentation = notificationPendingPresentation(for: serial) {
                         InboxNotificationPendingDetail(
@@ -788,10 +799,12 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                     } else {
                         ContentUnavailableView("Notification no longer available",
                                                systemImage: "bell.slash")
+                            .onAppear { ShakeDiagnostics.noteRender("detail", "fallback notification-unavailable") }
                     }
                 case nil:
                     HarklightBrand(large: true).frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background { HarklightDesignSystem.palette(for: colorScheme).background.ignoresSafeArea() }
+                        .onAppear { ShakeDiagnostics.noteRender("detail", "empty (no selection)") }
                 }
             }
             .frame(maxWidth: .infinity)
@@ -843,6 +856,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                             .id(key)
                     } else {
                         ContentUnavailableView("Message not available", systemImage: "folder")
+                            .onAppear { ShakeDiagnostics.noteRender("pushed", "fallback \(ShakeDiagnostics.describe(target))") }
                     }
                 case let .progressBar(key):
                     if let store = conversationStore, store.request(for: key) != nil, !store.isRetracted(key) {
@@ -851,12 +865,14 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                             .id(key)
                     } else {
                         ContentUnavailableView("Message not available", systemImage: "folder")
+                            .onAppear { ShakeDiagnostics.noteRender("pushed", "fallback \(ShakeDiagnostics.describe(target))") }
                     }
                 case let .supersedes(key):
                     if conversationStore?.request(for: key) != nil {
                         requestDetail(key, .supersedesTarget)
                     } else {
                         ContentUnavailableView("Message not available", systemImage: "questionmark.folder")
+                            .onAppear { ShakeDiagnostics.noteRender("pushed", "fallback \(ShakeDiagnostics.describe(target))") }
                     }
                 case let .supersedesLookup(replacement, originalID):
                     if let store = conversationStore {
@@ -871,6 +887,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                                     .onAppear { reportVisibleDetailFocus() }
                             } else {
                                 ContentUnavailableView("Message not available", systemImage: "questionmark.folder")
+                                    .onAppear { ShakeDiagnostics.noteRender("pushed", "fallback \(ShakeDiagnostics.describe(target))") }
                             }
                         }
                     }
@@ -882,10 +899,13 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                         ContentUnavailableView("Replacement not available yet",
                             systemImage: "clock",
                             description: Text("The original message is still available."))
+                            .onAppear { ShakeDiagnostics.noteRender("pushed", "fallback \(ShakeDiagnostics.describe(target))") }
                     }
                 }
             }
             .environment(\.isFYIDetail, item == .fyis)
+            .onAppear { ShakeDiagnostics.record("pushed appear \(ShakeDiagnostics.describe(target))") }
+            .onDisappear { ShakeDiagnostics.record("pushed disappear \(ShakeDiagnostics.describe(target))") }
         }
     }
 
@@ -1056,10 +1076,19 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             guard route.opensThread, let key = route.request, currentMessage == .request(key) else { return nil }
             return InboxThreadList.ScrollTarget(serial: route.serial, key: key)
         }
-        return InboxThreadList(thread: thread, timeline: conversationStore?.inboxThreadTimeline(for: thread),
+        let timeline = conversationStore?.inboxThreadTimeline(for: thread)
+        return InboxThreadList(thread: thread, timeline: timeline,
                                selected: currentMessage, scrollTarget: scrollTarget) { key in
+            ShakeDiagnostics.record("tap thread member \(ShakeDiagnostics.describe(key)) "
+                + "thread=\(ShakeDiagnostics.describe(thread)) selection=\(UIDiagnostics.describe(selection)) "
+                + "inStore=\(conversationStore?.request(for: key) != nil)")
             if selection != .request(key) { navigate(to: .request(key)) }
         }
+        .onAppear {
+            ShakeDiagnostics.noteRender("thread", "\(ShakeDiagnostics.describe(thread)) "
+                + (timeline.map { "entries=\($0.entries.count) messages=\($0.messageCount)" } ?? "timeline=nil"))
+        }
+        .onDisappear { ShakeDiagnostics.record("thread disappear \(ShakeDiagnostics.describe(thread))") }
     }
 
     @ViewBuilder
@@ -1405,6 +1434,19 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
         .onAppear {
             UIDiagnostics.shared.record("inbox.appear selection=\(UIDiagnostics.describe(selection)) samples.selected=\(samples.selectedID ?? "nil")")
+            ShakeDiagnostics.setSnapshotProvider("navigation") { [navigation, conversationStore] in
+                navigation.diagnosticLines + [
+                    "selection inStore=\(Self.diagnosticInStore(navigation.selection, conversationStore)) "
+                        + "storeRevision=\(conversationStore.map { String($0.presentation.revision) } ?? "nil") "
+                        + "requests=\(conversationStore?.presentation.requests.count ?? -1)",
+                ]
+            }
+        }
+        .onChange(of: !ShakeDiagnostics.isActive ? "" :
+                    "\(layout.horizontalSizeClass == .compact ? "compact" : "regular") "
+                    + "threadStack=\(usesThreadStack(layout)) inlineChat=\(inlineChat) landscape=\(landscape)",
+                  initial: true) { _, description in
+            ShakeDiagnostics.noteRender("layout", description)
         }
         .uiDiagnostics("inbox-ui-diagnostics", diagnosticSummary(landscape: landscape))
         .background(WorkspaceWindowReader { windowSize = $0 })

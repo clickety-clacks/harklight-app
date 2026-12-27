@@ -148,8 +148,16 @@ struct LiveContentView: View {
                             guard !context.isSupersedesTarget, row?.canMarkViewed == true else { return }
                             store.markViewed(key, requestRevision: request.requestRevision)
                         }
+                        .onAppear {
+                            ShakeDiagnostics.noteRender("message", "content \(ShakeDiagnostics.describe(key)) inStore=true "
+                                + "storeRevision=\(store.presentation.revision)")
+                        }
                     } else {
                         ContentUnavailableView("Request unavailable", systemImage: "questionmark.folder")
+                            .onAppear {
+                                ShakeDiagnostics.noteRender("message", "fallback request-unavailable \(ShakeDiagnostics.describe(key)) "
+                                    + "inStore=false storeRevision=\(store.presentation.revision)")
+                            }
                     }
                 },
                 settingsContent: LiveInboxSettings(store: store, launch: launch,
