@@ -14,9 +14,12 @@ final class UIDiagnostics {
     @ObservationIgnored private var sequence = 0
 
     func record(_ event: @autoclosure () -> String) {
+        guard enabled || ShakeDiagnostics.isActive else { return }
+        let event = event()
+        ShakeDiagnostics.record(event)
         guard enabled else { return }
         sequence += 1
-        events.append("\(sequence) \(event())")
+        events.append("\(sequence) \(event)")
         if events.count > 30 { events.removeFirst(events.count - 30) }
     }
 

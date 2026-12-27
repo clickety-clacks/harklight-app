@@ -126,6 +126,7 @@ struct LiveRequestDetail: View {
         self.localExample = localExample
         self.fixtureStore = fixtureStore
         self.noCommentUnavailableOverride = noCommentUnavailableOverride
+        ShakeDiagnostics.record("detail init \(ShakeDiagnostics.describe(request.key))")
         _detailState = State(initialValue: DetailPresentationState(
             storePresentationSnapshot: Self.storePresentationSnapshot(request: request, store: store)))
     }
@@ -1349,6 +1350,11 @@ struct LiveRequestDetail: View {
             if workspaceLayout == nil {
                 WorkspaceWindowReader { detailState.sceneSize = $0 }
             }
+        }
+        .onAppear { ShakeDiagnostics.record("detail appear \(ShakeDiagnostics.describe(request.key))") }
+        .onDisappear { ShakeDiagnostics.record("detail disappear \(ShakeDiagnostics.describe(request.key))") }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            ShakeDiagnostics.noteRender("message size", "\(ShakeDiagnostics.describe(request.key)) \(Int(size.width))x\(Int(size.height))")
         }
         .uiDiagnostics("chat-layout-diagnostics",
                        "layout=\(chatFillsScreen ? "full-screen" : "popover") "

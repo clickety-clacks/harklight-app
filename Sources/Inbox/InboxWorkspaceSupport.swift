@@ -902,20 +902,66 @@ struct InboxNotificationNavigationContext {
 @Observable
 final class InboxNavigationModel {
     var appliedNotificationNavigation: NativeInboxNavigation?
-    var selection: InboxSelection?
+    var selection: InboxSelection? {
+        didSet {
+            if selection != oldValue {
+                ShakeDiagnostics.record("nav.selection \(UIDiagnostics.describe(oldValue))->\(UIDiagnostics.describe(selection))")
+            }
+        }
+    }
     var retainedCardNavigationIDs: [InboxSelection]?
-    var preferredCompactColumn: NavigationSplitViewColumn = .sidebar
+    var preferredCompactColumn: NavigationSplitViewColumn = .sidebar {
+        didSet {
+            if preferredCompactColumn != oldValue {
+                ShakeDiagnostics.record("nav.compactColumn \(preferredCompactColumn == .detail ? "detail" : preferredCompactColumn == .sidebar ? "sidebar" : "content")")
+            }
+        }
+    }
     // Native visibility values have different meanings for the two layouts.
     // Keep their bindings independent while SwiftUI replaces one split with the other.
     // With nothing selected, Inbox starts visible beside the empty detail.
-    var standaloneColumnVisibility: NavigationSplitViewVisibility = .all
-    var threadColumnVisibility: NavigationSplitViewVisibility = .automatic
+    var standaloneColumnVisibility: NavigationSplitViewVisibility = .all {
+        didSet {
+            if standaloneColumnVisibility != oldValue {
+                ShakeDiagnostics.record("nav.standaloneColumns \(Self.describe(standaloneColumnVisibility))")
+            }
+        }
+    }
+    var threadColumnVisibility: NavigationSplitViewVisibility = .automatic {
+        didSet {
+            if threadColumnVisibility != oldValue {
+                ShakeDiagnostics.record("nav.threadColumns \(Self.describe(threadColumnVisibility))")
+            }
+        }
+    }
     let sidebarState = InboxSidebarState()
-    var openThread: InboxThreadID?
-    var compactThreadPath: [InboxThreadID] = []
+    var openThread: InboxThreadID? {
+        didSet {
+            if openThread != oldValue { ShakeDiagnostics.record("nav.openThread \(ShakeDiagnostics.describe(openThread))") }
+        }
+    }
+    var compactThreadPath: [InboxThreadID] = [] {
+        didSet {
+            if compactThreadPath != oldValue {
+                ShakeDiagnostics.record("nav.threadPath [\(compactThreadPath.map { ShakeDiagnostics.describe($0) }.joined(separator: ", "))]")
+            }
+        }
+    }
     // Native Back clears the detail selection while leaving the thread visible.
-    var compactThreadCurrentMessage: InboxSelection?
-    var relatedMessageNavigationPath: [RelatedMessageTarget] = []
+    var compactThreadCurrentMessage: InboxSelection? {
+        didSet {
+            if compactThreadCurrentMessage != oldValue {
+                ShakeDiagnostics.record("nav.threadCurrent \(UIDiagnostics.describe(compactThreadCurrentMessage))")
+            }
+        }
+    }
+    var relatedMessageNavigationPath: [RelatedMessageTarget] = [] {
+        didSet {
+            if relatedMessageNavigationPath != oldValue {
+                ShakeDiagnostics.record("nav.detailPath \(ShakeDiagnostics.describe(relatedMessageNavigationPath))")
+            }
+        }
+    }
     var rememberedTabDetails: [InboxWorkspaceTab: TabDetail] = [:]
     var restoringTabPath = false
     var workspaceTab: InboxWorkspaceTab = .inbox
@@ -934,6 +980,25 @@ final class InboxNavigationModel {
     var dismissedInlineChatRequests: Set<RequestKey> = []
 
     private var selectedTab: InboxMessageTab { workspaceTab.messageTab }
+
+    static func describe(_ visibility: NavigationSplitViewVisibility) -> String {
+        switch visibility {
+        case .all: "all"
+        case .doubleColumn: "doubleColumn"
+        case .detailOnly: "detailOnly"
+        default: "automatic"
+        }
+    }
+
+    /// The navigation state for the shake diagnostics snapshot.
+    var diagnosticLines: [String] {
+        [
+            "selection=\(UIDiagnostics.describe(selection)) tab=\(workspaceTab) compactColumn=\(preferredCompactColumn == .detail ? "detail" : preferredCompactColumn == .sidebar ? "sidebar" : "content")",
+            "openThread=\(ShakeDiagnostics.describe(openThread)) threadPath=[\(compactThreadPath.map { ShakeDiagnostics.describe($0) }.joined(separator: ", "))] threadCurrent=\(UIDiagnostics.describe(compactThreadCurrentMessage))",
+            "detailPath=\(ShakeDiagnostics.describe(relatedMessageNavigationPath))",
+            "columns standalone=\(Self.describe(standaloneColumnVisibility)) thread=\(Self.describe(threadColumnVisibility))",
+        ]
+    }
 
     struct TabDetail {
         let selection: InboxSelection
