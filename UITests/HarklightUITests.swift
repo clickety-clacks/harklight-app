@@ -1135,11 +1135,11 @@ final class HarklightUITests: XCTestCase {
         _ = tip.waitForNonExistence(timeout: 5)
     }
 
+    /// On iPhone the keyboard and its toolbar cover the lower part of Checkout. The iPad
+    /// keyboard sits below the sheet, and hiding it leaves only a minimized bar, so leave it.
     private func dismissCheckoutKeyboard(in app: XCUIApplication) {
         let done = app.toolbars.buttons["Done"].firstMatch
         if done.exists && done.isHittable { done.tap() }
-        let hide = app.keyboards.buttons["Hide keyboard"].firstMatch
-        if hide.exists && hide.isHittable { hide.tap() }
     }
 
     private func completeTestCheckout(in app: XCUIApplication, email: String) throws {
@@ -1240,7 +1240,7 @@ final class HarklightUITests: XCTestCase {
         let city = web.textFields["City"].firstMatch
         // Stripe holds back the rest of the address while Google's suggestions are open.
         // Leaving the address field closes them: on iPhone closing the keyboard does it; on
-        // iPad the keyboard closes without leaving the field, so move to the name field.
+        // iPad, move to the name field.
         if !city.waitForExistence(timeout: 3) {
             dismissCheckoutKeyboard(in: app)
             if !city.waitForExistence(timeout: 3) {
