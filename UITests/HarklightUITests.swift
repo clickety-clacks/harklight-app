@@ -1130,12 +1130,8 @@ final class HarklightUITests: XCTestCase {
         guard tip.exists else { return }
         let below = tip.frame.maxY
         let continueButtons = app.buttons.matching(NSPredicate(format: "label == %@", "Continue")).allElementsBoundByIndex
-        if let button = continueButtons.first(where: { $0.frame.minY >= below }) {
-            button.tap()
-        } else {
-            app.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: tip.frame.midX, dy: below + 40)).tap()
-        }
+        guard let button = continueButtons.first(where: { $0.frame.minY >= below }) else { return }
+        button.tap()
         _ = tip.waitForNonExistence(timeout: 5)
     }
 
@@ -1196,6 +1192,8 @@ final class HarklightUITests: XCTestCase {
             _ = try XCTUnwrap(input.waitForExistence(timeout: 15) ? input : nil,
                               "Missing Checkout field: \(label)", file: file, line: line)
             dismissKeyboardTip(in: app)
+            // The keyboard and its toolbar can cover the next field; WebKit doesn't scroll it clear.
+            dismissCheckoutKeyboard(in: app)
             input.tap()
             app.typeText(value)
             dismissKeyboardTip(in: app)
@@ -1240,23 +1238,14 @@ final class HarklightUITests: XCTestCase {
         try enterHostedField(address, text: "354 Oyster Point Blvd", stage: "checkout-address", in: app)
         dismissKeyboardTip(in: app)
         let city = web.textFields["City"].firstMatch
-        // Stripe can hold back the rest of the address while Google's suggestions are open.
-        // Close the keyboard, then choose manual entry if the fields are still hidden.
+        // Stripe holds back the rest of the address while Google's suggestions are open.
+        // Leaving the address field closes them: on iPhone closing the keyboard does it; on
+        // iPad the keyboard closes without leaving the field, so move to the name field.
         if !city.waitForExistence(timeout: 3) {
             dismissCheckoutKeyboard(in: app)
             if !city.waitForExistence(timeout: 3) {
-                // WebKit reports these rows as not hittable; tap their visible centers.
-                let manual = web.descendants(matching: .any)
-                    .matching(NSPredicate(format: "label CONTAINS[c] %@", "address manually")).firstMatch
-                let suggestion = web.staticTexts.matching(NSPredicate(
-                    format: "label BEGINSWITH %@", "354 Oyster Point Blvd")).firstMatch
-                let row = manual.waitForExistence(timeout: 5) ? manual
-                    : (suggestion.waitForExistence(timeout: 5) ? suggestion : nil)
-                if let row {
-                    let frame = row.frame
-                    app.coordinate(withNormalizedOffset: .zero)
-                        .withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
-                }
+                let name = web.textFields.matching(NSPredicate(format: "label BEGINSWITH %@", "Full name")).firstMatch
+                if name.exists { name.tap() }
             }
         }
         let cityReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND enabled == true"),
