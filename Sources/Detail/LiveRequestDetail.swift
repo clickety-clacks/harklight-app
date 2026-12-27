@@ -126,7 +126,6 @@ struct LiveRequestDetail: View {
         self.localExample = localExample
         self.fixtureStore = fixtureStore
         self.noCommentUnavailableOverride = noCommentUnavailableOverride
-        ShakeDiagnostics.record("detail init \(ShakeDiagnostics.describe(request.key))")
         _detailState = State(initialValue: DetailPresentationState(
             storePresentationSnapshot: Self.storePresentationSnapshot(request: request, store: store)))
     }

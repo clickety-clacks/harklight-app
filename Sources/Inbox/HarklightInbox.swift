@@ -1434,11 +1434,15 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
         .onAppear {
             UIDiagnostics.shared.record("inbox.appear selection=\(UIDiagnostics.describe(selection)) samples.selected=\(samples.selectedID ?? "nil")")
-            ShakeDiagnostics.setSnapshotProvider("navigation") { [navigation, conversationStore] in
+        }
+        // Registered again for each store, so an account switch reports the
+        // current account's store. The provider holds the store weakly.
+        .onChange(of: conversationStore.map(ObjectIdentifier.init), initial: true) { _, _ in
+            ShakeDiagnostics.setSnapshotProvider("navigation") { [navigation, weak store = conversationStore] in
                 navigation.diagnosticLines + [
-                    "selection inStore=\(Self.diagnosticInStore(navigation.selection, conversationStore)) "
-                        + "storeRevision=\(conversationStore.map { String($0.presentation.revision) } ?? "nil") "
-                        + "requests=\(conversationStore?.presentation.requests.count ?? -1)",
+                    "selection inStore=\(Self.diagnosticInStore(navigation.selection, store)) "
+                        + "storeRevision=\(store.map { String($0.presentation.revision) } ?? "nil") "
+                        + "requests=\(store?.presentation.requests.count ?? -1)",
                 ]
             }
         }
