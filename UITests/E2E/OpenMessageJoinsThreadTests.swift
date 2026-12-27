@@ -1,10 +1,13 @@
+import UIKit
 import XCTest
 
 /// IOS-10: the open message joins a thread. A Server that gives every message
 /// a thread hides it while the thread holds one message, and sends the first
 /// message's thread in a later change once a second message joins. If that
 /// first message is the one open, the app shows its thread the way picking a
-/// threaded message does, and the message stays open.
+/// threaded message does, and the message stays open. Then a message picked
+/// inside that thread opens, and shaking the device shows the diagnostics
+/// report for that tap, which can be copied and closed.
 @MainActor
 final class OpenMessageJoinsThreadTests: XCTestCase {
     /// How long the thread may take to show once the second message is in
@@ -85,6 +88,61 @@ final class OpenMessageJoinsThreadTests: XCTestCase {
         }
     }
 
+    /// Opens a message from the thread's own list.
+    private func pickInThread(_ title: String, _ device: E2EApp) throws {
+        let app = device.app
+        let member = threadList(app).descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "request-row-", title)).firstMatch
+        XCTAssertTrue(member.wait(for: \.isHittable, toEqual: true, timeout: 10), app.debugDescription)
+        member.tap()
+        guard app.buttons.matching(NSPredicate(format: "identifier == 'request-heading' AND label CONTAINS %@", title))
+            .firstMatch.waitForExistence(timeout: 10) else {
+            device.attachScreen("thread-pick-failed")
+            throw E2EUIError("\(title) did not open from its thread")
+        }
+    }
+
+    /// Shakes the device over a message just picked inside its thread: the
+    /// diagnostics sheet names that tap and what the message screen drew,
+    /// without the message's title; Copy puts it on the clipboard and says so;
+    /// Close returns to the message.
+    private func shakeShowsReport(for picked: E2EUIAgent.Sent, _ device: E2EApp) {
+        let app = device.app
+        // The simulator's Device > Shake posts this; UIKit turns it into a shake motion event.
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName("com.apple.UIKit.SimulatorShake" as CFString), nil, nil, true)
+        let report = app.descendants(matching: .any)["shake-diagnostics-report"].firstMatch
+        XCTAssertTrue(report.waitForExistence(timeout: 10), app.debugDescription)
+        let text = report.label
+        device.attachScreen("shake-diagnostics-report")
+        XCTContext.runActivity(named: "shake-diagnostics-report-text") {
+            $0.add(XCTAttachment(string: text))
+        }
+        let id = picked.itemID
+        for expected in ["Harklight diagnostics", "== screen ==", "== navigation ==", "== view controllers ==",
+                         "tap thread member \(id)", "selection=request:\(id)",
+                         "message: content \(id) inStore=true",
+                         isPad ? "layout iPad" : "layout iPhone"] {
+            XCTAssertTrue(text.contains(expected), "Missing \"\(expected)\" in report:\n\(text)")
+        }
+        XCTAssertFalse(text.contains(picked.title), "the report carries IDs, not message titles:\n\(text)")
+
+        let pasteboardChanges = UIPasteboard.general.changeCount
+        let copy = app.buttons["shake-diagnostics-copy"]
+        XCTAssertTrue(copy.isHittable, app.debugDescription)
+        copy.tap()
+        let copied = app.staticTexts["shake-diagnostics-copied"]
+        XCTAssertTrue(copied.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(copied.label, "Copied \(text.count.formatted()) characters to the clipboard")
+        XCTAssertGreaterThan(UIPasteboard.general.changeCount, pasteboardChanges)
+        XCTAssertTrue(UIPasteboard.general.hasStrings)
+        device.attachScreen("shake-diagnostics-copied")
+
+        app.buttons["shake-diagnostics-close"].tap()
+        XCTAssertTrue(report.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(showsMessage(picked.title, app), "Close returns to the message")
+    }
+
     func testOpenMessageGainsItsThreadOnIPhone() throws {
         guard !isPad else { throw XCTSkip("Requires iPhone.") }
         let (_, device, agent) = try start("joins-phone")
@@ -110,6 +168,9 @@ final class OpenMessageJoinsThreadTests: XCTestCase {
         XCTAssertTrue(threadList(app).waitForExistence(timeout: 5) && threadHolds([first.title, second.title], app),
                       "Back from the open message leads to its thread, as for a picked threaded message")
         device.attachScreen("phone-back-shows-thread")
+
+        try pickInThread(second.title, device)
+        shakeShowsReport(for: second, device)
     }
 
     func testOpenMessageGainsItsThreadColumnOnIPad() throws {
@@ -132,6 +193,9 @@ final class OpenMessageJoinsThreadTests: XCTestCase {
         }
         XCTAssertTrue(showsMessage(first.title, app), "the open message stays open")
         device.attachScreen("pad-thread-column-beside-open-message")
+
+        try pickInThread(second.title, device)
+        shakeShowsReport(for: second, device)
     }
 
     /// An unfolded Duo keeps the thread on the list's own column.
