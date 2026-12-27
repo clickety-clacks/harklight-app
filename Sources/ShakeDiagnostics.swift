@@ -24,11 +24,19 @@ enum ShakeDiagnostics {
     /// The last thing each destination drew, such as a message or a fallback.
     private static var renders: [String: String] = [:]
     private static var snapshotProviders: [String: () -> [String]] = [:]
-    private static var isPresenting = false
+    /// The open diagnostics sheet, while UIKit still shows it.
+    private static weak var presentedSheet: UIViewController?
 
     static func record(_ event: @autoclosure () -> String) {
         guard isActive else { return }
         events.append(event())
+    }
+
+    /// Records an event that replaces the latest one of the same kind, so a
+    /// burst of them takes one slot and can't push taps out of the buffer.
+    static func record(collapsing kind: String, _ event: @autoclosure () -> String) {
+        guard isActive else { return }
+        events.append(event(), collapsing: kind)
     }
 
     /// Records what a destination now draws, keeping the latest for the snapshot.
@@ -70,24 +78,19 @@ enum ShakeDiagnostics {
     // MARK: Shake
 
     static func deviceDidShake(in window: UIWindow) {
-        guard isActive, !isPresenting else { return }
+        // A sheet that was dismissed by any route, or never presented, has no presenter.
+        guard isActive, presentedSheet?.presentingViewController == nil else { return }
         // Read the screen before the sheet covers it.
         let report = report(window: window)
         var top = window.rootViewController
         while let presented = top?.presentedViewController { top = presented }
         guard let top else { return }
-        isPresenting = true
         let sheet = UIHostingController(rootView: ShakeDiagnosticsSheet(report: report, close: {}))
         sheet.rootView = ShakeDiagnosticsSheet(report: report) { [weak sheet] in
-            sheetDidClose()
             sheet?.dismiss(animated: true)
         }
-        sheet.presentationController?.delegate = ShakeDiagnosticsDismissal.shared
+        presentedSheet = sheet
         top.present(sheet, animated: true)
-    }
-
-    fileprivate static func sheetDidClose() {
-        isPresenting = false
     }
 
     // MARK: Report
@@ -278,12 +281,14 @@ enum ShakeDiagnostics {
 }
 
 /// A fixed-size buffer of the most recent events. A repeat of the latest
-/// event bumps its count instead of taking a slot.
+/// event, or a newer event of the same collapsing kind, bumps its count
+/// instead of taking a slot.
 struct EventRing {
     private struct Entry {
         var time: Date
         var lastTime: Date
         var text: String
+        var kind: String?
         var repeats: Int
     }
 
@@ -298,14 +303,15 @@ struct EventRing {
 
     var count: Int { entries.count }
 
-    mutating func append(_ text: String, at time: Date = Date()) {
+    mutating func append(_ text: String, collapsing kind: String? = nil, at time: Date = Date()) {
         let latest = entries.isEmpty ? nil : (next + entries.count - 1) % entries.count
-        if let latest, entries[latest].text == text {
+        if let latest, entries[latest].text == text || (kind != nil && entries[latest].kind == kind) {
+            entries[latest].text = text
             entries[latest].repeats += 1
             entries[latest].lastTime = time
             return
         }
-        let entry = Entry(time: time, lastTime: time, text: text, repeats: 1)
+        let entry = Entry(time: time, lastTime: time, text: text, kind: kind, repeats: 1)
         if entries.count < capacity {
             entries.append(entry)
             next = 0
@@ -321,15 +327,6 @@ struct EventRing {
             let repeats = entry.repeats > 1 ? " (x\(entry.repeats), last \(timestamp(entry.lastTime)))" : ""
             return "\(timestamp(entry.time)) \(entry.text)\(repeats)"
         }
-    }
-}
-
-@MainActor
-private final class ShakeDiagnosticsDismissal: NSObject, UIAdaptivePresentationControllerDelegate {
-    static let shared = ShakeDiagnosticsDismissal()
-
-    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        MainActor.assumeIsolated { ShakeDiagnostics.sheetDidClose() }
     }
 }
 
