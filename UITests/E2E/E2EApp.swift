@@ -272,6 +272,8 @@ struct E2EApp {
     func row(titled title: String, tab: String = "Inbox", timeout: TimeInterval = E2EApp.timeout,
              pull: Bool = true) -> XCUIElement? {
         goBack()
+        // With a message open, the iPad split can hide the Inbox behind Show Sidebar.
+        if app.buttons["Show Sidebar"].exists { revealInboxIfHidden(in: app) }
         leaveWorkspaceSearch(in: app)
         let target = workspaceTab(tab, in: app)
         if target.waitForExistence(timeout: 10), !target.isSelected { target.tap() }
