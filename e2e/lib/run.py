@@ -296,7 +296,8 @@ def run_simulator(a, journeys, report, env):
         subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b"], check=True, capture_output=True)
         # Trust the fixture CAs only in this disposable simulator.
         hosted_ca = stack.get("hosted", {}).get("site_ca_file") if hosted else None
-        for certificate in dict.fromkeys(filter(None, (ca_file, hosted_ca))):
+        certificates = list(dict.fromkeys(filter(None, (ca_file, hosted_ca))))
+        for certificate in certificates:
             subprocess.run(["xcrun", "simctl", "keychain", device, "add-root-cert", certificate], check=True)
         # The project lists the app's public test TLS fixtures; they are made
         # locally (never committed), as Scripts/verify.sh does.
@@ -340,7 +341,12 @@ def run_simulator(a, journeys, report, env):
             evidence = out / "evidence" / slug
             evidence.mkdir(parents=True, exist_ok=True)
             # Each journey starts from a fresh install, as a new phone would.
+            # Uninstalling keeps the simulator keychain, where the default
+            # account store lives, so clear it and trust the fixture CAs again.
             subprocess.run(["xcrun", "simctl", "uninstall", device, APP_BUNDLE], capture_output=True)
+            subprocess.run(["xcrun", "simctl", "keychain", device, "reset"], check=True)
+            for certificate in certificates:
+                subprocess.run(["xcrun", "simctl", "keychain", device, "add-root-cert", certificate], check=True)
             test_env = dict(env, TEST_RUNNER_HARKLIGHT_E2E_DRIVER=url,
                             TEST_RUNNER_HARKLIGHT_E2E_RUN=f"{os.getpid()}-{slug}",
                             TEST_RUNNER_HARKLIGHT_E2E_REQUIRE_UNSEEN=env.get("HARKLIGHT_E2E_REQUIRE_UNSEEN", ""))

@@ -12,7 +12,7 @@ struct E2EApp {
     static let timeout: TimeInterval = 45
 
     /// `ownSignInStore: false` uses the app's default account store, as an installed app
-    /// does; push registration works only there. A leg's simulator is new, so it starts empty.
+    /// does; push registration works only there. Each journey's keychain is cleared, so it starts empty.
     init(namespace: String? = nil, extraArguments: [String] = [], ownSignInStore: Bool = true) {
         self.namespace = namespace ?? "Harklight.e2e." + UUID().uuidString
         app = XCUIApplication()
@@ -266,8 +266,8 @@ struct E2EApp {
         }
     }
 
-    /// The inbox row for a message title, found through Search so a full inbox
-    /// never hides it.
+    /// The inbox row for a message title. The list builds only the rows on
+    /// screen, so after each pull it also scrolls once toward older rows.
     /// With `pull` false it only waits, so the app must bring the row by itself.
     func row(titled title: String, tab: String = "Inbox", timeout: TimeInterval = E2EApp.timeout,
              pull: Bool = true) -> XCUIElement? {
@@ -283,11 +283,13 @@ struct E2EApp {
         while Date() < deadline {
             let row = query.firstMatch
             if row.exists { return row }
-            if pull {  // pull to refresh, as a person would
-                let list = app.collectionViews.firstMatch.exists ? app.collectionViews.firstMatch : app.scrollViews.firstMatch
-                if list.exists { list.swipeDown() }
+            let list = app.collectionViews.firstMatch.exists ? app.collectionViews.firstMatch : app.scrollViews.firstMatch
+            if pull, list.exists { list.swipeDown() }  // pull to refresh, as a person would
+            if row.waitForExistence(timeout: 3) { return row }
+            if pull, list.exists {  // an older row can sit below the screen
+                list.swipeUp()
+                if row.waitForExistence(timeout: 1) { return row }
             }
-            _ = row.waitForExistence(timeout: 3)
         }
         return nil
     }
