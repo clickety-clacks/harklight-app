@@ -1123,6 +1123,25 @@ final class HarklightUITests: XCTestCase {
         print("Hosted auth diagnostic: signup_\(stage) observation=\(operation)")
     }
 
+    /// A fresh simulator can show the keyboard's slide-to-type tip over the page.
+    /// While it shows, taps miss the page and typing stays in the previous field.
+    private func dismissKeyboardTip(in app: XCUIApplication) {
+        let tip = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Speed up your typing")).firstMatch
+        guard tip.exists else { return }
+        let below = tip.frame.maxY
+        let continueButtons = app.buttons.matching(NSPredicate(format: "label == %@", "Continue")).allElementsBoundByIndex
+        guard let button = continueButtons.first(where: { $0.frame.minY >= below }) else { return }
+        button.tap()
+        _ = tip.waitForNonExistence(timeout: 5)
+    }
+
+    /// On iPhone the keyboard and its toolbar cover the lower part of Checkout. The iPad
+    /// keyboard sits below the sheet, and hiding it leaves only a minimized bar, so leave it.
+    private func dismissCheckoutKeyboard(in app: XCUIApplication) {
+        let done = app.toolbars.buttons["Done"].firstMatch
+        if done.exists && done.isHittable { done.tap() }
+    }
+
     private func completeTestCheckout(in app: XCUIApplication, email: String) throws {
         let web = app.webViews
         let payment = web.buttons["Continue to payment"]
@@ -1140,6 +1159,15 @@ final class HarklightUITests: XCTestCase {
         // for the checkbox and its multiline label to settle before tapping.
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         attachScreenshot("Hosted release plan", from: app)
+        // The plan page asks for the current Terms when this account has not accepted them yet.
+        let terms = web.switches.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "I accept the current Terms")).firstMatch
+        if terms.exists, terms.value as? String == "0" {
+            let termsBounds = terms.frame
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: termsBounds.midX, dy: termsBounds.midY)).tap()
+            XCTAssertEqual(terms.value as? String, "1")
+        }
         let bounds = consent.frame
         // WebKit reports an invalid switch activation point. Use the associated label.
         app.coordinate(withNormalizedOffset: .zero)
@@ -1153,7 +1181,7 @@ final class HarklightUITests: XCTestCase {
 
         // These are Stripe's hosted Checkout controls inside the sign-in sheet.
         let disclosure = web.staticTexts.matching(NSPredicate(
-            format: "label CONTAINS %@ AND label CONTAINS %@", "$7/month on", "unless you cancel")).firstMatch
+            format: "label CONTAINS %@ AND label CONTAINS %@", "$7/month when your free trial ends", "unless you cancel")).firstMatch
         XCTAssertTrue(disclosure.waitForExistence(timeout: 45))
         attachScreenshot("Hosted release Checkout", from: app)
         func fill(_ label: String, _ value: String, file: StaticString = #filePath, line: UInt = #line) throws {
@@ -1163,8 +1191,12 @@ final class HarklightUITests: XCTestCase {
             )).firstMatch
             _ = try XCTUnwrap(input.waitForExistence(timeout: 15) ? input : nil,
                               "Missing Checkout field: \(label)", file: file, line: line)
+            dismissKeyboardTip(in: app)
+            // The keyboard and its toolbar can cover the next field; WebKit doesn't scroll it clear.
+            dismissCheckoutKeyboard(in: app)
             input.tap()
             app.typeText(value)
+            dismissKeyboardTip(in: app)
         }
         try fill("Email", email)
         try fill("Business name", "Harklight Trial Test")
@@ -1202,16 +1234,40 @@ final class HarklightUITests: XCTestCase {
         let address = web.textFields["Address"].firstMatch
         // Let XCTest scroll an offscreen field into view before using its visible center.
         if address.waitForExistence(timeout: 15), !address.isHittable { address.tap() }
+        dismissKeyboardTip(in: app)
         try enterHostedField(address, text: "354 Oyster Point Blvd", stage: "checkout-address", in: app)
+        dismissKeyboardTip(in: app)
         let city = web.textFields["City"].firstMatch
+        // Stripe holds back the rest of the address while Google's suggestions are open.
+        // Leaving the address field closes them: on iPhone closing the keyboard does it; on
+        // iPad, move to the name field.
+        if !city.waitForExistence(timeout: 3) {
+            dismissCheckoutKeyboard(in: app)
+            if !city.waitForExistence(timeout: 3) {
+                let name = web.textFields.matching(NSPredicate(format: "label BEGINSWITH %@", "Full name")).firstMatch
+                if name.exists { name.tap() }
+            }
+        }
         let cityReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND enabled == true"),
                                                   object: city)
         try requireHostedField(XCTWaiter.wait(for: [cityReady], timeout: 15) == .completed,
                                stage: "checkout-city", category: "missing")
-        try fill("City", "South San Francisco")
-        web.buttons["State"].tap()
-        app.descendants(matching: .any)["California"].firstMatch.tap()
-        try fill("ZIP code", "94080")
+        attachScreenshot("Hosted release Checkout address", from: app)
+        // A chosen suggestion fills the city, state and ZIP code; type only what is still empty.
+        if !((city.value as? String) ?? "").contains("South San Francisco") {
+            try fill("City", "South San Francisco")
+        }
+        let state = web.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "State")).firstMatch
+        if !NSPredicate(format: "label CONTAINS %@ OR value == %@", "California", "California").evaluate(with: state) {
+            state.tap()
+            app.descendants(matching: .any)["California"].firstMatch.tap()
+        }
+        if !((web.textFields["ZIP code"].firstMatch.value as? String) ?? "").contains("94080") {
+            try fill("ZIP code", "94080")
+        }
+        // The keyboard's toolbar can cover the submit button.
+        dismissKeyboardTip(in: app)
+        dismissCheckoutKeyboard(in: app)
         web.buttons.matching(NSPredicate(format: "label MATCHES[c] %@",
                                          "Start trial.*|Subscribe.*")).firstMatch.tap()
         XCTAssertTrue(app.textFields["account-name"].waitForExistence(timeout: 60),
