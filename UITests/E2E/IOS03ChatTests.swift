@@ -171,7 +171,7 @@ final class IOS03ChatTests: XCTestCase {
         if manuallyScrolled {
             let openingFrame = newest.frame
             history.swipeDown(velocity: .slow)
-            XCTAssertTrue(!newest.isHittable || abs(newest.frame.minY - openingFrame.minY) > 2,
+            XCTAssertTrue(!newest.exists || !newest.isHittable || abs(newest.frame.minY - openingFrame.minY) > 2,
                           "The person must actually move away from the opening position")
             let visibleEarlier = history.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "History "))
                 .allElementsBoundByIndex.filter {
