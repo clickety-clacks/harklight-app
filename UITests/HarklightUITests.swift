@@ -1123,6 +1123,13 @@ final class HarklightUITests: XCTestCase {
         print("Hosted auth diagnostic: signup_\(stage) observation=\(operation)")
     }
 
+    private func dismissCheckoutKeyboard(in app: XCUIApplication) {
+        let done = app.toolbars.buttons["Done"].firstMatch
+        if done.exists && done.isHittable { done.tap() }
+        let hide = app.keyboards.buttons["Hide keyboard"].firstMatch
+        if hide.exists && hide.isHittable { hide.tap() }
+    }
+
     private func completeTestCheckout(in app: XCUIApplication, email: String) throws {
         let web = app.webViews
         let payment = web.buttons["Continue to payment"]
@@ -1214,15 +1221,18 @@ final class HarklightUITests: XCTestCase {
         try enterHostedField(address, text: "354 Oyster Point Blvd", stage: "checkout-address", in: app)
         let city = web.textFields["City"].firstMatch
         // Stripe can hold back the rest of the address while Google's suggestions are open.
-        // Close the keyboard, then pick the typed address if the suggestion is still there.
+        // Close the keyboard, then choose manual entry if the fields are still hidden.
         if !city.waitForExistence(timeout: 3) {
-            let done = app.toolbars.buttons["Done"].firstMatch
-            if done.exists && done.isHittable { done.tap() }
+            dismissCheckoutKeyboard(in: app)
             if !city.waitForExistence(timeout: 3) {
-                let suggestion = web.descendants(matching: .any).matching(NSPredicate(
-                    format: "label BEGINSWITH %@ AND NOT (elementType IN %@)", "354 Oyster Point Blvd",
-                    [XCUIElement.ElementType.textField.rawValue])).firstMatch
-                if suggestion.waitForExistence(timeout: 10) { suggestion.tap() }
+                let manual = web.descendants(matching: .any)
+                    .matching(NSPredicate(format: "label == %@", "Enter address manually")).firstMatch
+                if manual.waitForExistence(timeout: 10) {
+                    // WebKit can report this row as not hittable; tap its visible center.
+                    let frame = manual.frame
+                    app.coordinate(withNormalizedOffset: .zero)
+                        .withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+                }
             }
         }
         let cityReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND enabled == true"),
@@ -1242,6 +1252,8 @@ final class HarklightUITests: XCTestCase {
         if !((web.textFields["ZIP code"].firstMatch.value as? String) ?? "").contains("94080") {
             try fill("ZIP code", "94080")
         }
+        // The keyboard's toolbar can cover the submit button.
+        dismissCheckoutKeyboard(in: app)
         web.buttons.matching(NSPredicate(format: "label MATCHES[c] %@",
                                          "Start trial.*|Subscribe.*")).firstMatch.tap()
         XCTAssertTrue(app.textFields["account-name"].waitForExistence(timeout: 60),
