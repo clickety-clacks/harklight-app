@@ -6,15 +6,22 @@ import AttentionDomain
 /// message's bubble. The composer itself never leaves, so a copy of the field
 /// flies from the composer's frame to the new bubble's frame while the real
 /// bubble waits hidden underneath; when the copy lands the two crossfade.
+/// The spring moves only the copy's progress. The copy is drawn that share of
+/// the way from the field to wherever the bubble is drawn now, so it moves with
+/// the history and lands on the bubble's actual place.
 /// It belongs to the same family as `AnswerMorph`, a little lazier.
 @MainActor
 @Observable
 final class ChatSendMorph {
-    /// How long a sent prompt and an arriving agent message travel, in seconds.
-    /// One value for both: the arrival motion uses `spring` too.
+    /// How long an arriving agent message travels, in seconds. The arrival
+    /// motion uses `spring`.
     static let duration = 0.7
     /// A gentle spring with no overshoot, slower than the answer morph.
     static let spring = Animation.spring(duration: duration, bounce: 0)
+    /// How long a sent prompt travels into its bubble, in seconds.
+    static let sendDuration = 0.55
+    /// The send's spring: a little quicker than an arrival, with no overshoot.
+    static let sendSpring = Animation.spring(duration: sendDuration, bounce: 0)
     /// How long the history takes to glide up and make room for a new message,
     /// in seconds. An arriving message rises once the glide is over; a sent
     /// prompt travels while it runs.
@@ -36,7 +43,7 @@ final class ChatSendMorph {
         let text: String
         let source: CGRect
         let reduceMotion: Bool
-        /// The copy's current frame; starts at the input field.
+        /// Where the bubble is drawn now; the input field until the bubble reports.
         var frame: CGRect
         /// 0 is the input field's look, 1 is the bubble's look.
         var progress: CGFloat = 0
@@ -139,39 +146,34 @@ final class ChatSendMorph {
         flight?.targetTextTop = top
     }
 
-    /// The bubble reported where it is. The first report starts the flight;
-    /// later ones (the history settling at the bottom, the keyboard moving)
-    /// retarget the same spring so the copy never jumps.
+    /// The bubble reported where it is. The first report starts the flight.
+    /// Later ones (the history gliding up, the keyboard moving, a status that
+    /// arrives during the handoff) move the copy's destination at once, without
+    /// animation: the copy is drawn part of the way there, so it moves with
+    /// the bubble. A brief misplaced report, such as a new row's estimated
+    /// place, moves it only by the share of the way it has travelled.
     func target(_ frame: CGRect) {
         guard let current = flight else { return }
-        guard !current.landed else {
-            // A status that arrives during the handoff can still move the bubble.
-            flight?.frame = frame
-            return
-        }
         latestTarget = frame
         guard current.frame != frame || !current.hasTarget else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { flight?.frame = frame }
+        guard !current.hasTarget, !current.landed else { return }
         let id = current.id
+        flight?.hasTarget = true
         if current.reduceMotion {
-            flight?.hasTarget = true
             lastLanding = "fade"
             withAnimation(Self.reducedMotion) { flight?.landed = true } completion: { [weak self] in
                 self?.finish(id)
             }
             return
         }
-        if !current.hasTarget {
-            flight?.hasTarget = true
-            flight?.targetTextWidth = frame.width - ChatSendMorphCopy.textInset * 2
-        }
+        flight?.targetTextWidth = frame.width - ChatSendMorphCopy.textInset * 2
         // `.removed` waits for the spring to come to rest, not just look done.
-        withAnimation(Self.spring, completionCriteria: .removed) {
-            flight?.frame = frame
+        withAnimation(Self.sendSpring, completionCriteria: .removed) {
             flight?.progress = 1
         } completion: { [weak self] in
-            // While the history glides the bubble keeps moving: only the travel
-            // to its newest place can land.
-            guard self?.latestTarget == frame else { return }
             self?.land(id)
         }
     }
@@ -206,10 +208,34 @@ struct ChatSendMorphCopy: View {
     let morph: ChatSendMorph
     @State private var textHeight: CGFloat = 0
 
-    private static let fieldRadius: CGFloat = 20
-    private static let fieldTextInset = EdgeInsets(top: 11, leading: 12, bottom: 11, trailing: 12)
     /// The composer's and the bubble's leading and trailing text inset.
     static let textInset: CGFloat = 12
+
+    var body: some View {
+        if let flight = morph.flight, !flight.reduceMotion {
+            ChatSendMorphCopyFrame(flight: flight, progress: flight.progress, textHeight: $textHeight)
+                .opacity(flight.landed ? 0 : 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// The copy at one point of its flight. The spring animates `progress` alone,
+/// and each frame places the copy that share of the way from the input field
+/// to the bubble's latest frame.
+private struct ChatSendMorphCopyFrame: View, Animatable {
+    let flight: ChatSendMorph.Flight
+    nonisolated var progress: CGFloat
+    @Binding var textHeight: CGFloat
+
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    private static let fieldRadius: CGFloat = 20
+    private static let fieldTextInset = EdgeInsets(top: 11, leading: 12, bottom: 11, trailing: 12)
 
     private func words(_ text: String, width: CGFloat) -> some View {
         Text(text)
@@ -220,41 +246,41 @@ struct ChatSendMorphCopy: View {
     }
 
     var body: some View {
-        if let flight = morph.flight, !flight.reduceMotion {
-            let p = flight.progress
-            let radius = Self.fieldRadius + (HarklightDesignSystem.shape(.card) - Self.fieldRadius) * p
-            let shape = RoundedRectangle(cornerRadius: radius)
-            // A long draft shows its last lines in the composer; start there.
-            let sourceTop = Self.fieldTextInset.top
-                - max(0, textHeight + Self.fieldTextInset.top + Self.fieldTextInset.bottom - flight.source.height)
-            let targetTop = flight.targetTextTop ?? sourceTop
-            ZStack(alignment: .topLeading) {
-                Color.clear
-                    .glassEffect(.regular, in: shape)
-                    .opacity(1 - p)
-                shape.fill(.hkRaised)
-                    .overlay(shape.strokeBorder(.hkLine, lineWidth: HarklightDesignSystem.shape(.lineWidth)))
-                    .opacity(p)
-                let textOffset = CGSize(width: Self.textInset, height: sourceTop + (targetTop - sourceTop) * p)
-                // Animating one Text's width re-wraps it word by word mid-flight;
-                // instead the composer's wrapping fades into the bubble's.
-                words(flight.text, width: flight.source.width - Self.textInset * 2)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
+        let p = progress
+        let source = flight.source
+        let frame = CGRect(x: source.minX + (flight.frame.minX - source.minX) * p,
+                           y: source.minY + (flight.frame.minY - source.minY) * p,
+                           width: source.width + (flight.frame.width - source.width) * p,
+                           height: source.height + (flight.frame.height - source.height) * p)
+        let radius = Self.fieldRadius + (HarklightDesignSystem.shape(.card) - Self.fieldRadius) * p
+        let shape = RoundedRectangle(cornerRadius: radius)
+        // A long draft shows its last lines in the composer; start there.
+        let sourceTop = Self.fieldTextInset.top
+            - max(0, textHeight + Self.fieldTextInset.top + Self.fieldTextInset.bottom - source.height)
+        let targetTop = flight.targetTextTop ?? sourceTop
+        ZStack(alignment: .topLeading) {
+            Color.clear
+                .glassEffect(.regular, in: shape)
+                .opacity(1 - p)
+            shape.fill(.hkRaised)
+                .overlay(shape.strokeBorder(.hkLine, lineWidth: HarklightDesignSystem.shape(.lineWidth)))
+                .opacity(p)
+            let textOffset = CGSize(width: ChatSendMorphCopy.textInset, height: sourceTop + (targetTop - sourceTop) * p)
+            // Animating one Text's width re-wraps it word by word mid-flight;
+            // instead the composer's wrapping fades into the bubble's.
+            words(flight.text, width: source.width - ChatSendMorphCopy.textInset * 2)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
+                .offset(textOffset)
+                .opacity(1 - p)
+            if let width = flight.targetTextWidth {
+                words(flight.text, width: width)
                     .offset(textOffset)
-                    .opacity(1 - p)
-                if let width = flight.targetTextWidth {
-                    words(flight.text, width: width)
-                        .offset(textOffset)
-                        .opacity(p)
-                }
+                    .opacity(p)
             }
-            .frame(width: flight.frame.width, height: flight.frame.height, alignment: .topLeading)
-            .clipShape(shape)
-            .offset(x: flight.frame.minX, y: flight.frame.minY)
-            .opacity(flight.landed ? 0 : 1)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
         }
+        .frame(width: frame.width, height: frame.height, alignment: .topLeading)
+        .clipShape(shape)
+        .offset(x: frame.minX, y: frame.minY)
     }
 }
 

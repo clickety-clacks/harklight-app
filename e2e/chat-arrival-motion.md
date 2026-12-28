@@ -4,9 +4,9 @@ When an agent's message arrives in a chat that is open, it travels from the
 prompt field up into its place and fades in on the way, like a sent chat. It
 starts fully transparent with its top at the top of the composer, so the start
 offset is the distance from the message's top, in its place, to the composer.
-Both run on the sent chat's motion, `.spring(duration: 0.7, bounce: 0)`
-(`ChatArrivalMotion`, `ChatSendMorph.spring`; the one shared value is
-`ChatSendMorph.duration`).
+It runs on `.spring(duration: 0.7, bounce: 0)` (`ChatArrivalMotion`,
+`ChatSendMorph.spring`, length `ChatSendMorph.duration`). A sent chat travels a
+little quicker, on `ChatSendMorph.sendSpring` (0.55 s).
 
 - When the history has to scroll to make room, it glides up first (0.25 s,
   `ChatSendMorph.scrollGlideDuration`), then the message rises into the space as
