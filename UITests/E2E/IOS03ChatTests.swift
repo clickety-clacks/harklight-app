@@ -499,7 +499,8 @@ final class IOS03ChatTests: XCTestCase {
         composer.typeText(discarded)
         XCTAssertEqual(composer.value as? String, discarded)
         composer.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: discarded.count))
-        XCTAssertEqual(composer.value as? String, "Write a message…")
+        // The keyboard applies each Delete after typeText returns, so wait for the last one.
+        try eventually("every Delete reaches the composer") { composer.value as? String == "Write a message…" }
         try revise(from: 2, body: "Updated body after clearing the next prompt")
         XCTAssertEqual(composer.value as? String, "Write a message…", "A cleared prompt must stay cleared.")
         XCTAssertTrue(try entries(with: discarded).isEmpty)
@@ -593,8 +594,13 @@ final class IOS03ChatTests: XCTestCase {
         let entry = try XCTUnwrap(held.last)
         let firstCard = "conversation-card-local-operation-" + operation.lowercased()
         XCTAssertTrue(ids.contains(firstCard), "the POST uses the original pending card operation")
-        try eventually("feed readback confirms the original card before its POST response is released") {
-            app.otherElements[firstCard].descendants(matching: .any)["conversation-turn-" + entry].exists
+        // Only a Server that names the sending operation on the entry
+        // (`Entry.client_operation_id`) lets the feed confirm the card before
+        // the POST result does; with an older Server the result confirms it below.
+        if app.descendants(matching: .any)["chat-test-held-response-names-operation"].exists {
+            try eventually("feed readback confirms the original card before its POST response is released") {
+                app.otherElements[firstCard].descendants(matching: .any)["conversation-turn-" + entry].exists
+            }
         }
         let heldReadback = try agent.run(["message-entries", "--item-id", request.itemID])
         let committed = try XCTUnwrap(heldReadback.json?["entries"] as? [[String: Any]])

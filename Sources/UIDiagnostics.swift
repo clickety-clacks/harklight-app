@@ -110,6 +110,9 @@ final class ChatReplyResponseTestControl {
     static let shared = ChatReplyResponseTestControl()
     private(set) var heldOperation = ""
     private(set) var heldEntry = ""
+    /// Whether the held POST result named its own operation
+    /// (`Entry.client_operation_id`). Servers that predate it omit the field.
+    private(set) var heldNamesOperation = false
     @ObservationIgnored private var gate: ReplyResponseGate?
     @ObservationIgnored private var observation: Task<Void, Never>?
 
@@ -131,6 +134,7 @@ final class ChatReplyResponseTestControl {
                 guard !Task.isCancelled else { return }
                 self?.heldOperation = held.operationID.uuidString
                 self?.heldEntry = held.entryID
+                self?.heldNamesOperation = held.namesOperation
             }
         }
         return gate
@@ -142,6 +146,7 @@ final class ChatReplyResponseTestControl {
             await gate?.release()
             heldOperation = ""
             heldEntry = ""
+            heldNamesOperation = false
         }
     }
 }
@@ -239,6 +244,9 @@ private struct ChatReplyResponseTestControls: View {
                 .accessibilityIdentifier("chat-test-release-response")
                 .accessibilityValue(control.heldOperation + "|" + control.heldEntry)
                 .buttonStyle(.bordered).frame(minHeight: 44)
+            if control.heldNamesOperation {
+                UIDiagnosticsProbe(identifier: "chat-test-held-response-names-operation", summary: control.heldOperation)
+            }
         }
         }
     }
@@ -249,6 +257,7 @@ final class ReplyResponseGate: ClientAPITransport {
     struct Held: Sendable {
         let operationID: UUID
         let entryID: String
+        var namesOperation = false
     }
 
     let held: AsyncStream<Held>
@@ -299,8 +308,11 @@ final class ReplyResponseGate: ClientAPITransport {
            response.status == 200,
            !response.replayed,
            let body = try? JSONDecoder().decode(CommittedReply.self, from: response.body),
-           UUID(uuidString: body.entry.client_operation_id) == key {
-            await gate.parkFirst(Held(operationID: key, entryID: body.entry.entry_id))
+           body.entry.client_operation_id.map({ UUID(uuidString: $0) == key }) ?? true {
+            // The result answers this request's own key. A Server that echoes
+            // the operation must echo this one; an older Server omits it.
+            await gate.parkFirst(Held(operationID: key, entryID: body.entry.entry_id,
+                                      namesOperation: body.entry.client_operation_id != nil))
         }
         return response
     }
@@ -345,7 +357,7 @@ final class ReplyResponseGate: ClientAPITransport {
     private struct CommittedReply: Decodable {
         struct Entry: Decodable {
             let entry_id: String
-            let client_operation_id: String
+            let client_operation_id: String?
         }
         let entry: Entry
     }
