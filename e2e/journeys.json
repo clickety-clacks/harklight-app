@@ -388,7 +388,7 @@
         "test": "HarklightE2EUITests/IOS03ChatTests/testAgentReplyMarksTheArrowWhileOlderHistoryIsHeld"
       },
       {
-        "name": "IOS-10 the open message joins a thread: Back leads to its thread",
+        "name": "IOS-10 the open message joins a thread: Back leads to its thread; shake over a message picked there shows diagnostics to copy",
         "areas": [
           "inbox"
         ],
@@ -653,7 +653,7 @@
         "test": "HarklightE2EUITests/IOS03ChatTests/testAgentReplyMarksTheArrowWhileOlderHistoryIsHeld"
       },
       {
-        "name": "IOS-10 the open message joins a thread: its thread column shows beside it",
+        "name": "IOS-10 the open message joins a thread: its thread column shows beside it; shake over a message picked there shows diagnostics to copy",
         "areas": [
           "inbox"
         ],
