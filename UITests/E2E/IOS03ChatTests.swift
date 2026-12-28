@@ -16,7 +16,7 @@ final class IOS03ChatTests: XCTestCase {
         let agent = try driver.enrollAgent("ios03-bot")
         let request = try agent.send("request", title: "IOS-03 chat", extra: ["--reply"])
 
-        let phone = E2EApp()
+        let phone = E2EApp(extraArguments: ["--harklight-ui-diagnostics"])
         phone.launch()
         try phone.join(driver: driver, invitation: try driver.invitation(), deviceName: "IOS-03 \(driver.run)")
         let app = phone.app
@@ -31,6 +31,33 @@ final class IOS03ChatTests: XCTestCase {
         composer.typeText(personText)
         phone.tapScrolling(app.buttons["sample-chat-send"].firstMatch)
 
+        // The field flies into the sent bubble and lands on it. A text send never
+        // offers Cancel upload, not even for a moment, and the words show once.
+        let morph = app.descendants(matching: .any)["chat-send-morph-diagnostics"].firstMatch
+        let cancelUpload = app.buttons.matching(identifier: "conversation-pending-cancel-upload")
+        let flightEnds = Date().addingTimeInterval(10)
+        while !morph.label.contains("finished=1 active=false") {
+            XCTAssertLessThan(Date(), flightEnds, "the send morph ends: \(morph.label)")
+            XCTAssertEqual(cancelUpload.count, 0, "a text send shows no Cancel upload: \(morph.label)")
+        }
+        XCTAssertTrue(morph.label.contains("begun=1 ") && morph.label.contains("last=on-bubble"),
+                      "one morph, ending on its bubble: \(morph.label)")
+        let sent = app.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH %@", "conversation-card-"))
+            .containing(NSPredicate(format: "label == %@", personText))
+        XCTAssertEqual(sent.count, 1, "the sent message has one card")
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", personText)).count, 1,
+                       "the sent words show once, with no copy left over")
+        // The bubble is in view above the composer and stays where the field landed.
+        let field = app.descendants(matching: .any)["sample-chat-input-surface"].firstMatch
+        let sentHistory = app.scrollViews["conversation-history-scroll"].firstMatch
+        let landed = sent.firstMatch.frame
+        XCTAssertTrue(landed.minY >= sentHistory.frame.minY && landed.maxY <= field.frame.minY,
+                      "the sent message shows whole above the composer: \(landed), field \(field.frame)")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertEqual(sent.firstMatch.frame, landed, "the sent message stays put after the handover")
+        XCTAssertEqual(composer.value as? String, "Write a message…", "the composer is back and empty")
+        phone.attachScreen("chat-sent-landed")
+
         // Until an agent takes it, the app says so.
         let waiting = app.descendants(matching: .any).matching(
             NSPredicate(format: "label BEGINSWITH %@", "Saved on Harklight")).firstMatch
@@ -43,6 +70,10 @@ final class IOS03ChatTests: XCTestCase {
             entryID = Self.entryID(in: stdout, text: personText)
             return entryID != nil
         }
+        let entries = try XCTUnwrap(try agent.run(["message-entries", "--item-id", request.itemID]).json?["entries"]
+            as? [[String: Any]])
+        XCTAssertEqual(entries.filter { $0["text"] as? String == personText }.count, 1, "the Server has the chat once")
+        XCTAssertEqual(cancelUpload.count, 0, "a saved text send shows no Cancel upload")
         try agent.run(["receipt", "--item-id", request.itemID, "--entry-id", try XCTUnwrap(entryID)])
         let status = app.descendants(matching: .any).matching(
             NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH %@", "Received on", "Picked up by")).firstMatch
