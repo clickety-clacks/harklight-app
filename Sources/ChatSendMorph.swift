@@ -154,6 +154,10 @@ final class ChatSendMorph {
     /// place, moves it only by the share of the way it has travelled.
     func target(_ frame: CGRect) {
         guard let current = flight else { return }
+        // A new row's first report can be an estimate far below the composer,
+        // where the history doesn't reach. The copy waits at the field for a
+        // place above it.
+        guard current.hasTarget || frame.minY < current.source.maxY else { return }
         latestTarget = frame
         guard current.frame != frame || !current.hasTarget else { return }
         var transaction = Transaction()
