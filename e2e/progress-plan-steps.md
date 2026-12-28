@@ -88,7 +88,8 @@ blocked"; the picked step carries the selected trait.
 - E2E `IOS04FYIProgressTests/testProgressWidgetScrubsReportsAndPicksSteps`
   against a real Server and Agent: latest-only navigation visibility, scrubbing,
   finished-step expansion, step snapshots and reorder, spinner motion, a live
-  blocked sentence, footer clearance when Chat is available, and sparse reports.
+  blocked sentence, footer clearance when Chat is available, sparse reports, and
+  a single current step mid-plan (earlier steps done, it spins, later steps wait).
 
 Run through `Scripts/verify.sh test` with `HARKLIGHT_ONLY_TESTING` set to the
 test, on isolated iPhone and iPad simulators.
