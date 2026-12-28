@@ -100,7 +100,9 @@ struct ProgressWidgetModel: Equatable {
                                             note: nonBlank(snapshot.note), step: nil)]
         }
         let linked = reports.contains(where: \.stamped)
-        let current = rows.firstIndex { $0.state == .current || $0.state == .blocked }
+        let current = rows.firstIndex {
+            $0.text == snapshot.currentStep && ($0.state == .current || $0.state == .blocked)
+        } ?? rows.firstIndex { $0.state == .current || $0.state == .blocked }
         self.reports = reports
         self.steps = steps
         self.kind = reports.count == 1 ? .single : (Set(reports.map(\.position)).count == 1 ? .flat : .standard)
