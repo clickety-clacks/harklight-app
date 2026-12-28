@@ -174,8 +174,10 @@ final class ChatSendMorph {
             return
         }
         flight?.targetTextWidth = frame.width - ChatSendMorphCopy.textInset * 2
-        // `.removed` waits for the spring to come to rest, not just look done.
-        withAnimation(Self.sendSpring, completionCriteria: .removed) {
+        // Hand over once the spring has logically arrived. Its settling tail
+        // barely moves the copy, and waiting for it held the bubble's status
+        // back for about half a second.
+        withAnimation(Self.sendSpring, completionCriteria: .logicallyComplete) {
             flight?.progress = 1
         } completion: { [weak self] in
             self?.land(id)
