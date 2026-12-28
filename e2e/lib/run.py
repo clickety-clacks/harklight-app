@@ -237,8 +237,17 @@ def build_previous_app(commit, device, logs):
 SCHEME = "HarklightE2E"
 
 
+# The Duo has its own legs; it is picked only when requested by name.
+DUO_TYPE = "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo"
+
+
 def pick_simulator(family):
-    """The newest available iOS 27+ device type of the family, on its newest runtime."""
+    """The newest available iOS 27+ device type of the family, on its newest runtime.
+
+    For iPhones, the newest is the first type simctl lists for the runtime,
+    and the iPhone Duo is skipped unless requested, so the iPhone suite runs
+    on a standard iPhone. Other families keep the type's identifier order.
+    """
     runtimes = json.loads(subprocess.run(["xcrun", "simctl", "list", "runtimes", "-j"],
                                          capture_output=True, text=True, check=True).stdout)["runtimes"]
     choices = []
@@ -248,13 +257,20 @@ def pick_simulator(family):
         version = re.search(r"iOS-(\d+)-(\d+)", identifier)
         if not runtime.get("isAvailable") or not version or int(version.group(1)) < 27:
             continue
-        for device in runtime.get("supportedDeviceTypes", []):
-            if device.get("productFamily") == family and (not requested_type or device["identifier"] == requested_type):
-                choices.append(((int(version.group(1)), int(version.group(2))), identifier, device["identifier"]))
+        devices = runtime.get("supportedDeviceTypes", [])
+        for order, device in enumerate(devices):
+            if device.get("productFamily") != family:
+                continue
+            if requested_type and device["identifier"] != requested_type:
+                continue
+            if not requested_type and device["identifier"] == DUO_TYPE:
+                continue
+            rank = -order if family == "iPhone" else device["identifier"]
+            choices.append(((int(version.group(1)), int(version.group(2))), rank, identifier, device["identifier"]))
     if not choices:
         raise RuntimeError(f"no available iOS 27 or newer {family} simulator matching the requested type" if requested_type else f"no available iOS 27 or newer {family} simulator")
     choices.sort()
-    _, runtime, kind = choices[-1]
+    _, _, runtime, kind = choices[-1]
     return runtime, kind
 
 
