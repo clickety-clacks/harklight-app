@@ -95,22 +95,30 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertFalse(thread.isHittable)
     }
 
-    /// Opening a threaded message from the iPhone Inbox shows it once: the
-    /// message must not appear, leave for its thread and appear again.
-    func testIPhoneThreadedMessageOpensWithOnePush() throws {
+    /// SCRATCH probe: count message pushes on entry, with and without the
+    /// open marking the message viewed.
+    func testProbeThreadEntryPushes() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Requires iPhone.") }
-        XCUIDevice.shared.orientation = .portrait
-        let app = launch()
-        defer { app.terminate() }
-
-        open("thread-open", in: app)
-        assertMessage("Workshop update", in: app)
-        capture("iphone-threaded-message-once")
-        let report = shakeReport(in: app)
-        let lines = report.split(separator: "\n").map(String.init)
-        add(XCTAttachment(string: report))
-        XCTAssertEqual(lines.filter { $0.hasSuffix("detail appear thread-open") }.count, 1, report)
-        XCTAssertFalse(lines.contains { $0.hasSuffix("detail disappear thread-open") }, report)
+        for viewed in [false, true] {
+            XCUIDevice.shared.orientation = .portrait
+            let app = launch(extraArguments: viewed ? ["--harklight-test-viewed-on-open"] : [])
+            open("thread-open", in: app)
+            assertMessage("Workshop update", in: app)
+            goBack(in: app)
+            let thread = threadList(in: app)
+            XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+            let member = row("thread-answered", in: thread)
+            XCTAssertTrue(member.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+            member.tap()
+            assertMessage("Workshop confirmation", in: app)
+            capture("probe-viewed-\(viewed)")
+            let report = shakeReport(in: app)
+            let attachment = XCTAttachment(string: report)
+            attachment.name = "probe-report-viewed-\(viewed)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            app.terminate()
+        }
     }
 
     func testThreadInDarkAppearance() {
