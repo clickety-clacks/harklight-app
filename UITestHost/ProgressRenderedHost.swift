@@ -136,6 +136,13 @@ struct ProgressRenderedHost: View {
         if index == 2, plans || ProcessInfo.processInfo.arguments.contains("--progress-blocked") {
             progress["blocked"] = "Waiting for the corrected artwork."
         }
+        if ProcessInfo.processInfo.arguments.contains("--progress-parallel-plan") {
+            progress["plan"] = ["steps": ["Collect artwork", "Review the layout", "Export final files",
+                                         "Package the handoff", "Send for approval"],
+                                "current_step": "Export final files",
+                                "current_steps": ["Review the layout", "Package the handoff"],
+                                "done_steps": ["Collect artwork"]]
+        }
         if ProcessInfo.processInfo.arguments.contains("--progress-plan-variants") {
             // 0: mid-progress with no done list, 1: ten steps with a done list, 2: finished.
             let ten = (1...10).map { "Step \($0) of the studio handoff" }

@@ -68,7 +68,7 @@ struct ProgressWidgetModel: Equatable {
 
     init(snapshot: ProgressSnapshot, dueAt: Date?) {
         let rows = progressPlanRows(steps: snapshot.plan, currentStep: snapshot.currentStep,
-                                    doneSteps: snapshot.doneSteps, blocked: snapshot.blockedReason != nil,
+                                    currentSteps: snapshot.currentSteps, doneSteps: snapshot.doneSteps, blocked: snapshot.blockedReason != nil,
                                     complete: snapshot.percent >= 100)
         let steps = rows.enumerated().map { ProgressWidgetStep(id: $0.offset, text: $0.element.text, state: $0.element.state) }
         func index(of label: String?) -> Int? {
