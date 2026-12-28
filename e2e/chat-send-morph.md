@@ -57,6 +57,11 @@ Acceptance tests (offline fixture, `HarklightConversationUITests`):
   abandoned and the composer field and the sent bubble are both visible.
 
 With a real Server (`e2e/run`, suites `ios-iphone` and `ios-ipad`, area `chat`),
+`IOS03ChatTests/testChatWithAPictureAndDeliveryStatus` sends one line from
+the Chat sheet: one morph begins and ends on its bubble, Cancel upload never
+shows for the text send, the words show once in one card in view above the
+composer that stays put after the handover, the composer is empty again, and
+the Server holds the message once.
 `IOS03ChatTests/testSendingWhileReadingFurtherUpEndsAtTheSentMessage` sends
 twelve times from further up in a long chat; each sent message must come to
 rest just above the composer.
