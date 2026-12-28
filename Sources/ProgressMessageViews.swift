@@ -418,7 +418,8 @@ struct ProgressMessageDetail: View {
 }
 
 /// One plan line. A step is done when the Progress data lists it in `done_steps`;
-/// without that list, state is inferred from the current step, here and nowhere else.
+/// without that list, done state is inferred from the legacy current step.
+/// Both current-step fields contribute active rows, with explicit done labels winning.
 enum ProgressPlanStepState: Equatable {
     case done, current, blocked, upcoming
 }
@@ -428,22 +429,24 @@ struct ProgressPlanRow: Equatable {
     let state: ProgressPlanStepState
 }
 
-func progressPlanRows(steps: [String], currentStep: String?, doneSteps: [String]?,
+func progressPlanRows(steps: [String], currentStep: String?, currentSteps: [String]? = nil, doneSteps: [String]?,
                       blocked: Bool, complete: Bool) -> [ProgressPlanRow] {
     let currentState: ProgressPlanStepState = blocked ? .blocked : .current
     let at = currentStep.flatMap { steps.firstIndex(of: $0) }
+    var active = currentSteps ?? []
+    if let currentStep, !active.contains(currentStep) { active.append(currentStep) }
     var rows = steps.enumerated().map { index, text in
         // A reported list is the whole truth, and wins over the current step. Without one,
         // the steps before the current step are done, or every step of a finished bar
         // that names no current step.
         let done = doneSteps.map { $0.contains(text) }
-            ?? at.map { index < $0 }
-            ?? (currentStep == nil && complete)
-        return ProgressPlanRow(text: text, state: done ? .done : (index == at ? currentState : .upcoming))
+            ?? (active.contains(text) ? false : at.map { index < $0 }
+                ?? (active.isEmpty && complete))
+        return ProgressPlanRow(text: text, state: done ? .done : (active.contains(text) ? currentState : .upcoming))
     }
-    // A current step outside the list is shown on its own line.
-    if let currentStep, at == nil {
-        rows.insert(ProgressPlanRow(text: currentStep, state: currentState), at: 0)
+    // Active steps outside the plan are shown on their own lines.
+    for text in active.reversed() where !steps.contains(text) {
+        rows.insert(ProgressPlanRow(text: text, state: doneSteps?.contains(text) == true ? .done : currentState), at: 0)
     }
     return rows
 }

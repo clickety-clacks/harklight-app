@@ -3,6 +3,32 @@ import XCTest
 
 @MainActor
 final class ProgressRenderedUITests: XCTestCase {
+    func testConcurrentAndLegacyPlanRendering() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        for parallel in [true, false] {
+            app.launchArguments = ["--progress-rendered", "--progress-chat-projection",
+                                   "--harklight-test-inbox-list-light",
+                                   parallel ? "--progress-parallel-plan" : "--progress-plan-variants"]
+            app.launch()
+            let row = app.descendants(matching: .any)["progress-row-progress-0"].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+            row.tap()
+            let detail = app.scrollViews["progress.detail"]
+            XCTAssertTrue(detail.waitForExistence(timeout: 5), app.debugDescription)
+            let states = parallel ? ["Done", "Current step", "Current step", "Current step", ""]
+                                  : ["Done", "Done", "Current step", "", ""]
+            for (index, state) in states.enumerated() {
+                let step = detail.descendants(matching: .any)["progress-plan-step-\(index)"].firstMatch
+                for _ in 0..<4 where !step.isHittable { detail.swipeUp() }
+                XCTAssertTrue(step.exists, app.debugDescription)
+                XCTAssertEqual(step.value as? String, state)
+            }
+            capture(parallel ? "concurrent-active-plan" : "legacy-single-active-plan", app)
+            app.terminate()
+        }
+    }
+
     func testErrorAndBlockerIconsSideBySideInBothAppearances() {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }

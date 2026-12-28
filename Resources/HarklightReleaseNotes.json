@@ -1467,6 +1467,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "parallel-progress-steps",
+          "symbol": "arrow.trianglehead.2.clockwise",
+          "title": "Follow work happening in parallel",
+          "detail": "Progress plans show a spinning indicator on every step your agent is working on at the same time."
+        },
+        {
           "id": "chat-button-after-rotation",
           "symbol": "bubble.left",
           "title": "Chat stays available when you turn a large iPhone",
