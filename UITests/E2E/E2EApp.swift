@@ -360,8 +360,15 @@ struct E2EApp {
         if close.exists, close.isHittable {
             close.tap()
         } else if grabber.exists {
-            grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                .press(forDuration: 0.2, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+            // Drag the sheet's top edge, just below the grabber, in screen
+            // coordinates. On a folded Duo a drag that starts on the grabber
+            // itself does not move the sheet.
+            let start = grabber.frame
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            origin.withOffset(CGVector(dx: start.midX, dy: start.maxY + 6))
+                .press(forDuration: 0.05,
+                       thenDragTo: origin.withOffset(CGVector(dx: start.midX, dy: app.frame.height * 0.92)),
+                       withVelocity: .fast, thenHoldForDuration: 0)
         } else if outside.exists {
             outside.tap()
         } else if app.popovers.firstMatch.exists {

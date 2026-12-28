@@ -144,20 +144,6 @@ final class ThreadedCommentOpensChatTests: XCTestCase {
         device.attachScreen(screen)
     }
 
-    /// Closes Chat. A sheet with a smaller resting height can need a second
-    /// drag of its grabber before it closes, so the drag is repeated.
-    private func closeChat(_ device: E2EApp) {
-        let app = device.app
-        let history = app.scrollViews["conversation-history-scroll"]
-        let grabber = app.buttons["Sheet Grabber"]
-        for _ in 0..<3 where history.exists && grabber.exists {
-            grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                .press(forDuration: 0.2, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
-            _ = history.waitForNonExistence(timeout: 3)
-        }
-        if history.exists { device.closeChat() }
-    }
-
     /// The thread holds both messages, revealing its column where the layout
     /// hides it beside the open message.
     private func assertThreadShows(_ titles: [String], _ app: XCUIApplication, _ what: String) throws {
@@ -181,7 +167,7 @@ final class ThreadedCommentOpensChatTests: XCTestCase {
         try assertChatOpens(body, on: first, device, "phone-comment-opens-chat")
 
         // The message opened inside its thread: Back leads to the thread.
-        closeChat(device)
+        device.closeChat()
         XCTAssertTrue(showsMessage(first.title, app), "closing Chat leaves the commented message open")
         let back = app.buttons.matching(identifier: "BackButton").firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 10), app.debugDescription)
@@ -205,7 +191,7 @@ final class ThreadedCommentOpensChatTests: XCTestCase {
 
         try tapComment(body, device)
         try assertChatOpens(body, on: first, device, "phone-answered-comment-opens-chat")
-        closeChat(device)
+        device.closeChat()
         let back = app.buttons.matching(identifier: "BackButton").firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 10), app.debugDescription)
         back.tap()
@@ -240,14 +226,14 @@ final class ThreadedCommentOpensChatTests: XCTestCase {
         // From the Inbox list with nothing open.
         try tapComment(body, device)
         try assertChatOpens(body, on: first, device, "pad-comment-opens-chat")
-        closeChat(device)
+        device.closeChat()
         try assertThreadShows([first.title, second.title], app, "the thread shows beside the commented message")
 
         // A later comment while the message and its thread are already open.
         let later = try comment("Later comment for the pad", on: first, agent, driver)
         try tapComment(later, device)
         try assertChatOpens(later, on: first, device, "pad-open-message-comment-opens-chat")
-        closeChat(device)
+        device.closeChat()
         try assertThreadShows([first.title, second.title], app, "the thread stays beside the commented message")
     }
 
@@ -284,7 +270,7 @@ final class ThreadedCommentOpensChatTests: XCTestCase {
 
         try tapComment(body, device)
         try assertChatOpens(body, on: first, device, "duo-comment-opens-chat")
-        closeChat(device)
+        device.closeChat()
         XCTAssertTrue(showsMessage(first.title, app), "closing Chat leaves the commented message open")
         try eventually("the commented message's thread shows in the list column", timeout: 10) {
             if threadHolds([first.title, second.title], app) { return true }
