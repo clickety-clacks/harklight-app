@@ -233,6 +233,14 @@ final class IOS04FYIProgressTests: XCTestCase {
                        "--progress-plan-json", plan(2)])
         let single = try agent.send("progress", title: "IOS-04 one report \(driver.run)",
                                     extra: ["--progress", "35", "--progress-stage", "Reading"])
+        // A plan whose single current step sits mid-plan, as older agents and Servers send it.
+        let midSteps = ["Collect the files", "Import the files", "Check the totals", "Publish the report"]
+        func midPlan(current: String) -> String {
+            let quoted = midSteps.map { "\"\($0)\"" }.joined(separator: ",")
+            return "{\"steps\":[\(quoted)],\"current_step\":\"\(current)\"}"
+        }
+        let midway = try agent.send("progress", title: "IOS-04 mid plan \(driver.run)", extra: [
+            "--progress", "30", "--progress-stage", "Importing", "--progress-plan-json", midPlan(current: midSteps[1])])
 
         let phone = E2EApp()
         phone.launch()
@@ -385,6 +393,22 @@ final class IOS04FYIProgressTests: XCTestCase {
         XCTAssertEqual(headline(detail), steps[2], "The unmatched latest report is not assigned to the current step")
         XCTAssertEqual(detail.staticTexts["progress-widget-note-copy"].label, "No report has named this step yet.")
         phone.attachScreen("progress-widget-renamed")
+        phone.goBack()
+
+        // One current step mid-plan: the steps before it are done, it spins, later steps wait.
+        detail = try openProgress(midway)
+        let midRows = (0..<midSteps.count).map { any(detail, "progress-plan-step-\($0)") }
+        try eventually("the mid-plan detail shows its current step") { midRows[1].value as? String == "Current step" }
+        XCTAssertEqual(midRows.map(\.label), midSteps, "The plan keeps its order")
+        XCTAssertEqual(midRows[0].value as? String, "Done")
+        XCTAssertTrue(midRows[2...].allSatisfy { ($0.value as? String ?? "").isEmpty }, "Later steps are upcoming")
+        reveal(any(detail, "progress-plan"))
+        let midMarks = try markFrames(midRows, app: app)
+        XCTAssertTrue(midMarks.contains { $0[1] != midMarks[0][1] }, "The current step spins")
+        for index in [0, 2, 3] {
+            XCTAssertTrue(midMarks.allSatisfy { $0[index] == midMarks[0][index] }, "Step \(index) stays still")
+        }
+        phone.attachScreen("progress-widget-mid-plan")
         phone.goBack()
 
         // One report: no history controls and no note panel.
