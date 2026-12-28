@@ -95,6 +95,24 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertFalse(thread.isHittable)
     }
 
+    /// Opening a threaded message from the iPhone Inbox shows it once: the
+    /// message must not appear, leave for its thread and appear again.
+    func testIPhoneThreadedMessageOpensWithOnePush() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Requires iPhone.") }
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch()
+        defer { app.terminate() }
+
+        open("thread-open", in: app)
+        assertMessage("Workshop update", in: app)
+        capture("iphone-threaded-message-once")
+        let report = shakeReport(in: app)
+        let lines = report.split(separator: "\n").map(String.init)
+        add(XCTAttachment(string: report))
+        XCTAssertEqual(lines.filter { $0.hasSuffix("detail appear thread-open") }.count, 1, report)
+        XCTAssertFalse(lines.contains { $0.hasSuffix("detail disappear thread-open") }, report)
+    }
+
     func testThreadInDarkAppearance() {
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
@@ -854,6 +872,15 @@ final class InboxThreadNavigationUITests: XCTestCase {
         let sidebar = app.buttons["Show Sidebar"].firstMatch
         XCTAssertTrue(sidebar.waitForExistence(timeout: 5), app.debugDescription)
         sidebar.tap()
+    }
+
+    /// Shakes the simulator and returns the diagnostics report's text.
+    private func shakeReport(in app: XCUIApplication) -> String {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName("com.apple.UIKit.SimulatorShake" as CFString), nil, nil, true)
+        let report = app.descendants(matching: .any)["shake-diagnostics-report"].firstMatch
+        XCTAssertTrue(report.waitForExistence(timeout: 5), app.debugDescription)
+        return report.label
     }
 
     private func capture(_ name: String) {
