@@ -393,6 +393,30 @@
           "inbox"
         ],
         "test": "HarklightE2EUITests/OpenMessageJoinsThreadTests/testOpenMessageGainsItsThreadOnIPhone"
+      },
+      {
+        "name": "IOS-11 a comment in the Inbox list on a threaded message opens its Chat inside its thread",
+        "areas": [
+          "inbox",
+          "chat"
+        ],
+        "test": "HarklightE2EUITests/ThreadedCommentOpensChatTests/testThreadedCommentOpensChatOnIPhone"
+      },
+      {
+        "name": "IOS-11 a comment on an answered message in a thread opens its Chat; its selected row in the thread opens it again",
+        "areas": [
+          "inbox",
+          "chat"
+        ],
+        "test": "HarklightE2EUITests/ThreadedCommentOpensChatTests/testCommentOnAnsweredThreadedMessageOpensChatOnIPhone"
+      },
+      {
+        "name": "IOS-11 a comment on an answered message in no thread opens its Chat",
+        "areas": [
+          "inbox",
+          "chat"
+        ],
+        "test": "HarklightE2EUITests/ThreadedCommentOpensChatTests/testCommentOnAnsweredLoneMessageOpensChatOnIPhone"
       }
     ],
     "ios-ipad": [
@@ -665,6 +689,30 @@
           "inbox"
         ],
         "test": "HarklightE2EUITests/OpenMessageJoinsThreadTests/testOpenMessageGainsItsThreadOnUnfoldedDuo"
+      },
+      {
+        "name": "IOS-11 a comment in the Inbox list on a threaded message opens its Chat beside its thread, also while it is open",
+        "areas": [
+          "inbox",
+          "chat"
+        ],
+        "test": "HarklightE2EUITests/ThreadedCommentOpensChatTests/testThreadedCommentOpensChatOnIPad"
+      },
+      {
+        "name": "IOS-11 a comment on an answered threaded message opens its Chat on a wide landscape iPad",
+        "areas": [
+          "inbox",
+          "chat"
+        ],
+        "test": "HarklightE2EUITests/ThreadedCommentOpensChatTests/testThreadedCommentOpensChatOnIPadLandscape"
+      },
+      {
+        "name": "IOS-11 a comment in the Inbox list on a threaded message opens its Chat on an unfolded Duo",
+        "areas": [
+          "inbox",
+          "chat"
+        ],
+        "test": "HarklightE2EUITests/ThreadedCommentOpensChatTests/testThreadedCommentOpensChatOnUnfoldedDuo"
       }
     ],
     "hosted-ios-iphone": [
