@@ -1082,7 +1082,16 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             ShakeDiagnostics.record("tap thread member \(ShakeDiagnostics.describe(key)) "
                 + "thread=\(ShakeDiagnostics.describe(thread)) selection=\(UIDiagnostics.describe(selection)) "
                 + "inStore=\(conversationStore?.request(for: key) != nil)")
-            if selection != .request(key) { navigate(to: .request(key)) }
+            guard selection != .request(key) else { return }
+            if usesThreadStack(workspaceLayout) {
+                // Change the thread's current message and the shown column with
+                // the selection, in one update. Left to onChange(of: selection),
+                // they land a moment later and the split pops the message it just
+                // pushed and pushes it again, which can leave a blank screen.
+                navigation.compactThreadCurrentMessage = .request(key)
+                preferredCompactColumn = .detail
+            }
+            navigate(to: .request(key))
         }
         .onAppear {
             ShakeDiagnostics.noteRender("thread", "\(ShakeDiagnostics.describe(thread)) "

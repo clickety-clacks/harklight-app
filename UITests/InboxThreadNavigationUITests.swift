@@ -117,6 +117,9 @@ final class InboxThreadNavigationUITests: XCTestCase {
             attachment.name = "probe-report-viewed-\(viewed)"
             attachment.lifetime = .keepAlways
             add(attachment)
+            let lines = report.split(separator: "\n").map(String.init)
+            XCTAssertEqual(lines.filter { $0.hasSuffix("detail appear thread-answered") }.count, 1, report)
+            XCTAssertFalse(lines.contains { $0.hasSuffix("detail disappear thread-answered") }, report)
             app.terminate()
         }
     }
