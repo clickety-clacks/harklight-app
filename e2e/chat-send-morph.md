@@ -20,8 +20,11 @@ crossfade (0.16 s).
   is showing then, it steps back up until one is and goes to the end again. The
   field still travels into its bubble.
 - If the bubble moves while the copy is in flight (the history gliding up, the
-  keyboard), the same spring retargets instead of jumping, and the copy lands
-  only once it has reached the bubble's newest place.
+  keyboard), the copy moves with it: the spring carries only how far along the
+  flight is, and the copy is drawn that share of the way from the field to
+  where the bubble is now. It lands on the bubble's actual place, never short
+  of it, and a brief misplaced report of the new row (its estimated place
+  before it is measured) cannot send the copy off course at the start.
 - Nothing jumps once the field has landed. When a status takes more or less
   space than the one before it, the card and the history around it follow over
   the same 0.3 s as the fade, also while the field is still landing.
@@ -33,11 +36,11 @@ crossfade (0.16 s).
   flight is still going after 2 s, it is dropped: the composer and the bubble
   simply show, without animation.
 
-The motion is `ChatSendMorph`, `.spring(duration: 0.7, bounce: 0)`: the
-same family as the answer morph (`AnswerMorph`, `.spring(duration: 0.44,
+The motion is `ChatSendMorph.sendSpring`, `.spring(duration: 0.55, bounce: 0)`:
+the same family as the answer morph (`AnswerMorph`, `.spring(duration: 0.44,
 bounce: 0)`) and a little lazier. The history's glide is
 `ChatSendMorph.scrollGlide`, `.easeInOut(duration: 0.25)`. Each length is one
-value: `ChatSendMorph.duration` and `ChatSendMorph.scrollGlideDuration`. With
+value: `ChatSendMorph.sendDuration` and `ChatSendMorph.scrollGlideDuration`. With
 Reduce Motion on, nothing travels or glides: the new bubble fades in over 0.2 s.
 
 Acceptance tests (offline fixture, `HarklightConversationUITests`):

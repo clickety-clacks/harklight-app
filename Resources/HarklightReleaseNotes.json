@@ -1537,6 +1537,12 @@
           "symbol": "chart.bar.xaxis",
           "title": "Progress messages are easier to read at a glance",
           "detail": "A Progress message leads with its title, percentage and any blocker. The bar stays clean, and earlier updates appear when you reach for them."
+        },
+        {
+          "id": "chat-send-quicker-steadier",
+          "symbol": "paperplane",
+          "title": "Sending a chat message feels quicker",
+          "detail": "Your message moves from the text field into the chat a little faster and lands exactly in place, without stuttering on the way."
         }
       ]
     }
