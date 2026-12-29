@@ -110,7 +110,7 @@ final class IOS03ChatTests: XCTestCase {
 
             The full list is at https://example.com/garden
             """, extra: ["--reply"])
-        _ = try agent.send("fyi", title: "Greenhouse check",
+        let fyi = try agent.send("fyi", title: "Greenhouse check",
                            body: "Three trays sprouted\nTwo need more light")
 
         let phone = E2EApp()
@@ -121,8 +121,10 @@ final class IOS03ChatTests: XCTestCase {
         let row = try XCTUnwrap(phone.row(titled: request.title))
         XCTAssertTrue(row.label.contains("Water the basil today\nthen check the mint"),
                       "the Inbox preview keeps the written line break: \(row.label)")
-        XCTAssertNotNil(phone.row(titled: "Greenhouse check"), "the FYI arrives in the digest")
         phone.attachScreen("line-breaks-inbox")
+        // The digest row shows a generated summary, not each title; the FYI
+        // list it opens names the FYI.
+        XCTAssertTrue(phone.fyiRow(fyi).exists, "the FYI arrives in the digest")
 
         try phone.open(titled: request.title)
         for written in ["Water the basil today\nthen check the mint",
@@ -596,8 +598,11 @@ final class IOS03ChatTests: XCTestCase {
         XCTAssertTrue(ids.contains(firstCard), "the POST uses the original pending card operation")
         // Only a Server that names the sending operation on the entry
         // (`Entry.client_operation_id`) lets the feed confirm the card before
-        // the POST result does; with an older Server the result confirms it below.
-        if app.descendants(matching: .any)["chat-test-held-response-names-operation"].exists {
+        // the POST result does. With an older Server the feed's entry shows as
+        // its own card until the result pairs it, so the cards are checked
+        // after the result below.
+        let feedPairsCards = app.descendants(matching: .any)["chat-test-held-response-names-operation"].exists
+        if feedPairsCards {
             try eventually("feed readback confirms the original card before its POST response is released") {
                 app.otherElements[firstCard].descendants(matching: .any)["conversation-turn-" + entry].exists
             }
@@ -614,7 +619,7 @@ final class IOS03ChatTests: XCTestCase {
                 "the second operation waits; it is not yet sending")
         }
         device.attachScreen("chat-identity-feed-before-post")
-        assertStableCards()
+        if feedPairsCards { assertStableCards() }
         release.tap()
         try eventually("the fixture actually released the held transport response") { !release.exists }
         var entries: [[String: Any]] = []
