@@ -636,6 +636,9 @@ final class IOS03ChatTests: XCTestCase {
             try eventually("feed readback confirms the original card before its POST response is released") {
                 app.otherElements[firstCard].descendants(matching: .any)["conversation-turn-" + entry].exists
             }
+            print("IOS-03 pairing check: ran; feed readback joined the original card before the held response")
+        } else {
+            print("IOS-03 pairing check: skipped; the Server does not name the client operation on entries")
         }
         let heldReadback = try agent.run(["message-entries", "--item-id", request.itemID])
         let committed = try XCTUnwrap(heldReadback.json?["entries"] as? [[String: Any]])
