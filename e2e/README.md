@@ -96,7 +96,8 @@ local stand-in for the ranking provider (`lib/ranker.mjs`) gives them. They need
 The IOS-04 widget journey requires a Server that records `step` and
 `plan_revision` on new Progress segments. It also sends reports before adding
 a plan to exercise absent snapshots. It verifies note selection, step
-highlighting on the bar, and active-step spinner motion.
+highlighting on the bar, and active-step spinner motion. Its several-active-steps
+part runs only when the Server advertises `features.progress_plan_current_steps`.
 
 `upgrade` belongs to version cell C and is never part of `all`. A cell C leg
 gets one input: `HARKLIGHT_E2E_UPGRADE_SERVER_PACKAGE` runs the Server upgrade,
