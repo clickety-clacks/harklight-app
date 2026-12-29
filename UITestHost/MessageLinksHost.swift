@@ -41,6 +41,15 @@ struct MessageLinksHost: View {
                 }
                 .accessibilityIdentifier("message-links-next")
                 .disabled(index + 1 >= texts.count)
+                if ProcessInfo.processInfo.environment["MESSAGE_HTML"] != nil {
+                    // Revises every message in place: the HTML becomes
+                    // MESSAGE_HTML_REVISED, or is cleared when that is absent.
+                    Button("Revise HTML") {
+                        do { try fixture.revise(html: ProcessInfo.processInfo.environment["MESSAGE_HTML_REVISED"]) }
+                        catch { preconditionFailure("Cannot revise the examples: \(error)") }
+                    }
+                    .accessibilityIdentifier("message-html-revise")
+                }
                 Spacer()
                 Text("\(index)").accessibilityIdentifier("message-links-index")
                 Text("Opened")
@@ -87,12 +96,16 @@ struct MessageLinksHost: View {
 private final class MessageLinksFixture {
     let store: LivePresentationStore
     private let context: ProfileContext
+    private let domain: ClientRepository
+    private var model: ServerModelV2Store
+    private var messages: [(String, [String: Any])] = []
 
     init(text: String) throws {
         context = ProfileContext(identity: ProfileIdentity(trustedRelayAuthority: ExactText("local-test"),
             personID: ExactText("local-reader-\(UUID().uuidString)"), deviceID: ExactText("local-device")),
             transportMode: .relay)
         let domain = try ClientRepository(context: context, persistence: MemoryPendingActionPersistence())
+        self.domain = domain
         var model = ServerModelV2Store(fileURL: nil)
         let fileMode = ProcessInfo.processInfo.environment["MESSAGE_FILES_ENABLED"]
         var files: [[String: Any]] = []
@@ -123,7 +136,7 @@ private final class MessageLinksFixture {
                     content: .localFile(ExactText("Downloads/\(digest)/\(name)"))))
             }
         }
-        let messages: [String: [String: Any]] = [
+        var messages: [String: [String: Any]] = [
             "request": ["title": "Example request", "body": text, "answer_ui": [
                 "schema": "attention-client.actions/1", "actions": [["id": "reply", "label": "Reply", "kind": "text"]]]],
             "fyi": ["title": "Example FYI", "message_type": "fyi", "body": text],
@@ -131,7 +144,17 @@ private final class MessageLinksFixture {
                 "updated_at": "2026-12-19T10:00:00Z", "percent": 40, "stage": "coding", "note": text,
                 "segments": [["stage": "coding", "width": 40, "note": text, "reported_percent": 40, "delta": 40]]]],
         ]
-        for (index, (id, message)) in messages.enumerated() {
+        if let html = ProcessInfo.processInfo.environment["MESSAGE_HTML"] {
+            for id in messages.keys { messages[id]?["html"] = html }
+            // The note stays text; keep it apart from the body the HTML replaces.
+            messages["progress"]?["progress"] = ["updated_at": "2026-12-19T10:00:00Z", "percent": 40,
+                "stage": "coding", "note": "Progress note",
+                "segments": [["stage": "coding", "width": 40, "note": "Progress note",
+                              "reported_percent": 40, "delta": 40]]]
+        }
+        let ordered = messages.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
+        self.messages = ordered
+        for (index, (id, message)) in ordered.enumerated() {
             let rev = UInt64(index + 1)
             let item: [String: Any] = ["item_id": id, "rev": rev, "sender": "example", "request_revision": 1,
                 "message": message, "files": files + (fileMode == nil ? [] : [
@@ -186,7 +209,26 @@ private final class MessageLinksFixture {
                 JSONMember("message_files", .bool(fileMode == "true"))
             ])), connectionID: connectionID)
         }
+        self.model = model
         store = try LivePresentationStore(store: domain, context: context, featureFlags: flags)
+    }
+
+    /// Sends version 2 of every message with `html` replaced, or cleared when nil.
+    func revise(html: String?) throws {
+        for (index, (id, message)) in messages.enumerated() {
+            var revised = message
+            revised["html"] = html
+            let rev = UInt64(100 + index)
+            let item: [String: Any] = ["item_id": id, "rev": rev, "sender": "example", "request_revision": 2,
+                "message": revised, "files": [], "seen": false,
+                "chat": ["started": id == "request", "available": true],
+                "rank": ["key": id, "section": "current"]]
+            try model.apply([.init(rev: rev, kind: "item",
+                                   data: JSONSerialization.data(withJSONObject: item))], cursor: rev)
+        }
+        try domain.restoreCachedServerState(
+            ServerModelV2Projection.cachedState(model.snapshot, identity: context.identity), context: context)
+        try store.refreshFromDurableStore()
     }
 
     func key(_ id: String) -> RequestKey {

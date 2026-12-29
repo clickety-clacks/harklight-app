@@ -101,6 +101,7 @@ targets:
         excludes:
           - ConversationSampleUITests.swift
           - FreeRenderedUITests.swift
+          - MessageHTMLUITests.swift
           - MessageLinksUITests.swift
           - ProgressRenderedUITests.swift
           - E2E/**
@@ -125,6 +126,7 @@ targets:
     sources:
       - path: UITests/ConversationSampleUITests.swift
       - path: UITests/FreeRenderedUITests.swift
+      - path: UITests/MessageHTMLUITests.swift
       - path: UITests/MessageLinksUITests.swift
       - path: UITests/ProgressRenderedUITests.swift
       - path: UITests/WorkspaceViewportQuery.swift
