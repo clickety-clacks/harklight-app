@@ -53,8 +53,16 @@ final class IOS03ChatTests: XCTestCase {
         let landed = sent.firstMatch.frame
         XCTAssertTrue(landed.minY >= sentHistory.frame.minY && landed.maxY <= field.frame.minY,
                       "the sent message shows whole above the composer: \(landed), field \(field.frame)")
+        let words = app.staticTexts.matching(NSPredicate(format: "label == %@", personText)).firstMatch
+        let wordsLanded = words.frame
         RunLoop.current.run(until: Date().addingTimeInterval(1))
-        XCTAssertEqual(sent.firstMatch.frame, landed, "the sent message stays put after the handover")
+        // The card may grow below its words if the receipt that replaces
+        // "Sending" wraps; the bubble and its words must not move.
+        let settled = sent.firstMatch.frame
+        XCTAssertEqual(CGRect(origin: settled.origin, size: CGSize(width: settled.width, height: 0)),
+                       CGRect(origin: landed.origin, size: CGSize(width: landed.width, height: 0)),
+                       "the sent message stays put after the handover")
+        XCTAssertEqual(words.frame, wordsLanded, "the sent words stay put after the handover")
         XCTAssertEqual(composer.value as? String, "Write a message…", "the composer is back and empty")
         phone.attachScreen("chat-sent-landed")
 
