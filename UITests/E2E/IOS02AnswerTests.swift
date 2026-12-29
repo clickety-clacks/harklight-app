@@ -1,7 +1,12 @@
+import CryptoKit
+import UIKit
 import XCTest
 
 /// IOS-02: answer a choice with a note, Other, acknowledge an FYI and send No comment;
-/// each shows in Replied, and the agent reads exactly what was given (area: answer).
+/// each shows in Replied, and the agent reads exactly what was given. Answers
+/// carry pictures and files: picked from Photos and Files or pasted into the
+/// note, shown on the answered card, read and fetched by the agent (areas:
+/// answer, files).
 @MainActor
 final class IOS02AnswerTests: XCTestCase {
     override func setUp() {
@@ -100,6 +105,271 @@ final class IOS02AnswerTests: XCTestCase {
         try agentSees(agent, other, ["kind": "reply", "text": otherText])
         try agentSees(agent, noComment, ["kind": "no_comment"])
         try agentSees(agent, fyi, ["kind": fyiOutcome])
+    }
+
+    /// A choice's note takes a picture from Photos and a pasted image; a written
+    /// Other takes a file from Files. Each answered card shows its files, and
+    /// the agent reads them on the answer and fetches the file intact.
+    func testAnswersCarryPicturesAndFilesToTheAgent() throws {
+        let driver = try E2EDriver.connect()
+        let version = try driver.serverVersion()
+        guard version.split(separator: ".").compactMap({ Int($0) })
+            .lexicographicallyPrecedes([0, 2, 103]) == false else {
+            throw XCTSkip("does not apply: Server \(version) predates files on answers")
+        }
+        let agent = try driver.enrollAgent("ios02-files")
+        let choice = try agent.send("request", title: "IOS-02 choice with pictures",
+                                    extra: ["--choice", "Proceed", "--choice", "Defer"])
+        let other = try agent.send("request", title: "IOS-02 reply with a file",
+                                   extra: ["--choice", "Proceed", "--choice", "Defer"])
+        let groupsFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ios02-groups-\(driver.run.suffix(6)).json")
+        try Data(#"[{"id":"day","question":"Which day?","choices":[{"id":"tue","label":"Tuesday"},{"id":"wed","label":"Wednesday"}]},{"id":"place","question":"Where?","choices":[{"id":"park","label":"Park"},{"id":"office","label":"Office"}]}]"#.utf8)
+            .write(to: groupsFile)
+        let grouped = try agent.send("request", title: "IOS-02 grouped answer with a file",
+                                     extra: ["--choice-groups-json", groupsFile.path])
+        let fileName = "ios02-\(driver.run.suffix(6)).txt"
+        let fileText = "Notes for the reply \(driver.run)\n"
+        try driver.addToSimulator(photo: ".github/review-assets/accessibility-after-393.png",
+                                  file: fileName, text: fileText)
+
+        let phone = E2EApp()
+        phone.launch()
+        try phone.join(driver: driver, invitation: try driver.invitation(), deviceName: "IOS-02 files \(driver.run)")
+        let app = phone.app
+        let drafts = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "request-attachment-"))
+
+        // A choice with a note, a picture from Photos and a pasted image.
+        try phone.open(titled: choice.title)
+        phone.tapScrolling(app.buttons["Proceed"].firstMatch)
+        let noteField = app.textFields.matching(NSPredicate(format: "identifier BEGINSWITH %@", "request-choice-note-"))
+            .firstMatch
+        XCTAssertTrue(noteField.waitForExistence(timeout: 10), "the choice takes a note")
+        let note = "See the pictures \(driver.run)"
+        noteField.tap()
+        noteField.typeText(note)
+        try attach("request-attach-photos", phone)
+        try pickPhoto(in: app)
+        try eventually("the picked picture becomes a thumbnail") { drafts.count == 1 }
+        copyImage()
+        paste(into: noteField, in: app)
+        try eventually("the pasted image becomes a second thumbnail") { drafts.count == 2 }
+        XCTAssertEqual(noteField.value as? String, note, "the image is not pasted as text")
+        phone.attachScreen("note-with-picture-and-pasted-image")
+        try finish(phone)
+
+        // A written Other with a file from Files.
+        try phone.open(titled: other.title)
+        phone.tapScrolling(app.buttons["Other"].firstMatch)
+        let editor = app.textViews.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@",
+                                                        "request-compatibility-", "-response")).firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 10), "Other opens a text field")
+        editor.tap()
+        let otherText = "The file has it \(driver.run)"
+        editor.typeText(otherText)
+        try attach("request-attach-files", phone)
+        try pickFile(fileName, in: app, phone: phone)
+        try eventually("the picked file is attached") { drafts.count == 1 }
+        phone.attachScreen("reply-with-file")
+        try finish(phone)
+
+        // A grouped answer: a note on one question, a file for the whole answer.
+        try phone.open(titled: grouped.title)
+        let groupedNote = "Morning works \(driver.run)"
+        phone.tapScrolling(groupChoice("day", "Tuesday", in: app))
+        let dayNote = app.textFields.matching(NSPredicate(format: "identifier BEGINSWITH %@", "request-choice-note-"))
+            .firstMatch
+        XCTAssertTrue(dayNote.waitForExistence(timeout: 10), "a grouped choice takes a note")
+        dayNote.tap()
+        dayNote.typeText(groupedNote)
+        XCTAssertEqual(app.buttons.matching(identifier: "request-attach").count, 1,
+                       "one Attach for the whole grouped answer")
+        try attach("request-attach-files", phone)
+        try pickFile(fileName, in: app, phone: phone)
+        try eventually("the picked file joins the grouped answer") { drafts.count == 1 }
+        phone.tapScrolling(groupChoice("place", "Park", in: app))
+        phone.attachScreen("grouped-answer-with-file")
+        try finish(phone)
+
+        // Each answered card shows its files.
+        for (sent, count, words) in [(choice, 2, note), (other, 1, otherText)] {
+            try phone.open(titled: sent.title, tab: "Replied")
+            XCTAssertTrue(app.descendants(matching: .any)["request-answered"].firstMatch
+                .waitForExistence(timeout: E2EApp.timeout), "\(sent.title) shows as answered")
+            XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words))
+                .firstMatch.exists, "the answered card shows the words that were sent")
+            let files = app.descendants(matching: .any)["request-account-answer-files"].firstMatch
+            XCTAssertTrue(files.waitForExistence(timeout: E2EApp.timeout), "the answered card shows its files")
+            let chips = files.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier BEGINSWITH %@", "request-account-answer-file-"))
+            try eventually("the answered card shows \(count) files") { chips.count == count }
+            if sent.title == choice.title {
+                try eventually("both pictures show as images") {
+                    chips.allElementsBoundByIndex.allSatisfy { $0.value as? String == "Image preview available" }
+                }
+            } else {
+                XCTAssertTrue(files.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", fileName))
+                    .firstMatch.exists, "the file shows with its name")
+            }
+            phone.attachScreen("answered-\(sent.title)")
+        }
+
+        try phone.open(titled: grouped.title, tab: "Replied")
+        XCTAssertTrue(app.descendants(matching: .any)["request-answered"].firstMatch
+            .waitForExistence(timeout: E2EApp.timeout), "the grouped request shows as answered")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", groupedNote))
+            .firstMatch.exists, "the grouped answered card shows its note")
+        let groupedFiles = app.descendants(matching: .any)["request-account-answer-files"].firstMatch
+        XCTAssertTrue(groupedFiles.waitForExistence(timeout: E2EApp.timeout), "the grouped answered card shows its file")
+        XCTAssertTrue(groupedFiles.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", fileName))
+            .firstMatch.exists, "the grouped answer's file shows with its name")
+        phone.attachScreen("answered-grouped")
+
+        // The agent reads the files on each answer and fetches the file intact.
+        let pictures = try agentFiles(agent, choice)
+        XCTAssertEqual(pictures.terminal["outcome"].flatMap { ($0 as? [String: Any])?["note"] as? String }, note,
+                       "the note reaches the agent unchanged")
+        XCTAssertEqual(pictures.files.count, 2, "the agent reads both pictures on the answer")
+        XCTAssertTrue(pictures.files.allSatisfy { ($0["content_type"] as? String)?.hasPrefix("image/") == true },
+                      "both are images: \(pictures.files)")
+        let written = try agentFiles(agent, other)
+        XCTAssertEqual(written.terminal["outcome"].flatMap { ($0 as? [String: Any])?["text"] as? String }, otherText)
+        let file = try XCTUnwrap(written.files.first, "the agent reads the file on the reply")
+        XCTAssertEqual(written.files.count, 1)
+        XCTAssertEqual(file["name"] as? String, fileName)
+        let digest = SHA256.hash(data: Data(fileText.utf8)).map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(file["sha256"] as? String, digest, "the agent is told the file's own digest")
+        let fetched = try agent.run(["file-get", "--file-id", try XCTUnwrap(file["file_id"] as? String),
+                                     "--output", "/tmp/harklight-e2e-\(driver.run)-\(fileName)"])
+        XCTAssertEqual(fetched.status, 0, "the agent fetches the file: \(fetched.stderr.suffix(300))")
+        if let fetchedDigest = E2EUIAgent.find(fetched.json ?? [:], "sha256") {
+            XCTAssertEqual(fetchedDigest, digest, "the fetched bytes are the ones attached")
+        }
+        let picture = try XCTUnwrap(pictures.files.first?["file_id"] as? String)
+        let fetchedPicture = try agent.run(["file-get", "--file-id", picture,
+                                            "--output", "/tmp/harklight-e2e-\(driver.run)-picture"])
+        XCTAssertEqual(fetchedPicture.status, 0, "the agent fetches a picture: \(fetchedPicture.stderr.suffix(300))")
+
+        let groupedAnswer = try agentFiles(agent, grouped)
+        let outcome = try XCTUnwrap(groupedAnswer.terminal["outcome"] as? [String: Any])
+        XCTAssertEqual(outcome["kind"] as? String, "groups", "the agent reads one answer per question")
+        let outcomeText = String(decoding: try JSONSerialization.data(withJSONObject: outcome), as: UTF8.self)
+        XCTAssertTrue(outcomeText.contains(groupedNote), "the grouped note reaches the agent: \(outcomeText)")
+        XCTAssertEqual(groupedAnswer.files.count, 1)
+        let groupedFile = try XCTUnwrap(groupedAnswer.files.first)
+        XCTAssertEqual(groupedFile["name"] as? String, fileName)
+        XCTAssertEqual(groupedFile["sha256"] as? String, digest)
+        let fetchedGrouped = try agent.run(["file-get", "--file-id", try XCTUnwrap(groupedFile["file_id"] as? String),
+                                            "--output", "/tmp/harklight-e2e-\(driver.run)-grouped-\(fileName)"])
+        XCTAssertEqual(fetchedGrouped.status, 0, "the agent fetches the grouped answer's file: \(fetchedGrouped.stderr.suffix(300))")
+    }
+
+    /// A choice under one question of a grouped request.
+    private func groupChoice(_ group: String, _ label: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+                                         "request-group-\(group)-choice-", label)).firstMatch
+    }
+
+    private func attach(_ source: String, _ phone: E2EApp) throws {
+        let app = phone.app
+        phone.tapScrolling(app.buttons["request-attach"].firstMatch)
+        let button = app.buttons[source].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "the Attach menu offers \(source)")
+        button.tap()
+    }
+
+    /// Picks the newest picture in the Photos picker, as a person would. The
+    /// picker may be drawn by its own process, so both are searched.
+    private func pickPhoto(in app: XCUIApplication) throws {
+        let hosts = [app, XCUIApplication(bundleIdentifier: "com.apple.mobileslideshow.photospicker")]
+        let photo = NSPredicate(format: "elementType == %d AND (label BEGINSWITH %@ OR identifier BEGINSWITH %@)",
+                                XCUIElement.ElementType.image.rawValue, "Photo", "PXGGridLayout")
+        var host = app
+        do {
+            try eventually("the Photos picker shows pictures", timeout: 30) {
+                guard let found = hosts.first(where: { $0.descendants(matching: .any).matching(photo).count > 0 })
+                else { return false }
+                host = found
+                return true
+            }
+        } catch {
+            keepTree(app, "photos-picker")
+            throw error
+        }
+        let pictures = host.descendants(matching: .any).matching(photo)
+        pictures.element(boundBy: pictures.count - 1).tap()
+        let add = host.buttons["Add"].firstMatch
+        if add.waitForExistence(timeout: 5) { add.tap() }
+    }
+
+    /// Picks the file by name from On My iPhone or On My iPad in the Files picker.
+    private func pickFile(_ name: String, in app: XCUIApplication, phone: E2EApp) throws {
+        let file = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@",
+                                                                       (name as NSString).deletingPathExtension)).firstMatch
+        let local = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@",
+                                                                        ["On My iPhone", "On My iPad"])).firstMatch
+        let browse = app.buttons["Browse"].firstMatch
+        do {
+            try eventually("the Files picker shows the file", timeout: 60) {
+                if file.exists && file.isHittable { return true }
+                if local.exists && local.isHittable { local.tap() } else if browse.exists && browse.isHittable { browse.tap() }
+                return false
+            }
+        } catch {
+            keepTree(app, "files-picker")
+            throw error
+        }
+        file.tap()
+        let open = app.buttons["Open"].firstMatch
+        if open.waitForExistence(timeout: 5), open.isEnabled { open.tap() }
+    }
+
+    /// Keeps the screen and the element tree for a picker step that failed.
+    private func keepTree(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+        let tree = XCTAttachment(string: app.debugDescription)
+        tree.name = name + "-tree"
+        tree.lifetime = .keepAlways
+        add(tree)
+    }
+
+    /// Puts one picture on the pasteboard, as copying it from Photos would.
+    private func copyImage() {
+        UIPasteboard.general.image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 48)).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
+        }
+    }
+
+    /// Pastes from the field's edit menu, the way a person pastes.
+    private func paste(into field: XCUIElement, in app: XCUIApplication) {
+        field.press(forDuration: 1.2)
+        let item = app.menuItems["Paste"].firstMatch
+        let button = app.buttons["Paste"].firstMatch
+        if item.waitForExistence(timeout: 3) {
+            item.tap()
+        } else {
+            XCTAssertTrue(button.waitForExistence(timeout: 3), "the field offers Paste for an image")
+            button.tap()
+        }
+    }
+
+    private func agentFiles(_ agent: E2EUIAgent, _ sent: E2EUIAgent.Sent) throws
+        -> (terminal: [String: Any], files: [[String: Any]]) {
+        var found: ([String: Any], [[String: Any]])?
+        try eventually("the agent reads the files on the answer to \(sent.title)") {
+            let stdout = try agent.run(["message-get", "--item-id", sent.itemID]).stdout
+            guard let terminal = Self.terminal(in: stdout), terminal["state"] as? String == "answered",
+                  let files = terminal["files"] as? [[String: Any]], !files.isEmpty else { return false }
+            found = (terminal, files)
+            return true
+        }
+        let (terminal, files) = try XCTUnwrap(found)
+        return (terminal, files)
     }
 
     /// Coordinated Hosted fixture checkpoints. The fixture owner creates two named
