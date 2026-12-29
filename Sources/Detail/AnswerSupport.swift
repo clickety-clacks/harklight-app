@@ -7,6 +7,8 @@ import UIKit
 /// The shared appearance of editable answer fields, matching the request text input.
 struct AnswerFieldStyle: ViewModifier {
     let colors: HarklightMessageColors
+    /// Space between the field's edge and its text.
+    static let inset: CGFloat = 12
 
     static func prompt(_ title: String, colors: HarklightMessageColors) -> Text {
         Text(title).foregroundColor(colors.secondary)
@@ -14,11 +16,31 @@ struct AnswerFieldStyle: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .modifier(AnswerFieldText(colors: colors))
+            .padding(Self.inset)
+            .modifier(AnswerFieldSurface(colors: colors))
+    }
+}
+
+/// The text of an answer field: its type, color and cursor.
+struct AnswerFieldText: ViewModifier {
+    let colors: HarklightMessageColors
+
+    func body(content: Content) -> some View {
+        content
             .textFieldStyle(.plain)
             .harklightType(.messageBody, scalesWithMessageText: true)
             .foregroundStyle(colors.text)
             .tint(colors.text)
-            .padding(12)
+    }
+}
+
+/// The white surface and border of an answer field.
+struct AnswerFieldSurface: ViewModifier {
+    let colors: HarklightMessageColors
+
+    func body(content: Content) -> some View {
+        content
             .background(colors.field, in: RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.small)))
             .overlay(RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.small))
                 .strokeBorder(colors.line, lineWidth: HarklightDesignSystem.shape(.lineWidth)))
@@ -968,22 +990,18 @@ struct ReplyChoiceCard: View {
                                multiple: multiple, suggested: suggested,
                                ownAnswer: ownAnswer, drawsSurface: false, showsFailure: false)
             if showsEditor {
-                TextEditor(text: $text)
-                    .scrollContentBackground(.hidden)
-                    .cancelingTextEditorInsets()
-                    .frame(maxWidth: .infinity,
-                           minHeight: HarklightDesignSystem.shape(.replyPaneMinHeight),
-                           alignment: .topLeading)
-                    .modifier(AnswerFieldStyle(colors: messageColors))
-                    .focused($focusedActionID, equals: target.actionID)
-                    .answerAttachmentPaste(selected ? attachments : nil)
-                    .accessibilityLabel(title)
-                    .accessibilityIdentifier(target.fieldIdentifier)
-                    .disabled(isReadOnly || !selected)
-                if selected, barInField, let attachments {
-                    AnswerAttachmentsBar(context: attachments)
-                        .padding(.horizontal, HarklightDesignSystem.shape(.replyFailureHorizontalPadding))
-                        .padding(.bottom, HarklightDesignSystem.shape(.replyFailureVerticalPadding))
+                AttachingAnswerField(context: selected && barInField ? attachments : nil, colors: messageColors) {
+                    TextEditor(text: $text)
+                        .scrollContentBackground(.hidden)
+                        .cancelingTextEditorInsets()
+                        .frame(maxWidth: .infinity,
+                               minHeight: HarklightDesignSystem.shape(.replyPaneMinHeight),
+                               alignment: .topLeading)
+                        .focused($focusedActionID, equals: target.actionID)
+                        .answerAttachmentPaste(selected ? attachments : nil)
+                        .accessibilityLabel(title)
+                        .accessibilityIdentifier(target.fieldIdentifier)
+                        .disabled(isReadOnly || !selected)
                 }
             } else if showsPane {
                 Text(text)

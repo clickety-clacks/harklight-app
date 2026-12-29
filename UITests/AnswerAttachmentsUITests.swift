@@ -63,6 +63,111 @@ final class AnswerAttachmentsUITests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "request-attachment-"))
     }
 
+    /// One screenshot's pixels, read at screen points.
+    private struct ScreenPixels {
+        let width: Int, height: Int, scale: CGFloat
+        let bytes: [UInt8]
+
+        init() {
+            let image = XCUIScreen.main.screenshot().image
+            let cg = image.cgImage!
+            width = cg.width
+            height = cg.height
+            scale = CGFloat(cg.width) / image.size.width
+            var buffer = [UInt8](repeating: 0, count: width * height * 4)
+            let context = CGContext(data: &buffer, width: width, height: height, bitsPerComponent: 8,
+                                    bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            bytes = buffer
+        }
+
+        func color(_ point: CGPoint) -> [Int] {
+            let x = min(max(Int(point.x * scale), 0), width - 1)
+            let y = min(max(Int(point.y * scale), 0), height - 1)
+            let i = (y * width + x) * 4
+            return [Int(bytes[i]), Int(bytes[i + 1]), Int(bytes[i + 2])]
+        }
+
+        func matches(_ point: CGPoint, _ reference: [Int]) -> Bool {
+            zip(color(point), reference).allSatisfy { abs($0 - $1) <= 6 }
+        }
+    }
+
+    /// The paperclip floats over the bottom right of the white field that
+    /// holds `field`. Before anything is attached there is no attachments row;
+    /// afterwards the row sits inside the same field under the text, with no
+    /// line between them, and the paperclip stays bottom right over the row.
+    /// Neither text nor thumbnails run under the paperclip. Returns the
+    /// paperclip's frame.
+    @discardableResult
+    private func assertPaperclipInField(_ field: XCUIElement, attached: Bool, in app: XCUIApplication,
+                                        _ label: String) -> CGRect {
+        let attach = app.descendants(matching: .any)["request-attach"].firstMatch
+        let row = app.descendants(matching: .any)["request-attachments"]
+        // A tall written reply can end under the keyboard; scroll it up the
+        // way a person would to see the bottom of the field.
+        let scroll = app.scrollViews["message-card-scroll"]
+        for _ in 0..<4 where !attach.isHittable {
+            scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                .press(forDuration: 0.05, thenDragTo: scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)))
+        }
+        XCTAssertTrue(attach.isHittable, "\(label): the paperclip is visible.\n\(app.debugDescription)")
+        XCTAssertEqual(attach.label, "Add attachment", label)
+        let clip = attach.frame
+        // A text view reports a frame that includes its own 5pt and 8pt text
+        // insets, which the app cancels with negative padding; use where the
+        // text actually lies.
+        let text = field.elementType == .textView ? field.frame.insetBy(dx: 5, dy: 8) : field.frame
+        let slack: CGFloat = 2
+        XCTAssertLessThanOrEqual(clip.width, 60, "\(label): an icon-only paperclip, not a labelled button.")
+        XCTAssertLessThanOrEqual(text.maxX, clip.minX + slack, "\(label): the text stops short of the paperclip.")
+        XCTAssertLessThanOrEqual(clip.minX - text.maxX, slack,
+                                 "\(label): the paperclip is at the field's right edge, beside the text.")
+        XCTAssertGreaterThanOrEqual(clip.minY, text.minY - 12 - slack, "\(label): the paperclip is inside the field.")
+
+        let pixels = ScreenPixels()
+        let white = pixels.color(CGPoint(x: text.minX - 6, y: text.midY))
+        // Both sides of the paperclip's square are white field, clear of the
+        // rounded corners.
+        for point in [CGPoint(x: clip.minX + 4, y: clip.midY), CGPoint(x: clip.maxX - 4, y: clip.midY)] {
+            XCTAssertTrue(pixels.matches(point, white),
+                          "\(label): the paperclip sits on the white field (\(white) vs \(pixels.color(point)) at \(point)).")
+        }
+
+        if !attached {
+            XCTAssertFalse(row.exists, "\(label): no attachments row until something is attached.")
+            XCTAssertGreaterThanOrEqual(clip.maxY, text.maxY - slack, "\(label): the paperclip is at the field's bottom.")
+            XCTAssertLessThanOrEqual(clip.maxY, text.maxY + 12 + slack, "\(label): the paperclip is at the field's bottom.")
+            return clip
+        }
+        XCTAssertTrue(row.exists, "\(label): attached files take a row.\n\(app.debugDescription)")
+        let files = row.frame
+        XCTAssertGreaterThanOrEqual(files.minY, text.maxY - slack, "\(label): the row is under the text.")
+        XCTAssertLessThanOrEqual(abs(files.minX - text.minX), 4, "\(label): the row is in the same field as the text.")
+        XCTAssertLessThanOrEqual(files.maxX, clip.minX + slack, "\(label): thumbnails stop short of the paperclip.")
+        for thumbnail in thumbnails(in: app).allElementsBoundByIndex {
+            XCTAssertFalse(thumbnail.frame.intersects(clip.insetBy(dx: slack, dy: slack)),
+                           "\(label): no thumbnail under the paperclip.")
+        }
+        XCTAssertLessThan(clip.minY, files.maxY, "\(label): the paperclip floats over the row.")
+        XCTAssertGreaterThanOrEqual(clip.maxY, files.maxY - slack, "\(label): the paperclip stays at the bottom.")
+        XCTAssertLessThanOrEqual(clip.maxY, files.maxY + 12 + slack, "\(label): the paperclip stays at the bottom.")
+        // The white runs unbroken from the text down into the row, both at the
+        // field's left inset and in the paperclip's column: no border between.
+        for y in stride(from: text.midY, to: files.maxY - 2, by: 1) {
+            let point = CGPoint(x: text.minX - 6, y: y)
+            XCTAssertTrue(pixels.matches(point, white), "\(label): no line between text and row at y \(y).")
+            if !pixels.matches(point, white) { break }
+        }
+        for y in stride(from: text.minY, to: clip.minY - 2, by: 1) {
+            let point = CGPoint(x: clip.midX, y: y)
+            XCTAssertTrue(pixels.matches(point, white), "\(label): white above the paperclip at y \(y).")
+            if !pixels.matches(point, white) { break }
+        }
+        return clip
+    }
+
     func testAPastedImageGoesWithTheNoteAndShowsOnTheAnsweredCard() {
         let app = launch()
         openChoicesRequest(in: app)
@@ -71,6 +176,9 @@ final class AnswerAttachmentsUITests: XCTestCase {
         XCTAssertTrue(note.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.descendants(matching: .any)["request-attach"].exists,
                       "The note offers attachments.\n\(app.debugDescription)")
+        XCTAssertFalse(app.descendants(matching: .any)["request-attachments"].exists,
+                       "No attachments row until something is attached.\n\(app.debugDescription)")
+        let emptyClip = assertPaperclipInField(note, attached: false, in: app, "Empty note")
         note.tap()
         note.typeText("See the marked-up screenshot")
 
@@ -85,6 +193,9 @@ final class AnswerAttachmentsUITests: XCTestCase {
         expectation(for: two, evaluatedWith: thumbnails(in: app))
         waitForExpectations(timeout: 10)
         capture("note-with-pasted-images")
+        let stackedClip = assertPaperclipInField(note, attached: true, in: app, "Note with two images")
+        XCTAssertEqual(stackedClip.maxX, emptyClip.maxX, accuracy: 1,
+                       "The paperclip stays at the right when the row appears.")
 
         // Remove takes one thumbnail away before sending.
         let remove = app.descendants(matching: .any)["request-attachments"].buttons["Remove"].firstMatch
@@ -133,6 +244,7 @@ final class AnswerAttachmentsUITests: XCTestCase {
         app.buttons["Other"].firstMatch.tap()
         let editor = app.textViews["request-compatibility-reply-response"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5), app.debugDescription)
+        assertPaperclipInField(editor, attached: false, in: app, "Empty written reply")
         editor.tap()
         editor.typeText("Here is what I mean")
         copyImage(.systemGreen)
@@ -141,6 +253,7 @@ final class AnswerAttachmentsUITests: XCTestCase {
                       "A pasted image becomes a thumbnail under the reply.\n\(app.debugDescription)")
         XCTAssertEqual(editor.value as? String, "Here is what I mean")
         capture("reply-with-pasted-image")
+        assertPaperclipInField(editor, attached: true, in: app, "Written reply with an image")
 
         // Copied words still paste as words.
         UIPasteboard.general.string = " exactly"
@@ -173,6 +286,13 @@ final class AnswerAttachmentsUITests: XCTestCase {
                       "A pasted image joins the whole answer.\n\(app.debugDescription)")
         XCTAssertEqual(thumbnails(in: app).count, 1)
         XCTAssertEqual(attach.count, 1, "One attach control for the whole answer, not one per question.")
+        let groupClip = attach.firstMatch.frame
+        let groupRow = app.descendants(matching: .any)["request-attachments"]
+        XCTAssertTrue(groupRow.exists, app.debugDescription)
+        XCTAssertLessThanOrEqual(groupRow.frame.maxX, groupClip.minX + 2, "The grouped row stops short of the paperclip.")
+        for thumbnail in thumbnails(in: app).allElementsBoundByIndex {
+            XCTAssertFalse(thumbnail.frame.intersects(groupClip.insetBy(dx: 2, dy: 2)), "No thumbnail under the paperclip.")
+        }
         XCTAssertEqual(dayNote.value as? String, "Morning if possible")
 
         let park = app.buttons["request-group-place-choice-park"]

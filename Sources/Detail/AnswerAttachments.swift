@@ -101,48 +101,121 @@ private struct AttachmentQuickLook: ViewModifier {
     }
 }
 
-/// The attach button and the answer's attachment thumbnails, under its note
-/// or written reply. Uses Chat's pickers, thumbnails and Remove.
-struct AnswerAttachmentsBar: View {
+/// An answer's text field (a note or a written reply) as one white field
+/// that also holds the answer's attachments. The paperclip floats over the
+/// field's bottom-right corner; attached files take a row at the bottom of
+/// the same field once there are any, and the paperclip then floats over
+/// that row. Text and thumbnails keep clear of it. Without `context` the
+/// field is the plain answer field.
+struct AttachingAnswerField<Field: View>: View {
+    let context: AnswerAttachmentContext?
+    let colors: HarklightMessageColors
+    let field: Field
+    /// The paperclip's square, and so the room text and thumbnails leave for it.
+    @ScaledMetric(relativeTo: .body) private var attachSide: CGFloat = 44
+
+    init(context: AnswerAttachmentContext?, colors: HarklightMessageColors, @ViewBuilder field: () -> Field) {
+        self.context = context
+        self.colors = colors
+        self.field = field()
+    }
+
+    var body: some View {
+        let inset = AnswerFieldStyle.inset
+        VStack(alignment: .leading, spacing: 0) {
+            field
+                .modifier(AnswerFieldText(colors: colors))
+                .padding([.leading, .vertical], inset)
+                .padding(.trailing, context == nil ? inset : attachSide)
+            if let context {
+                AnswerAttachmentsRow(context: context, clearance: attachSide)
+                    .padding(.leading, inset)
+            }
+        }
+        .modifier(AnswerFieldSurface(colors: colors))
+        .overlay(alignment: .bottomTrailing) {
+            if let context { AnswerAttachButton(context: context, side: attachSide) }
+        }
+    }
+}
+
+/// A grouped answer's attachments, which belong to the whole answer rather
+/// than one question's field: the same paperclip at the trailing edge, and
+/// the attached files in a row beside it once there are any.
+struct AnswerAttachmentsArea: View {
     let context: AnswerAttachmentContext
+    @ScaledMetric(relativeTo: .body) private var attachSide: CGFloat = 44
+
+    var body: some View {
+        AnswerAttachmentsRow(context: context, clearance: attachSide)
+            .frame(maxWidth: .infinity, minHeight: attachSide, alignment: .leading)
+            .overlay(alignment: .bottomTrailing) {
+                AnswerAttachButton(context: context, side: attachSide)
+            }
+    }
+}
+
+/// The icon-only paperclip that opens the Photos, Camera and Files menu.
+private struct AnswerAttachButton: View {
+    let context: AnswerAttachmentContext
+    let side: CGFloat
     @State private var pickers = AttachmentPickerState()
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.harklightMessageType) private var messageType
+
+    var body: some View {
+        let session = context.session
+        Menu {
+            AttachmentSourceButtons(identifierPrefix: "request-attach", disabled: false,
+                                    photos: { pickers.photos = true },
+                                    camera: { pickers.camera = true },
+                                    files: { pickers.files = true })
+        } label: {
+            Image(systemName: "paperclip")
+                .font(.body)
+                .foregroundStyle(HarklightDesignSystem.palette(for: colorScheme).message(messageType).text)
+                .frame(width: side, height: side)
+                .contentShape(Rectangle())
+        }
+        .menuIndicator(.hidden)
+        .accessibilityLabel("Add attachment")
+        .accessibilityIdentifier("request-attach")
+        .attachmentPickers($pickers, images: { context.addImages($0, unreadable: $1) },
+                           files: { context.addFiles($0) },
+                           loadingPhotos: { session.pickedPhotoLoads += $0 ? 1 : -1 })
+    }
+}
+
+/// The answer's attachment thumbnails, with preparing and failure notes.
+/// Nothing at all until something is attached or being prepared. Ends
+/// `clearance` short of the trailing edge, where the paperclip floats.
+private struct AnswerAttachmentsRow: View {
+    let context: AnswerAttachmentContext
+    let clearance: CGFloat
     @State private var opening: ConversationFile?
 
     private var session: ReplyEditorDraftSession { context.session }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 12) {
-                Menu {
-                    AttachmentSourceButtons(identifierPrefix: "request-attach", disabled: false,
-                                            photos: { pickers.photos = true },
-                                            camera: { pickers.camera = true },
-                                            files: { pickers.files = true })
-                } label: {
-                    Label("Attach", systemImage: "paperclip")
-                        .font(.subheadline)
-                }
-                .menuIndicator(.hidden)
-                .accessibilityLabel("Add attachment")
-                .accessibilityIdentifier("request-attach")
-                if !session.attachments.isEmpty {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 10) {
-                            ForEach(session.attachments) { file in
-                                AttachmentDraftThumbnail(file: file, local: context.store.isLocalExample,
-                                                         storage: context.store.conversationThumbnailStorage,
-                                                         removeDisabled: false,
-                                                         identifier: "request-attachment-" + file.id.rawValue,
-                                                         inspect: { opening = file },
-                                                         remove: { session.removeAttachment(file.id) })
-                            }
+            if !session.attachments.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 10) {
+                        ForEach(session.attachments) { file in
+                            AttachmentDraftThumbnail(file: file, local: context.store.isLocalExample,
+                                                     storage: context.store.conversationThumbnailStorage,
+                                                     removeDisabled: false,
+                                                     identifier: "request-attachment-" + file.id.rawValue,
+                                                     inspect: { opening = file },
+                                                     remove: { session.removeAttachment(file.id) })
                         }
-                        .padding(.top, 10)
-                        .padding(.trailing, 10)
                     }
-                    .scrollIndicators(.hidden)
-                    .accessibilityIdentifier("request-attachments")
+                    // Room for each thumbnail's Remove button, which overhangs it.
+                    .padding(.top, 10)
+                    .padding(.trailing, 10)
                 }
+                .scrollIndicators(.hidden)
+                .accessibilityIdentifier("request-attachments")
             }
             if session.isPreparingAttachments {
                 HStack(spacing: 6) {
@@ -160,11 +233,13 @@ struct AnswerAttachmentsBar: View {
                     .accessibilityIdentifier("request-attachments-notice")
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .attachmentPickers($pickers, images: { context.addImages($0, unreadable: $1) },
-                           files: { context.addFiles($0) },
-                           loadingPhotos: { session.pickedPhotoLoads += $0 ? 1 : -1 })
+        .padding(.trailing, clearance)
+        .padding(.bottom, hasContent ? AnswerFieldStyle.inset : 0)
         .attachmentQuickLook($opening, loader: { try await context.preview($0) })
+    }
+
+    private var hasContent: Bool {
+        !session.attachments.isEmpty || session.isPreparingAttachments || session.attachmentNotice != nil
     }
 }
 
