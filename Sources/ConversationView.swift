@@ -2321,16 +2321,25 @@ private struct ConversationPreparingImages: View {
     }
 }
 
-/// A chat status line: its symbol sits on the text's baseline, so a symbol
-/// never makes a one-line status taller than its text, and replacing one
-/// status with another does not resize the card.
+/// A chat status line. The text alone sets the line's height: the symbol is
+/// drawn on the first line's baseline without taking space of its own, so a
+/// one-line status is never taller than its text and replacing one status with
+/// another does not resize the card. The symbol column matches the delivery
+/// receipts' check marks, so the words don't shift sideways either.
 private struct ChatStatusLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            configuration.icon
-            configuration.title
-        }
+        configuration.title
+            .padding(.leading, ChatStatusSymbolColumn.width + ChatStatusSymbolColumn.spacing)
+            .overlay(alignment: Alignment(horizontal: .leading, vertical: .firstTextBaseline)) {
+                configuration.icon.frame(width: ChatStatusSymbolColumn.width)
+            }
     }
+}
+
+/// The leading symbol column shared by chat status lines and receipts.
+private enum ChatStatusSymbolColumn {
+    static let width: CGFloat = 20
+    static let spacing: CGFloat = 6
 }
 
 private extension LabelStyle where Self == ChatStatusLabelStyle {
@@ -2575,13 +2584,13 @@ private struct ConversationSentChatStatus: View {
     }
 
     private func deliveredLabel(_ text: Text) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(spacing: ChatStatusSymbolColumn.spacing) {
             ZStack {
                 Image(systemName: "checkmark").offset(x: -3)
                 Image(systemName: "checkmark").offset(x: 3)
             }
             .harklightScaledSystemFont(size: 10, weight: .semibold, relativeTo: .caption)
-            .frame(width: 20).accessibilityHidden(true)
+            .frame(width: ChatStatusSymbolColumn.width).accessibilityHidden(true)
             text
         }
         .foregroundStyle(.hkTeal)
