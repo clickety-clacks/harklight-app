@@ -53,23 +53,33 @@ actor QueuedReplyUploads {
                  stillQueued: @Sendable () throws -> Bool = { true },
                  progress: @Sendable (ExactText, ConversationFileUploadState) -> Void = { _, _ in },
                  cancellation: @Sendable (Bool) -> Void = { _ in }) async throws -> [UploadHandle] {
+        try await prepare(item: message.binding.request.messageID, files: message.files, operation: operation,
+                          cap: cap, stillQueued: stillQueued, progress: progress, cancellation: cancellation)
+    }
+
+    /// Stages one write's files (a Chat reply's or an answer's) under its
+    /// operation, with the same journal, receipts and idempotency keys.
+    func prepare(item: ExactText, files: [ConversationFile], operation: UUID, cap: APIUploadCap?,
+                 stillQueued: @Sendable () throws -> Bool = { true },
+                 progress: @Sendable (ExactText, ConversationFileUploadState) -> Void = { _, _ in },
+                 cancellation: @Sendable (Bool) -> Void = { _ in }) async throws -> [UploadHandle] {
         guard working.insert(operation).inserted else { throw ConversationError.pendingSubmission }
         defer { working.remove(operation) }
         cancellation(groups[operation]?.handedOff != true)
         if let prior = groups[operation] {
-            guard prior.item == message.binding.request.messageID,
-                  prior.uploads.map(\.file) == message.files else { throw ConversationError.conflict }
+            guard prior.item == item,
+                  prior.uploads.map(\.file) == files else { throw ConversationError.conflict }
         } else {
-            if case let .bytes(limit) = cap, let file = message.files.first(where: { $0.byteCount > limit }) {
+            if case let .bytes(limit) = cap, let file = files.first(where: { $0.byteCount > limit }) {
                 progress(file.id, .failed)
                 throw ConversationError.uploadCapExceeded(file: file.name, cap: limit)
             }
-            let uploads = message.files.map { file in
+            let uploads = files.map { file in
                 let ext = (file.name.rawValue as NSString).pathExtension
                 let type = UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
                 return Upload(file: file, key: UUID(), contentType: type, handle: nil)
             }
-            try save(Group(item: message.binding.request.messageID, uploads: uploads), for: operation)
+            try save(Group(item: item, uploads: uploads), for: operation)
         }
 
         guard var group = groups[operation] else { throw ConversationError.missingRequest }

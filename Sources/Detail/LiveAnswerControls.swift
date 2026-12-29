@@ -38,6 +38,7 @@ struct LiveRequestAnswerControls: View {
     let selectNoCommentAction: () -> Void
     let onSeen: (ExactText) -> Void
     let enlargePicture: (SampleOption) -> Void
+    @Environment(\.answerAttachments) private var answerAttachments
 
     private var noCommentChoice: some View {
         NoCommentChoiceRow(selected: noCommentSelected,
@@ -115,6 +116,11 @@ struct LiveRequestAnswerControls: View {
                                      openReplyEditor: openReplyEditor,
                                      closeReplyEditor: closeReplyEditor,
                                      onLocalReplyInteraction: markLocalReplyInteraction)
+                    // Files belong to the whole answer, not to one question.
+                    .environment(\.answerAttachmentsBarInField, false)
+                if let answerAttachments, !controlsReadOnly, !hideAnswerControls {
+                    AnswerAttachmentsBar(context: answerAttachments)
+                }
                 if canOfferNoComment { noCommentChoice }
             }
         case .unsupported:
@@ -812,6 +818,8 @@ private struct ChoiceNoteField: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.harklightMessageType) private var messageType
     @Environment(\.harklightSubmissionDisplay) private var submission
+    @Environment(\.answerAttachments) private var attachments
+    @Environment(\.answerAttachmentsBarInField) private var barInField
 
     private var messageColors: HarklightMessageColors {
         HarklightDesignSystem.palette(for: colorScheme).message(messageType)
@@ -832,6 +840,7 @@ private struct ChoiceNoteField: View {
                     .background(messageColors.replyPane,
                                 in: RoundedRectangle(cornerRadius: inCard ? 0 : HarklightDesignSystem.shape(.card)))
             } else {
+                VStack(alignment: .leading, spacing: 8) {
                 TextField("Add a note", text: $text,
                           prompt: AnswerFieldStyle.prompt(String(localized: "Add a note"), colors: messageColors),
                           axis: .vertical)
@@ -839,8 +848,14 @@ private struct ChoiceNoteField: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .modifier(AnswerFieldStyle(colors: messageColors))
                     .focused($focusedID, equals: fieldID)
+                    .answerAttachmentPaste(attachments)
                     .accessibilityLabel("Add a note")
                     .accessibilityIdentifier("request-choice-note-\(actionID)")
+                if barInField, let attachments {
+                    AnswerAttachmentsBar(context: attachments)
+                        .padding(.bottom, HarklightDesignSystem.shape(.replyFailureVerticalPadding))
+                }
+                }
             }
         }
     }

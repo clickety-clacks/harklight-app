@@ -380,7 +380,8 @@ public final class ServerModelV2Projector: @unchecked Sendable {
                     request: request,
                     remote: RemoteRequestState(state: Projection.terminalState(item.terminal),
                                                accountAnswerOutcome: Projection.answerOutcome(item.terminal?.answer),
-                                               selections: item.terminal?.selections),
+                                               selections: item.terminal?.selections,
+                                               answerFiles: item.terminal?.files),
                     conversation: conversation, readPosition: readPosition, viewEntry: viewEntry,
                     messageRow: messageRow, replyRow: Projection.replyRow(for: item, key: key, model: model),
                     replies: replies)

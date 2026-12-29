@@ -1845,11 +1845,8 @@ private struct ConversationComposer: View {
     let agentName: String
     let inspect: (ConversationFile, UInt64) -> Void
     let onContentTouch: () -> Void
-    @State private var pickingFiles = false
-    @State private var pickingPhotos = false
-    @State private var takingPhoto = false
+    @State private var pickers = AttachmentPickerState()
     @State private var pickerImportGeneration: UInt64?
-    @State private var photoSelection: [PhotosPickerItem] = []
     @State private var textSession = ConversationComposerTextSession()
     @State private var retryTask: Task<Void, Never>?
     @State private var retryID: UUID?
@@ -1890,7 +1887,7 @@ private struct ConversationComposer: View {
             Button {
                 guard persistStagedText() else { return }
                 pickerImportGeneration = store.conversationImportGeneration(for: key, revision: revision)
-                pickingPhotos = true
+                pickers.photos = true
             } label: {
                 Label("Choose again", systemImage: "photo.on.rectangle").frame(minHeight: 50)
             }
@@ -1903,13 +1900,10 @@ private struct ConversationComposer: View {
                 HStack(spacing: 10) {
                     ForEach(draft.files) { file in
                         VStack(alignment: .leading, spacing: 4) {
-                            Button { inspect(file, revision) } label: {
-                                ConversationAttachmentThumbnail(file: file, local: store.isLocalExample, storage: store.conversationThumbnailStorage)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(file.name.rawValue)
-                            .overlay(alignment: .topTrailing) {
-                                Button("Remove", systemImage: "xmark.circle.fill") {
+                            AttachmentDraftThumbnail(file: file, local: store.isLocalExample,
+                                                     storage: store.conversationThumbnailStorage,
+                                                     removeDisabled: frozen,
+                                                     inspect: { inspect(file, revision) }) {
                                     guard persistStagedText() else { return }
                                     let remaining = draft.files.filter { $0.id != file.id }
                                     if store.messageFilesEnabled, let index = draft.files.firstIndex(where: { $0.id == file.id }) {
@@ -1921,12 +1915,6 @@ private struct ConversationComposer: View {
                                     } else {
                                         store.updateConversation(for: key, revision: revision, files: remaining)
                                     }
-                                }
-                                .labelStyle(.iconOnly)
-                                .font(.title3)
-                                .foregroundStyle(.hkSecondary, .hkPanel)
-                                .offset(x: 8, y: -8)
-                                .disabled(frozen)
                             }
                             if store.messageFilesEnabled {
                                 Button("Insert in message") {
@@ -1972,35 +1960,11 @@ private struct ConversationComposer: View {
                         .disabled(frozen || !allowsDraftEditing)
                 }
 #endif
-                Button("Photos", systemImage: "photo.on.rectangle") {
-                    guard persistStagedText() else { return }
-                    if store.isLocalExample { addExample("Photo") } else {
-                        pickerImportGeneration = store.conversationImportGeneration(for: key, revision: revision)
-                        pickingPhotos = true
-                    }
-                }
-                .accessibilityIdentifier("sample-chat-add-photos")
-                .disabled(frozen || !allowsDraftEditing)
-                if ConversationCameraPicker.isAvailable {
-                    Button("Camera", systemImage: "camera") {
-                        guard persistStagedText() else { return }
-                        if store.isLocalExample { addExample("Camera") } else {
-                            pickerImportGeneration = store.conversationImportGeneration(for: key, revision: revision)
-                            takingPhoto = true
-                        }
-                    }
-                    .accessibilityIdentifier("sample-chat-add-camera")
-                    .disabled(frozen || !allowsDraftEditing)
-                }
-                Button("Files", systemImage: "folder") {
-                    guard persistStagedText() else { return }
-                    if store.isLocalExample { addExample("Document") } else {
-                        pickerImportGeneration = store.conversationImportGeneration(for: key, revision: revision)
-                        pickingFiles = true
-                    }
-                }
-                .accessibilityIdentifier("sample-chat-add-files")
-                .disabled(frozen || !allowsDraftEditing)
+                AttachmentSourceButtons(identifierPrefix: "sample-chat-add",
+                                        disabled: frozen || !allowsDraftEditing,
+                                        photos: { pick("Photo") { $0.photos = true } },
+                                        camera: { pick("Camera") { $0.camera = true } },
+                                        files: { pick("Document") { $0.files = true } })
             } label: {
                 Image(systemName: "plus")
                     .foregroundStyle(.hkText)
@@ -2109,7 +2073,7 @@ private struct ConversationComposer: View {
             textSession.savedText = textSession.stagedText
         }
         .onDisappear {
-            if !takingPhoto { store.endConversationImports(for: key, revision: revision) }
+            if !pickers.camera { store.endConversationImports(for: key, revision: revision) }
             retryTask?.cancel()
             retryTask = nil
             textSession.textSaveTask?.cancel()
@@ -2121,25 +2085,10 @@ private struct ConversationComposer: View {
                 _ = persistStagedText()
             }
         }
-        .photosPicker(isPresented: $pickingPhotos, selection: $photoSelection, matching: .images)
-        .onChange(of: photoSelection) { _, items in
-            guard !items.isEmpty, let generation = pickerImportGeneration else { return }
-            photoSelection = []
-            importPickedPhotos(items, generation: generation)
-        }
-        .fullScreenCover(isPresented: $takingPhoto) {
-            ConversationCameraPicker { image in
-                takingPhoto = false
-                guard let generation = pickerImportGeneration else { return }
-                if let data = image.jpegData(compressionQuality: 0.9) {
-                    importImages([data], generation: generation)
-                } else {
-                    importImages([], unreadableCount: 1, generation: generation)
-                }
-            } onCancel: { takingPhoto = false }
-            .ignoresSafeArea()
-        }
-        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+        .attachmentPickers($pickers, images: { datas, unreadable in
+            guard let generation = pickerImportGeneration else { return }
+            importImages(datas, unreadableCount: unreadable, generation: generation)
+        }, files: { result in
             guard let generation = pickerImportGeneration else { return }
             if case let .success(urls) = result {
                 let addressedRevision = revision
@@ -2149,6 +2098,16 @@ private struct ConversationComposer: View {
             } else if case let .failure(error) = result {
                 store.reportConversationImportError(error, for: key, revision: revision, generation: generation)
             }
+        })
+    }
+
+    /// Opens a picker for the draft the person is looking at, or adds a
+    /// sample attachment in the local example.
+    private func pick(_ example: String, _ open: (inout AttachmentPickerState) -> Void) {
+        guard persistStagedText() else { return }
+        if store.isLocalExample { addExample(example) } else {
+            pickerImportGeneration = store.conversationImportGeneration(for: key, revision: revision)
+            open(&pickers)
         }
     }
 
@@ -2257,16 +2216,6 @@ private struct ConversationComposer: View {
 
 
 
-    private func importPickedPhotos(_ items: [PhotosPickerItem], generation: UInt64) {
-        Task { @MainActor in
-            var loaded: [Data] = []
-            for item in items {
-                if let data = try? await item.loadTransferable(type: Data.self) { loaded.append(data) }
-            }
-            importImages(loaded, unreadableCount: items.count - loaded.count, generation: generation)
-        }
-    }
-
     private func importPastedImages(_ providers: [NSItemProvider]) {
         let generation = store.conversationImportGeneration(for: key, revision: revision)
         Task { @MainActor in
@@ -2280,14 +2229,7 @@ private struct ConversationComposer: View {
 
     private func importImages(_ datas: [Data], unreadableCount: Int = 0, generation: UInt64? = nil) {
         guard !datas.isEmpty || unreadableCount > 0 else { return }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let stamp = formatter.string(from: Date())
-        let inputs = datas.enumerated().map { index, data in
-            ConversationImageInput(data: data,
-                                   baseName: "Photo \(stamp)" + (datas.count > 1 ? " \(index + 1)" : ""))
-        }
+        let inputs = AttachmentImageNames.inputs(datas)
         let key = key, revision = revision
         let generation = generation ?? store.conversationImportGeneration(for: key, revision: revision)
         Task {
@@ -2723,20 +2665,11 @@ private struct ConversationTurnView: View {
             ForEach(turn.kind == .unrecognized ? [] : attachments) { attachment in
                 let file = attachment.file
                 if !messageFilesEnabled || !placedFileIDs.contains(file.id) {
-                Button { inspect(file, turn.binding.revision) } label: {
-                    HStack(spacing: 10) {
-                        ConversationAttachmentThumbnail(file: attachment.preview, local: local, storage: thumbnailStorage) { available in
-                            if available { availablePreviews.insert(attachment.preview.id) }
-                            else { availablePreviews.remove(attachment.preview.id) }
-                        }
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(file.name.rawValue)
-                            Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: file.byteCount), countStyle: .file))
-                                .foregroundStyle(.hkSecondary)
-                        }
-                    }
-                }
-                .font(.caption).buttonStyle(.plain)
+                ConversationFileChip(file: file, preview: attachment.preview, local: local, storage: thumbnailStorage,
+                                     previewAvailable: { available in
+                    if available { availablePreviews.insert(attachment.preview.id) }
+                    else { availablePreviews.remove(attachment.preview.id) }
+                }) { inspect(file, turn.binding.revision) }
                 .accessibilityIdentifier("conversation-attachment-" + attachment.id.rawValue)
                 .accessibilityValue(availablePreviews.contains(attachment.preview.id) ? "Image preview available" : "")
                 }
@@ -2964,7 +2897,7 @@ private struct ConversationMessageHeading: View {
 }
 
 /// Content bytes identify a thumbnail even when an attachment is replaced in place.
-private actor ConversationThumbnailCache {
+actor ConversationThumbnailCache {
     static let shared = ConversationThumbnailCache()
     private let images: NSCache<NSData, UIImage> = {
         let cache = NSCache<NSData, UIImage>()
@@ -2985,51 +2918,3 @@ private actor ConversationThumbnailCache {
     }
 }
 
-private struct ConversationAttachmentThumbnail: View {
-    let file: ConversationFile
-    let local: Bool
-    var storage: ConversationFileStorage? = nil
-    var previewAvailable: (Bool) -> Void = { _ in }
-
-    @State private var thumbnail: UIImage?
-    @State private var loadedFile: ConversationFile?
-
-    private var fileLabel: String {
-        let ext = (file.name.rawValue as NSString).pathExtension
-        return ext.isEmpty ? String(localized: "File") : ext.uppercased()
-    }
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: HarklightDesignSystem.shape(.small))
-        Group {
-            if loadedFile == file, let image = thumbnail {
-                Image(uiImage: image).resizable().scaledToFill()
-                    .accessibilityIdentifier("conversation-thumbnail-" + file.id.rawValue)
-            } else if local && (file.name.rawValue.hasPrefix("Photo") || file.name.rawValue.hasPrefix("Camera")) {
-                SamplePicture(name: "harbor")
-            } else {
-                Text(verbatim: fileLabel)
-                    .font(.caption)
-                    .foregroundStyle(.hkSecondary)
-            }
-        }
-        .task(id: file) {
-            let source = file
-            let storage = storage
-            let bytes = await Task.detached(priority: .utility) { () -> Data? in
-                if case let .inline(bytes) = source.content { return bytes }
-                guard let url = try? storage?.cachedPreview(for: source) else { return nil as Data? }
-                return try? Data(contentsOf: url)
-            }.value
-            let image = if let bytes { await ConversationThumbnailCache.shared.image(for: bytes) } else { nil as UIImage? }
-            guard !Task.isCancelled else { return }
-            thumbnail = image
-            loadedFile = source
-            previewAvailable(image != nil)
-        }
-        .frame(width: 72, height: 48)
-        .background(.hkField, in: shape)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(.hkLine, lineWidth: HarklightDesignSystem.shape(.lineWidth)))
-    }
-}

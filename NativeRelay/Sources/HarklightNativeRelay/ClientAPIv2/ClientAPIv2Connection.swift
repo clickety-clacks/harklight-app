@@ -890,10 +890,20 @@ public final class ClientAPIv2Connection: @unchecked Sendable {
     private func discardAbandonedReplyUploads() async -> Bool {
         guard let replyUploads else { return false }
         let active = await outbox.pending.map(\.id)
+        // A refused answer keeps its uploads while it can still be retried:
+        // Retry resends its saved body, which names them.
+        let refusedAnswers = await Dictionary(outbox.failedWrites.compactMap { entry in
+            entry.answerIntentID.map { (entry.id, $0) }
+        }, uniquingKeysWith: { first, _ in first })
         let failures = await replyUploads.discardAbandoned(keeping: Set(active)) { [repository, context] operation in
             try repository.queuedChatMessages(context: context).contains {
                 $0.operationID == operation
-            }
+            } || repository.inboxOperationInventory(context: context).contains {
+                // An answer's files wait for its hand-off the same way.
+                $0.operationID == operation && Self.canHandOffAnswer($0)
+            } || refusedAnswers[operation].map {
+                try repository.lookupIntent($0, context: context)?.operationID == operation
+            } == true
         }
         for failure in failures {
             reportUpload(failure.error, operation: "discard_reply_upload", item: failure.item,
@@ -1599,25 +1609,52 @@ extension ClientAPIv2Connection {
         }
     }
 
+    /// Stages an answer's files exactly as a Chat reply's: the same journal,
+    /// upload keys and receipts. An answer without files stages nothing.
+    private func stageAnswerFiles(_ saved: Submission) async throws -> [UploadHandle] {
+        guard !saved.attachedFiles.isEmpty else { return [] }
+        guard let replyUploads else { throw QueuedReplyError.attachmentsUnavailable }
+        let stillQueued: @Sendable () throws -> Bool = { [repository, context] in
+            guard let current = try repository.lookupIntent(saved.intentID, context: context),
+                  current.operationID == saved.operationID else { return false }
+            return Self.canHandOffAnswer(current)
+        }
+        let handles = try await replyUploads.prepare(item: saved.requestKey.messageID, files: saved.attachedFiles,
+                                                     operation: saved.operationID, cap: presentation.uploadCap,
+                                                     stillQueued: stillQueued)
+        try Task.checkCancellation()
+        guard try await replyUploads.handOff(saved.operationID, stillQueued: stillQueued) else {
+            throw CancellationError()
+        }
+        return handles
+    }
+
     private func handOffAnswer(_ saved: Submission, retryRefused: Bool) async throws {
         let write: ClientAPIWrite
         // Read at send time: a Server sends `selections` only when it says so.
         let ui1Selections = presentation.answerScreenRules?.ui1Selections == true
+        let fileIDs: [UploadHandle]
         do {
-            write = try ClientAPIWrites.answer(saved, ui1Selections: ui1Selections)
+            fileIDs = try await stageAnswerFiles(saved)
+        } catch where !Task.isCancelled && Self.isPermanentStagingFailure(error) {
+            try await recordAnswerStagingRefusal(error, saved)
+            return
+        }
+        do {
+            write = try ClientAPIWrites.answer(saved, ui1Selections: ui1Selections, fileIDs: fileIDs)
         } catch ClientAPIWrites.BuildError.unsupportedAnswer where saved.answerUISchema == nil {
             guard let revision = saved.requestRevision else { throw ClientAPIWrites.BuildError.missingRequestRevision }
             let itemID = saved.requestKey.messageID
             if let held = model.snapshot.items[itemID], held.requestRevision == revision {
                 write = try ClientAPIWrites.answer(saved, answerUI: held.message.uniqueValue(named: "answer_ui"),
-                                                ui1Selections: ui1Selections)
+                                                ui1Selections: ui1Selections, fileIDs: fileIDs)
             } else {
                 let item = ClientAPIWrites.component(itemID)
                 let response = try await transport.send(.get("/v2/items/\(item)/revisions/\(revision)"))
                 let document = try APIRevision(json: JSONValue.parse(response.body))
                 guard document.requestRevision == revision else { throw ClientAPIWrites.BuildError.missingRequestRevision }
                 write = try ClientAPIWrites.answer(saved, answerUI: document.message.uniqueValue(named: "answer_ui"),
-                                                ui1Selections: ui1Selections)
+                                                ui1Selections: ui1Selections, fileIDs: fileIDs)
             }
         }
         try Task.checkCancellation()
@@ -1628,6 +1665,36 @@ extension ClientAPIv2Connection {
                   current.operationID == saved.operationID else { return false }
             return Self.canHandOffAnswer(current)
         }
+    }
+
+    /// The refusals Chat also treats as final for a queued reply's files;
+    /// anything else may succeed when the connection recovers.
+    private static func isPermanentStagingFailure(_ error: any Error) -> Bool {
+        if let error = error as? APIError {
+            return error.token == .storageQuotaExceeded || (error.token != .internalError && error.isPermanent)
+        }
+        return error is ConversationError || error is QueuedReplyError
+    }
+
+    /// A file the Server will never take fails the answer the same way a
+    /// refused answer does, keeping its draft and files for Edit or Retry.
+    private func recordAnswerStagingRefusal(_ error: any Error, _ saved: Submission) async throws {
+        let item = saved.requestKey.messageID
+        let apiError = error as? APIError
+        if apiError?.token == .storageQuotaExceeded { onStorageQuota(item, apiError?.storageBillingURL) }
+        reportUpload(error, operation: "stage_answer_upload", item: item, retryable: false)
+        let cause: String
+        if case .retainedAttachmentUnavailable? = error as? ConversationError {
+            cause = "attachment_unavailable"
+        } else if case .uploadCapExceeded? = error as? ConversationError {
+            cause = "too_large"
+        } else {
+            cause = apiError?.token.rawValue ?? "attachment_failed"
+        }
+        await onAnswerFailureDiagnostic(NativeClientDiagnosticEvent(
+            area: .answer, phase: .originalOperationDelivery, transition: .failed,
+            causeCode: NativeDiagnosticCauseCode.serverReason(cause), operationID: saved.operationID))
+        try repository.recordAnswerNotDelivered(saved.intentID, operationID: saved.operationID, context: context)
     }
 
     private func handOffItemAction<T>(_ operation: String, operationID: UUID, _ work: () async throws -> T) async {
@@ -1651,6 +1718,7 @@ extension ClientAPIv2Connection {
                 if let result {
                     try repository.recordAcceptedOperation(intent, operationID: entry.id,
                                                            terminalSequence: result.position, context: context)
+                    await finishReplyUploads(entry.id)
                 } else if let rejection {
                     try await recordAnswerRejection(rejection, intent: intent, operationID: entry.id)
                 }

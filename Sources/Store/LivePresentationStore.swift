@@ -1524,13 +1524,46 @@ final class LivePresentationStore {
         }
     }
 
-    private func retainConversationFile(_ url: URL, in conversationFiles: ConversationFileStorage,
-                                        for key: RequestKey, revision: UInt64, generation: UInt64) async -> String? {
+    /// An account-owned copy of a picked, dropped or prepared file, for a
+    /// Chat draft or an answer alike.
+    private static func retainedAttachment(_ url: URL, in storage: ConversationFileStorage) async throws -> ConversationFile {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
+        return try await Task.detached { try storage.retain(url) }.value
+    }
+
+    /// The local example keeps a prepared image's real bytes in memory.
+    private static func inlineImageAttachment(_ image: ConversationImageInput) async throws -> ConversationFile {
+        let prepared = try await Task.detached(operation: {
+            try ConversationImageImport.prepare(image.data, baseName: image.baseName, cap: nil)
+        }).value
+        let digest = SHA256.hash(data: prepared.data).map { String(format: "%02x", $0) }.joined()
+        return ConversationFile(id: ExactText(UUID().uuidString.lowercased()), name: ExactText(prepared.fileName),
+            byteCount: UInt64(prepared.data.count), sha256: ExactText(digest), content: .inline(prepared.data))
+    }
+
+    /// A photo, capture or pasted image as a JPEG or PNG file in `scratch`,
+    /// shrunk to the server's per-file limit when that is known.
+    private static func preparedImageFile(_ image: ConversationImageInput, cap: UInt64?, in scratch: URL) async throws -> URL {
+        let prepared = try await Task.detached {
+            try ConversationImageImport.prepare(image.data, baseName: image.baseName, cap: cap)
+        }.value
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let url = scratch.appendingPathComponent(prepared.fileName)
+        try prepared.data.write(to: url, options: .atomic)
+        return url
+    }
+
+    private var imageUploadCap: UInt64? {
+        if case let .bytes(limit)? = NativeRelayLifecycle.shared.v2UploadCap(expected: profileContext) { return limit }
+        return nil
+    }
+
+    private func retainConversationFile(_ url: URL, in conversationFiles: ConversationFileStorage,
+                                        for key: RequestKey, revision: UInt64, generation: UInt64) async -> String? {
         do {
             let saved = try await appendImportedConversationFile(for: key, revision: revision, generation: generation) {
-                try await Task.detached { try conversationFiles.retain(url) }.value
+                try await Self.retainedAttachment(url, in: conversationFiles)
             }
             if saved || !conversationImportIsCurrent(for: key, revision: revision, generation: generation) { return nil }
             return "\(url.lastPathComponent) could not be added to the saved draft."
@@ -1545,18 +1578,13 @@ final class LivePresentationStore {
         guard !isReadOnly else { return [] }
         var failures: [String] = []
         for image in images {
-            guard let prepared = try? await Task.detached(operation: {
-                try ConversationImageImport.prepare(image.data, baseName: image.baseName, cap: nil)
-            }).value else {
+            guard let file = try? await Self.inlineImageAttachment(image) else {
                 failures.append(ConversationImageImport.message(for: ConversationImageError.unreadable, name: image.baseName))
                 continue
             }
-            let digest = SHA256.hash(data: prepared.data).map { String(format: "%02x", $0) }.joined()
-            let file = ConversationFile(id: ExactText(UUID().uuidString.lowercased()), name: ExactText(prepared.fileName),
-                byteCount: UInt64(prepared.data.count), sha256: ExactText(digest), content: .inline(prepared.data))
             guard conversationImportIsCurrent(for: key, revision: revision, generation: generation) else { break }
             if !updateConversation(for: key, revision: revision, appendingFile: file) {
-                failures.append("\(prepared.fileName) could not be added to the saved draft.")
+                failures.append("\(file.name.rawValue) could not be added to the saved draft.")
             }
         }
         return failures
@@ -1598,11 +1626,7 @@ final class LivePresentationStore {
             return
         }
         guard let conversationFiles else { return }
-        var cap: UInt64?
-        if case let .bytes(limit)? = NativeRelayLifecycle.shared.v2UploadCap(expected: profileContext) {
-            cap = limit
-        }
-        let uploadLimit = cap
+        let uploadLimit = imageUploadCap
         let scratch = FileManager.default.temporaryDirectory
             .appendingPathComponent("chat-images-" + UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
@@ -1610,13 +1634,8 @@ final class LivePresentationStore {
             guard conversationImportIsCurrent(for: key, revision: revision, generation: generation) else { break }
             defer { preparingConversationImages[binding]?.removeAll { $0.id == preparing[index].id } }
             do {
-                let prepared = try await Task.detached {
-                    try ConversationImageImport.prepare(image.data, baseName: image.baseName, cap: uploadLimit)
-                }.value
+                let url = try await Self.preparedImageFile(image, cap: uploadLimit, in: scratch)
                 guard conversationImportIsCurrent(for: key, revision: revision, generation: generation) else { break }
-                try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-                let url = scratch.appendingPathComponent(prepared.fileName)
-                try prepared.data.write(to: url, options: .atomic)
                 if let failure = await retainConversationFile(url, in: conversationFiles, for: key, revision: revision, generation: generation) {
                     failures.append(failure)
                 }
@@ -1628,6 +1647,80 @@ final class LivePresentationStore {
                          request: key, revision: revision)
             }
         }
+    }
+
+    /// Adds picked files to an answer through the same retention as Chat's.
+    /// Returns a line for each file that could not be added.
+    /// A local URL for one of an answer's files, to open it full size: the
+    /// retained or downloaded copy, or the local example's bytes.
+    func prepareAttachmentPreview(_ file: ConversationFile, for key: RequestKey) async throws -> URL {
+        guard case let .inline(bytes) = file.content, conversationFiles == nil else {
+            return try await prepareConversationPreview(file, for: key)
+        }
+        let name = URL(fileURLWithPath: file.name.rawValue).lastPathComponent
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("answer-preview-" + file.sha256.rawValue, isDirectory: true)
+        let url = folder.appendingPathComponent(name.isEmpty ? "file" : name)
+        try await Task.detached(priority: .userInitiated) {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try bytes.write(to: url, options: .atomic)
+        }.value
+        return url
+    }
+
+    func importAnswerFiles(_ urls: [URL], into session: ReplyEditorDraftSession) async -> [String] {
+        guard permitsDelivery, let conversationFiles else { return [] }
+        var failures: [String] = []
+        for url in urls {
+            guard answerImportIsCurrent(session) else { break }
+            do {
+                let file = try await Self.retainedAttachment(url, in: conversationFiles)
+                guard answerImportIsCurrent(session) else { break }
+                session.appendAttachment(file)
+            } catch {
+                diagnose(.fileAccess, .fileRetention, .failed, error: error, request: session.requestKey)
+                failures.append("\(url.lastPathComponent): the file could not be retained.")
+            }
+        }
+        return failures
+    }
+
+    /// Adds photos, camera captures and pasted images to an answer, prepared
+    /// exactly as Chat prepares them. Returns a line for each image that could
+    /// not be added.
+    func importAnswerImages(_ images: [ConversationImageInput], into session: ReplyEditorDraftSession) async -> [String] {
+        var failures: [String] = []
+        let storage = permitsDelivery ? conversationFiles : nil
+        if permitsDelivery, storage == nil { return [] }
+        let uploadLimit = imageUploadCap
+        let scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("answer-images-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        for image in images {
+            guard answerImportIsCurrent(session) else { break }
+            do {
+                let file: ConversationFile
+                if let storage {
+                    let url = try await Self.preparedImageFile(image, cap: uploadLimit, in: scratch)
+                    defer { try? FileManager.default.removeItem(at: url) }
+                    file = try await Self.retainedAttachment(url, in: storage)
+                } else {
+                    file = try await Self.inlineImageAttachment(image)
+                }
+                guard answerImportIsCurrent(session) else { break }
+                session.appendAttachment(file)
+            } catch {
+                failures.append(ConversationImageImport.message(for: error, name: image.baseName))
+                diagnose(.fileAccess, .fileRetention, NativeDiagnosticCauseCode.failureTransition(for: error),
+                         error: error, request: session.requestKey)
+            }
+        }
+        return failures
+    }
+
+    private func answerImportIsCurrent(_ session: ReplyEditorDraftSession) -> Bool {
+        !Task.isCancelled && !isReadOnly && replyEditorSessions[session.requestKey] === session &&
+            session.canSubmitFromSnapshot
     }
 
     func dismissProgressFromUser(_ key: RequestKey, revision: UInt64) {
@@ -2608,7 +2701,7 @@ final class LivePresentationStore {
         do {
             try attentionStore.releaseFailedOperationForEdit(saved.intentID, context: profileContext)
             if restoresReplySession, let sentAnswer, let session = replyEditorSessions[key] {
-                session.restore(sentAnswer)
+                session.restore(sentAnswer, attachments: saved.attachedFiles)
             }
             try refreshFromDurableStore()
             if let sentAnswer, draft(for: key, revision: nil)?.hasEdits != true {
@@ -2853,7 +2946,8 @@ final class LivePresentationStore {
     private func submit(_ key: RequestKey,
                         answerDraftOverride: RequestDraft?,
                         explicitCompatibilityAction: ExactText?,
-                        requestRevision: UInt64?) throws -> IntentReceipt {
+                        requestRevision: UInt64?,
+                        files: [ConversationFile] = []) throws -> IntentReceipt {
         guard !isReadOnly else { throw LiveReplyError.disconnected }
         guard permitsDelivery else { throw LiveReplyError.localExample }
         let inspected = try inspectedRequest(key, revision: requestRevision)
@@ -2900,7 +2994,8 @@ final class LivePresentationStore {
                                                    selector: selector,
                                                    intentID: UUID(),
                                                    inputs: records,
-                                                   persistAnswerDraft: answerDraftOverride == nil))
+                                                   persistAnswerDraft: answerDraftOverride == nil,
+                                                   files: files))
         do { try refreshFromDurableStore() }
         catch { diagnose(.localStore, .projectionRefresh, .failed, error: error, request: key) }
         clearActionError()
@@ -2937,7 +3032,8 @@ final class LivePresentationStore {
     @discardableResult
     func submitFromUser(_ key: RequestKey,
                         answerDraft: RequestDraft,
-                        requestRevision: UInt64) -> Bool {
+                        requestRevision: UInt64,
+                        files: [ConversationFile] = []) -> Bool {
         guard validateUserAction(for: key) else { return false }
         if answerDraft.noCommentSelected {
             return submitNoCommentFromUser(key, requestRevision: requestRevision,
@@ -2946,20 +3042,22 @@ final class LivePresentationStore {
         return submitAnswerFromUser(key,
                                     answerDraftOverride: answerDraft,
                                     explicitCompatibilityAction: nil,
-                                    requestRevision: requestRevision)
+                                    requestRevision: requestRevision,
+                                    files: files)
     }
 
     private func submitAnswerFromUser(_ key: RequestKey,
                                       answerDraftOverride: RequestDraft?,
                                       explicitCompatibilityAction: ExactText?,
-                                      requestRevision: UInt64?) -> Bool {
+                                      requestRevision: UInt64?,
+                                      files: [ConversationFile] = []) -> Bool {
         releaseDefinitiveFailureBeforeChange(key)
         guard validateUserAction(for: key) else { return false }
         guard answerDraftOverride == nil || requestRevision != nil else { return false }
         do {
             let receipt = try submit(key, answerDraftOverride: answerDraftOverride,
                                      explicitCompatibilityAction: explicitCompatibilityAction,
-                                     requestRevision: requestRevision)
+                                     requestRevision: requestRevision, files: files)
             sendAnswerOperationForUserTap(receipt.intentID, request: key)
             return true
         } catch {

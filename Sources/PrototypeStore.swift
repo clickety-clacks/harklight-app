@@ -416,7 +416,8 @@ final class PrototypeStore {
     @discardableResult
     func sendSelectedAnswer(for key: RequestKey,
                             answerDraft: RequestDraft? = nil,
-                            explicitCompatibilityAction: ExactText? = nil) -> Bool {
+                            explicitCompatibilityAction: ExactText? = nil,
+                            files: [ConversationFile] = []) -> Bool {
         if answerDraft == nil {
             guard presentationStore?.flushPendingDraft(for: key) ?? true else { return false }
         }
@@ -434,7 +435,8 @@ final class PrototypeStore {
                                       selector: selector,
                                       intentID: UUID(),
                                       inputs: records,
-                                      persistAnswerDraft: answerDraft == nil)
+                                      persistAnswerDraft: answerDraft == nil,
+                                      files: files)
             _ = try port.submit(intent)
             refreshSnapshot()
             return true

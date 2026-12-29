@@ -1473,6 +1473,12 @@
           "detail": "When an agent includes a formatted page with a message, it shows right in the message, and links in it open in your browser."
         },
         {
+          "id": "answer-attachments",
+          "symbol": "paperclip",
+          "title": "Attach images and files to your answers",
+          "detail": "Add photos or files to a note or written reply, or paste an image straight into the field. Answered requests show what was attached."
+        },
+        {
           "id": "parallel-progress-steps",
           "symbol": "arrow.trianglehead.2.clockwise",
           "title": "Follow work happening in parallel",

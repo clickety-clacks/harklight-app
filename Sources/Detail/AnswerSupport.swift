@@ -109,6 +109,8 @@ enum SharedAnswerPresentation {
         let answer: String
         /// The person's note on a chosen answer (`features.choice_notes`).
         var note: String? = nil
+        /// Files the person attached to their answer.
+        var files: [ConversationFile] = []
     }
 
     /// A UI/1 answer shows the picks its `selections` name, with their
@@ -138,7 +140,8 @@ enum SharedAnswerPresentation {
             let note = answer.kind == "choice" ? answer.note?.rawValue
                 : answer.kind == "result" ? picks.flatMap { AnswerConfirmationText.notes($0.answer, projection: $0.projection) }
                 : nil
-            return Row(id: entry.personID, name: name.rawValue, answer: summary, note: note)
+            return Row(id: entry.personID, name: name.rawValue, answer: summary, note: note,
+                       files: entry.terminal.files?.map(ServerModelV2Projection.file) ?? [])
         }
     }
 
@@ -415,6 +418,10 @@ struct AnswerConfirmationCard: View {
     /// A grouped request's answer, one row per question. When present it is
     /// shown in place of `answer` and `note`.
     var groups: [AnsweredGroup] = []
+    /// Files attached to the whole answer, shown under its note.
+    var files: [ConversationFile] = []
+    var fileStorage: ConversationFileStorage? = nil
+    var fileLoader: SenderPictureLoader? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.harklightMessageType) private var messageType
@@ -528,6 +535,11 @@ struct AnswerConfirmationCard: View {
                     .padding(.leading, symbolName == nil ? 0 : symbolWidth + symbolSpacing)
                     .accessibilityIdentifier("\(answerIdentifier ?? "\(identifier)-answer")-note")
             }
+            if !files.isEmpty {
+                AnswerFilesList(files: files, identifier: answerIdentifier ?? "\(identifier)-answer",
+                                storage: fileStorage, loader: fileLoader)
+                    .padding(.leading, symbolName == nil ? 0 : symbolWidth + symbolSpacing)
+            }
         }
         .padding(HarklightDesignSystem.shape(.answeredCardPadding))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -609,6 +621,9 @@ final class ReplyEditorDraftSession {
     private(set) var noCommentSelected: Bool
     private(set) var hasLocalChanges = false
     private(set) var earlierDraftText: String? = nil
+    /// Files attached to the whole answer, beside its note or written reply.
+    /// Kept with the session's text, so they leave with it.
+    private(set) var attachments: [ConversationFile] = []
     @ObservationIgnored private var projection: AdmittedRequestProjection
 
     init(request: PresentedRequest, canSubmitFromSnapshot: Bool) {
@@ -672,8 +687,44 @@ final class ReplyEditorDraftSession {
     }
 
     /// Edit on a failed send: its sent answer becomes this session's edited draft.
-    func restore(_ sent: RequestDraft) {
+    func restore(_ sent: RequestDraft, attachments sentFiles: [ConversationFile] = []) {
         store(sent)
+        attachments = sentFiles
+    }
+
+    func appendAttachment(_ file: ConversationFile) {
+        attachments.append(file)
+        hasLocalChanges = true
+    }
+
+    func removeAttachment(_ id: ExactText) {
+        attachments.removeAll { $0.id == id }
+        hasLocalChanges = true
+    }
+
+    /// Images being prepared for this answer, shown until they arrive.
+    private(set) var preparingAttachmentCount = 0
+    /// Loads of picked photos still reading from the library, before
+    /// preparation. Each load counts itself in and out, however it ends.
+    var pickedPhotoLoads = 0
+    /// Send waits for these, so every picked or pasted file goes with the answer.
+    var isPreparingAttachments: Bool { preparingAttachmentCount > 0 || pickedPhotoLoads > 0 }
+    /// Why the latest picked or pasted attachments could not all be added.
+    private(set) var attachmentNotice: String?
+
+    func beginPreparingAttachments(_ count: Int) {
+        preparingAttachmentCount += count
+        attachmentNotice = nil
+    }
+
+    func finishPreparingAttachments(_ count: Int, failures: [String], unreadable: Int) {
+        preparingAttachmentCount = max(0, preparingAttachmentCount - count)
+        var lines = failures
+        if unreadable > 0 {
+            lines.insert(unreadable == 1 ? "One selected image could not be opened."
+                                         : "\(unreadable) selected images could not be opened.", at: 0)
+        }
+        attachmentNotice = lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
     /// A revision changes the form, never ownership of the person's words.
@@ -885,6 +936,8 @@ struct ReplyChoiceCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.harklightMessageType) private var messageType
     @Environment(\.harklightSubmissionDisplay) private var submission
+    @Environment(\.answerAttachments) private var attachments
+    @Environment(\.answerAttachmentsBarInField) private var barInField
 
     private var messageColors: HarklightMessageColors {
         HarklightDesignSystem.palette(for: colorScheme).message(messageType)
@@ -923,9 +976,15 @@ struct ReplyChoiceCard: View {
                            alignment: .topLeading)
                     .modifier(AnswerFieldStyle(colors: messageColors))
                     .focused($focusedActionID, equals: target.actionID)
+                    .answerAttachmentPaste(selected ? attachments : nil)
                     .accessibilityLabel(title)
                     .accessibilityIdentifier(target.fieldIdentifier)
                     .disabled(isReadOnly || !selected)
+                if selected, barInField, let attachments {
+                    AnswerAttachmentsBar(context: attachments)
+                        .padding(.horizontal, HarklightDesignSystem.shape(.replyFailureHorizontalPadding))
+                        .padding(.bottom, HarklightDesignSystem.shape(.replyFailureVerticalPadding))
+                }
             } else if showsPane {
                 Text(text)
                     .harklightType(.messageBody, scalesWithMessageText: true)
