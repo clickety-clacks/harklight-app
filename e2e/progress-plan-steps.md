@@ -90,6 +90,11 @@ blocked"; the picked step carries the selected trait.
   finished-step expansion, step snapshots and reorder, spinner motion, a live
   blocked sentence, footer clearance when Chat is available, sparse reports, and
   a single current step mid-plan (earlier steps done, it spins, later steps wait).
+  On a Server that advertises `features.progress_plan_current_steps`, the same
+  plan then gets two active steps out of plan order (`current_steps`): both
+  spin, the done step keeps its check, the step after them waits, and the
+  latest report sits on the Server's `current_step`, also when the reports
+  were sent before the plan.
 
 Run through `Scripts/verify.sh test` with `HARKLIGHT_ONLY_TESTING` set to the
 test, on isolated iPhone and iPad simulators.

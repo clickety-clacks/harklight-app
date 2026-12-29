@@ -239,8 +239,15 @@ final class IOS04FYIProgressTests: XCTestCase {
             let quoted = midSteps.map { "\"\($0)\"" }.joined(separator: ",")
             return "{\"steps\":[\(quoted)],\"current_step\":\"\(current)\"}"
         }
+        // Two steps worked on at once, listed out of plan order; the Server's current_step is the first.
+        let parallelPlan: String = {
+            let quoted = midSteps.map { "\"\($0)\"" }.joined(separator: ",")
+            return "{\"steps\":[\(quoted)],\"current_step\":\"\(midSteps[2])\","
+                + "\"current_steps\":[\"\(midSteps[2])\",\"\(midSteps[1])\"],\"done_steps\":[\"\(midSteps[0])\"]}"
+        }()
         let midway = try agent.send("progress", title: "IOS-04 mid plan \(driver.run)", extra: [
             "--progress", "30", "--progress-stage", "Importing", "--progress-plan-json", midPlan(current: midSteps[1])])
+        let midwaySession = try XCTUnwrap(E2EUIAgent.find(midway.raw, "session") ?? E2EUIAgent.find(midway.raw, "session_id"))
 
         let phone = E2EApp()
         phone.launch()
@@ -409,7 +416,51 @@ final class IOS04FYIProgressTests: XCTestCase {
             XCTAssertTrue(midMarks.allSatisfy { $0[index] == midMarks[0][index] }, "Step \(index) stays still")
         }
         phone.attachScreen("progress-widget-mid-plan")
-        phone.goBack()
+
+        // Several active steps (current_steps), on a Server that stores them.
+        if try driver.progressPlanCurrentStepsOffered() {
+            try agent.run(["progress", "--session", midwaySession, "--request", midway.itemID, "--percent", "50",
+                           "--stage", "Importing and checking", "--progress-plan-json", parallelPlan])
+            try eventually("the parallel plan reaches the open detail") { detail.staticTexts["progress-widget-percent"].label == "50%" && midRows[2].value as? String == "Current step" }
+            XCTAssertEqual(midRows.map(\.label), midSteps, "Active steps keep their plan order")
+            XCTAssertEqual(midRows[0].value as? String, "Done")
+            XCTAssertEqual(midRows[1].value as? String, "Current step")
+            XCTAssertTrue((midRows[3].value as? String ?? "").isEmpty, "The step nobody is working on is upcoming")
+            XCTAssertTrue(midRows[2].isSelected, "The latest report belongs to the Server's current_step")
+            XCTAssertFalse(midRows[1].isSelected)
+            reveal(any(detail, "progress-plan"))
+            let parallelMarks = try markFrames(midRows, app: app)
+            for index in [1, 2] {
+                XCTAssertTrue(parallelMarks.contains { $0[index] != parallelMarks[0][index] }, "Active step \(index) spins")
+            }
+            for index in [0, 3] {
+                XCTAssertTrue(parallelMarks.allSatisfy { $0[index] == parallelMarks[0][index] }, "Step \(index) stays still")
+            }
+            phone.attachScreen("progress-widget-parallel-steps")
+            phone.goBack()
+
+            // Reports sent before a parallel plan: the latest one takes the Server's current_step, not the
+            // first active row in plan order.
+            let unlinked = try agent.send("progress", title: "IOS-04 parallel unlinked \(driver.run)", extra: [
+                "--progress", "20", "--progress-stage", "Started", "--progress-note", "No plan yet."])
+            let unlinkedSession = try XCTUnwrap(E2EUIAgent.find(unlinked.raw, "session") ?? E2EUIAgent.find(unlinked.raw, "session_id"))
+            try agent.run(["progress", "--session", unlinkedSession, "--request", unlinked.itemID,
+                           "--percent", "45", "--stage", "Underway"])
+            try agent.run(["progress", "--session", unlinkedSession, "--request", unlinked.itemID,
+                           "--progress-plan-json", parallelPlan])
+            detail = try openProgress(unlinked)
+            let unlinkedRows = (0..<midSteps.count).map { any(detail, "progress-plan-step-\($0)") }
+            try eventually("the plan-only edit reaches the detail") { unlinkedRows[2].value as? String == "Current step" }
+            XCTAssertEqual(unlinkedRows[1].value as? String, "Current step")
+            XCTAssertEqual(unlinkedRows[0].value as? String, "Done")
+            XCTAssertTrue(unlinkedRows[2].isSelected, "The bar's latest position is the Server's current_step")
+            XCTAssertFalse(unlinkedRows[1].isSelected, "Not the first active step in plan order")
+            phone.attachScreen("progress-widget-parallel-unlinked")
+            phone.goBack()
+        } else {
+            print("E2E assertions: does not apply: several active plan steps; the enrolled app's GET /v2/me did not advertise features.progress_plan_current_steps.")
+            phone.goBack()
+        }
 
         // One report: no history controls and no note panel.
         detail = try openProgress(single)

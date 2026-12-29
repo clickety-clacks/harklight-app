@@ -101,6 +101,13 @@ struct E2EDriver {
         return try XCTUnwrap(body["importance_feedback"] as? Bool)
     }
 
+    /// Whether the enrolled app's Server stores several active Progress plan steps.
+    func progressPlanCurrentStepsOffered() throws -> Bool {
+        let body = try call("POST", "app-capabilities", ["person": person])
+        if let error = body["error"] as? String { throw E2EUIError(error) }
+        return try XCTUnwrap(body["progress_plan_current_steps"] as? Bool)
+    }
+
     /// Offers Not pressing, Buried and the open report to this journey's person, as
     /// Hosted does for an administrator.
     func turnOnImportanceFeedback(server: String) throws {
