@@ -286,6 +286,23 @@ struct E2EDriver {
         if out.status != 0 { throw E2EUIError("simctl push exited \(out.status): \(out.stderr.suffix(300))") }
     }
 
+    /// Puts `photo` (a path from the repository root) in the simulator's Photos
+    /// library and a file with `text` in its Files app, On My iPhone or iPad.
+    func addToSimulator(photo: String? = nil, file name: String? = nil, text: String = "") throws {
+        var request: [String: Any] = [:]
+        if let photo { request["photo"] = photo }
+        if let name { request["file"] = ["name": name, "text": text] }
+        let out = output(try call("POST", "simulator-files", request))
+        if out.status != 0 { throw E2EUIError("adding files to the simulator failed: \(out.stderr.suffix(300))") }
+    }
+
+    /// The version of the main Server under test, from stack.json.
+    func serverVersion() throws -> String {
+        let servers = try XCTUnwrap(try stack()["servers"] as? [String: Any])
+        let main = try XCTUnwrap((servers["main"] ?? servers.values.first) as? [String: Any])
+        return try XCTUnwrap(main["version"] as? String)
+    }
+
     func findIdentity(_ name: String) throws -> [String: Any] {
         let servers = try XCTUnwrap(try stack()["servers"] as? [String: Any])
         for case let server as [String: Any] in servers.values {

@@ -1,7 +1,12 @@
+import CryptoKit
+import UIKit
 import XCTest
 
 /// IOS-02: answer a choice with a note, Other, acknowledge an FYI and send No comment;
-/// each shows in Replied, and the agent reads exactly what was given (area: answer).
+/// each shows in Replied, and the agent reads exactly what was given. Answers
+/// carry pictures and files: picked from Photos and Files or pasted into the
+/// note, shown on the answered card, read and fetched by the agent (areas:
+/// answer, files).
 @MainActor
 final class IOS02AnswerTests: XCTestCase {
     override func setUp() {
@@ -100,6 +105,185 @@ final class IOS02AnswerTests: XCTestCase {
         try agentSees(agent, other, ["kind": "reply", "text": otherText])
         try agentSees(agent, noComment, ["kind": "no_comment"])
         try agentSees(agent, fyi, ["kind": fyiOutcome])
+    }
+
+    /// A choice's note takes a picture from Photos and a pasted image; a written
+    /// Other takes a file from Files. Each answered card shows its files, and
+    /// the agent reads them on the answer and fetches the file intact.
+    func testAnswersCarryPicturesAndFilesToTheAgent() throws {
+        let driver = try E2EDriver.connect()
+        let version = try driver.serverVersion()
+        guard version.split(separator: ".").compactMap({ Int($0) })
+            .lexicographicallyPrecedes([0, 2, 103]) == false else {
+            throw XCTSkip("does not apply: Server \(version) predates files on answers")
+        }
+        let agent = try driver.enrollAgent("ios02-files")
+        let choice = try agent.send("request", title: "IOS-02 choice with pictures",
+                                    extra: ["--choice", "Proceed", "--choice", "Defer"])
+        let other = try agent.send("request", title: "IOS-02 reply with a file",
+                                   extra: ["--choice", "Proceed", "--choice", "Defer"])
+        let fileName = "ios02-\(driver.run.suffix(6)).txt"
+        let fileText = "Notes for the reply \(driver.run)\n"
+        try driver.addToSimulator(photo: ".github/review-assets/accessibility-after-393.png",
+                                  file: fileName, text: fileText)
+
+        let phone = E2EApp()
+        phone.launch()
+        try phone.join(driver: driver, invitation: try driver.invitation(), deviceName: "IOS-02 files \(driver.run)")
+        let app = phone.app
+        let drafts = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "request-attachment-"))
+
+        // A choice with a note, a picture from Photos and a pasted image.
+        try phone.open(titled: choice.title)
+        phone.tapScrolling(app.buttons["Proceed"].firstMatch)
+        let noteField = app.textFields.matching(NSPredicate(format: "identifier BEGINSWITH %@", "request-choice-note-"))
+            .firstMatch
+        XCTAssertTrue(noteField.waitForExistence(timeout: 10), "the choice takes a note")
+        let note = "See the pictures \(driver.run)"
+        noteField.tap()
+        noteField.typeText(note)
+        try attach("request-attach-photos", phone)
+        try pickPhoto(in: app)
+        try eventually("the picked picture becomes a thumbnail") { drafts.count == 1 }
+        copyImage()
+        paste(into: noteField, in: app)
+        try eventually("the pasted image becomes a second thumbnail") { drafts.count == 2 }
+        XCTAssertEqual(noteField.value as? String, note, "the image is not pasted as text")
+        phone.attachScreen("note-with-picture-and-pasted-image")
+        try finish(phone)
+
+        // A written Other with a file from Files.
+        try phone.open(titled: other.title)
+        phone.tapScrolling(app.buttons["Other"].firstMatch)
+        let editor = app.textViews.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@",
+                                                        "request-compatibility-", "-response")).firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 10), "Other opens a text field")
+        editor.tap()
+        let otherText = "The file has it \(driver.run)"
+        editor.typeText(otherText)
+        try attach("request-attach-files", phone)
+        try pickFile(fileName, in: app, phone: phone)
+        try eventually("the picked file is attached") { drafts.count == 1 }
+        phone.attachScreen("reply-with-file")
+        try finish(phone)
+
+        // Each answered card shows its files.
+        for (sent, count, words) in [(choice, 2, note), (other, 1, otherText)] {
+            try phone.open(titled: sent.title, tab: "Replied")
+            XCTAssertTrue(app.descendants(matching: .any)["request-answered"].firstMatch
+                .waitForExistence(timeout: E2EApp.timeout), "\(sent.title) shows as answered")
+            XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words))
+                .firstMatch.exists, "the answered card shows the words that were sent")
+            let files = app.descendants(matching: .any)["request-account-answer-files"].firstMatch
+            XCTAssertTrue(files.waitForExistence(timeout: E2EApp.timeout), "the answered card shows its files")
+            let chips = files.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier BEGINSWITH %@", "request-account-answer-file-"))
+            try eventually("the answered card shows \(count) files") { chips.count == count }
+            if sent.title == choice.title {
+                try eventually("both pictures show as images") {
+                    chips.allElementsBoundByIndex.allSatisfy { $0.value as? String == "Image preview available" }
+                }
+            } else {
+                XCTAssertTrue(files.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", fileName))
+                    .firstMatch.exists, "the file shows with its name")
+            }
+            phone.attachScreen("answered-\(sent.title)")
+        }
+
+        // The agent reads the files on each answer and fetches the file intact.
+        let pictures = try agentFiles(agent, choice)
+        XCTAssertEqual(pictures.terminal["outcome"].flatMap { ($0 as? [String: Any])?["note"] as? String }, note,
+                       "the note reaches the agent unchanged")
+        XCTAssertEqual(pictures.files.count, 2, "the agent reads both pictures on the answer")
+        XCTAssertTrue(pictures.files.allSatisfy { ($0["content_type"] as? String)?.hasPrefix("image/") == true },
+                      "both are images: \(pictures.files)")
+        let written = try agentFiles(agent, other)
+        XCTAssertEqual(written.terminal["outcome"].flatMap { ($0 as? [String: Any])?["text"] as? String }, otherText)
+        let file = try XCTUnwrap(written.files.first, "the agent reads the file on the reply")
+        XCTAssertEqual(written.files.count, 1)
+        XCTAssertEqual(file["name"] as? String, fileName)
+        let digest = SHA256.hash(data: Data(fileText.utf8)).map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(file["sha256"] as? String, digest, "the agent is told the file's own digest")
+        let fetched = try agent.run(["file-get", "--file-id", try XCTUnwrap(file["file_id"] as? String),
+                                     "--output", "/tmp/harklight-e2e-\(driver.run)-\(fileName)"])
+        XCTAssertEqual(fetched.status, 0, "the agent fetches the file: \(fetched.stderr.suffix(300))")
+        if let fetchedDigest = E2EUIAgent.find(fetched.json ?? [:], "sha256") {
+            XCTAssertEqual(fetchedDigest, digest, "the fetched bytes are the ones attached")
+        }
+        let picture = try XCTUnwrap(pictures.files.first?["file_id"] as? String)
+        let fetchedPicture = try agent.run(["file-get", "--file-id", picture,
+                                            "--output", "/tmp/harklight-e2e-\(driver.run)-picture"])
+        XCTAssertEqual(fetchedPicture.status, 0, "the agent fetches a picture: \(fetchedPicture.stderr.suffix(300))")
+    }
+
+    private func attach(_ source: String, _ phone: E2EApp) throws {
+        let app = phone.app
+        phone.tapScrolling(app.buttons["request-attach"].firstMatch)
+        let button = app.buttons[source].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "the Attach menu offers \(source)")
+        button.tap()
+    }
+
+    /// Picks the newest picture in the Photos picker, as a person would.
+    private func pickPhoto(in app: XCUIApplication) throws {
+        let images = app.scrollViews.otherElements.images
+        XCTAssertTrue(images.firstMatch.waitForExistence(timeout: 30), "the Photos picker shows pictures")
+        images.element(boundBy: images.count - 1).tap()
+        let add = app.buttons["Add"].firstMatch
+        if add.waitForExistence(timeout: 5) { add.tap() }
+    }
+
+    /// Picks the file by name from On My iPhone or On My iPad in the Files picker.
+    private func pickFile(_ name: String, in app: XCUIApplication, phone: E2EApp) throws {
+        let file = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@",
+                                                                       (name as NSString).deletingPathExtension)).firstMatch
+        let local = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@",
+                                                                        ["On My iPhone", "On My iPad"])).firstMatch
+        let browse = app.buttons["Browse"].firstMatch
+        try eventually("the Files picker shows the file", timeout: 60) {
+            if file.exists && file.isHittable { return true }
+            if local.exists && local.isHittable { local.tap() } else if browse.exists && browse.isHittable { browse.tap() }
+            return false
+        }
+        file.tap()
+        let open = app.buttons["Open"].firstMatch
+        if open.waitForExistence(timeout: 5), open.isEnabled { open.tap() }
+    }
+
+    /// Puts one picture on the pasteboard, as copying it from Photos would.
+    private func copyImage() {
+        UIPasteboard.general.image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 48)).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
+        }
+    }
+
+    /// Pastes from the field's edit menu, the way a person pastes.
+    private func paste(into field: XCUIElement, in app: XCUIApplication) {
+        field.press(forDuration: 1.2)
+        let item = app.menuItems["Paste"].firstMatch
+        let button = app.buttons["Paste"].firstMatch
+        if item.waitForExistence(timeout: 3) {
+            item.tap()
+        } else {
+            XCTAssertTrue(button.waitForExistence(timeout: 3), "the field offers Paste for an image")
+            button.tap()
+        }
+    }
+
+    private func agentFiles(_ agent: E2EUIAgent, _ sent: E2EUIAgent.Sent) throws
+        -> (terminal: [String: Any], files: [[String: Any]]) {
+        var found: ([String: Any], [[String: Any]])?
+        try eventually("the agent reads the files on the answer to \(sent.title)") {
+            let stdout = try agent.run(["message-get", "--item-id", sent.itemID]).stdout
+            guard let terminal = Self.terminal(in: stdout), terminal["state"] as? String == "answered",
+                  let files = terminal["files"] as? [[String: Any]], !files.isEmpty else { return false }
+            found = (terminal, files)
+            return true
+        }
+        let (terminal, files) = try XCTUnwrap(found)
+        return (terminal, files)
     }
 
     /// Coordinated Hosted fixture checkpoints. The fixture owner creates two named

@@ -139,6 +139,14 @@
         "test": "HarklightE2EUITests/IOS02AnswerTests/testEachAnswerShowsInRepliedAndReachesTheAgent"
       },
       {
+        "name": "IOS-02 answers carry pictures and files: Photos, Files and a pasted image; shown on the answered card; read and fetched by the agent",
+        "areas": [
+          "answer",
+          "files"
+        ],
+        "test": "HarklightE2EUITests/IOS02AnswerTests/testAnswersCarryPicturesAndFilesToTheAgent"
+      },
+      {
         "name": "IOS-03 chat with a picture and delivery status",
         "areas": [
           "chat",
@@ -441,6 +449,14 @@
           "answer"
         ],
         "test": "HarklightE2EUITests/IOS02AnswerTests/testEachAnswerShowsInRepliedAndReachesTheAgent"
+      },
+      {
+        "name": "IOS-02 answers carry pictures and files: Photos, Files and a pasted image; shown on the answered card; read and fetched by the agent",
+        "areas": [
+          "answer",
+          "files"
+        ],
+        "test": "HarklightE2EUITests/IOS02AnswerTests/testAnswersCarryPicturesAndFilesToTheAgent"
       },
       {
         "name": "IOS-03 chat with a picture and delivery status",

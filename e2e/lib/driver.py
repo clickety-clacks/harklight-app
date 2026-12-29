@@ -32,6 +32,9 @@ e2e/run. Every request and its outcome are written to the leg's evidence.
        the installed one (cell C app upgrade; built by e2e/run)
   POST /simulator-push {"payload": {...}}   delivers that payload to the app on
        this leg's simulator (xcrun simctl push), as Apple would
+  POST /simulator-files {"photo": "path.png", "file": {"name": "n.txt", "text": "..."}}
+       puts the picture in this simulator's Photos library (xcrun simctl addmedia)
+       and the file in its Files app, On My iPhone/iPad, for a journey to pick
 """
 import http.server
 import json
@@ -305,6 +308,25 @@ class Driver:
         bundle = os.environ.get("HARKLIGHT_E2E_APP_BUNDLE_ID", "co.clicketyclacks.Harklight")
         return self.run(["xcrun", "simctl", "push", self.device, bundle, f.name])
 
+    def simulator_files(self, photo=None, file=None):
+        """Puts a picture in Photos and a file in Files on this leg's simulator, as a person's own would be."""
+        out = {"status": 0, "stdout": "", "stderr": ""}
+        if photo:
+            out = self.run(["xcrun", "simctl", "addmedia", self.device, photo])
+            if out["status"] != 0:
+                return out
+        if file:
+            groups = self.run(["xcrun", "simctl", "get_app_container", self.device, "com.apple.DocumentsApp", "groups"])
+            local = next((line.split(None, 1)[1].strip() for line in groups["stdout"].splitlines()
+                          if line.startswith("group.com.apple.FileProvider.LocalStorage")), None)
+            if not local:
+                return {"status": 1, "stdout": "", "stderr": "no Files local storage on this simulator: " + groups["stderr"][-300:]}
+            folder = Path(local, "File Provider Storage")
+            folder.mkdir(parents=True, exist_ok=True)
+            Path(folder, os.path.basename(str(file["name"]))).write_text(str(file["text"]))
+            self.record(f"simulator-files: {file['name']} in Files")
+        return out
+
     def install_app(self, which):
         """Installs the previous release's app or the candidate over whatever is installed."""
         path = os.environ.get({"previous": "HARKLIGHT_E2E_PREVIOUS_APP",
@@ -399,6 +421,8 @@ def serve(driver, ready_file):
                     return self.reply(200, {"captures": lines, "push_events": events})
                 if self.path == "/install-app":
                     return self.reply(200, driver.install_app(str(body["which"])))
+                if self.path == "/simulator-files":
+                    return self.reply(200, driver.simulator_files(body.get("photo"), body.get("file")))
                 if self.path == "/simulator-push":
                     return self.reply(200, driver.simulator_push(body["payload"]))
                 if self.path == "/tool" and body["argv"][:1] == ["harklight-agent"]:
