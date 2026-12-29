@@ -52,8 +52,18 @@ func revealInboxIfHidden(in app: XCUIApplication,
     XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed,
                    "Expected the Inbox list or the native Show Sidebar control. \(app.debugDescription)",
                    file: file, line: line)
-    if !inboxIsVisible(), let sidebar = showSidebar.allElementsBoundByIndex.first(where: \.isHittable) {
+    // A message in a thread opens with its thread beside it, so the first
+    // Show Sidebar can reveal the thread column, whose own Show Sidebar then
+    // reveals the Inbox list.
+    for _ in 0..<2 where !inboxIsVisible() {
+        guard let sidebar = showSidebar.allElementsBoundByIndex.first(where: \.isHittable) else { break }
         sidebar.tap()
+        // Wait for a column to open: the Inbox list, or the thread beside it.
+        let thread = app.collectionViews["inbox-thread-list"].firstMatch
+        let opened = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            inboxIsVisible() || (thread.exists && window.frame.intersects(thread.frame))
+        }, object: nil)
+        _ = XCTWaiter.wait(for: [opened], timeout: 10)
     }
     let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in inboxIsVisible() }, object: nil)
     XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 10), .completed,
