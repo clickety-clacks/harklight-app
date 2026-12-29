@@ -11,9 +11,11 @@ import WebKit
 ///   storage with anything else;
 /// - nothing from Harklight is exposed to the page: no script message
 ///   handler, cookie or token is reachable from the page's own scripts;
-/// - a content rule list blocks every http, https, ws and wss load;
-/// - a link the person taps opens in the system browser, and the web view
-///   never navigates away from the message.
+/// - a content rule list blocks every http, https, ws and wss load, and the
+///   page has no peer connections (`RTCPeerConnection` is removed);
+/// - a web link (http or https) the person taps opens in the system browser;
+///   other link schemes are ignored, and the web view never navigates away
+///   from the message.
 ///
 /// The view is as tall as its page, follows the page as it grows or shrinks,
 /// and does not scroll by itself, so it scrolls with the message around it.
@@ -43,6 +45,8 @@ private struct MessageHTMLWebView: UIViewRepresentable {
         // Measuring runs in its own script world: the page's scripts cannot
         // see or call its message handler.
         let controller = configuration.userContentController
+        controller.addUserScript(WKUserScript(source: Self.noPeerConnectionScript, injectionTime: .atDocumentStart,
+                                              forMainFrameOnly: false, in: .page))
         controller.addUserScript(WKUserScript(source: Self.pageSetupScript, injectionTime: .atDocumentEnd,
                                               forMainFrameOnly: true, in: Self.measuringWorld))
         controller.add(context.coordinator, contentWorld: Self.measuringWorld, name: Self.heightMessage)
@@ -86,13 +90,55 @@ private struct MessageHTMLWebView: UIViewRepresentable {
       };
       addMeta('viewport', 'width=device-width, initial-scale=1');
       addMeta('color-scheme', 'light dark');
+      // The rendered extent: the root's box, or the body's content when it
+      // overflows a fixed-height element. Neither is held at the frame's
+      // height, so the view can shrink as well as grow.
       const root = document.documentElement;
-      const report = () => window.webkit.messageHandlers.height.postMessage(
-        Math.ceil(root.getBoundingClientRect().height));
-      new ResizeObserver(report).observe(root);
+      const measure = () => {
+        let extent = root.getBoundingClientRect().height;
+        const body = document.body;
+        if (body) {
+          const style = getComputedStyle(body);
+          extent = Math.max(extent, body.scrollHeight
+            + parseFloat(style.marginTop) + parseFloat(style.marginBottom));
+        }
+        return Math.ceil(extent);
+      };
+      let last = 0;
+      const report = () => {
+        const height = measure();
+        if (height === last) return;
+        last = height;
+        window.webkit.messageHandlers.height.postMessage(height);
+      };
+      // Overflow can change without any box resizing: watch the content and
+      // the width as well.
+      const resize = new ResizeObserver(report);
+      resize.observe(root);
+      if (document.body) resize.observe(document.body);
+      new MutationObserver(report).observe(root,
+        { subtree: true, childList: true, characterData: true, attributes: true });
+      window.addEventListener('resize', report);
+      window.addEventListener('load', report);
       report();
     })();
     """
+
+    /// Removes peer connections from the page and its frames before any of
+    /// its scripts run. WebKit has no public switch for WebRTC.
+    private static let noPeerConnectionScript = """
+    for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) {
+      try { Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false }); }
+      catch (_) { try { delete window[name]; } catch (_) {} }
+    }
+    """
+
+    /// Only web links leave for the system browser; other schemes could reach
+    /// Harklight's own URL handling or another app.
+    @MainActor private static func openInBrowser(_ url: URL?) {
+        guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
+        UIApplication.shared.open(url, options: [:], completionHandler: nil)
+    }
 
     /// Blocks every network load; the page itself is loaded as a string.
     private static let networkBlockRules = """
@@ -147,10 +193,10 @@ private struct MessageHTMLWebView: UIViewRepresentable {
         func webView(_ webView: WKWebView,
                      decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
             if action.navigationType == .linkActivated {
-                // A tapped link opens in the system browser, never here.
-                if let url = action.request.url {
-                    UIApplication.shared.open(url, options: [:], completionHandler: nil)
-                }
+                // A link within the page itself (#section) stays in the page.
+                if action.request.url?.scheme == "about" { return .allow }
+                // A tapped web link opens in the system browser, never here.
+                MessageHTMLWebView.openInBrowser(action.request.url)
                 return .cancel
             }
             // Only the message's own page (loaded from a string) and its
@@ -162,8 +208,8 @@ private struct MessageHTMLWebView: UIViewRepresentable {
         /// A link meant for a new window opens in the system browser too.
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                      for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            if action.navigationType == .linkActivated, let url = action.request.url {
-                UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            if action.navigationType == .linkActivated {
+                MessageHTMLWebView.openInBrowser(action.request.url)
             }
             return nil
         }

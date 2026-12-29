@@ -15,9 +15,16 @@ final class MessageHTMLUITests: XCTestCase {
       <div class="card"><h2>Inline heading</h2>
         <p>Rendered from the message's HTML.</p>
         <p><a href="https://example.com/html-link">Open site</a></p>
+        <p><a href="harklight://open/item">App link</a></p>
         <button onclick="add()">Add row</button>
         <p id="network">network: checking</p>
+        <p id="peer">peer: checking</p>
         <ul id="rows"></ul>
+      </div>
+      <div style="height: 24px">
+        <p>This wrapper has a fixed height, and its words wrap onto more lines than fit, so they overflow
+           below it on a narrow screen. The web view must still be tall enough to show all of them.</p>
+        <p>Overflow end</p>
       </div>
       <script>
         function add() {
@@ -26,7 +33,12 @@ final class MessageHTMLUITests: XCTestCase {
             document.getElementById('rows').appendChild(li);
           }
         }
-        fetch('https://example.com/probe').then(
+        document.getElementById('peer').textContent =
+          typeof RTCPeerConnection === 'undefined' && typeof webkitRTCPeerConnection === 'undefined'
+            ? 'peer: absent' : 'peer: present';
+        // An opaque request resolves once it reaches the network; only a
+        // blocked load rejects.
+        fetch('https://example.com/probe', { mode: 'no-cors' }).then(
           () => { document.getElementById('network').textContent = 'network: open'; },
           () => { document.getElementById('network').textContent = 'network: blocked'; });
       </script>
@@ -91,6 +103,11 @@ final class MessageHTMLUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts[Self.bodyText].exists, "\(surface): the body text shows beside the HTML")
         XCTAssertTrue(web.staticTexts["network: blocked"].waitForExistence(timeout: 10),
                       "\(surface): the page reached the network")
+        XCTAssertTrue(web.staticTexts["peer: absent"].exists, "\(surface): the page can open peer connections")
+        // Text overflowing a fixed-height wrapper still lies inside the view.
+        let end = web.staticTexts["Overflow end"]
+        XCTAssertTrue(end.exists, surface)
+        XCTAssertLessThanOrEqual(end.frame.maxY, web.frame.maxY + 1, "\(surface): overflowing text is cut off")
         capture("html-\(surface)-light")
         if interacts { checkInteraction(app, web: web, surface: surface) }
         app.terminate()
@@ -118,6 +135,12 @@ final class MessageHTMLUITests: XCTestCase {
         link.tap()
         XCTAssertTrue(wait(5) { opened(app) == ["https://example.com/html-link"] },
                       "\(surface): opened \(opened(app))")
+        // A link to an app scheme is not handed to the system.
+        let appLink = web.links["App link"]
+        for _ in 0..<4 where !appLink.isHittable { app.swipeUp(velocity: .slow) }
+        appLink.tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        XCTAssertEqual(opened(app), ["https://example.com/html-link"], "\(surface): an app link was opened")
         XCTAssertTrue(app.webViews.firstMatch.staticTexts["Inline heading"].exists, surface)
         capture("html-\(surface)-after-script-and-link")
     }
