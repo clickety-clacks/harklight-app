@@ -43,6 +43,10 @@ final class MessageHTMLUITests: XCTestCase {
     func testProgressShowsHTMLInPlaceOfBody() { checkPage(on: "progress") }
     func testEarlierVersionShowsItsHTML() { checkPage(on: "history", interacts: false) }
 
+    /// HTML replaces only the body text: the message's files still show as cards.
+    func testRequestKeepsItsAttachmentsBelowTheHTML() { checkAttachments(on: "request") }
+    func testProgressKeepsItsAttachmentsBelowTheHTML() { checkAttachments(on: "progress") }
+
     func testRevisionReplacesTheHTML() {
         let app = launch(surface: "request", revised: "<h2>Revised heading</h2>")
         let web = app.webViews.firstMatch
@@ -64,6 +68,20 @@ final class MessageHTMLUITests: XCTestCase {
         XCTAssertTrue(app.textViews.containing(NSPredicate(format: "value CONTAINS %@", Self.bodyText)).firstMatch.exists
                       || app.staticTexts[Self.bodyText].exists, app.debugDescription)
         capture("cleared-html-request")
+    }
+
+    private func checkAttachments(on surface: String) {
+        let app = launch(surface: surface, revised: nil, files: true)
+        let web = app.webViews.firstMatch
+        XCTAssertTrue(web.staticTexts["Inline heading"].waitForExistence(timeout: 15), app.debugDescription)
+        for id in ["file-doc", "file-image"] {
+            let card = app.descendants(matching: .any)["inline-file-\(id)"].firstMatch
+            for _ in 0..<4 where !card.exists { app.swipeUp(velocity: .slow) }
+            XCTAssertTrue(card.waitForExistence(timeout: 10), "\(surface): no card for \(id)")
+            XCTAssertGreaterThanOrEqual(card.frame.minY, web.frame.maxY - 1, "\(surface): \(id) is not below the HTML")
+        }
+        XCTAssertFalse(app.staticTexts[Self.bodyText].exists, "\(surface): the body text shows beside the HTML")
+        capture("html-\(surface)-with-attachments")
     }
 
     private func checkPage(on surface: String, interacts: Bool = true) {
@@ -109,7 +127,7 @@ final class MessageHTMLUITests: XCTestCase {
         return value.split(separator: "\n").map(String.init)
     }
 
-    private func launch(surface: String, revised: String?, dark: Bool = false) -> XCUIApplication {
+    private func launch(surface: String, revised: String?, dark: Bool = false, files: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--message-links",
                                dark ? "--harklight-test-chat-status-dark" : "--harklight-test-chat-status-light"]
@@ -118,6 +136,7 @@ final class MessageHTMLUITests: XCTestCase {
             decoding: try! JSONEncoder().encode([Self.bodyText]), as: UTF8.self)
         app.launchEnvironment["MESSAGE_HTML"] = Self.page
         if let revised { app.launchEnvironment["MESSAGE_HTML_REVISED"] = revised }
+        if files { app.launchEnvironment["MESSAGE_FILES_ENABLED"] = "true" }
         app.launch()
         return app
     }

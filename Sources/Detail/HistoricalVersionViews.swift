@@ -15,8 +15,14 @@ struct HistoricalAnswerDraftView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(MessageMarkdown.title(request.title?.rawValue ?? "Earlier question"))
                 .harklightMessageFont(.headline, relativeTo: .headline, weight: .semibold)
-            if let html = request.html {
-                MessageHTMLView(html: html.rawValue)
+            if let html = request.html?.rawValue {
+                if store.messageFilesEnabled {
+                    RevisionMessageBody(text: request.body?.rawValue ?? "", html: html, key: request.key, revision: request.requestRevision, enabled: true,
+                        loadFiles: { try await store.messageBodyFiles(for: request.key, revision: request.requestRevision) },
+                        previewFile: { file in try await store.prepareConversationPreview(file, for: request.key, revision: request.requestRevision) }, legacyFiles: request.deliveredFiles)
+                } else {
+                    MessageHTMLView(html: html)
+                }
             } else if let body = request.body {
                 Group {
                     if store.messageFilesEnabled {
@@ -214,7 +220,13 @@ private struct HistoricalMessageOverview: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("historical-version-title")
             if let messageHTML {
-                MessageHTMLView(html: messageHTML)
+                if store.messageFilesEnabled {
+                    RevisionMessageBody(text: messageBody ?? "", html: messageHTML, key: key, revision: version, enabled: true,
+                        loadFiles: { try await store.messageBodyFiles(for: key, revision: version) },
+                        previewFile: { file in try await store.prepareConversationPreview(file, for: key, revision: version) }, legacyFiles: legacyFiles)
+                } else {
+                    MessageHTMLView(html: messageHTML)
+                }
             } else if let messageBody {
                 Group {
                     if store.messageFilesEnabled {

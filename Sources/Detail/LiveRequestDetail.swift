@@ -1092,11 +1092,8 @@ struct LiveRequestDetail: View {
                     Text("The sender retracted this request. Saved work and its original delivery status are retained; no further answer will be sent.")
                         .font(.caption).foregroundStyle(detailColors.secondary)
                 }
-                if let html = request.html, !request.needsNewerApp {
-                    MessageHTMLView(html: html.rawValue)
-                        .padding(.bottom, answerButtonsFollowBody ? 12 : 0)
-                } else if let body = request.body, !request.needsNewerApp {
-                    RevisionMessageBody(text: body.rawValue, key: request.key, revision: request.requestRevision, enabled: store.messageFilesEnabled,
+                if request.html != nil || request.body != nil, !request.needsNewerApp {
+                    RevisionMessageBody(text: request.body?.rawValue ?? "", html: request.html?.rawValue, key: request.key, revision: request.requestRevision, enabled: store.messageFilesEnabled,
                             loadFiles: { try await store.messageBodyFiles(for: request.key, revision: request.requestRevision) },
                             previewFile: { file in try await store.prepareConversationPreview(file, for: request.key, revision: request.requestRevision) }, foregroundColor: detailColors.text, legacyFiles: request.deliveredFiles)
                         .frame(maxWidth: .infinity, alignment: .leading)

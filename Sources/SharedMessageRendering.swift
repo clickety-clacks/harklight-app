@@ -1175,6 +1175,8 @@ struct InlineMessageFileCard: View {
 // Body placements use revision.files; Item.files may also include old form resources.
 struct RevisionMessageBody: View {
     let text: String
+    /// The message's HTML, shown in place of `text`; its files still show as cards below it.
+    var html: String? = nil
     let key: RequestKey
     let revision: UInt64
     let enabled: Bool
@@ -1191,13 +1193,24 @@ struct RevisionMessageBody: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if let html {
+                MessageHTMLView(html: html)
+            }
             if enabled, loadedIdentity == identity, let files {
-                InlineMessageBody(text: text, files: files, enabled: true,
-                    foregroundColor: foregroundColor,
-                    loader: previewFile,
-                    showUnplacedFiles: true)
+                if html != nil {
+                    ForEach(files) { file in
+                        InlineMessageFileCard(file: file, loader: previewFile)
+                    }
+                } else {
+                    InlineMessageBody(text: text, files: files, enabled: true,
+                        foregroundColor: foregroundColor,
+                        loader: previewFile,
+                        showUnplacedFiles: true)
+                }
             } else {
-                SystemDetectedMessageBody(text: text, foregroundColor: foregroundColor)
+                if html == nil {
+                    SystemDetectedMessageBody(text: text, foregroundColor: foregroundColor)
+                }
                 if enabled {
                     if loadedIdentity == identity, failed {
                         Text("Attachments could not be loaded.").font(.caption)
