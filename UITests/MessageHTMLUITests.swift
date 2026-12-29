@@ -36,11 +36,6 @@ final class MessageHTMLUITests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = true
         XCUIDevice.shared.orientation = .portrait
-        XCUIDevice.shared.appearance = .light
-    }
-
-    override func tearDown() async throws {
-        XCUIDevice.shared.appearance = .light
     }
 
     func testRequestShowsHTMLInPlaceOfBody() { checkPage(on: "request") }
@@ -79,16 +74,23 @@ final class MessageHTMLUITests: XCTestCase {
         XCTAssertTrue(web.staticTexts["network: blocked"].waitForExistence(timeout: 10),
                       "\(surface): the page reached the network")
         capture("html-\(surface)-light")
-        XCUIDevice.shared.appearance = .dark
+        if interacts { checkInteraction(app, web: web, surface: surface) }
+        app.terminate()
+
+        let dark = launch(surface: surface, revised: nil, dark: true)
+        XCTAssertTrue(dark.webViews.firstMatch.staticTexts["Inline heading"].waitForExistence(timeout: 15),
+                      dark.debugDescription)
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         capture("html-\(surface)-dark")
-        XCUIDevice.shared.appearance = .light
-        guard interacts else { return }
+    }
 
+    private func checkInteraction(_ app: XCUIApplication, web: XCUIElement, surface: String) {
         // The page's script runs, and the web view grows with the page.
         let before = web.frame.height
         web.buttons["Add row"].tap()
-        XCTAssertTrue(web.staticTexts["Row added 5"].waitForExistence(timeout: 5), surface)
+        // VoiceOver reads list items with their bullet.
+        XCTAssertTrue(web.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Row added 5"))
+            .firstMatch.waitForExistence(timeout: 5), surface)
         XCTAssertTrue(wait(5) { app.webViews.firstMatch.frame.height > before + 40 },
                       "\(surface): the web view stayed \(before) tall")
 
@@ -99,6 +101,7 @@ final class MessageHTMLUITests: XCTestCase {
         XCTAssertTrue(wait(5) { opened(app) == ["https://example.com/html-link"] },
                       "\(surface): opened \(opened(app))")
         XCTAssertTrue(app.webViews.firstMatch.staticTexts["Inline heading"].exists, surface)
+        capture("html-\(surface)-after-script-and-link")
     }
 
     private func opened(_ app: XCUIApplication) -> [String] {
@@ -106,9 +109,10 @@ final class MessageHTMLUITests: XCTestCase {
         return value.split(separator: "\n").map(String.init)
     }
 
-    private func launch(surface: String, revised: String?) -> XCUIApplication {
+    private func launch(surface: String, revised: String?, dark: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--message-links", "--harklight-test-chat-status-light"]
+        app.launchArguments = ["--message-links",
+                               dark ? "--harklight-test-chat-status-dark" : "--harklight-test-chat-status-light"]
         app.launchEnvironment["MESSAGE_LINKS_SURFACE"] = surface
         app.launchEnvironment["MESSAGE_LINKS_TEXTS"] = String(
             decoding: try! JSONEncoder().encode([Self.bodyText]), as: UTF8.self)

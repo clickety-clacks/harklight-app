@@ -146,6 +146,11 @@ private final class MessageLinksFixture {
         ]
         if let html = ProcessInfo.processInfo.environment["MESSAGE_HTML"] {
             for id in messages.keys { messages[id]?["html"] = html }
+            // The note stays text; keep it apart from the body the HTML replaces.
+            messages["progress"]?["progress"] = ["updated_at": "2026-12-19T10:00:00Z", "percent": 40,
+                "stage": "coding", "note": "Progress note",
+                "segments": [["stage": "coding", "width": 40, "note": "Progress note",
+                              "reported_percent": 40, "delta": 40]]]
         }
         let ordered = messages.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
         self.messages = ordered
