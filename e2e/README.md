@@ -99,10 +99,10 @@ a plan to exercise absent snapshots. It verifies note selection, step
 highlighting on the bar, and active-step spinner motion. Its several-active-steps
 part runs only when the Server advertises `features.progress_plan_current_steps`.
 
-The IOS-04 inline HTML journey sends the page with `send --html-file` when the
-Agent under test has it; with an older Agent it sends the message, then adds the
-page with `revise --message-json`. Revisions that change and clear `html` use
-`revise --message-json` either way.
+The IOS-04 inline HTML journey sends the page with `send --html-file` and changes
+and clears it with `revise --html-file` and `revise --clear-html` (Agent 0.2.57
+and later). With an older Agent it sends the message, then sets and clears `html`
+with `revise --message-json`.
 
 `upgrade` belongs to version cell C and is never part of `all`. A cell C leg
 gets one input: `HARKLIGHT_E2E_UPGRADE_SERVER_PACKAGE` runs the Server upgrade,

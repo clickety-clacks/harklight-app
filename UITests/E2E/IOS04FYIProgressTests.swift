@@ -195,14 +195,20 @@ final class IOS04FYIProgressTests: XCTestCase {
         phone.attachScreen("inline-html-cleared")
     }
 
-    /// Revises the message's current content with `html` set, or cleared
-    /// with `nil`, through the Agent's message JSON.
+    /// Revises the message with `html` set, or cleared with `nil`: through
+    /// `--html-file` and `--clear-html` when the Agent has them, otherwise
+    /// through the message's current content as message JSON.
     private func revise(_ agent: E2EUIAgent, _ sent: E2EUIAgent.Sent, html: String?) throws {
         let read = try XCTUnwrap(try agent.run(["message-get", "--item-id", sent.itemID]).json)
         let current = try XCTUnwrap(Self.currentMessage(read), "message-get returned no message: \(read)")
+        let revision = try XCTUnwrap(current["revision"] as? NSNumber).stringValue
+        if try agent.run(["revise", "--help"]).stdout.contains("--clear-html") {
+            try agent.run(["revise", "--item-id", sent.itemID, "--base-revision", revision]
+                          + (html.map { ["--html-file", try file("revision.html", $0)] } ?? ["--clear-html"]))
+            return
+        }
         var message = try XCTUnwrap(current["message"] as? [String: Any])
         message["html"] = html ?? NSNull()
-        let revision = try XCTUnwrap(current["revision"] as? NSNumber).stringValue
         let data = try JSONSerialization.data(withJSONObject: message)
         try agent.run(["revise", "--item-id", sent.itemID, "--base-revision", revision,
                        "--message-json", try file("revision.json", String(decoding: data, as: UTF8.self))])
