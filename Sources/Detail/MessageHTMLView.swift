@@ -90,19 +90,23 @@ private struct MessageHTMLWebView: UIViewRepresentable {
       };
       addMeta('viewport', 'width=device-width, initial-scale=1');
       addMeta('color-scheme', 'light dark');
-      // The rendered extent: the root's box, or the body's content when it
-      // overflows a fixed-height element. Neither is held at the frame's
-      // height, so the view can shrink as well as grow.
+      // The bottom of the laid-out content, including text that overflows a
+      // fixed-height element. Without a doctype the root and body stretch to
+      // the viewport, so their boxes and scrollHeight would hold the view at
+      // its current frame; the content's own boxes don't.
       const root = document.documentElement;
+      const px = (style, name) => parseFloat(style[name]) || 0;
       const measure = () => {
-        let extent = root.getBoundingClientRect().height;
         const body = document.body;
-        if (body) {
-          const style = getComputedStyle(body);
-          extent = Math.max(extent, body.scrollHeight
-            + parseFloat(style.marginTop) + parseFloat(style.marginBottom));
-        }
-        return Math.ceil(extent);
+        if (!body) return Math.ceil(root.getBoundingClientRect().height);
+        const range = document.createRange();
+        range.selectNodeContents(body);
+        let bottom = range.getBoundingClientRect().bottom + window.scrollY;
+        const last = body.lastElementChild;
+        if (last) bottom += px(getComputedStyle(last), 'marginBottom');
+        const style = getComputedStyle(body);
+        bottom += px(style, 'paddingBottom') + px(style, 'borderBottomWidth') + px(style, 'marginBottom');
+        return Math.max(1, Math.ceil(bottom));
       };
       let last = 0;
       const report = () => {

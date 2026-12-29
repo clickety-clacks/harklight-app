@@ -67,6 +67,17 @@ final class MessageHTMLUITests: XCTestCase {
         XCTAssertTrue(app.webViews.firstMatch.staticTexts["Revised heading"].waitForExistence(timeout: 15),
                       app.debugDescription)
         XCTAssertFalse(app.webViews.firstMatch.staticTexts["Inline heading"].exists)
+        // The shorter, doctype-free page settles at its own height rather
+        // than keeping the taller page's frame.
+        let heading = app.webViews.firstMatch.staticTexts["Revised heading"]
+        let fits = { () -> Bool in
+            let frame = app.webViews.firstMatch.frame
+            return frame.height < 200 && heading.frame.maxY <= frame.maxY + 1
+        }
+        XCTAssertTrue(wait(10, until: fits), "revised page height \(app.webViews.firstMatch.frame)")
+        let settled = app.webViews.firstMatch.frame.height
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertEqual(app.webViews.firstMatch.frame.height, settled, accuracy: 1, "revised page keeps growing")
         capture("revised-html-request")
     }
 
