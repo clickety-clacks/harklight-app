@@ -81,6 +81,30 @@ final class MessageHTMLUITests: XCTestCase {
         capture("revised-html-request")
     }
 
+    /// Content a range can't see (a generated banner) and a negative trailing
+    /// margin both stay inside the view.
+    func testGeneratedContentAndNegativeMarginsStayVisible() {
+        let page = """
+        <!doctype html><html><head><style>
+          body { margin: 0; }
+          body::before { content: ''; display: block; height: 120px; background: #e8f0fe; }
+          p { margin: 0 0 -20px; }
+        </style></head><body><p>Banner end</p></body></html>
+        """
+        let app = launch(surface: "request", revised: page)
+        XCTAssertTrue(app.webViews.firstMatch.staticTexts["Inline heading"].waitForExistence(timeout: 15),
+                      app.debugDescription)
+        app.buttons["message-html-revise"].tap()
+        let end = app.webViews.firstMatch.staticTexts["Banner end"]
+        XCTAssertTrue(end.waitForExistence(timeout: 15), app.debugDescription)
+        let fits = { () -> Bool in
+            let frame = app.webViews.firstMatch.frame
+            return frame.height >= 120 && frame.height < 260 && end.frame.maxY <= frame.maxY + 1
+        }
+        XCTAssertTrue(wait(10, until: fits), "generated page \(app.webViews.firstMatch.frame) end \(end.frame)")
+        capture("generated-content-html-request")
+    }
+
     func testRevisionThatClearsHTMLShowsTheBody() {
         let app = launch(surface: "request", revised: nil)
         XCTAssertTrue(app.webViews.firstMatch.staticTexts["Inline heading"].waitForExistence(timeout: 15),
