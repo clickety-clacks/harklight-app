@@ -15,7 +15,9 @@ struct HistoricalAnswerDraftView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(MessageMarkdown.title(request.title?.rawValue ?? "Earlier question"))
                 .harklightMessageFont(.headline, relativeTo: .headline, weight: .semibold)
-            if let body = request.body {
+            if let html = request.html {
+                MessageHTMLView(html: html.rawValue)
+            } else if let body = request.body {
                 Group {
                     if store.messageFilesEnabled {
                         RevisionMessageBody(text: body.rawValue, key: request.key, revision: request.requestRevision, enabled: store.messageFilesEnabled,
@@ -179,7 +181,7 @@ private struct HistoricalMessageVersionView: View {
             VStack(alignment: .leading, spacing: 16) {
                 HistoricalMessageOverview(version: request.requestRevision,
                     title: request.title?.rawValue ?? "Message",
-                    messageBody: request.body?.rawValue, stake: request.stakeText?.rawValue,
+                    messageBody: request.body?.rawValue, messageHTML: request.html?.rawValue, stake: request.stakeText?.rawValue,
                     key: request.key, store: store, legacyFiles: request.deliveredFiles)
                 HistoricalMessageReadOnlyResponse(request: request, store: store)
             }
@@ -195,6 +197,7 @@ private struct HistoricalMessageOverview: View {
     let version: UInt64
     let title: String
     let messageBody: String?
+    let messageHTML: String?
     let stake: String?
     let key: RequestKey
     let store: LivePresentationStore
@@ -210,7 +213,9 @@ private struct HistoricalMessageOverview: View {
                 .harklightMessageFont(.title2.weight(.semibold), relativeTo: .title2, weight: .semibold)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("historical-version-title")
-            if let messageBody {
+            if let messageHTML {
+                MessageHTMLView(html: messageHTML)
+            } else if let messageBody {
                 Group {
                     if store.messageFilesEnabled {
                         RevisionMessageBody(text: messageBody, key: key, revision: version, enabled: store.messageFilesEnabled,

@@ -200,7 +200,9 @@ struct ProgressMessageDetail: View {
                         .harklightType(.messageBody, scalesWithMessageText: true)
                         .foregroundStyle(.hkSecondary)
                 }
-                if let bodyText = request.body?.rawValue, !bodyText.isEmpty {
+                if let html = request.html {
+                    MessageHTMLView(html: html.rawValue)
+                } else if let bodyText = request.body?.rawValue, !bodyText.isEmpty {
                     Group {
                         if store.messageFilesEnabled {
                             RevisionMessageBody(text: bodyText, key: request.key, revision: request.requestRevision, enabled: store.messageFilesEnabled,

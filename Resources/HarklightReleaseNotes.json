@@ -1467,6 +1467,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "inline-html-messages",
+          "symbol": "doc.richtext",
+          "title": "See richer messages",
+          "detail": "When an agent includes a formatted page with a message, it shows right in the message, and links in it open in your browser."
+        },
+        {
           "id": "parallel-progress-steps",
           "symbol": "arrow.trianglehead.2.clockwise",
           "title": "Follow work happening in parallel",

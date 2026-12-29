@@ -1,0 +1,136 @@
+import XCTest
+
+/// A message with `html` shows that page inline in place of its body text,
+/// kept off the network, with links opening in the browser, and follows a
+/// revision that changes or clears it.
+@MainActor
+final class MessageHTMLUITests: XCTestCase {
+    private static let bodyText = "Plain body fallback"
+    private static let page = """
+    <!doctype html><html><head><style>
+      body { font: -apple-system-body; margin: 0; }
+      .card { border-radius: 12px; padding: 12px; background: #e8f0fe; color: #123; }
+      @media (prefers-color-scheme: dark) { .card { background: #1c2b45; color: #e8f0fe; } }
+    </style></head><body>
+      <div class="card"><h2>Inline heading</h2>
+        <p>Rendered from the message's HTML.</p>
+        <p><a href="https://example.com/html-link">Open site</a></p>
+        <button onclick="add()">Add row</button>
+        <p id="network">network: checking</p>
+        <ul id="rows"></ul>
+      </div>
+      <script>
+        function add() {
+          for (let i = 0; i < 6; i++) {
+            const li = document.createElement('li'); li.textContent = 'Row added ' + i;
+            document.getElementById('rows').appendChild(li);
+          }
+        }
+        fetch('https://example.com/probe').then(
+          () => { document.getElementById('network').textContent = 'network: open'; },
+          () => { document.getElementById('network').textContent = 'network: blocked'; });
+      </script>
+    </body></html>
+    """
+
+    override func setUp() async throws {
+        continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.appearance = .light
+    }
+
+    override func tearDown() async throws {
+        XCUIDevice.shared.appearance = .light
+    }
+
+    func testRequestShowsHTMLInPlaceOfBody() { checkPage(on: "request") }
+    func testFYIShowsHTMLInPlaceOfBody() { checkPage(on: "fyi") }
+    func testProgressShowsHTMLInPlaceOfBody() { checkPage(on: "progress") }
+    func testEarlierVersionShowsItsHTML() { checkPage(on: "history", interacts: false) }
+
+    func testRevisionReplacesTheHTML() {
+        let app = launch(surface: "request", revised: "<h2>Revised heading</h2>")
+        let web = app.webViews.firstMatch
+        XCTAssertTrue(web.staticTexts["Inline heading"].waitForExistence(timeout: 15), app.debugDescription)
+        app.buttons["message-html-revise"].tap()
+        XCTAssertTrue(app.webViews.firstMatch.staticTexts["Revised heading"].waitForExistence(timeout: 15),
+                      app.debugDescription)
+        XCTAssertFalse(app.webViews.firstMatch.staticTexts["Inline heading"].exists)
+        capture("revised-html-request")
+    }
+
+    func testRevisionThatClearsHTMLShowsTheBody() {
+        let app = launch(surface: "request", revised: nil)
+        XCTAssertTrue(app.webViews.firstMatch.staticTexts["Inline heading"].waitForExistence(timeout: 15),
+                      app.debugDescription)
+        XCTAssertFalse(app.staticTexts[Self.bodyText].exists)
+        app.buttons["message-html-revise"].tap()
+        XCTAssertTrue(wait(15) { !app.webViews.firstMatch.exists }, app.debugDescription)
+        XCTAssertTrue(app.textViews.containing(NSPredicate(format: "value CONTAINS %@", Self.bodyText)).firstMatch.exists
+                      || app.staticTexts[Self.bodyText].exists, app.debugDescription)
+        capture("cleared-html-request")
+    }
+
+    private func checkPage(on surface: String, interacts: Bool = true) {
+        let app = launch(surface: surface, revised: nil)
+        let web = app.webViews.firstMatch
+        XCTAssertTrue(web.staticTexts["Inline heading"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(app.staticTexts[Self.bodyText].exists, "\(surface): the body text shows beside the HTML")
+        XCTAssertTrue(web.staticTexts["network: blocked"].waitForExistence(timeout: 10),
+                      "\(surface): the page reached the network")
+        capture("html-\(surface)-light")
+        XCUIDevice.shared.appearance = .dark
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        capture("html-\(surface)-dark")
+        XCUIDevice.shared.appearance = .light
+        guard interacts else { return }
+
+        // The page's script runs, and the web view grows with the page.
+        let before = web.frame.height
+        web.buttons["Add row"].tap()
+        XCTAssertTrue(web.staticTexts["Row added 5"].waitForExistence(timeout: 5), surface)
+        XCTAssertTrue(wait(5) { app.webViews.firstMatch.frame.height > before + 40 },
+                      "\(surface): the web view stayed \(before) tall")
+
+        // A tapped link opens in the browser, and the message stays.
+        let link = web.links["Open site"]
+        for _ in 0..<4 where !link.isHittable { app.swipeUp(velocity: .slow) }
+        link.tap()
+        XCTAssertTrue(wait(5) { opened(app) == ["https://example.com/html-link"] },
+                      "\(surface): opened \(opened(app))")
+        XCTAssertTrue(app.webViews.firstMatch.staticTexts["Inline heading"].exists, surface)
+    }
+
+    private func opened(_ app: XCUIApplication) -> [String] {
+        let value = app.staticTexts["message-links-opened"].value as? String ?? ""
+        return value.split(separator: "\n").map(String.init)
+    }
+
+    private func launch(surface: String, revised: String?) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--message-links", "--harklight-test-chat-status-light"]
+        app.launchEnvironment["MESSAGE_LINKS_SURFACE"] = surface
+        app.launchEnvironment["MESSAGE_LINKS_TEXTS"] = String(
+            decoding: try! JSONEncoder().encode([Self.bodyText]), as: UTF8.self)
+        app.launchEnvironment["MESSAGE_HTML"] = Self.page
+        if let revised { app.launchEnvironment["MESSAGE_HTML_REVISED"] = revised }
+        app.launch()
+        return app
+    }
+
+    private func wait(_ timeout: TimeInterval = 5, until condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            guard Date() < deadline else { return false }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        return true
+    }
+
+    private func capture(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

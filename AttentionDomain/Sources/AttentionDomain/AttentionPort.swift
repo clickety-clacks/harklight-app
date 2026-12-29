@@ -334,6 +334,10 @@ public struct PresentedRequest: Equatable, Sendable {
     public let title: ExactText?
     public let body: ExactText?
     public let ask: ExactText?
+    /// The sender's optional HTML rendering of this version (`message.html`).
+    /// Shown in place of `body` where a message is shown in full; `title` and
+    /// `body` stay the text everywhere else.
+    public let html: ExactText?
     /// Sender-authored creation time, if the original message supplied one.
     /// It never changes the server-assigned inbox order.
     public let createdAt: Date?
@@ -438,6 +442,7 @@ public struct PresentedRequest: Equatable, Sendable {
                 title: ExactText?,
                 body: ExactText?,
                 ask: ExactText? = nil,
+                html: ExactText? = nil,
                 createdAt: Date? = nil,
                 originalContentJSON: String,
                 deliveredFiles: [ConversationFile] = [],
@@ -491,6 +496,7 @@ public struct PresentedRequest: Equatable, Sendable {
         self.title = title
         self.body = body
         self.ask = ask
+        self.html = html
         self.createdAt = createdAt
         self.originalContentJSON = originalContentJSON
         self.deliveredFiles = deliveredFiles
@@ -1507,7 +1513,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                 onUnprojectableScene()
                 var readable: [JSONMember] = []
                 if case let .object(members) = request.originalPayload {
-                    readable = members.filter { ["title", "body"].contains($0.key.rawValue) }
+                    readable = members.filter { ["title", "body", "html"].contains($0.key.rawValue) }
                 }
                 return try present(StoredRequest(key: request.key, originalPayload: .object(readable))
                                        .assigningAcceptanceOrder(acceptanceOrder).assigningVia(request.via),
@@ -1576,6 +1582,7 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                 title: request.originalPayload.uniqueValue(named: "title")?.stringValue,
                                 body: request.originalPayload.uniqueValue(named: "body")?.stringValue,
                                 ask: request.originalPayload.uniqueValue(named: "ask")?.stringValue,
+                                html: request.originalPayload.uniqueValue(named: "html")?.stringValue,
                                 createdAt: request.createdAt,
                                 originalContentJSON: contents.canonicalJSON(of: request),
                                 deliveredFiles: deliveredFiles,
