@@ -71,6 +71,8 @@ final class AnswerAttachmentsUITests: XCTestCase {
         XCTAssertTrue(note.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.descendants(matching: .any)["request-attach"].exists,
                       "The note offers attachments.\n\(app.debugDescription)")
+        XCTAssertFalse(app.descendants(matching: .any)["request-attachments"].exists,
+                       "No attachments row until something is attached.\n\(app.debugDescription)")
         note.tap()
         note.typeText("See the marked-up screenshot")
 

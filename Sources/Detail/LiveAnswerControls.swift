@@ -119,7 +119,7 @@ struct LiveRequestAnswerControls: View {
                     // Files belong to the whole answer, not to one question.
                     .environment(\.answerAttachmentsBarInField, false)
                 if let answerAttachments, !controlsReadOnly, !hideAnswerControls {
-                    AnswerAttachmentsBar(context: answerAttachments)
+                    AnswerAttachmentsArea(context: answerAttachments)
                 }
                 if canOfferNoComment { noCommentChoice }
             }
@@ -840,21 +840,16 @@ private struct ChoiceNoteField: View {
                     .background(messageColors.replyPane,
                                 in: RoundedRectangle(cornerRadius: inCard ? 0 : HarklightDesignSystem.shape(.card)))
             } else {
-                VStack(alignment: .leading, spacing: 8) {
-                TextField("Add a note", text: $text,
-                          prompt: AnswerFieldStyle.prompt(String(localized: "Add a note"), colors: messageColors),
-                          axis: .vertical)
-                    .lineLimit(1...6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .modifier(AnswerFieldStyle(colors: messageColors))
-                    .focused($focusedID, equals: fieldID)
-                    .answerAttachmentPaste(attachments)
-                    .accessibilityLabel("Add a note")
-                    .accessibilityIdentifier("request-choice-note-\(actionID)")
-                if barInField, let attachments {
-                    AnswerAttachmentsBar(context: attachments)
-                        .padding(.bottom, HarklightDesignSystem.shape(.replyFailureVerticalPadding))
-                }
+                AttachingAnswerField(context: barInField ? attachments : nil, colors: messageColors) {
+                    TextField("Add a note", text: $text,
+                              prompt: AnswerFieldStyle.prompt(String(localized: "Add a note"), colors: messageColors),
+                              axis: .vertical)
+                        .lineLimit(1...6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .focused($focusedID, equals: fieldID)
+                        .answerAttachmentPaste(attachments)
+                        .accessibilityLabel("Add a note")
+                        .accessibilityIdentifier("request-choice-note-\(actionID)")
                 }
             }
         }
