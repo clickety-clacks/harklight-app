@@ -571,19 +571,41 @@ final class IOS03ChatTests: XCTestCase {
             $0.staticTexts.matching(NSPredicate(format: "label == %@", text)).firstMatch.frame
         }
         XCTAssertTrue(textFrames.allSatisfy { !$0.isEmpty })
+        let cardFrames = pending.map(\.frame)
+        // Every pending card's status is one line, "Waiting to send".
+        let statusLine = pending[0].descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Waiting to send"))
+            .firstMatch.frame.height
+        XCTAssertGreaterThan(statusLine, 0)
         device.attachScreen("chat-identity-two-pending")
 
         let release = app.buttons["chat-test-release-response"]
         defer { if release.exists && release.isHittable { release.tap() } }
+        // Each card keeps its identity, order and text. A card whose status
+        // is still one line keeps its height, so a status change does not
+        // move the cards around it; a receipt that wraps may make it taller
+        // (sent cards keep even padding rather than reserving the tallest receipt).
         func assertStableCards() {
             XCTAssertEqual(cards.allElementsBoundByIndex.map(\.identifier), ids)
+            var previousMaxY: CGFloat?
             for (index, id) in ids.enumerated() {
-                let body = app.otherElements[id].staticTexts.matching(NSPredicate(format: "label == %@", text)).firstMatch
+                let card = app.otherElements[id]
+                let body = card.staticTexts.matching(NSPredicate(format: "label == %@", text)).firstMatch
                 XCTAssertTrue(body.exists)
                 XCTAssertEqual(body.frame.minX, textFrames[index].minX, accuracy: 1)
-                XCTAssertEqual(body.frame.minY, textFrames[index].minY, accuracy: 1)
+                XCTAssertEqual(body.frame.minY - card.frame.minY, textFrames[index].minY - cardFrames[index].minY, accuracy: 1,
+                               "the text keeps its place in its card")
                 XCTAssertEqual(body.frame.width, textFrames[index].width, accuracy: 1)
                 XCTAssertEqual(body.frame.height, textFrames[index].height, accuracy: 1)
+                let sentStatus = card.staticTexts["conversation-sent-chat-status"]
+                if !sentStatus.exists || sentStatus.frame.height <= statusLine + 1 {
+                    XCTAssertEqual(card.frame.height, cardFrames[index].height, accuracy: 1,
+                                   "a one-line status change keeps the card's height")
+                }
+                if let previousMaxY, index > 0 {
+                    XCTAssertEqual(card.frame.minY - previousMaxY, cardFrames[index].minY - cardFrames[index - 1].maxY,
+                                   accuracy: 1, "the cards keep their spacing")
+                }
+                previousMaxY = card.frame.maxY
             }
         }
 

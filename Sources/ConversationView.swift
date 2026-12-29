@@ -1486,7 +1486,7 @@ private struct ConversationPendingSubmissionView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if submission.isQueued, case .acceptedPendingReplay = submission.disposition {
-                Text("Saved on Harklight · Syncing chat").font(.caption).foregroundStyle(.hkSecondary)
+                Text("Saved on Harklight · Syncing chat").harklightType(.delivered).foregroundStyle(.hkSecondary)
                 Button { Task { await actions.checkAgain() } } label: {
                     Label("Check again", systemImage: "arrow.clockwise").frame(minHeight: 50)
                 }.buttonStyle(.bordered)
@@ -1494,13 +1494,13 @@ private struct ConversationPendingSubmissionView: View {
             } else {
                 if submission.fileUploadStates?.values.contains(.failed) == true {
                     Label("Upload failed. Message not sent.", systemImage: "xmark.octagon")
-                        .font(.caption).foregroundStyle(.hkCoral)
+                        .harklightType(.delivered).foregroundStyle(.hkCoral)
                 } else if actions.waitingForConnection, case .submitting = submission.disposition {
                     Label("Waiting for connection", systemImage: "hourglass")
-                        .font(.caption).foregroundStyle(.hkAmber)
+                        .harklightType(.delivered).foregroundStyle(.hkAmber)
                 } else if case .submitting = submission.disposition, !submission.isSending {
                     Label("Waiting to send", systemImage: "hourglass")
-                        .font(.caption).foregroundStyle(.hkAmber)
+                        .harklightType(.delivered).foregroundStyle(.hkAmber)
                 } else {
                     ConversationDraftStatus(disposition: submission.disposition)
                 }
@@ -2331,15 +2331,15 @@ private struct ConversationDraftStatus: View {
                     ConversationActivitySymbol()
                     Text("Sending to Harklight…")
                 }
-                .font(.caption).foregroundStyle(HarklightColor(token: .sky))
+                .harklightType(.delivered).foregroundStyle(HarklightColor(token: .sky))
                 .accessibilityElement(children: .combine)
             case .outcomeUnknown:
-                Label("Send unconfirmed", systemImage: "hourglass").font(.caption).foregroundStyle(.hkAmber)
+                Label("Send unconfirmed", systemImage: "hourglass").harklightType(.delivered).foregroundStyle(.hkAmber)
             case .acceptedPendingReplay:
-                Text("Saved on Harklight · Syncing chat").font(.caption).foregroundStyle(.hkSecondary)
+                Text("Saved on Harklight · Syncing chat").harklightType(.delivered).foregroundStyle(.hkSecondary)
             case let .rejected(reason):
-                Label("Not sent", systemImage: "xmark.octagon").font(.caption).foregroundStyle(.hkCoral)
-                Text(ConversationDraftPresentationText.rejectionMessage(reason)).font(.caption).foregroundStyle(.hkSecondary)
+                Label("Not sent", systemImage: "xmark.octagon").harklightType(.delivered).foregroundStyle(.hkCoral)
+                Text(ConversationDraftPresentationText.rejectionMessage(reason)).harklightType(.delivered).foregroundStyle(.hkSecondary)
             }
         }
     }

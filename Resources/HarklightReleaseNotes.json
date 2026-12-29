@@ -1549,6 +1549,12 @@
           "symbol": "paperplane",
           "title": "Sending a chat message feels quicker",
           "detail": "Your message moves from the text field into the chat a little faster and lands exactly in place, without stuttering on the way."
+        },
+        {
+          "id": "chat-status-steady-card",
+          "symbol": "text.bubble",
+          "title": "Sent messages stay steady as they deliver",
+          "detail": "A message you sent no longer shifts slightly when “Waiting to send” changes to its delivery status."
         }
       ]
     }
