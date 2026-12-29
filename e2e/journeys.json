@@ -241,6 +241,14 @@
         "test": "HarklightE2EUITests/IOS04FYIProgressTests/testProgressWidgetScrubsReportsAndPicksSteps"
       },
       {
+        "name": "IOS-04 inline HTML shows in place of the body, runs its script, opens links in the browser and follows revisions",
+        "areas": [
+          "fyi-progress",
+          "inbox"
+        ],
+        "test": "HarklightE2EUITests/IOS04FYIProgressTests/testInlineHTMLShowsInPlaceOfTheBodyAndFollowsRevisions"
+      },
+      {
         "name": "IOS-05 inbox order, badge, history paging, search",
         "areas": [
           "inbox"
@@ -535,6 +543,14 @@
           "fyi-progress"
         ],
         "test": "HarklightE2EUITests/IOS04FYIProgressTests/testProgressWidgetScrubsReportsAndPicksSteps"
+      },
+      {
+        "name": "IOS-04 inline HTML shows in place of the body, runs its script, opens links in the browser and follows revisions",
+        "areas": [
+          "fyi-progress",
+          "inbox"
+        ],
+        "test": "HarklightE2EUITests/IOS04FYIProgressTests/testInlineHTMLShowsInPlaceOfTheBodyAndFollowsRevisions"
       },
       {
         "name": "IOS-05 inbox order, badge, history paging, search",

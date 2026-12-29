@@ -99,6 +99,133 @@ final class IOS04FYIProgressTests: XCTestCase {
         phone.attachScreen("fyi-group-retained-metadata-and-returning-sender")
     }
 
+    /// A message's inline HTML shows in place of its body in detail, runs its
+    /// script, stays off the network and opens a tapped link in the browser;
+    /// the Inbox row keeps the title and body. A revision that changes the
+    /// HTML updates the open message, and one that clears it brings the body back.
+    func testInlineHTMLShowsInPlaceOfTheBodyAndFollowsRevisions() throws {
+        let driver = try E2EDriver.connect()
+        let agent = try driver.enrollAgent("inline-html")
+        let body = "Plain body fallback \(driver.run)"
+        let page = """
+        <!doctype html><html><body>
+          <h2>Inline heading</h2>
+          <p id="script">script: waiting</p>
+          <p id="network">network: checking</p>
+          <p><a href="https://example.com/inline-html-link">Open site</a></p>
+          <button onclick="add()">Add row</button>
+          <ul id="rows"></ul>
+          <script>
+            document.getElementById('script').textContent = 'script: ran';
+            function add() {
+              for (let i = 0; i < 6; i++) {
+                const li = document.createElement('li'); li.textContent = 'Row added ' + i;
+                document.getElementById('rows').appendChild(li);
+              }
+            }
+            fetch('https://example.com/inline-html-probe').then(
+              () => { document.getElementById('network').textContent = 'network: open'; },
+              () => { document.getElementById('network').textContent = 'network: blocked'; });
+          </script>
+        </body></html>
+        """
+
+        // An Agent with --html-file sends the page with the message. An older
+        // Agent sends the message, then adds the page through a revision.
+        let help = try agent.run(["send", "--help"]).stdout
+        let sent: E2EUIAgent.Sent
+        if help.contains("--html-file") {
+            sent = try agent.send("request", title: "Inline HTML", body: body,
+                                  extra: ["--choice", "Proceed", "--html-file", try file("page.html", page)])
+        } else {
+            sent = try agent.send("request", title: "Inline HTML", body: body, extra: ["--choice", "Proceed"])
+            try revise(agent, sent, html: page)
+        }
+
+        let phone = E2EApp()
+        phone.launch()
+        try phone.join(driver: driver, invitation: try driver.invitation(), deviceName: "Inline HTML \(driver.run)")
+        let app = phone.app
+
+        // The Inbox row keeps the title and body.
+        let row = try XCTUnwrap(phone.row(titled: sent.title), "the message arrives")
+        XCTAssertTrue(row.label.contains(body), "the Inbox row shows the body: \(row.label)")
+
+        // Detail shows the page, not the body.
+        try phone.open(titled: sent.title)
+        let card = app.scrollViews["message-card-scroll"]
+        let web = card.webViews.firstMatch
+        XCTAssertTrue(web.staticTexts["Inline heading"].waitForExistence(timeout: E2EApp.timeout), app.debugDescription)
+        let bodyShown = card.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", body, body)).firstMatch
+        XCTAssertFalse(bodyShown.exists, "the body shows beside the HTML")
+        XCTAssertTrue(web.staticTexts["script: ran"].waitForExistence(timeout: 10), "the page's script ran")
+        XCTAssertTrue(web.staticTexts["network: blocked"].waitForExistence(timeout: 15), "the page reached the network")
+        phone.attachScreen("inline-html-shown")
+
+        // A tap runs the page's script, and the view grows with the page.
+        let before = web.frame.height
+        web.buttons["Add row"].tap()
+        XCTAssertTrue(web.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Row added 5"))
+            .firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        try eventually("the web view grows with the page", timeout: 10) { card.webViews.firstMatch.frame.height > before + 40 }
+        phone.attachScreen("inline-html-script-ran")
+
+        // A tapped link opens in the browser; the message is still there on return.
+        let link = web.links["Open site"]
+        for _ in 0..<4 where !link.isHittable { card.swipeUp(velocity: .slow) }
+        link.tap()
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: E2EApp.timeout), "the link opens in the browser")
+        app.activate()
+        XCTAssertTrue(card.webViews.firstMatch.staticTexts["Inline heading"].waitForExistence(timeout: E2EApp.timeout),
+                      app.debugDescription)
+
+        // A revision that changes the HTML updates the open message.
+        try revise(agent, sent, html: "<!doctype html><html><body><h2>Revised heading</h2></body></html>")
+        XCTAssertTrue(card.webViews.firstMatch.staticTexts["Revised heading"].waitForExistence(timeout: E2EApp.timeout),
+                      app.debugDescription)
+        XCTAssertFalse(card.webViews.firstMatch.staticTexts["Inline heading"].exists, "the earlier page still shows")
+        phone.attachScreen("inline-html-revised")
+
+        // A revision that clears the HTML brings back the body.
+        try revise(agent, sent, html: nil)
+        XCTAssertTrue(bodyShown.waitForExistence(timeout: E2EApp.timeout), app.debugDescription)
+        XCTAssertFalse(card.webViews.firstMatch.exists, "the page still shows after html was cleared")
+        phone.attachScreen("inline-html-cleared")
+    }
+
+    /// Revises the message's current content with `html` set, or cleared
+    /// with `nil`, through the Agent's message JSON.
+    private func revise(_ agent: E2EUIAgent, _ sent: E2EUIAgent.Sent, html: String?) throws {
+        let read = try XCTUnwrap(try agent.run(["message-get", "--item-id", sent.itemID]).json)
+        let current = try XCTUnwrap(Self.currentMessage(read), "message-get returned no message: \(read)")
+        var message = try XCTUnwrap(current["message"] as? [String: Any])
+        message["html"] = html ?? NSNull()
+        let revision = try XCTUnwrap(current["revision"] as? NSNumber).stringValue
+        let data = try JSONSerialization.data(withJSONObject: message)
+        try agent.run(["revise", "--item-id", sent.itemID, "--base-revision", revision,
+                       "--message-json", try file("revision.json", String(decoding: data, as: UTF8.self))])
+    }
+
+    /// The object holding the message's current revision and content.
+    private static func currentMessage(_ object: Any) -> [String: Any]? {
+        if let dict = object as? [String: Any] {
+            if dict["revision"] is NSNumber, let content = dict["message"] as? [String: Any], content["title"] != nil {
+                return dict
+            }
+            for value in dict.values { if let found = currentMessage(value) { return found } }
+        }
+        return nil
+    }
+
+    /// A file the Agent on the Mac reads (the simulator shares the Mac's file system).
+    private func file(_ name: String, _ contents: String) throws -> String {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)-\(name)")
+        try contents.write(to: url, atomically: true, encoding: .utf8)
+        return url.path
+    }
+
     func testProgressSupersedeAndRetract() throws {
         let driver = try E2EDriver.connect()
         let agent = try driver.enrollAgent("ios04-bot")
