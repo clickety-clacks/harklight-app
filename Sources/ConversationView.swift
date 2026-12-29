@@ -1494,13 +1494,13 @@ private struct ConversationPendingSubmissionView: View {
             } else {
                 if submission.fileUploadStates?.values.contains(.failed) == true {
                     Label("Upload failed. Message not sent.", systemImage: "xmark.octagon")
-                        .harklightType(.delivered).foregroundStyle(.hkCoral)
+                        .labelStyle(.chatStatus).harklightType(.delivered).foregroundStyle(.hkCoral)
                 } else if actions.waitingForConnection, case .submitting = submission.disposition {
                     Label("Waiting for connection", systemImage: "hourglass")
-                        .harklightType(.delivered).foregroundStyle(.hkAmber)
+                        .labelStyle(.chatStatus).harklightType(.delivered).foregroundStyle(.hkAmber)
                 } else if case .submitting = submission.disposition, !submission.isSending {
                     Label("Waiting to send", systemImage: "hourglass")
-                        .harklightType(.delivered).foregroundStyle(.hkAmber)
+                        .labelStyle(.chatStatus).harklightType(.delivered).foregroundStyle(.hkAmber)
                 } else {
                     ConversationDraftStatus(disposition: submission.disposition)
                 }
@@ -2321,6 +2321,22 @@ private struct ConversationPreparingImages: View {
     }
 }
 
+/// A chat status line: its symbol sits on the text's baseline, so a symbol
+/// never makes a one-line status taller than its text, and replacing one
+/// status with another does not resize the card.
+private struct ChatStatusLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            configuration.icon
+            configuration.title
+        }
+    }
+}
+
+private extension LabelStyle where Self == ChatStatusLabelStyle {
+    static var chatStatus: ChatStatusLabelStyle { ChatStatusLabelStyle() }
+}
+
 private struct ConversationDraftStatus: View {
     let disposition: ConversationDraft.Disposition
     @ViewBuilder var body: some View {
@@ -2334,11 +2350,11 @@ private struct ConversationDraftStatus: View {
                 .harklightType(.delivered).foregroundStyle(HarklightColor(token: .sky))
                 .accessibilityElement(children: .combine)
             case .outcomeUnknown:
-                Label("Send unconfirmed", systemImage: "hourglass").harklightType(.delivered).foregroundStyle(.hkAmber)
+                Label("Send unconfirmed", systemImage: "hourglass").labelStyle(.chatStatus).harklightType(.delivered).foregroundStyle(.hkAmber)
             case .acceptedPendingReplay:
                 Text("Saved on Harklight · Syncing chat").harklightType(.delivered).foregroundStyle(.hkSecondary)
             case let .rejected(reason):
-                Label("Not sent", systemImage: "xmark.octagon").harklightType(.delivered).foregroundStyle(.hkCoral)
+                Label("Not sent", systemImage: "xmark.octagon").labelStyle(.chatStatus).harklightType(.delivered).foregroundStyle(.hkCoral)
                 Text(ConversationDraftPresentationText.rejectionMessage(reason)).harklightType(.delivered).foregroundStyle(.hkSecondary)
             }
         }
@@ -2486,6 +2502,7 @@ private struct ConversationSentChatStatus: View {
             }
         }
         .animation(ChatSendMorph.infoFade, value: delivery)
+        .labelStyle(.chatStatus)
         .harklightType(.delivered)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityIdentifier("conversation-sent-chat-status")
@@ -2558,7 +2575,7 @@ private struct ConversationSentChatStatus: View {
     }
 
     private func deliveredLabel(_ text: Text) -> some View {
-        HStack(spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             ZStack {
                 Image(systemName: "checkmark").offset(x: -3)
                 Image(systemName: "checkmark").offset(x: 3)
