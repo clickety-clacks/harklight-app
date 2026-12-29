@@ -225,12 +225,27 @@ final class IOS02AnswerTests: XCTestCase {
         button.tap()
     }
 
-    /// Picks the newest picture in the Photos picker, as a person would.
+    /// Picks the newest picture in the Photos picker, as a person would. The
+    /// picker may be drawn by its own process, so both are searched.
     private func pickPhoto(in app: XCUIApplication) throws {
-        let images = app.scrollViews.otherElements.images
-        XCTAssertTrue(images.firstMatch.waitForExistence(timeout: 30), "the Photos picker shows pictures")
-        images.element(boundBy: images.count - 1).tap()
-        let add = app.buttons["Add"].firstMatch
+        let hosts = [app, XCUIApplication(bundleIdentifier: "com.apple.mobileslideshow.photospicker")]
+        let photo = NSPredicate(format: "elementType == %d AND (label BEGINSWITH %@ OR identifier BEGINSWITH %@)",
+                                XCUIElement.ElementType.image.rawValue, "Photo", "PXGGridLayout")
+        var host = app
+        do {
+            try eventually("the Photos picker shows pictures", timeout: 30) {
+                guard let found = hosts.first(where: { $0.descendants(matching: .any).matching(photo).count > 0 })
+                else { return false }
+                host = found
+                return true
+            }
+        } catch {
+            keepTree(app, "photos-picker")
+            throw error
+        }
+        let pictures = host.descendants(matching: .any).matching(photo)
+        pictures.element(boundBy: pictures.count - 1).tap()
+        let add = host.buttons["Add"].firstMatch
         if add.waitForExistence(timeout: 5) { add.tap() }
     }
 
@@ -241,14 +256,31 @@ final class IOS02AnswerTests: XCTestCase {
         let local = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@",
                                                                         ["On My iPhone", "On My iPad"])).firstMatch
         let browse = app.buttons["Browse"].firstMatch
-        try eventually("the Files picker shows the file", timeout: 60) {
-            if file.exists && file.isHittable { return true }
-            if local.exists && local.isHittable { local.tap() } else if browse.exists && browse.isHittable { browse.tap() }
-            return false
+        do {
+            try eventually("the Files picker shows the file", timeout: 60) {
+                if file.exists && file.isHittable { return true }
+                if local.exists && local.isHittable { local.tap() } else if browse.exists && browse.isHittable { browse.tap() }
+                return false
+            }
+        } catch {
+            keepTree(app, "files-picker")
+            throw error
         }
         file.tap()
         let open = app.buttons["Open"].firstMatch
         if open.waitForExistence(timeout: 5), open.isEnabled { open.tap() }
+    }
+
+    /// Keeps the screen and the element tree for a picker step that failed.
+    private func keepTree(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+        let tree = XCTAttachment(string: app.debugDescription)
+        tree.name = name + "-tree"
+        tree.lifetime = .keepAlways
+        add(tree)
     }
 
     /// Puts one picture on the pasteboard, as copying it from Photos would.
