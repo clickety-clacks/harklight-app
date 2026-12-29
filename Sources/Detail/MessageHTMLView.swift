@@ -93,27 +93,21 @@ private struct MessageHTMLWebView: UIViewRepresentable {
       // The bottom of the laid-out content, including text that overflows a
       // fixed-height element. Without a doctype the root and body stretch to
       // the viewport, so their boxes and scrollHeight would hold the view at
-      // its current frame; the content's own boxes don't. With a doctype the
-      // root's box is content-sized, so it stays a lower bound there and
-      // covers what a range can't see, such as generated content.
+      // its current frame; the content's own boxes don't. Bottom margins
+      // only add space: a negative one never cuts into the content.
       const root = document.documentElement;
-      const px = (style, name) => parseFloat(style[name]) || 0;
+      const px = (style, name) => Math.max(0, parseFloat(style[name]) || 0);
       const measure = () => {
-        const standards = document.compatMode === 'CSS1Compat';
-        let extent = standards ? root.getBoundingClientRect().bottom + window.scrollY : 0;
         const body = document.body;
-        if (body) {
-          const range = document.createRange();
-          range.selectNodeContents(body);
-          let bottom = range.getBoundingClientRect().bottom + window.scrollY;
-          const last = body.lastElementChild;
-          if (last) bottom += Math.max(0, px(getComputedStyle(last), 'marginBottom'));
-          const style = getComputedStyle(body);
-          bottom += px(style, 'paddingBottom') + px(style, 'borderBottomWidth')
-            + Math.max(0, px(style, 'marginBottom'));
-          extent = Math.max(extent, bottom);
-        }
-        return Math.max(1, Math.ceil(extent));
+        if (!body) return Math.ceil(root.getBoundingClientRect().height);
+        const range = document.createRange();
+        range.selectNodeContents(body);
+        let bottom = range.getBoundingClientRect().bottom + window.scrollY;
+        const last = body.lastElementChild;
+        if (last) bottom += px(getComputedStyle(last), 'marginBottom');
+        const style = getComputedStyle(body);
+        bottom += px(style, 'paddingBottom') + px(style, 'borderBottomWidth') + px(style, 'marginBottom');
+        return Math.max(1, Math.ceil(bottom));
       };
       let last = 0;
       const report = () => {
