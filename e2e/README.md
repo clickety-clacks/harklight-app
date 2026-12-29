@@ -83,7 +83,7 @@ local stand-in for the ranking provider (`lib/ranker.mjs`) gives them. They need
 | IOS-01 join by invitation, owner approves, inbox, cold relaunch; a signed-in phone and an invited device reopen their account after an unreadable store | `enroll` |
 | IOS-02 answer: choice with note, Other, Seen, No comment; each in Replied | `answer` |
 | IOS-03 single line breaks shown as written; a sent chat lands once on its bubble with no Cancel upload; chat with a picture, explicit receipts, identical queued messages retaining their cards, and a second-image upload failure with reuse of the first upload | `chat`, `files` |
-| IOS-04 progress to dismissal; supersede and retract; the byline names the sending agent, and a grouped FYI card shows each sender once; the Progress detail widget: scrub to an earlier report, pick plan steps, one-report fallback; a message's inline HTML shows in place of its body (the Inbox row keeps title and body), runs its script, stays off the network, opens a tapped link in the browser, and follows a revision that changes or clears it | `fyi-progress`, `inbox` |
+| IOS-04 progress to dismissal; supersede and retract; the byline names the sending agent, and a grouped FYI card shows each sender once; the Progress detail widget: scrub to an earlier report, pick plan steps, one-report fallback; a message's inline HTML shows in place of its body (the Inbox row keeps title and body), runs its script, stays off the network, opens a tapped link in the browser, and follows a revision that changes or clears it; a page without a doctype revised to a much shorter one shrinks the view to the new page, with the file card and answer controls moving back up below it | `fyi-progress`, `inbox` |
 | IOS-05 inbox order, badge, history paging, search | `inbox` |
 | IOS-06 a second device stays in step; Seen from either swipe and the toolbar; a replacement keeps the earlier chat read-only | `feed` |
 | IOS-07 disconnect, sign out, the owner revokes this device | `enroll` |
@@ -103,6 +103,10 @@ The IOS-04 inline HTML journey sends the page with `send --html-file` and change
 and clears it with `revise --html-file` and `revise --clear-html` (Agent 0.2.57
 and later). With an older Agent it sends the message, then sets and clears `html`
 with `revise --message-json`.
+The message carries a file. Its card is checked below the page only when the
+Server advertises `features.message_files` (feature-flags JSON
+`{"message_files": true}`, passed with `stack up --feature-flags`); otherwise
+only the answer controls are checked.
 
 `upgrade` belongs to version cell C and is never part of `all`. A cell C leg
 gets one input: `HARKLIGHT_E2E_UPGRADE_SERVER_PACKAGE` runs the Server upgrade,

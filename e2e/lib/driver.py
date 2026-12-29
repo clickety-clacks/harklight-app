@@ -115,11 +115,12 @@ class Driver:
             features = me["features"]
             if not isinstance(api, str) or not api or not isinstance(features, dict):
                 raise ValueError("invalid API version or features in the app's saved /v2/me")
-            if any(type(features[name]) is not bool for name in ("seen", "unseen", "importance_feedback", "progress_plan_current_steps") if name in features):
+            if any(type(features[name]) is not bool for name in ("seen", "unseen", "importance_feedback", "progress_plan_current_steps", "message_files") if name in features):
                 raise ValueError("invalid capability in the app's saved /v2/me")
             return {"api": api, "seen": features.get("seen", False), "unseen": features.get("unseen", False),
                     "importance_feedback": features.get("importance_feedback", False),
-                    "progress_plan_current_steps": features.get("progress_plan_current_steps") is True}
+                    "progress_plan_current_steps": features.get("progress_plan_current_steps") is True,
+                    "message_files": features.get("message_files") is True}
         raise ValueError("no saved /v2/me for the enrolled test person")
 
     def importance_trace(self, person):
