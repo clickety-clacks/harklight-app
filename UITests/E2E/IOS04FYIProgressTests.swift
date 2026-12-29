@@ -132,13 +132,15 @@ final class IOS04FYIProgressTests: XCTestCase {
 
         // An Agent with --html-file sends the page with the message. An older
         // Agent sends the message, then adds the page through a revision.
+        // The message also carries a file, shown as a card below the page.
+        let notes = try file("inline-html-notes.txt", "Notes for the inline HTML journey \(driver.run)\n")
         let help = try agent.run(["send", "--help"]).stdout
         let sent: E2EUIAgent.Sent
         if help.contains("--html-file") {
             sent = try agent.send("request", title: "Inline HTML", body: body,
-                                  extra: ["--choice", "Proceed", "--html-file", try file("page.html", page)])
+                                  extra: ["--choice", "Proceed", "--file", notes, "--html-file", try file("page.html", page)])
         } else {
-            sent = try agent.send("request", title: "Inline HTML", body: body, extra: ["--choice", "Proceed"])
+            sent = try agent.send("request", title: "Inline HTML", body: body, extra: ["--choice", "Proceed", "--file", notes])
             try revise(agent, sent, html: page)
         }
 
@@ -187,6 +189,50 @@ final class IOS04FYIProgressTests: XCTestCase {
                       app.debugDescription)
         XCTAssertFalse(card.webViews.firstMatch.staticTexts["Inline heading"].exists, "the earlier page still shows")
         phone.attachScreen("inline-html-revised")
+
+        // A page without a doctype, revised to a much shorter one, shrinks the
+        // view to the new page; the file card and the answer controls below it
+        // move back up with it.
+        let tallRows = (1...30).map { "<p>Tall row \($0)</p>" }.joined()
+        try revise(agent, sent, html: "<html><body><h2>Tall page</h2>\(tallRows)</body></html>")
+        XCTAssertTrue(card.webViews.firstMatch.staticTexts["Tall row 30"].waitForExistence(timeout: E2EApp.timeout),
+                      app.debugDescription)
+        try eventually("the view grows to the tall page", timeout: 10) { card.webViews.firstMatch.frame.height > 600 }
+        let proceed = card.buttons["Proceed"].firstMatch
+        XCTAssertTrue(proceed.waitForExistence(timeout: 10), "the answer controls show below the page")
+        var below = [("the answer controls", proceed)]
+        if try driver.messageFilesOffered() {
+            let fileCard = card.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier BEGINSWITH %@", "inline-file-")).firstMatch
+            XCTAssertTrue(fileCard.waitForExistence(timeout: E2EApp.timeout), "the file card shows below the page")
+            below.insert(("the file card", fileCard), at: 0)
+        } else {
+            print("E2E assertions: does not apply: the file card below the page; the enrolled app's GET /v2/me did not advertise features.message_files. The answer controls are checked.")
+        }
+        let tall = card.webViews.firstMatch.frame
+        let tallGaps = below.map { $0.1.frame.minY - tall.maxY }
+        for ((name, _), gap) in zip(below, tallGaps) {
+            XCTAssertGreaterThanOrEqual(gap, -1, "\(name) overlap the tall page")
+        }
+        phone.attachScreen("inline-html-tall-no-doctype")
+
+        try revise(agent, sent, html: "<html><body><h2>Short page</h2></body></html>")
+        let shortHeading = card.webViews.firstMatch.staticTexts["Short page"]
+        XCTAssertTrue(shortHeading.waitForExistence(timeout: E2EApp.timeout), app.debugDescription)
+        XCTAssertFalse(card.webViews.firstMatch.staticTexts["Tall row 30"].exists, "the tall page still shows")
+        let fitsShort = { () -> Bool in
+            let web = card.webViews.firstMatch.frame
+            return web.height < 200 && web.height <= shortHeading.frame.height + 100
+                && shortHeading.frame.maxY <= web.maxY + 1
+        }
+        try eventually("the view shrinks to the short page (the tall page was \(tall.height) high)", timeout: 10, fitsShort)
+        let short = card.webViews.firstMatch.frame
+        XCTAssertLessThan(short.maxY, tall.maxY - 300, "the page's bottom moves back up")
+        for ((name, element), tallGap) in zip(below, tallGaps) {
+            XCTAssertEqual(element.frame.minY - short.maxY, tallGap, accuracy: 2,
+                           "\(name) stay below the page instead of where the tall page ended")
+        }
+        phone.attachScreen("inline-html-short-no-doctype")
 
         // A revision that clears the HTML brings back the body.
         try revise(agent, sent, html: nil)
