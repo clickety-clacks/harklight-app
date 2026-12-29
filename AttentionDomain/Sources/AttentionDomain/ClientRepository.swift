@@ -666,7 +666,8 @@ public final class ClientRepository: @unchecked Sendable {
                        draft: RequestDraft,
                        selector: BoundDocumentSelector,
                        context suppliedContext: ProfileContext,
-                       persistAnswerDraft: Bool = true) throws -> Submission {
+                       persistAnswerDraft: Bool = true,
+                       files attachedFiles: [ConversationFile] = []) throws -> Submission {
         writerLock.lock()
         defer { writerLock.unlock() }
         lock.lock()
@@ -688,6 +689,9 @@ public final class ClientRepository: @unchecked Sendable {
             answer.canonicalJSON
         ]
         fingerprintParts += ["request_revision", String(selector.requestRevision)]
+        if !attachedFiles.isEmpty {
+            fingerprintParts += ["files"] + attachedFiles.map(\.sha256.rawValue)
+        }
         let contentFingerprint = fingerprint(fingerprintParts.joined(separator: "\u{0}"))
 
         if let existing = state.intents[intentID] {
@@ -713,10 +717,15 @@ public final class ClientRepository: @unchecked Sendable {
               state.conversation?.threads[request.key]?.shared?.canAnswer != false else {
             throw AttentionStoreError.requestClosed
         }
+        // The local example keeps its bytes inline, where its views read them.
+        let files = suppliedContext.transportMode == .fixture ? attachedFiles : try attachedFiles.map {
+            try Self.externalizingConversationFiles(in: $0, using: conversationFileReferences,
+                allowInlinePersistence: persistence is MemoryPendingActionPersistence)
+        }
         let operationID = UUID()
         let operation = relayAnswerOperation(request: request, answer: answer, operationID: operationID,
                                              requestRevision: selector.requestRevision)
-        let submission = Submission(requestKey: request.key,
+        var submission = Submission(requestKey: request.key,
                                    answer: answer,
                                    intentID: intentID,
                                    operationID: operationID,
@@ -729,6 +738,7 @@ public final class ClientRepository: @unchecked Sendable {
                                    requestRevision: selector.requestRevision,
                                    submittedAt: Date(),
                                    answerUISchema: request.answerDescription?.uniqueValue(named: "schema")?.stringValue)
+        submission.files = files.isEmpty ? nil : files
 
         var next = state
         if persistAnswerDraft {

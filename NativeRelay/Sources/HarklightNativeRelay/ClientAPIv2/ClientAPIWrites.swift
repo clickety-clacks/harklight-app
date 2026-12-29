@@ -140,8 +140,12 @@ public enum ClientAPIWrites {
     ///   refuses that member, so it is never sent otherwise.
     /// - An answer to a grouped request (`attention-client.choice-groups/1`)
     ///   sends `groups`, one element per question.
+    /// - Files attached to the whole answer send their staged upload handles
+    ///   as top-level `file_ids`, only when there are any, so an answer
+    ///   without files keeps its earlier body.
     public static func answer(_ submission: Submission, answerUI: JSONValue? = nil,
-                              ui1Selections: Bool = false) throws -> ClientAPIWrite {
+                              ui1Selections: Bool = false,
+                              fileIDs: [UploadHandle] = []) throws -> ClientAPIWrite {
         guard let revision = submission.requestRevision, revision >= 1 else {
             throw BuildError.missingRequestRevision
         }
@@ -149,6 +153,9 @@ public enum ClientAPIWrites {
         if !submission.isNoComment {
             members.append(contentsOf: try answerMembers(submission, answerUI: answerUI,
                                                          ui1Selections: ui1Selections))
+        }
+        if !fileIDs.isEmpty {
+            members.append(JSONMember("file_ids", .array(fileIDs.map { .string($0.value) })))
         }
         return write(submission.requestKey.messageID, "answer", .post, "answer", body: .object(members))
     }

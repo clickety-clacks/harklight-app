@@ -239,6 +239,12 @@ struct LiveRequestDetail: View {
         return session
     }
 
+    /// Where this answer can take attachments: an editable answer of this device.
+    private var answerAttachmentContext: AnswerAttachmentContext? {
+        guard !controlsReadOnly, let session = localReplySession, session.canSubmitFromSnapshot else { return nil }
+        return AnswerAttachmentContext(session: session, store: store)
+    }
+
     private var isEditingLocalReply: Bool {
         guard let session = localReplySession, session.canSubmitFromSnapshot else { return false }
         // The view's focus flag resets on navigation; the retained draft does not.
@@ -740,7 +746,8 @@ struct LiveRequestDetail: View {
         } else {
             locallyValid = canAnswer
         }
-        guard locallyValid, groupedQuestionsAnswered else { return false }
+        guard locallyValid, groupedQuestionsAnswered,
+              localReplySession?.isPreparingAttachments != true else { return false }
         return canReachServerForAnswer
     }
 
@@ -891,6 +898,11 @@ struct LiveRequestDetail: View {
             .accessibilityIdentifier("request-submission-reason")
     }
 
+    private var answerFileLoader: SenderPictureLoader {
+        let store = store, key = request.key
+        return { try await store.prepareAttachmentPreview($0, for: key) }
+    }
+
     private var answerConfirmation: AnswerConfirmationCard? {
         if showsAnsweredConfirmation {
             let confirmsAnswer = isDurablyAccepted(.answer) ||
@@ -915,7 +927,10 @@ struct LiveRequestDetail: View {
                 pictures: pictures,
                 deliveredFiles: request.deliveredFiles,
                 pictureLoader: senderPictureLoader(for: request, store: store),
-                groups: answeredGroups)
+                groups: answeredGroups,
+                files: request.answerFiles,
+                fileStorage: store.conversationThumbnailStorage,
+                fileLoader: answerFileLoader)
         } else if showsSendingAnswerCard {
             return AnswerConfirmationCard(
                 title: nil,
@@ -929,7 +944,10 @@ struct LiveRequestDetail: View {
                 pictures: AnsweredPictureChoice.pictures(acceptedOwnAnswer: request.submittedAnswer,
                                                          projection: request.projection),
                 deliveredFiles: request.deliveredFiles,
-                pictureLoader: senderPictureLoader(for: request, store: store))
+                pictureLoader: senderPictureLoader(for: request, store: store),
+                files: request.answerFiles,
+                fileStorage: store.conversationThumbnailStorage,
+                fileLoader: answerFileLoader)
         } else if showsNoCommentConfirmation {
             return AnswerConfirmationCard(title: "No comment", answer: nil,
                 identifier: "request-no-comment-status",
@@ -1046,6 +1064,12 @@ struct LiveRequestDetail: View {
                                                     .textSelection(.enabled)
                                                     .accessibilityIdentifier("request-shared-answer-note")
                                             }
+                                            if !answer.files.isEmpty {
+                                                AnswerFilesList(files: answer.files,
+                                                                identifier: "request-shared-answer-\(answer.id.rawValue)",
+                                                                storage: store.conversationThumbnailStorage,
+                                                                loader: answerFileLoader)
+                                            }
                                         }
                                     } label: {
                                         Text(verbatim: answer.name)
@@ -1157,6 +1181,7 @@ struct LiveRequestDetail: View {
                         enlargePicture: { enlargedPicture = $0 })
                     .environment(\.harklightSubmissionDisplay, submissionDisplay)
                     .environment(\.harklightDisplayedSeenStage, shownMorphStage[1])
+                    .environment(\.answerAttachments, answerAttachmentContext)
                     // While one answer is sending, the other controls step back.
                     .disabled(submissionDisplay.isSendingAny)
                 }
@@ -1633,7 +1658,7 @@ struct LiveRequestDetail: View {
     private var submitReplyButton: some View {
         Button {
             // While the send is in flight the button only shows its spinner.
-            guard !submissionIsSendingAnswer else { return }
+            guard !submissionIsSendingAnswer, localReplySession?.isPreparingAttachments != true else { return }
             let submitted: Bool
             if let fixtureStore {
                 let sent: Bool
@@ -1643,7 +1668,8 @@ struct LiveRequestDetail: View {
                                                                  selectionIsLocal: true)
                     } else {
                         sent = fixtureStore.sendSelectedAnswer(for: request.key,
-                                                               answerDraft: session.draft)
+                                                               answerDraft: session.draft,
+                                                               files: session.attachments)
                     }
                 } else {
                     sent = store.draft(for: request.key,
@@ -1662,7 +1688,8 @@ struct LiveRequestDetail: View {
                 } else {
                     submitted = store.submitFromUser(request.key,
                                                      answerDraft: session.draft,
-                                                     requestRevision: session.requestRevision)
+                                                     requestRevision: session.requestRevision,
+                                                     files: session.attachments)
                 }
                 guard submitted else {
                     endLocalReplyIfRequestChanged(session)

@@ -150,6 +150,9 @@ public struct APITerminal: Equatable, Codable, Sendable {
     public let answerID: ExactText?
     /// What the person chose on a UI/1 answer (`features.ui1_selections`).
     public var selections: [UI1Selection]? = nil
+    /// Files the person attached to the whole answer. Nil when the terminal
+    /// served no `files` key; optional so saved terminals stay readable.
+    public var files: [APIFileRef]? = nil
 
     public var isNoComment: Bool { answer?.kind == "no_comment" }
 }
@@ -557,6 +560,9 @@ extension APITerminal {
         speaker = try reader.optionalObject("speaker").map(APISpeaker.init)
         answerID = try reader.optionalString("answer_id")
         selections = UI1Selection.list(reader.raw("selections"))
+        if reader.raw("files") != nil {
+            files = try APIFileRef.list(reader.array("files"), "terminal.files")
+        }
     }
 }
 

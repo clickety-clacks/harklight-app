@@ -85,17 +85,21 @@ public struct SubmitIntent: Equatable, Sendable {
     /// Reply editors may commit their local values without retaining an
     /// editable draft alongside the durable submission.
     public let persistAnswerDraft: Bool
+    /// Files attached to the whole answer, beside its text or note.
+    public let files: [ConversationFile]
 
     public init(context: PortContext,
                 selector: BoundDocumentSelector,
                 intentID: UUID,
                 inputs: [TypedInputRecord],
-                persistAnswerDraft: Bool = true) {
+                persistAnswerDraft: Bool = true,
+                files: [ConversationFile] = []) {
         self.context = context
         self.selector = selector
         self.intentID = intentID
         self.inputs = inputs
         self.persistAnswerDraft = persistAnswerDraft
+        self.files = files
     }
 }
 
@@ -428,6 +432,9 @@ public struct PresentedRequest: Equatable, Sendable {
     /// The answer the terminal's selections describe, for every device's
     /// answered card. Nil when the terminal served none.
     public let answeredSelections: RequestDraft?
+    /// Files attached to the answer: the terminal's, or this device's own
+    /// answer's while the terminal serves none. Empty when there are none.
+    public let answerFiles: [ConversationFile]
 
     public var isResolved: Bool {
         lifecycleStatus != .open && lifecycleStatus != .pending
@@ -484,7 +491,9 @@ public struct PresentedRequest: Equatable, Sendable {
                 supersedesMessageIDs: [ExactText] = [],
                 supersededByMessageKeys: [RequestKey] = [],
                 choiceNotes: Bool = false,
-                ui1Selections: Bool = false, answeredSelections: RequestDraft? = nil) {
+                ui1Selections: Bool = false, answeredSelections: RequestDraft? = nil,
+                answerFiles: [ConversationFile] = []) {
+        self.answerFiles = answerFiles
         self.ui1Selections = ui1Selections
         self.answeredSelections = answeredSelections
         self.key = key
@@ -842,7 +851,8 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                       draft: draft,
                                       selector: intent.selector,
                                       context: profileContext,
-                                      persistAnswerDraft: intent.persistAnswerDraft)
+                                      persistAnswerDraft: intent.persistAnswerDraft,
+                                      files: intent.files)
         return receipt(stored, context: context)
     }
 
@@ -1637,7 +1647,9 @@ public final class AttentionDomainPort: @unchecked Sendable {
                                 choiceNotes: rules.choiceNotes,
                                 ui1Selections: rules.ui1Selections,
                                 answeredSelections: RequestDraft.answered(selections: remote?.selections,
-                                                                          projection: projection))
+                                                                          projection: projection),
+                                answerFiles: remote?.answerFiles?.map(ServerModelV2Projection.file)
+                                    ?? (submission ?? failedSubmission)?.attachedFiles ?? [])
     }
 
     private func acceptedOwnAnswer(for submission: Submission?,

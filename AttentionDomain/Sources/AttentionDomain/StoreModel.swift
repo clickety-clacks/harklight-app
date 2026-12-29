@@ -194,8 +194,13 @@ public struct Submission: Equatable, Codable, Sendable {
     public let contentFingerprint: String
     public var disposition: IntentDisposition
     public internal(set) var v2TerminalRefusal: V2AnswerTerminalRefusal? = nil
+    /// Files the person attached to this answer, retained locally until the
+    /// answer is sent. Nil for answers without files and for older receipts.
+    public internal(set) var files: [ConversationFile]? = nil
 
     public var isNoComment: Bool { answerKind == .noComment }
+    /// The attached files, empty when there are none.
+    public var attachedFiles: [ConversationFile] { files ?? [] }
 
     public var wireFrame: Data {
         Data((operation.jsonString + "\n").utf8)
@@ -652,6 +657,9 @@ public struct RemoteRequestState: Equatable, Codable, Sendable {
     /// What the person chose on a UI/1 answer, as the terminal serves it
     /// (`features.ui1_selections`). Nil when it served none.
     public var selections: [UI1Selection]?
+    /// Files attached to the terminal's answer, as the terminal serves them.
+    /// Nil when it served none; optional so saved account state stays readable.
+    public var answerFiles: [APIFileRef]?
 
     public init(state: TerminalState? = nil,
                 authorizedOriginAnswer: JSONValue? = nil,
@@ -664,8 +672,10 @@ public struct RemoteRequestState: Equatable, Codable, Sendable {
                 attentionTierOrigin: ExactText? = nil,
                 supersedesOriginTarget: RequestKey? = nil,
                 supersededByMessageKeys: [RequestKey]? = nil,
-                selections: [UI1Selection]? = nil) {
+                selections: [UI1Selection]? = nil,
+                answerFiles: [APIFileRef]? = nil) {
         self.selections = selections
+        self.answerFiles = answerFiles
         self.state = state
         self.authorizedOriginAnswer = authorizedOriginAnswer
         self.accountAnswerOutcome = accountAnswerOutcome
