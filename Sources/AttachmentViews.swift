@@ -18,6 +18,8 @@ struct ConversationAttachmentThumbnail: View {
 
     @State private var thumbnail: UIImage?
     @State private var loadedFile: ConversationFile?
+    /// The file the latest load is for; an older load's result is dropped.
+    @State private var wantedFile: ConversationFile?
 
     private var fileLabel: String {
         let ext = (file.name.rawValue as NSString).pathExtension
@@ -41,19 +43,27 @@ struct ConversationAttachmentThumbnail: View {
         .task(id: file) {
             let source = file
             let storage = storage
-            var bytes = await Task.detached(priority: .utility) { () -> Data? in
-                if case let .inline(bytes) = source.content { return bytes }
-                guard let url = try? storage?.cachedPreview(for: source) else { return nil as Data? }
-                return try? Data(contentsOf: url)
+            let loader = loader
+            wantedFile = source
+            // The load runs in its own task: SwiftUI can cancel this one
+            // without starting another for the same file (for example when a
+            // list above re-renders), and a cancelled download would leave
+            // the file label in place for good. Awaiting the result is not
+            // cancelled with it, so the finished image is always applied.
+            let image = await Task { @MainActor () -> UIImage? in
+                var bytes = await Task.detached(priority: .utility) { () -> Data? in
+                    if case let .inline(bytes) = source.content { return bytes }
+                    guard let url = try? storage?.cachedPreview(for: source) else { return nil as Data? }
+                    return try? Data(contentsOf: url)
+                }.value
+                if bytes == nil, let loader, source.isImage, let url = try? await loader(source) {
+                    bytes = await Task.detached(priority: .utility) { try? Data(contentsOf: url) }.value
+                }
+                guard let bytes else { return nil }
+                return await ConversationThumbnailCache.shared.image(for: bytes)
             }.value
-            if bytes == nil, let loader, source.isImage, let url = try? await loader(source) {
-                bytes = await Task.detached(priority: .utility) { try? Data(contentsOf: url) }.value
-            }
-            let image = if let bytes { await ConversationThumbnailCache.shared.image(for: bytes) } else { nil as UIImage? }
-            // SwiftUI can cancel this task without starting another for the
-            // same file, so a finished result is kept; `loadedFile` keeps it
-            // to the file it was made for. A cancelled miss changes nothing.
-            if Task.isCancelled && image == nil { return }
+            // A newer file may have taken this view's place meanwhile.
+            guard wantedFile == source else { return }
             thumbnail = image
             loadedFile = source
             previewAvailable(image != nil)
