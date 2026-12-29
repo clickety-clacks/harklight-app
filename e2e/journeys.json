@@ -139,7 +139,7 @@
         "test": "HarklightE2EUITests/IOS02AnswerTests/testEachAnswerShowsInRepliedAndReachesTheAgent"
       },
       {
-        "name": "IOS-02 answers carry pictures and files: Photos, Files and a pasted image; shown on the answered card; read and fetched by the agent",
+        "name": "IOS-02 answers carry pictures and files: Photos, Files and a pasted image, and a grouped answer with a file; shown on the answered card; read and fetched by the agent",
         "areas": [
           "answer",
           "files"
@@ -451,7 +451,7 @@
         "test": "HarklightE2EUITests/IOS02AnswerTests/testEachAnswerShowsInRepliedAndReachesTheAgent"
       },
       {
-        "name": "IOS-02 answers carry pictures and files: Photos, Files and a pasted image; shown on the answered card; read and fetched by the agent",
+        "name": "IOS-02 answers carry pictures and files: Photos, Files and a pasted image, and a grouped answer with a file; shown on the answered card; read and fetched by the agent",
         "areas": [
           "answer",
           "files"

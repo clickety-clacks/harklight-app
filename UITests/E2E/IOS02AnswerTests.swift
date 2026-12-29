@@ -122,6 +122,12 @@ final class IOS02AnswerTests: XCTestCase {
                                     extra: ["--choice", "Proceed", "--choice", "Defer"])
         let other = try agent.send("request", title: "IOS-02 reply with a file",
                                    extra: ["--choice", "Proceed", "--choice", "Defer"])
+        let groupsFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ios02-groups-\(driver.run.suffix(6)).json")
+        try Data(#"[{"id":"day","question":"Which day?","choices":[{"id":"tue","label":"Tuesday"},{"id":"wed","label":"Wednesday"}]},{"id":"place","question":"Where?","choices":[{"id":"park","label":"Park"},{"id":"office","label":"Office"}]}]"#.utf8)
+            .write(to: groupsFile)
+        let grouped = try agent.send("request", title: "IOS-02 grouped answer with a file",
+                                     extra: ["--choice-groups-json", groupsFile.path])
         let fileName = "ios02-\(driver.run.suffix(6)).txt"
         let fileText = "Notes for the reply \(driver.run)\n"
         try driver.addToSimulator(photo: ".github/review-assets/accessibility-after-393.png",
@@ -168,6 +174,24 @@ final class IOS02AnswerTests: XCTestCase {
         phone.attachScreen("reply-with-file")
         try finish(phone)
 
+        // A grouped answer: a note on one question, a file for the whole answer.
+        try phone.open(titled: grouped.title)
+        let groupedNote = "Morning works \(driver.run)"
+        phone.tapScrolling(groupChoice("day", "Tuesday", in: app))
+        let dayNote = app.textFields.matching(NSPredicate(format: "identifier BEGINSWITH %@", "request-choice-note-"))
+            .firstMatch
+        XCTAssertTrue(dayNote.waitForExistence(timeout: 10), "a grouped choice takes a note")
+        dayNote.tap()
+        dayNote.typeText(groupedNote)
+        XCTAssertEqual(app.buttons.matching(identifier: "request-attach").count, 1,
+                       "one Attach for the whole grouped answer")
+        try attach("request-attach-files", phone)
+        try pickFile(fileName, in: app, phone: phone)
+        try eventually("the picked file joins the grouped answer") { drafts.count == 1 }
+        phone.tapScrolling(groupChoice("place", "Park", in: app))
+        phone.attachScreen("grouped-answer-with-file")
+        try finish(phone)
+
         // Each answered card shows its files.
         for (sent, count, words) in [(choice, 2, note), (other, 1, otherText)] {
             try phone.open(titled: sent.title, tab: "Replied")
@@ -190,6 +214,17 @@ final class IOS02AnswerTests: XCTestCase {
             }
             phone.attachScreen("answered-\(sent.title)")
         }
+
+        try phone.open(titled: grouped.title, tab: "Replied")
+        XCTAssertTrue(app.descendants(matching: .any)["request-answered"].firstMatch
+            .waitForExistence(timeout: E2EApp.timeout), "the grouped request shows as answered")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", groupedNote))
+            .firstMatch.exists, "the grouped answered card shows its note")
+        let groupedFiles = app.descendants(matching: .any)["request-account-answer-files"].firstMatch
+        XCTAssertTrue(groupedFiles.waitForExistence(timeout: E2EApp.timeout), "the grouped answered card shows its file")
+        XCTAssertTrue(groupedFiles.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", fileName))
+            .firstMatch.exists, "the grouped answer's file shows with its name")
+        phone.attachScreen("answered-grouped")
 
         // The agent reads the files on each answer and fetches the file intact.
         let pictures = try agentFiles(agent, choice)
@@ -215,6 +250,25 @@ final class IOS02AnswerTests: XCTestCase {
         let fetchedPicture = try agent.run(["file-get", "--file-id", picture,
                                             "--output", "/tmp/harklight-e2e-\(driver.run)-picture"])
         XCTAssertEqual(fetchedPicture.status, 0, "the agent fetches a picture: \(fetchedPicture.stderr.suffix(300))")
+
+        let groupedAnswer = try agentFiles(agent, grouped)
+        let outcome = try XCTUnwrap(groupedAnswer.terminal["outcome"] as? [String: Any])
+        XCTAssertEqual(outcome["kind"] as? String, "groups", "the agent reads one answer per question")
+        let outcomeText = String(decoding: try JSONSerialization.data(withJSONObject: outcome), as: UTF8.self)
+        XCTAssertTrue(outcomeText.contains(groupedNote), "the grouped note reaches the agent: \(outcomeText)")
+        XCTAssertEqual(groupedAnswer.files.count, 1)
+        let groupedFile = try XCTUnwrap(groupedAnswer.files.first)
+        XCTAssertEqual(groupedFile["name"] as? String, fileName)
+        XCTAssertEqual(groupedFile["sha256"] as? String, digest)
+        let fetchedGrouped = try agent.run(["file-get", "--file-id", try XCTUnwrap(groupedFile["file_id"] as? String),
+                                            "--output", "/tmp/harklight-e2e-\(driver.run)-grouped-\(fileName)"])
+        XCTAssertEqual(fetchedGrouped.status, 0, "the agent fetches the grouped answer's file: \(fetchedGrouped.stderr.suffix(300))")
+    }
+
+    /// A choice under one question of a grouped request.
+    private func groupChoice(_ group: String, _ label: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+                                         "request-group-\(group)-choice-", label)).firstMatch
     }
 
     private func attach(_ source: String, _ phone: E2EApp) throws {
