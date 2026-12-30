@@ -6,7 +6,9 @@ import XCTest
 /// each shows in Replied, and the agent reads exactly what was given. Answers
 /// carry pictures and files: picked from Photos and Files or pasted into the
 /// note, shown on the answered card, read and fetched by the agent (areas:
-/// answer, files).
+/// answer, files). The App Store review prompt is asked for right after the
+/// third Request answer is confirmed, not before and not for Seen, and a
+/// relaunch onto that answered history does not ask.
 @MainActor
 final class IOS02AnswerTests: XCTestCase {
     override func setUp() {
@@ -22,9 +24,12 @@ final class IOS02AnswerTests: XCTestCase {
         let noComment = try agent.send("request", title: "IOS-02 no comment", extra: ["--choice", "Proceed"])
 
         let phone = E2EApp()
+        // Stands in for the review sheet and starts with nothing counted.
+        phone.app.launchEnvironment["HARKLIGHT_TEST_REVIEW_PROMPT_PROBE"] = "1"
         phone.launch()
         try phone.join(driver: driver, invitation: try driver.invitation(), deviceName: "IOS-02 \(driver.run)")
         let app = phone.app
+        try expectReviewPrompt(app, answers: 0, requests: 0, "nothing is counted before an answer")
 
         // A choice, with a note when the Server offers notes.
         try phone.open(titled: choice.title)
@@ -38,6 +43,7 @@ final class IOS02AnswerTests: XCTestCase {
             noteField.typeText(note)
         }
         try finish(phone)
+        try expectReviewPrompt(app, answers: 1, requests: 0, "the first answer is counted and does not ask for a review")
 
         // Other: the sender's reply, written in the app.
         try phone.open(titled: other.title)
@@ -49,6 +55,7 @@ final class IOS02AnswerTests: XCTestCase {
         let otherText = "Neither, wait \(driver.run)"
         editor.typeText(otherText)
         try finish(phone)
+        try expectReviewPrompt(app, answers: 2, requests: 0, "the second answer is counted and does not ask for a review")
 
         // The older Server calls the FYI answer Seen; the newer one calls it Acknowledge.
         try phone.open(titled: fyi.title)
@@ -67,7 +74,10 @@ final class IOS02AnswerTests: XCTestCase {
             noCommentChoice.tap()
             return false
         }
+        XCTAssertEqual(reviewPrompt(app).label, "answers=2;requests=0",
+                       "Seen is not counted, and nothing asks for a review before the third answer")
         try finish(phone)
+        try expectReviewPrompt(app, answers: 3, requests: 1, "the third answer asks for a review once")
 
         // Each shows in Replied, confirmed by the Server.
         for (sent, mark) in [(choice, "request-answered"), (other, "request-answered"),
@@ -105,6 +115,30 @@ final class IOS02AnswerTests: XCTestCase {
         try agentSees(agent, other, ["kind": "reply", "text": otherText])
         try agentSees(agent, noComment, ["kind": "no_comment"])
         try agentSees(agent, fyi, ["kind": fyiOutcome])
+        // With every answer confirmed, Seen still did not count and the review was asked for once.
+        XCTAssertEqual(reviewPrompt(app).label, "answers=3;requests=1", "the review is asked for once")
+
+        // A relaunch that starts counting afresh onto this answered history
+        // does not count it and does not ask.
+        app.terminate()
+        phone.launch()
+        XCTAssertTrue(phone.inboxReady.waitForExistence(timeout: 60), "the relaunched app opens its inbox")
+        try phone.open(titled: noComment.title, tab: "Replied")
+        XCTAssertTrue(app.descendants(matching: .any)["request-no-comment-status"].firstMatch
+            .waitForExistence(timeout: E2EApp.timeout), "the relaunched app shows the answered history")
+        XCTAssertEqual(reviewPrompt(app).label, "answers=0;requests=0",
+                       "answered history at launch is not counted and does not ask for a review")
+    }
+
+    private func reviewPrompt(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["review-prompt-probe"].firstMatch
+    }
+
+    private func expectReviewPrompt(_ app: XCUIApplication, answers: Int, requests: Int, _ what: String) throws {
+        let probe = reviewPrompt(app)
+        let expected = "answers=\(answers);requests=\(requests)"
+        try eventually(what) { probe.exists && probe.label == expected }
+        XCTAssertEqual(probe.label, expected, what)
     }
 
     /// A choice's note takes a picture from Photos and a pasted image; a written

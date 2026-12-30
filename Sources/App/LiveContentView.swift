@@ -257,8 +257,14 @@ struct LiveContentView: View {
                 let versionKey = "appReview.lastPromptedVersion"
                 guard defaults.string(forKey: versionKey) != version else { return }
                 defaults.set(version, forKey: versionKey)
+                #if DEBUG
+                if ReviewPromptTestProbe.shared.recordRequest() { return }
+                #endif
                 requestReview()
             }
+            #if DEBUG
+            .reviewPromptTestProbe()
+            #endif
             .onChange(of: scenePhase) { _, phase in
                 NativeFocusReporter.shared.scenePhaseChanged(phase)
                 NativePushedViewCoordinator.shared.scenePhaseChanged(phase)
