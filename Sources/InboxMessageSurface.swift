@@ -45,14 +45,15 @@ struct InboxCardContext {
     }
 }
 
-/// A request to scroll the message card to a grouped question.
-struct GroupScrollRequest: Equatable {
-    let groupID: String
-    let serial: Int
-}
+/// A request to scroll the message card to its answer controls.
+struct AnswerScrollRequest: Equatable {
+    enum Target: Hashable {
+        case answerSection
+        case question(String)
+    }
 
-extension GroupScrollRequest {
-    static func anchorID(_ groupID: String) -> String { "group-question-anchor:" + groupID }
+    let target: Target
+    let serial: Int
 }
 
 /// Native scroll and toolbar host shared by admitted messages and local examples.
@@ -60,7 +61,7 @@ extension GroupScrollRequest {
 struct MessageCardSurface<Content: View>: View {
     let context: InboxCardContext
     let replyEditorIsOpen: Bool
-    var scrollRequest: GroupScrollRequest? = nil
+    var scrollRequest: AnswerScrollRequest? = nil
     private let onDownwardContentSwipe: () -> Void
     private let content: () -> Content
     @Environment(\.colorScheme) private var colorScheme
@@ -72,7 +73,7 @@ struct MessageCardSurface<Content: View>: View {
 
     init(context: InboxCardContext,
          replyEditorIsOpen: Bool,
-         scrollRequest: GroupScrollRequest? = nil,
+         scrollRequest: AnswerScrollRequest? = nil,
          onDownwardContentSwipe: @escaping () -> Void = {},
          @ViewBuilder content: @escaping () -> Content) {
         self.context = context
@@ -104,7 +105,7 @@ struct MessageCardSurface<Content: View>: View {
             .onChange(of: scrollRequest) { _, request in
                 guard let request else { return }
                 withAnimation(.smooth(duration: 0.35)) {
-                    proxy.scrollTo(GroupScrollRequest.anchorID(request.groupID), anchor: .top)
+                    proxy.scrollTo(request.target, anchor: .top)
                 }
             }
             .accessibilityIdentifier("message-card-scroll")

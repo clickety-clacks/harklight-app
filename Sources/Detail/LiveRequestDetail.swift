@@ -56,9 +56,7 @@ struct LiveRequestDetail: View {
         var activeReplyEditor: ReplyEditorTarget? = nil
         var replyDraftSession: ReplyEditorDraftSession? = nil
         var localReplyEditingActive: Bool = false
-        /// The question the checkmark last scrolled to, and the pending scroll.
-        var lastGroupScrollID: String? = nil
-        var groupScrollRequest: GroupScrollRequest? = nil
+        var answerScrollRequest: AnswerScrollRequest? = nil
         var storePresentationSnapshot: StorePresentationSnapshot
     }
 
@@ -746,7 +744,7 @@ struct LiveRequestDetail: View {
         } else {
             locallyValid = canAnswer
         }
-        guard locallyValid, groupedQuestionsAnswered,
+        guard locallyValid, firstUnansweredQuestion == nil,
               localReplySession?.isPreparingAttachments != true else { return false }
         return canReachServerForAnswer
     }
@@ -756,40 +754,25 @@ struct LiveRequestDetail: View {
         return store.canSendToCurrentServer
     }
 
-    /// A grouped request is sent only once every question has an answer: a
-    /// picked choice, or Other with text. No comment needs none.
-    private var groupedQuestionsAnswered: Bool {
-        unansweredGroupIDs.isEmpty
-    }
-
-    /// The questions still needing an answer, in order.
-    private var unansweredGroupIDs: [String] {
-        guard case let .groups(groups) = request.projection, !noCommentSelected else { return [] }
-        let draft = localReplySession?.draft
+    private var answerDraft: RequestDraft {
+        localReplySession?.draft
             ?? store.draft(for: request.key, revision: request.requestRevision)
             ?? request.draft
-        return groups.filter { !$0.isAnswered(by: draft.inputs[$0.id]) }.map(\.id.rawValue)
     }
 
-    /// True when the only thing keeping the checkmark from sending is a
-    /// grouped question still without an answer.
-    private var onlyUnansweredGroupsBlockSubmit: Bool {
-        guard !unansweredGroupIDs.isEmpty else { return false }
-        let locallyValid = localReplySession?.canSubmitFromSnapshot ?? canAnswer
-        return locallyValid && canReachServerForAnswer
+    private var firstUnansweredQuestion: String? {
+        guard case let .groups(groups) = request.projection, !noCommentSelected else { return nil }
+        let draft = answerDraft
+        return groups.first { !$0.isAnswered(by: draft.inputs[$0.id]) }?.id.rawValue
     }
 
-    /// Scrolls to the next unanswered question after the one last shown,
-    /// wrapping to the first unanswered one.
-    private func scrollToNextUnansweredGroup() {
-        let unanswered = unansweredGroupIDs
-        guard !unanswered.isEmpty, case let .groups(groups) = request.projection else { return }
-        let order = groups.map(\.id.rawValue)
-        let lastIndex = detailState.lastGroupScrollID.flatMap { order.firstIndex(of: $0) } ?? -1
-        let target = unanswered.first { (order.firstIndex(of: $0) ?? -1) > lastIndex } ?? unanswered[0]
-        detailState.lastGroupScrollID = target
-        let serial = (detailState.groupScrollRequest?.serial ?? 0) + 1
-        detailState.groupScrollRequest = GroupScrollRequest(groupID: target, serial: serial)
+    private var unansweredScrollTarget: AnswerScrollRequest.Target? {
+        guard request.messageType == nil || request.messageType == .request,
+              !controlsReadOnly, !noCommentSelected else { return nil }
+        if case .groups = request.projection {
+            return firstUnansweredQuestion.map { .question($0) }
+        }
+        return store.isAnswerIncomplete(for: request, draft: answerDraft) ? .answerSection : nil
     }
 
     private var canOfferNoComment: Bool {
@@ -994,7 +977,7 @@ struct LiveRequestDetail: View {
     var body: some View {
         MessageCardSurface(context: context,
                            replyEditorIsOpen: activeReplyEditor != nil || focusedReplyActionID != nil,
-                           scrollRequest: detailState.groupScrollRequest,
+                           scrollRequest: detailState.answerScrollRequest,
                            onDownwardContentSwipe: {
                                focusedReplyActionID = nil
                            }) {
@@ -1182,6 +1165,7 @@ struct LiveRequestDetail: View {
                     .environment(\.harklightSubmissionDisplay, submissionDisplay)
                     .environment(\.harklightDisplayedSeenStage, shownMorphStage[1])
                     .environment(\.answerAttachments, answerAttachmentContext)
+                    .id(AnswerScrollRequest.Target.answerSection)
                     // While one answer is sending, the other controls step back.
                     .disabled(submissionDisplay.isSendingAny)
                 }
@@ -1656,9 +1640,21 @@ struct LiveRequestDetail: View {
     }
 
     private var submitReplyButton: some View {
-        Button {
+        let scrollTarget = submissionIsSendingAnswer ? nil : unansweredScrollTarget
+        let canSend = isEditingLocalReply
+            ? canSubmitCurrentAnswer
+            : (fixtureStore.map { $0.canSend(for: request.key) } ?? canSubmitCurrentAnswer)
+        let palette = HarklightDesignSystem.palette(for: colorScheme)
+
+        return Button {
             // While the send is in flight the button only shows its spinner.
-            guard !submissionIsSendingAnswer, localReplySession?.isPreparingAttachments != true else { return }
+            guard !submissionIsSendingAnswer else { return }
+            if let scrollTarget {
+                let serial = (detailState.answerScrollRequest?.serial ?? 0) + 1
+                detailState.answerScrollRequest = AnswerScrollRequest(target: scrollTarget, serial: serial)
+                return
+            }
+            guard canSend, localReplySession?.isPreparingAttachments != true else { return }
             let submitted: Bool
             if let fixtureStore {
                 let sent: Bool
@@ -1709,32 +1705,20 @@ struct LiveRequestDetail: View {
             if submissionIsSendingAnswer {
                 // The send itself spins until the server answers.
                 SubmissionStatusMark(state: .sending,
-                                     tint: HarklightDesignSystem.palette(for: colorScheme).onInverse)
+                                     tint: palette.onInverse)
             } else {
                 Label(submitLabel, systemImage: "checkmark")
                     .labelStyle(.iconOnly)
-                    .foregroundStyle(HarklightDesignSystem.palette(for: colorScheme).onInverse)
+                    .foregroundStyle(scrollTarget == nil ? palette.onInverse : palette.secondary)
             }
         }
         .buttonStyle(.glassProminent)
-        .tint(HarklightDesignSystem.palette(for: colorScheme).inverse)
-        // Not disabled while sending: a disabled button turns grey and its
-        // spinner disappears against it. A tap does nothing meanwhile.
-        .disabled(!submissionIsSendingAnswer && (isEditingLocalReply
-                  ? !canSubmitCurrentAnswer
-                  : (fixtureStore.map { !$0.canSend(for: request.key) } ?? !canSubmitCurrentAnswer)))
+        .tint(scrollTarget == nil ? palette.inverse : palette.fieldLine)
+        // Keep the incomplete checkmark muted but tappable for scrolling.
+        // While sending, leave the spinner visible and ignore taps.
+        .disabled(!submissionIsSendingAnswer && !canSend && scrollTarget == nil)
         .accessibilityLabel(submissionIsSendingAnswer ? Text("Sending") : Text(submitLabel))
         .accessibilityIdentifier("request-finish")
-        // Looks as it does now, but while grouped questions are unanswered a
-        // tap scrolls to the next one instead of doing nothing.
-        .overlay {
-            if !submissionIsSendingAnswer, onlyUnansweredGroupsBlockSubmit {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture { scrollToNextUnansweredGroup() }
-                    .accessibilityHidden(true)
-            }
-        }
     }
 
     private var submissionIsSendingAnswer: Bool {

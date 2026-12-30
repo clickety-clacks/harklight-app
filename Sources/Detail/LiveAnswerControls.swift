@@ -1232,7 +1232,7 @@ struct LiveChoiceGroupsView: View {
                         .foregroundStyle(detailColors.text)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("request-group-\(group.id.rawValue)-question")
-                        .id(GroupScrollRequest.anchorID(group.id.rawValue))
+                        .id(AnswerScrollRequest.Target.question(group.id.rawValue))
                     if hideAnswerControls {
                         ForEach(group.actions, id: \.id) { action in
                             Text(title(for: action, in: group))

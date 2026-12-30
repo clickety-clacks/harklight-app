@@ -2970,17 +2970,7 @@ final class LivePresentationStore {
 
         let records = try typedInputs(for: inspected, draft: answerDraft,
                                       explicitCompatibilityAction: explicitCompatibilityAction)
-        let hasAnswerContent = records.contains { record in
-            switch record {
-            case let .responseText(_, _, text), let .text(_, text), let .compatibilityText(_, text):
-                // Whitespace-only text is as incomplete as empty text; real text
-                // still goes out exactly as typed, surrounding spaces included.
-                return text.rawValue.contains { !$0.isWhitespace }
-            case .responseValue, .responseNote, .point, .compatibilityValue, .compatibilityChoiceNote:
-                return true
-            }
-        }
-        guard hasAnswerContent else { throw LiveReplyError.incomplete }
+        guard Self.hasAnswerContent(records) else { throw LiveReplyError.incomplete }
 
         if answerDraftOverride == nil {
             try persistPendingDraft(for: bufferKey)
@@ -3418,6 +3408,29 @@ final class LivePresentationStore {
             throw LiveReplyError.notOpen
         }
         return request
+    }
+
+    func isAnswerIncomplete(for request: PresentedRequest, draft: RequestDraft) -> Bool {
+        do {
+            return !Self.hasAnswerContent(try typedInputs(for: request, draft: draft))
+        } catch LiveReplyError.incomplete {
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private nonisolated static func hasAnswerContent(_ records: [TypedInputRecord]) -> Bool {
+        records.contains { record in
+            switch record {
+            case let .responseText(_, _, text), let .text(_, text), let .compatibilityText(_, text):
+                // Whitespace-only text is as incomplete as empty text; real text
+                // still goes out exactly as typed, surrounding spaces included.
+                return text.rawValue.contains { !$0.isWhitespace }
+            case .responseValue, .responseNote, .point, .compatibilityValue, .compatibilityChoiceNote:
+                return true
+            }
+        }
     }
 
     private func typedInputs(for request: PresentedRequest,
