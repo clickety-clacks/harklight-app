@@ -1740,6 +1740,44 @@ final class HarklightUITests: XCTestCase {
         XCTAssertFalse(app.buttons["fixture-outcome-menu"].exists,
                         "Fixture outcomes are available only after an answer enters Pending.")
 
+        // Unanswered, the checkmark sends nothing: it brings the answer
+        // controls back into view from further down the card.
+        let pointSurface = app.descendants(matching: .any)["request-point-location"]
+        let cardScroll = app.scrollViews["message-card-scroll"]
+        XCTAssertTrue(pointSurface.waitForExistence(timeout: 5), app.debugDescription)
+        // Pan along the card's edge, clear of the floor plan, which takes drags as points.
+        for _ in 0..<8 where pointSurface.frame.minY >= cardScroll.frame.minY {
+            let start = cardScroll.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.82))
+            let end = cardScroll.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.28))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+        }
+        let scrolledAway = pointSurface.frame.minY < cardScroll.frame.minY
+        attachScreenshot("Request scrolled past its answer controls", from: app)
+        XCTAssertFalse(app.staticTexts["request-point-value-location"].exists,
+                       "Scrolling the card set no point: the Request is still unanswered.")
+        let unansweredFinish = app.buttons["request-finish"]
+        XCTAssertTrue(unansweredFinish.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(unansweredFinish.isEnabled,
+                      "The unanswered checkmark keeps its muted look but can be tapped.")
+        unansweredFinish.tap()
+        func answerTopInView() -> Bool {
+            cardScroll.frame.contains(CGPoint(x: pointSurface.frame.midX, y: pointSurface.frame.minY + 1))
+        }
+        let scrollDeadline = Date().addingTimeInterval(5)
+        while !answerTopInView() && Date() < scrollDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertTrue(answerTopInView(),
+                      "The checkmark scrolls the card to the answer controls"
+                      + (scrolledAway ? " after the card was scrolled past them." : ".")
+                      + "\n\(app.debugDescription)")
+        attachScreenshot("Unanswered checkmark scrolled to the answer controls", from: app)
+        XCTAssertTrue(cardScroll.exists, "An unanswered checkmark keeps the Request open.")
+        XCTAssertNotEqual(unansweredFinish.label, "Sending", "An unanswered checkmark sends nothing.")
+        XCTAssertFalse(app.buttons["fixture-outcome-menu"].exists,
+                       "Nothing entered Pending: no answer was sent.")
+        XCTAssertFalse(app.staticTexts["request-lifecycle-status"].exists)
+
         let centerPoint = setFacilitiesPoint(in: app, x: 500, y: 500)
         openRequestDetails(in: app)
         XCTAssertTrue(app.staticTexts["Sender: fixture:Facilities"].waitForExistence(timeout: 5))

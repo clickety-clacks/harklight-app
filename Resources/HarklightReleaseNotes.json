@@ -1567,6 +1567,12 @@
           "symbol": "text.bubble",
           "title": "Sent messages stay steady as they deliver",
           "detail": "A message you sent no longer shifts slightly when “Waiting to send” changes to its delivery status."
+        },
+        {
+          "id": "request-checkmark-scroll",
+          "symbol": "checkmark",
+          "title": "Jump to the answer in a Request",
+          "detail": "Tap the checkmark before answering to scroll to the answer controls. In a Request with several questions, it takes you to the first unanswered question."
         }
       ]
     }

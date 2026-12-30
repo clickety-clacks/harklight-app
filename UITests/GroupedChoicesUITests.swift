@@ -3,7 +3,8 @@ import XCTest
 
 /// A grouped request (`attention-client.choice-groups/1`) against the offline
 /// fixtures: each question with its own choices and Other, a note on a picked
-/// choice, the send checkmark only once every question is answered, and the
+/// choice, the send checkmark sending only once every question is answered
+/// (before that a tap scrolls to the first unanswered question), and the
 /// answered card showing each question's answer. Runs on iPhone and iPad.
 @MainActor
 final class GroupedChoicesUITests: XCTestCase {
@@ -47,6 +48,17 @@ final class GroupedChoicesUITests: XCTestCase {
         }
     }
 
+    /// Taps the checkmark while a question is unanswered: the Request stays
+    /// open and nothing is sent.
+    private func assertCheckmarkSendsNothing(_ finish: XCUIElement, in app: XCUIApplication,
+                                             _ message: String) {
+        XCTAssertTrue(finish.isEnabled, "The muted checkmark can still be tapped. \(message)")
+        finish.tap()
+        XCTAssertTrue(app.scrollViews["message-card-scroll"].exists, "The Request stays open. \(message)")
+        XCTAssertNotEqual(finish.label, "Sending", "Nothing was sent. \(message)")
+        XCTAssertFalse(element("fixture-outcome-menu", in: app).exists, "Nothing was sent. \(message)")
+    }
+
     func testEveryQuestionMustBeAnsweredBeforeSending() {
         let app = launch()
         openGroupedRequest(in: app)
@@ -72,66 +84,76 @@ final class GroupedChoicesUITests: XCTestCase {
 
         let finish = app.buttons["request-finish"]
         XCTAssertTrue(finish.exists, app.debugDescription)
-        XCTAssertFalse(finish.isEnabled, "Nothing is answered yet.")
+        assertCheckmarkSendsNothing(finish, in: app, "Nothing is answered yet.")
 
         tuesday.tap()
         let dayNote = app.textFields["request-choice-note-day-tue"]
         XCTAssertTrue(dayNote.waitForExistence(timeout: 5), "A picked choice takes a note.\n\(app.debugDescription)")
-        XCTAssertFalse(finish.isEnabled, "One question is still unanswered.")
         dayNote.tap()
         dayNote.typeText("Morning if possible")
+        assertCheckmarkSendsNothing(finish, in: app, "One question is still unanswered.")
 
         scrollTo(placeOther, in: app)
         placeOther.tap()
         let editor = app.textViews["request-input-place-response"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5), "Other opens its text field.\n\(app.debugDescription)")
-        XCTAssertFalse(finish.isEnabled, "Other needs text to answer its question.")
+        assertCheckmarkSendsNothing(finish, in: app, "Other needs text to answer its question.")
+        XCTAssertTrue(placeQuestion.waitForHittable(timeout: 5),
+                      "Other without text leaves Where unanswered, so the tap shows it.\n\(app.debugDescription)")
+        editor.tap()
         editor.typeText("The library meeting room")
         capture("grouped-answered-draft")
         XCTAssertTrue(finish.waitForEnabled(timeout: 5), "Every question is answered.\n\(app.debugDescription)")
     }
 
-    /// With questions unanswered the checkmark still looks unavailable but a
-    /// tap scrolls to the next unanswered question, wrapping to the first, and
-    /// sends nothing. Once every question is answered the tap sends.
-    func testCheckmarkScrollsToNextUnansweredQuestionThenSends() {
+    /// With questions unanswered the checkmark keeps its muted look, but a tap
+    /// scrolls the card to the first unanswered question and sends nothing.
+    /// Once every question is answered the tap sends.
+    func testCheckmarkScrollsToFirstUnansweredQuestionThenSends() {
         let app = launch()
         openGroupedRequest(in: app)
         let dayQuestion = element("request-group-day-question", in: app)
         let placeQuestion = element("request-group-place-question", in: app)
         let finish = app.buttons["request-finish"]
         XCTAssertTrue(finish.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(finish.isEnabled, "The checkmark keeps its unavailable look.")
+        XCTAssertTrue(finish.isEnabled, "The muted checkmark can still be tapped.")
 
-        // Nothing answered: the first question is the next to answer.
+        // Nothing answered, card scrolled down past the questions: the tap
+        // brings the first question back into view.
+        let park = app.buttons["request-group-place-choice-park"]
+        scrollTo(park, in: app)
+        app.scrollViews["message-card-scroll"].swipeUp()
+        capture("grouped-scrolled-past-questions")
         finish.tap()
-        XCTAssertTrue(dayQuestion.isHittable, "A tap shows the first unanswered question.\n\(app.debugDescription)")
+        XCTAssertTrue(dayQuestion.waitForHittable(timeout: 5),
+                      "A tap shows the first unanswered question.\n\(app.debugDescription)")
         XCTAssertFalse(element("fixture-outcome-menu", in: app).exists, "Nothing was sent.")
-        XCTAssertFalse(finish.isEnabled)
+        XCTAssertNotEqual(finish.label, "Sending", "Nothing was sent.")
 
-        // Day answered: the tap scrolls down to the Where question.
+        // Day answered: the first unanswered question is now Where.
         let tuesday = app.buttons["request-group-day-choice-tue"]
         tuesday.tap()
         let dayNote = app.textFields["request-choice-note-day-tue"]
         XCTAssertTrue(dayNote.waitForExistence(timeout: 5), app.debugDescription)
         let before = placeQuestion.frame.minY
         finish.tap()
-        XCTAssertTrue(placeQuestion.isHittable, "A tap shows the next unanswered question.\n\(app.debugDescription)")
+        XCTAssertTrue(placeQuestion.waitForHittable(timeout: 5),
+                      "A tap shows the first unanswered question.\n\(app.debugDescription)")
         XCTAssertLessThanOrEqual(placeQuestion.frame.minY, before, "The card scrolled toward the question.")
         capture("grouped-checkmark-scrolled-to-next")
         XCTAssertFalse(element("fixture-outcome-menu", in: app).exists, "Nothing was sent.")
 
-        // Wrap: with only Where answered, the tap returns to Day.
+        // With only Where answered, the tap goes back up to Day.
         app.terminate()
         let again = launch()
         openGroupedRequest(in: again)
-        let park = again.buttons["request-group-place-choice-park"]
-        scrollTo(park, in: again)
-        park.tap()
+        let parkAgain = again.buttons["request-group-place-choice-park"]
+        scrollTo(parkAgain, in: again)
+        parkAgain.tap()
         let finishAgain = again.buttons["request-finish"]
         finishAgain.tap()
         XCTAssertTrue(element("request-group-day-question", in: again).waitForHittable(timeout: 5),
-                      "Wraps to the first unanswered question.\n\(again.debugDescription)")
+                      "Scrolls back up to the first unanswered question.\n\(again.debugDescription)")
         XCTAssertFalse(element("fixture-outcome-menu", in: again).exists, "Nothing was sent.")
 
         // Everything answered: the tap sends as before.
