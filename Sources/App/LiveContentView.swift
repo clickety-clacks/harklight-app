@@ -97,6 +97,10 @@ struct LiveContentView: View {
         return { await launch.retryPendingNotification() }
     }
 
+    private var canPresentPendingReview: Bool {
+        store.reachedReviewPromptMilestone && scenePhase == .active && !replyEditorFocused
+    }
+
     var body: some View {
         let failureKey = launch?.foregroundConnectFailureKey
         let diagnostic = launch?.foregroundConnectDiagnostic
@@ -250,8 +254,8 @@ struct LiveContentView: View {
                     NativePushedViewCoordinator.shared.setApplyHandler(nil)
                 }
             }
-            .onChange(of: store.reachedReviewPromptMilestone) { _, reachedMilestone in
-                guard reachedMilestone, scenePhase == .active, !replyEditorFocused,
+            .onChange(of: canPresentPendingReview, initial: true) { _, canPresent in
+                guard canPresent,
                       let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
                 else { return }
                 let defaults = UserDefaults.standard

@@ -1470,7 +1470,7 @@
           "id": "app-store-review-prompt",
           "symbol": "star",
           "title": "Rate Harklight in the App Store",
-          "detail": "Once Harklight delivers your third request answer, iOS may invite you to rate the app."
+          "detail": "iOS may invite you to rate Harklight after your third request answer is delivered."
         },
         {
           "id": "inline-html-messages",
