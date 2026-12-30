@@ -3557,8 +3557,10 @@ final class LivePresentationStore {
     private func recordAcceptedRequests(since previousPhases: [RequestKey: SubmissionControlPhase]) {
         guard permitsDelivery, !isReadOnly else { return }
         let accepted = submissionPhases.compactMap { key, phase -> RequestKey? in
+            // Only a locally pending operation can advance the review count.
             guard phase.phase == .confirmed, phase.kind != .seen,
-                  previousPhases[key]?.phase != .confirmed,
+                  let previous = previousPhases[key], previous.phase == .sending,
+                  previous.operationID == phase.operationID,
                   let request = requestsByKey[key],
                   request.messageType != .fyi, request.messageType != .progress,
                   !request.usesProgressControls,
