@@ -173,7 +173,7 @@ struct InboxThreadList: View {
             Section {
                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                     let gap = entryGap(for: entry, after: index > 0 ? entries[index - 1] : nil)
-                    let anchor: CGFloat = entry.isAsk ? 10 : 24
+                    let anchor: CGFloat = entry.isAsk ? 8 : 24
                     entryContent(entry)
                         .padding(.top, gap)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -233,15 +233,15 @@ struct InboxThreadList: View {
             Text(verbatim: ask.rawValue)
                 .harklightType(.threadAsk)
                 .foregroundStyle(palette.text)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("inbox-thread-ask")
                 .padding(.bottom, 9)
                 .overlay(alignment: .topLeading) {
                     Circle().fill(palette.text)
                         .frame(width: 6, height: 6)
-                        .offset(x: -18.5, y: 7)
+                        .offset(x: -18.5, y: 5)
                         .accessibilityHidden(true)
                 }
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("inbox-thread-ask")
         case let .message(row):
             InboxThreadMessageRow(row: row, isCurrent: selected == .request(row.key)) {
                 open(row.key)
