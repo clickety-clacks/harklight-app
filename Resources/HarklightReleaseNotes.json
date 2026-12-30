@@ -1467,6 +1467,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "thread-calmer-type",
+          "symbol": "textformat.size",
+          "title": "Threads are calmer to read",
+          "detail": "A thread’s title, headings and message cards use smaller, lighter type, so more of the thread fits on screen."
+        },
+        {
           "id": "app-store-review-prompt",
           "symbol": "star",
           "title": "Rate Harklight in the App Store",

@@ -135,6 +135,8 @@ CI (`ci_scripts/check_type_tints.py`) checks, per mode, that every pair of tints
 
 Headings use Fraunces, the site's serif. Everything else uses the system font. Sizes are at the default text size.
 
+The thread view has its own roles, a step smaller and lighter than the Inbox list, so a thread reads as a calm outline: thread title, then ask heading, then message title, body and status. Its message time uses the row time role.
+
 | Role | Face, weight | Size / line height | Color |
 |---|---|---|---|
 | Harklight name | Fraunces 400, tracking +0.01 em | 18.4 | `text` |
@@ -150,6 +152,12 @@ Headings use Fraunces, the site's serif. Everything else uses the system font. S
 | Sender and time (open message) | system semibold, tracking 0.3 | 12 | `secondary` |
 | Row time | system regular | 11 | `label` |
 | Section heading ("New · 3 of 3") | system medium, ordinary capitals | 13 / 1.3 | `label` |
+| Thread title | system semibold, tracking -0.015 em | 20 / 1.25 | `text` |
+| Thread ask heading | system medium, tracking -0.01 em | 16 / 1.3 | `text` |
+| Thread message title | system semibold, tracking -0.01 em | 15 / 1.3 | `text` |
+| Thread message body | system regular, at most 2 lines | 13.5 / 1.4 | `secondary` |
+| Thread message sender | system medium | 12 | `secondary` |
+| Thread message status | system regular | 11.5 / 1.35 | `secondary` |
 | More… | system semibold | 15 / 1.3 | `text` |
 | Choice title / description | system medium / regular | 16 / 15 | `text` / `secondary` |
 | "Suggested" | system regular, uppercase, tracking 0.08 em | 12 | `secondary` |
