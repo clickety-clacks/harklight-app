@@ -54,6 +54,10 @@ enum HarklightTextStyle: String, CaseIterable, Sendable {
     case sectionHeading
     case threadTitle
     case threadAsk
+    case threadMessageTitle
+    case threadMessageBody
+    case threadByline
+    case threadStatus
     case more
     case choiceTitle
     case choiceDetail

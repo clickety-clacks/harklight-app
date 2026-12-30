@@ -175,16 +175,25 @@ final class InboxThreadNavigationUITests: XCTestCase {
     }
 
     func testThreadTitleAndAskHeadingsOutrankRowTitlesAndScaleWithTextSize() {
+        // Sizes are read from the glyphs drawn on screen, not element frames: an ask
+        // heading's frame includes its spacing below, which says nothing about its type.
+        // Every sample text has letters that rise and fall ("Workshop plans",
+        // "Plan the workshop.", "Workshop agenda"), so ink height follows type size.
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         let standard = threadTypeHeights(extraArguments: [])
-        XCTAssertGreaterThan(standard.title, standard.ask, "The thread title is larger than the ask headings.")
-        XCTAssertGreaterThan(standard.ask, standard.row, "Ask headings are larger than row titles.")
+        XCTAssertGreaterThan(standard.title, standard.ask, "The thread title is larger than the step headings.")
+        XCTAssertGreaterThan(standard.ask, standard.card, "Step headings are larger than message titles.")
+        // The thread no longer shouts: the title once stood about 1.65 times as tall as
+        // a message title and now sits about 1.33 times as tall.
+        XCTAssertLessThan(standard.title, standard.card * 1.5,
+                          "The thread title stays close to message titles. \(standard)")
         capture(isPad ? "ipad-thread-typography-light" : "iphone-thread-typography-light")
         app?.terminate()
         let larger = threadTypeHeights(extraArguments: ["-UIPreferredContentSizeCategoryName",
                                                         "UICTContentSizeCategoryAccessibilityL"])
-        XCTAssertGreaterThan(larger.title, standard.title, "The thread title grows with Dynamic Type.")
-        XCTAssertGreaterThan(larger.ask, standard.ask, "Ask headings grow with Dynamic Type.")
+        XCTAssertGreaterThan(larger.title, standard.title, "The thread title grows with larger text.")
+        XCTAssertGreaterThan(larger.ask, standard.ask, "Step headings grow with larger text.")
+        XCTAssertGreaterThan(larger.card, standard.card, "Message titles grow with larger text.")
         capture(isPad ? "ipad-thread-typography-larger" : "iphone-thread-typography-larger")
         app?.terminate()
         _ = threadTypeHeights(extraArguments: [], appearance: "dark")
@@ -192,7 +201,7 @@ final class InboxThreadNavigationUITests: XCTestCase {
     }
 
     private func threadTypeHeights(extraArguments: [String], appearance: String = "light")
-        -> (title: CGFloat, ask: CGFloat, row: CGFloat) {
+        -> (title: CGFloat, ask: CGFloat, card: CGFloat) {
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
         let app = launch(appearance: appearance, extraArguments: extraArguments)
@@ -204,11 +213,67 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
         let title = thread.staticTexts["Workshop plans"].firstMatch
         let ask = thread.staticTexts.matching(identifier: "inbox-thread-ask").firstMatch
-        let row = thread.staticTexts["Workshop update"].firstMatch
+        // A message that is not the open one, so its title sits on the plain thread background.
+        let card = thread.staticTexts["Workshop agenda"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 5), thread.debugDescription)
         XCTAssertTrue(ask.exists, thread.debugDescription)
-        XCTAssertTrue(row.exists, thread.debugDescription)
-        return (title.frame.height, ask.frame.height, row.frame.height)
+        XCTAssertTrue(card.exists, thread.debugDescription)
+        return (inkHeight(of: title, name: "title"), inkHeight(of: ask, name: "ask"),
+                inkHeight(of: card, name: "card"))
+    }
+
+    /// The height, in points, of the glyphs drawn inside an element: from the top of
+    /// its tallest letter to the bottom of its lowest, ignoring empty spacing.
+    private func inkHeight(of element: XCUIElement, name: String) -> CGFloat {
+        let image = element.screenshot().image
+        guard let cgImage = image.cgImage else {
+            XCTFail("No screenshot for \(name).")
+            return 0
+        }
+        let width = cgImage.width, height = cgImage.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height,
+                                          bitsPerComponent: 8, bytesPerRow: width * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else {
+            XCTFail("Could not read the screenshot for \(name).")
+            return 0
+        }
+        // The background is the most common colour; ink is anything clearly different from it.
+        var counts: [UInt32: Int] = [:]
+        for index in stride(from: 0, to: pixels.count, by: 4) {
+            let key = UInt32(pixels[index]) << 16 | UInt32(pixels[index + 1]) << 8 | UInt32(pixels[index + 2])
+            counts[key, default: 0] += 1
+        }
+        let background = counts.max { $0.value < $1.value }?.key ?? 0
+        let bg = [Int(background >> 16 & 0xFF), Int(background >> 8 & 0xFF), Int(background & 0xFF)]
+        var top: Int?, bottom: Int?
+        for y in 0..<height {
+            for x in 0..<width {
+                let index = (y * width + x) * 4
+                let difference = (0..<3).map { abs(Int(pixels[index + $0]) - bg[$0]) }.max() ?? 0
+                if difference > 96 {
+                    if top == nil { top = y }
+                    bottom = y
+                    break
+                }
+            }
+        }
+        guard let top, let bottom else {
+            XCTFail("No text drawn for \(name).")
+            return 0
+        }
+        let points = CGFloat(bottom - top + 1) / image.scale
+        let attachment = XCTAttachment(image: image)
+        attachment.name = "thread-type-\(name)-ink-\(points)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        return points
     }
 
     func testIPhoneReopensInboxFromRepeatedThreadVisits() throws {

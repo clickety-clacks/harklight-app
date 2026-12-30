@@ -173,7 +173,7 @@ struct InboxThreadList: View {
             Section {
                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                     let gap = entryGap(for: entry, after: index > 0 ? entries[index - 1] : nil)
-                    let anchor: CGFloat = entry.isAsk ? 10 : 24
+                    let anchor: CGFloat = entry.isAsk ? 8 : 24
                     entryContent(entry)
                         .padding(.top, gap)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -237,7 +237,7 @@ struct InboxThreadList: View {
                 .overlay(alignment: .topLeading) {
                     Circle().fill(palette.text)
                         .frame(width: 6, height: 6)
-                        .offset(x: -18.5, y: 7)
+                        .offset(x: -18.5, y: 5)
                         .accessibilityHidden(true)
                 }
                 .accessibilityAddTraits(.isHeader)
@@ -354,7 +354,7 @@ private struct InboxThreadMessageRow: View {
                 .accessibilityHidden(true)
             layout {
                 Text(verbatim: row.senderLine)
-                    .harklightType(.rowByline)
+                    .harklightType(.threadByline)
                     .foregroundStyle(secondaryColor)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                 if !dynamicTypeSize.isAccessibilitySize {
@@ -375,19 +375,19 @@ private struct InboxThreadMessageRow: View {
         VStack(alignment: .leading, spacing: HarklightDesignSystem.shape(.rowContentSpacing)) {
             let title = Text(MessageMarkdown.title(row.title))
             title
-                .harklightType(.inboxMessageTitle, scalesWithMessageText: true)
+                .harklightType(.threadMessageTitle, scalesWithMessageText: true)
                 .foregroundStyle(titleColor)
                 .tint(titleColor)
                 .accessibilityLabel(row.messageMetadata.accessibilityTitle(title))
             if let body = row.bodyText, !body.isEmpty {
                 Text(MessageMarkdown.attributed(body))
-                    .harklightType(.rowBody, scalesWithMessageText: true)
+                    .harklightType(.threadMessageBody, scalesWithMessageText: true)
                     .foregroundStyle(secondaryColor)
                     .tint(secondaryColor)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
             }
             Text(verbatim: statusLine)
-                .harklightType(.newStatus)
+                .harklightType(.threadStatus)
                 .foregroundStyle(secondaryColor)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
