@@ -27,29 +27,28 @@ explicitly. The example above prescribes no change to a shipped screen.
 
 ## iPhone and iPad build contract
 
-Status: implemented in the app from the revision 7 build contract (draft `art_809c8f37`, revised as `art_566f0250`); its sequencing rule R7 is excluded by the work item.
+Status: implemented in the app from the revision 7 build contract (a draft and one revision); its sequencing rule R7 is excluded by the work item.
 Scope: the Harklight iPhone and iPad app only, light and dark.
-Work item: `wi_773084da-3133-4d10-b91e-d54b770c06a9`.
-Supersedes: `docs/design-system.md` (the Clawline-based design system, work item `wi_44f29e86`) and the Clawline values in `Design/tokens.json`.
-Palette update: the brand neutrals, primary action and links now follow the owner-approved "Go for a walk" homepage (work item `wi_16327e21`, page `art_6c74b400`, color roles from Marketing's homepage colors note). Message type colors, FYI digest colors, type, shapes, icons and native controls are unchanged. Section 4 holds the current values.
+Supersedes: `docs/design-system.md` (the Clawline-based design system) and the Clawline values in `Design/tokens.json`.
+Palette update: the brand neutrals, primary action and links now follow the owner-approved "Go for a walk" homepage (color roles from Marketing's homepage colors note). Message type colors, FYI digest colors, type, shapes, icons and native controls are unchanged. Section 4 holds the current values.
 
 This is the Phase 0 contract. It turns the accepted drawings into tokens, a component list and one acceptance check per component. It adds no design. Where this contract and the page differ, the page wins, except where section 8 records a resolved conflict.
 
 ## 1. Spirit and sources
 
-**Design truth.** The product owner accepted design revision 7 on 2026-11-13. The page is artifact `art_29916506`, SHA-256 `366fea603aab5a69fc6e109a255dafaeaa1fd584661e38579e2ae3f1192a32c9`. Part A of the page (A1 to A6), its coder notes and its closing tables govern. Parts B and C do not apply to this work.
+**Design truth.** The product owner accepted design revision 7 on 2026-11-13. The page has SHA-256 `366fea603aab5a69fc6e109a255dafaeaa1fd584661e38579e2ae3f1192a32c9`. Part A of the page (A1 to A6), its coder notes and its closing tables govern. Parts B and C do not apply to this work.
 
 The governing intent is the work item body ([WI]). Its core lines:
 
 - "Implement the accepted drawings in light and dark following system setting: Liquid Glass harmonized with the harklight.net theme."
 - "bottom-left ordinary tabs with separate round bottom-right search per the page's Apple-checked coder notes; one-card reply; three-line New items; answered card; Seen beneath text; iPad selection bar and indent; readable dark labels."
 - "Preserve the page's invented choices unless the owner rules otherwise. No features beyond the drawings."
-- "This design supersedes warm-paper Clawline restyle wi_44f29e86 ... remove already-merged Clawline-restyle code replaced by this design when UI implementation begins. No legacy or leftovers."
+- "This design supersedes warm-paper Clawline restyle ... remove already-merged Clawline-restyle code replaced by this design when UI implementation begins. No legacy or leftovers."
 - "Done when app ships in TestFlight matching the page, hand-verified on iPhone and iPad simulators in both modes, clean independent review; the owner's phone is the final acceptance check."
 
-The Phase 0 brief ([BRIEF], assignment `asg_4f478d50`) asks for "the light/dark color and type tokens, component list, and one acceptance check per component", to "Add no design or features" and to "point to the page".
+The Phase 0 brief ([BRIEF]) asks for "the light/dark color and type tokens, component list, and one acceptance check per component", to "Add no design or features" and to "point to the page".
 
-The Client PO's intent verdict ([PO-V], `att_0143a180`, recorded in the work item body) confirmed the draft, C1 to C11 and bundling Fraunces, and decided Q1 and Q2 (section 8).
+The Client PO's intent verdict ([PO-V], recorded in the work item body) confirmed the draft, C1 to C11 and bundling Fraunces, and decided Q1 and Q2 (section 8).
 
 Citation keys: [WI] work item body; [PO-V] the PO's intent verdict; [BRIEF] the Phase 0 brief; [A1] to [A6] the page's part A sections and their "What is drawn here" and "For the coder" notes; [SITE], [INV], [APPLE], [LIGHT], [READ] the page's closing tables "Taken from the site as is", "Invented beyond the site", "Apple system parts on iPhone and iPad", "Light mode, value by value" and "How readable it is". [CSS] the page's own stylesheet, the exact values the drawings use.
 
@@ -286,7 +285,7 @@ None is open. Both questions raised in the draft were decided by the Client PO i
 
 ## 10. Rulings where the page and this contract differed
 
-The Client PO ruled on these on 2026-11-13 (verdict `att_497f07a8`): where the accepted drawing shows a choice, the drawing wins.
+The Client PO ruled on these on 2026-11-13: where the accepted drawing shows a choice, the drawing wins.
 
 - C7 Seen: the button under the text is a plain glass button with an eye symbol; the top-right check stays teal.
 - No "FYI" label above the Seen button.
