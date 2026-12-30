@@ -1467,6 +1467,12 @@
       "testFlightBuildNumber": null,
       "highlights": [
         {
+          "id": "app-store-review-prompt",
+          "symbol": "star",
+          "title": "Rate Harklight in the App Store",
+          "detail": "After you answer your third request, iOS may invite you to rate Harklight."
+        },
+        {
           "id": "inline-html-messages",
           "symbol": "doc.richtext",
           "title": "See richer messages",

@@ -1,11 +1,13 @@
 import AttentionDomain
 import HarklightNativeRelay
 import Observation
+import StoreKit
 import SwiftUI
 import UIKit
 
 @MainActor
 struct LiveContentView: View {
+    @Environment(\.requestReview) private var requestReview
     @Environment(\.scenePhase) private var scenePhase
     let store: LivePresentationStore
     let samples: SampleLibrary
@@ -246,6 +248,16 @@ struct LiveContentView: View {
                 } else {
                     NativePushedViewCoordinator.shared.setApplyHandler(nil)
                 }
+            }
+            .onChange(of: store.reachedReviewPromptMilestone) { _, reachedMilestone in
+                guard reachedMilestone, scenePhase == .active, !replyEditorFocused,
+                      let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+                else { return }
+                let defaults = UserDefaults.standard
+                let versionKey = "appReview.lastPromptedVersion"
+                guard defaults.string(forKey: versionKey) != version else { return }
+                defaults.set(version, forKey: versionKey)
+                requestReview()
             }
             .onChange(of: scenePhase) { _, phase in
                 NativeFocusReporter.shared.scenePhaseChanged(phase)
