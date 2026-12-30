@@ -462,6 +462,7 @@ final class LivePresentationStore {
         return thread.drafts[thread.currentRevision]?.isPermanentlyRefused != true
     }
     @ObservationIgnored var notificationProjectionDidChange: (() -> Void)?
+    private(set) var reachedReviewPromptMilestone = false
     @ObservationIgnored var confirmedRelayRefresh: (() -> Void)?
     private(set) var isReadOnly: Bool
     @ObservationIgnored private let diagnostics: NativeClientDiagnosticJournal?
@@ -3566,6 +3567,36 @@ final class LivePresentationStore {
         adopt(snapshot)
     }
 
+    private func recordAcceptedRequests(since previousPhases: [RequestKey: SubmissionControlPhase]) {
+        guard permitsDelivery, !isReadOnly else { return }
+        let accepted = submissionPhases.compactMap { key, phase -> RequestKey? in
+            // Only a locally pending operation can advance the review count.
+            guard phase.phase == .confirmed, phase.kind != .seen,
+                  let previous = previousPhases[key], previous.phase == .sending,
+                  previous.operationID == phase.operationID,
+                  let request = requestsByKey[key],
+                  request.messageType != .fyi, request.messageType != .progress,
+                  !request.usesProgressControls,
+                  request.informationalSeenStatus == nil else { return nil }
+            return key
+        }
+        guard !accepted.isEmpty else { return }
+
+        let defaults = UserDefaults.standard
+        let defaultsKey = "appReview.answeredRequests"
+        var counted = (defaults.data(forKey: defaultsKey).flatMap {
+            try? PropertyListDecoder().decode(Set<RequestKey>.self, from: $0)
+        }) ?? []
+        let previousCount = counted.count
+        counted.formUnion(accepted)
+        guard counted.count != previousCount,
+              let data = try? PropertyListEncoder().encode(counted) else { return }
+        defaults.set(data, forKey: defaultsKey)
+        if previousCount < 3, counted.count >= 3 {
+            reachedReviewPromptMilestone = true
+        }
+    }
+
     private func clearActionError() {
         guard actionError != nil || actionErrorRequest != nil else { return }
         actionError = nil
@@ -3585,6 +3616,7 @@ final class LivePresentationStore {
     private func adopt(_ snapshot: PresentationSnapshot) {
         reportUnprojectable(snapshot)
         refreshPriorityLevelsProjection()
+        let previousPhases = submissionPhases
         let previousRoutingStates = noReplyRoutingStates(for: presentation.requests)
         let locallyReconciledRead = locallyReconciledConversationReadRevisions.remove(snapshot.revision) != nil
         locallyReconciledConversationReadRevisions = Set(
@@ -3627,6 +3659,7 @@ final class LivePresentationStore {
         }
         notificationProjectionDidChange?()
         fullyAdoptedRevision = snapshot.revision
+        recordAcceptedRequests(since: previousPhases)
     }
 
     func adoptForLiveUpdates(_ firstSnapshot: PresentationSnapshot) async throws -> Double {
@@ -3733,6 +3766,7 @@ final class LivePresentationStore {
                 _ = replyAreaStore?.applyPreparedReconciliation(
                     replyItemArea.value, basedOn: replyItemArea.generation)
             }
+            let previousPhases = submissionPhases
             if locallyReconciledRead {
                 locallyReconciledConversationReadRevisions.remove(snapshot.revision)
             } else {
@@ -3766,6 +3800,7 @@ final class LivePresentationStore {
             }
             notificationProjectionDidChange?()
             fullyAdoptedRevision = snapshot.revision
+            recordAcceptedRequests(since: previousPhases)
             #if DEBUG
             liveAdoptionCount += 1
             #endif

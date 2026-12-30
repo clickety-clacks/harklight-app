@@ -22,6 +22,9 @@ struct HarklightApp: App {
 
     init() {
         HarklightTypography.configureNavigationTitles()
+        #if DEBUG
+        ReviewPromptTestProbe.shared.resetIfEnabled()
+        #endif
         let arguments = ProcessInfo.processInfo.arguments
         let launch = NativeAppLaunch(arguments: arguments)
         _launch = State(initialValue: launch)
