@@ -22,9 +22,6 @@ final class InboxSplitPresentation {
         if isOverlay != overlay { isOverlay = overlay }
     }
 
-    /// True while the list and the open message share one column.
-    var isCollapsed: Bool { reader?.splitViewController?.isCollapsed ?? false }
-
     func dismissOverlay() {
         guard let split = reader?.splitViewController, !split.isCollapsed else { return }
         switch split.displayMode {
@@ -91,8 +88,8 @@ struct InboxSplitPresentationReader: UIViewControllerRepresentable {
 
         override var accessibilityValue: String? {
             get {
-                guard let split = reader?.splitViewController else { return "presentation=unknown" }
-                if split.isCollapsed { return "presentation=compact" }
+                guard let reader else { return "presentation=unknown" }
+                guard let split = reader.splitViewController, !split.isCollapsed else { return "presentation=compact" }
                 switch split.displayMode {
                 case .oneOverSecondary, .twoOverSecondary: return "presentation=overlay"
                 case .oneBesideSecondary, .twoBesideSecondary: return "presentation=sideBySide"
@@ -221,6 +218,14 @@ enum InboxSelection: Hashable, Codable {
     case fyis
     case progress
     case notificationPending(UInt64)
+}
+
+/// Compact windows show the entire route in one stack. In a split view
+/// only related messages go on the detail column's stack.
+enum InboxRoute: Hashable {
+    case thread(InboxThreadID)
+    case detail(InboxSelection)
+    case related(RelatedMessageTarget)
 }
 
 enum RelatedMessageTarget: Hashable, Codable {
@@ -872,6 +877,7 @@ struct InboxNavigationContext {
     var messageOpened: (RequestKey, MessageOpenContext) -> Void
     var selectSample: (String?, String?) -> Void
     var currentItem: (InboxSelection) -> InboxItem?
+    var usesThreadStack: Bool
 }
 
 /// Queries stay lazy so the view's current values are read at the same point
@@ -902,7 +908,7 @@ struct InboxNotificationNavigationContext {
 @Observable
 final class InboxNavigationModel {
     var appliedNotificationNavigation: NativeInboxNavigation?
-    var selection: InboxSelection? {
+    private(set) var selection: InboxSelection? {
         didSet {
             if selection != oldValue {
                 ShakeDiagnostics.record("nav.selection \(UIDiagnostics.describe(oldValue))->\(UIDiagnostics.describe(selection))")
@@ -935,23 +941,21 @@ final class InboxNavigationModel {
         }
     }
     let sidebarState = InboxSidebarState()
-    var openThread: InboxThreadID? {
+    private(set) var openThread: InboxThreadID? {
         didSet {
             if openThread != oldValue { ShakeDiagnostics.record("nav.openThread \(ShakeDiagnostics.describe(openThread))") }
         }
     }
-    var compactThreadPath: [InboxThreadID] = [] {
-        didSet {
-            if compactThreadPath != oldValue {
-                ShakeDiagnostics.record("nav.threadPath [\(compactThreadPath.map { ShakeDiagnostics.describe($0) }.joined(separator: ", "))]")
-            }
-        }
+    // A wide phone shows the thread over Inbox while the detail stays open.
+    var sidebarPath: [InboxThreadID] {
+        get { openThread.map { [$0] } ?? [] }
+        set { showThread(newValue.last, current: selection) }
     }
     // Native Back clears the detail selection while leaving the thread visible.
-    var compactThreadCurrentMessage: InboxSelection? {
+    private(set) var threadCurrentMessage: InboxSelection? {
         didSet {
-            if compactThreadCurrentMessage != oldValue {
-                ShakeDiagnostics.record("nav.threadCurrent \(UIDiagnostics.describe(compactThreadCurrentMessage))")
+            if threadCurrentMessage != oldValue {
+                ShakeDiagnostics.record("nav.threadCurrent \(UIDiagnostics.describe(threadCurrentMessage))")
             }
         }
     }
@@ -994,7 +998,7 @@ final class InboxNavigationModel {
     var diagnosticLines: [String] {
         [
             "selection=\(UIDiagnostics.describe(selection)) tab=\(workspaceTab) compactColumn=\(preferredCompactColumn == .detail ? "detail" : preferredCompactColumn == .sidebar ? "sidebar" : "content")",
-            "openThread=\(ShakeDiagnostics.describe(openThread)) threadPath=[\(compactThreadPath.map { ShakeDiagnostics.describe($0) }.joined(separator: ", "))] threadCurrent=\(UIDiagnostics.describe(compactThreadCurrentMessage))",
+            "openThread=\(ShakeDiagnostics.describe(openThread)) threadCurrent=\(UIDiagnostics.describe(threadCurrentMessage))",
             "detailPath=\(ShakeDiagnostics.describe(relatedMessageNavigationPath))",
             "columns standalone=\(Self.describe(standaloneColumnVisibility)) thread=\(Self.describe(threadColumnVisibility))",
         ]
@@ -1003,6 +1007,55 @@ final class InboxNavigationModel {
     struct TabDetail {
         let selection: InboxSelection
         let path: [RelatedMessageTarget]
+    }
+
+    /// SwiftUI can mount the detail before a selection observer runs. Resolve
+    /// the thread and choose the columns synchronously with the selection.
+    private func present(_ next: InboxSelection?, context: InboxNavigationContext) {
+        if let next {
+            let thread: InboxThreadID? = if case let .request(row)? = context.currentItem(next) {
+                row.threadID
+            } else { nil }
+            if !context.usesThreadStack, openThread != nil, thread == nil {
+                standaloneColumnVisibility = threadColumnVisibility == .all ? .all : .detailOnly
+            }
+            showThread(thread, current: next)
+        } else if !context.usesThreadStack {
+            showThread(nil, current: nil)
+        }
+        selection = next
+        preferredCompactColumn = next == nil ? .sidebar : .detail
+    }
+
+    func showThread(_ thread: InboxThreadID?, current: InboxSelection?) {
+        openThread = thread
+        threadCurrentMessage = thread == nil ? nil : current
+    }
+
+    func path(compact: Bool) -> [InboxRoute] {
+        var path: [InboxRoute] = []
+        if compact {
+            if let openThread { path.append(.thread(openThread)) }
+            if let selection { path.append(.detail(selection)) }
+        }
+        return path + relatedMessageNavigationPath.map(InboxRoute.related)
+    }
+
+    /// Native Back can leave just the thread, or go all the way to Inbox.
+    /// Related links and their Back gestures affect only the tail of the path.
+    func updatePath(_ path: [InboxRoute], compact: Bool, context: InboxNavigationContext) {
+        switch (compact, path.last) {
+        case (true, nil):
+            showThread(nil, current: nil)
+            navigate(from: selection, to: nil, context: context)
+        case (true, .thread?):
+            navigate(from: selection, to: nil, context: context)
+        default:
+            relatedMessageNavigationPath = path.compactMap {
+                if case let .related(target) = $0 { return target }
+                return nil
+            }
+        }
     }
 
     func navigate(from previous: InboxSelection?, to next: InboxSelection?,
@@ -1019,7 +1072,13 @@ final class InboxNavigationModel {
             context.contentWasTouched(key)
             context.recordOwnOpen()
         }
-        guard previous != next else { return }
+        guard previous != next else {
+            // A thread or comment can point back to the same root while
+            // a related message is on top. Reveal it without a second open.
+            relatedMessageNavigationPath.removeAll()
+            present(next, context: context)
+            return
+        }
         if case .notificationPending = previous { context.cancelPendingNotification() }
         retainedCardNavigationIDs = nil
         if let nextRequest { context.messageOpened(nextRequest, openContext) }
@@ -1040,7 +1099,7 @@ final class InboxNavigationModel {
             }
         }
         relatedMessageNavigationPath.removeAll()
-        selection = next
+        present(next, context: context)
         context.rememberFYIRestoration(previous)
         // Keep departure cleanup bound to the explicit identity transition;
         // split-view adaptation changes columns without leaving this message.
@@ -1122,13 +1181,12 @@ final class InboxNavigationModel {
         context.navigation.navigateMessage(oldKey, newKey)
         if let newKey { context.navigation.selectRequest(newKey) }
         workspaceTab = tab
-        selection = next
+        present(next, context: context.navigation)
         restoringTabPath = oldPath != nextPath
         relatedMessageNavigationPath = nextPath
         context.clearFYISeenError()
         replyChatRoute = nil
         inlineChatScrollTarget = nil
-        preferredCompactColumn = next == nil ? .sidebar : .detail
         context.navigation.rememberFYIRestoration(previous)
         context.reportVisibleDetailFocus()
     }
@@ -1152,7 +1210,7 @@ final class InboxNavigationModel {
         workspaceTab = tab
         listTabOnMessageEntry = selectedTab
         navigatedBetweenMessages = false
-        selection = saved.selection
+        present(saved.selection, context: context)
         selectionDidChange(from: nil, to: saved.selection, context: context)
         guard !saved.path.isEmpty else { return }
         // A card opened inside a list or a related message: show it as a tab
@@ -1204,9 +1262,8 @@ final class InboxNavigationModel {
         // A routed message closes list search, as leaving the old
         // Search tab did, so the list returns unfiltered.
         if destination.search.isEmpty { searchPresented = false }
-        // A compact thread show selects its row in the sidebar stack.
-        // Selecting the detail here causes the native split to push the message.
-        selection = opensSidebarThread ? nil : destination.selection
+        // Show Thread highlights a row without opening the message over it.
+        present(opensSidebarThread ? nil : destination.selection, context: context.navigation)
         context.navigation.rememberFYIRestoration(previous)
         if let key = route.request, !opensSidebarThread {
             lastViewedSelection = .request(key)

@@ -3,6 +3,26 @@ import UIKit
 import AttentionDomain
 import HarklightNativeRelay
 
+extension EnvironmentValues {
+    @Entry var compactInboxSelection: Binding<InboxSelection?>? = nil
+}
+
+/// A split uses the native list selection link. A compact tap chooses the
+/// entire route through the same binding, without also pushing a row value.
+private struct InboxRowLink<Label: View>: View {
+    @Environment(\.compactInboxSelection) private var compactSelection
+    let value: InboxSelection
+    @ViewBuilder let label: Label
+
+    var body: some View {
+        if let compactSelection {
+            Button { compactSelection.wrappedValue = value } label: { label }
+        } else {
+            NavigationLink(value: value) { label }
+        }
+    }
+}
+
 enum InboxRowAnimationPhase: Equatable {
     case removing
     case inserting
@@ -283,7 +303,7 @@ struct InboxProgressSection: View {
     var body: some View {
         Section {
             ForEach(rows) { row in
-                NavigationLink(value: InboxSelection.request(row.key)) {
+                InboxRowLink(value: InboxSelection.request(row.key)) {
                     ProgressMessageRow(title: row.title, progress: row.progress!,
                                        messageType: row.resolvedMessageType, metadata: row.messageMetadata,
                                        seenMark: row.seenSubmissionMark)
@@ -347,7 +367,7 @@ struct InboxMessageRowContent: View {
             return request
         }()
         if let request = renderedRow {
-            NavigationLink(value: row.id) {
+            InboxRowLink(value: row.id) {
                 InboxRowContent(row: request, selected: isSelected, messageTab: tab.messageTab,
                                 setImportanceMark: setImportanceMark.map { set in { set(request, $0) } })
             }
@@ -411,7 +431,7 @@ private struct CompletedThreadRow: View {
 
     var body: some View {
         let palette = HarklightDesignSystem.palette(for: colorScheme)
-        NavigationLink(value: group.selection) {
+        InboxRowLink(value: group.selection) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: InboxThreadHeading.rowTitle(newest: group.newest))
                     .harklightType(.rowTitle, scalesWithMessageText: true)
@@ -737,6 +757,7 @@ struct InboxList: View {
     /// floating sidebar. Read from the scene by the owner: inside a split
     /// view the sidebar column itself always reports a compact width.
     var isRegularSidebar = false
+    @Environment(\.compactInboxSelection) private var compactSelection
     @Environment(\.colorScheme) private var colorScheme
     @State private var canRequestOlderPageOnDrag = false
     @State private var isUserScrolling = false
@@ -1195,7 +1216,7 @@ struct InboxList: View {
     }
 
     private var listSelection: Binding<InboxSelection?>? {
-        $selected
+        compactSelection == nil ? $selected : nil
     }
 
     private func listRow(for row: InboxItem, in tab: InboxWorkspaceTab) -> some View {
@@ -1377,7 +1398,7 @@ struct InboxList: View {
                 let rowState = notificationPendingPresentation.flatMap {
                     $0.serial == route.serial ? $0.listRowState : nil
                 } ?? .invalid
-                NavigationLink(value: InboxSelection.notificationPending(route.serial)) {
+                InboxRowLink(value: InboxSelection.notificationPending(route.serial)) {
                     InboxNotificationPendingListRow(state: rowState)
                 }
                 .buttonStyle(.plain)
