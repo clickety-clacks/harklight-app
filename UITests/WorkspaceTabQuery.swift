@@ -289,6 +289,8 @@ struct MessageMounts: Equatable, CustomStringConvertible {
 
     /// A tap that opens a message cleanly mounts its screen once and never unmounts it.
     static let once = MessageMounts(appearances: 1, disappearances: 0)
+    /// An open message that stays mounted through a change: nothing new.
+    static let unchanged = MessageMounts()
 
     var description: String { "\(appearances) appearance(s), \(disappearances) disappearance(s)" }
 }
@@ -314,8 +316,11 @@ final class MessageMountLog {
     }
 
     /// The mounts of message `id` since the last mark. Waits `settle` seconds
-    /// first, so a remount after the first frame is counted too.
-    func mounts(of id: String, settle: TimeInterval = 1,
+    /// first, so a remount after the first frame is counted too. A tap counts
+    /// from its first tap or navigation event; `fromMark` counts everything
+    /// after the mark, for a change that arrives with no tap, such as a store
+    /// update to the open message.
+    func mounts(of id: String, settle: TimeInterval = 1, fromMark: Bool = false,
                 file: StaticString = #filePath, line: UInt = #line) -> MessageMounts {
         _ = XCTWaiter().wait(for: [XCTestExpectation(description: "message settles")], timeout: settle)
         let start = since
@@ -323,8 +328,8 @@ final class MessageMountLog {
         let window = Self.events(in: report, after: start)
         XCTAssertTrue(window.complete, "The diagnostics events since the mark were partly overwritten; "
                       + "the count is incomplete.\n\(report)", file: file, line: line)
-        let counts = Self.mounts(of: id, in: window.lines)
-        if counts != .once {
+        let counts = Self.mounts(of: id, in: window.lines, fromMark: fromMark)
+        if counts != (fromMark ? .unchanged : .once) {
             let attachment = XCTAttachment(string: report)
             attachment.name = "message-mounts-\(id)"
             attachment.lifetime = .keepAlways
@@ -380,10 +385,12 @@ final class MessageMountLog {
     }
 
     /// Counts appearances and disappearances of message `id`'s screen, from the
-    /// first tap or navigation event on, so closing the report itself can't count.
-    nonisolated static func mounts(of id: String, in events: [(text: String, repeats: Int)]) -> MessageMounts {
+    /// first tap or navigation event on (so closing the report itself can't
+    /// count), or from the mark itself with `fromMark`.
+    nonisolated static func mounts(of id: String, in events: [(text: String, repeats: Int)],
+                                   fromMark: Bool = false) -> MessageMounts {
         var counts = MessageMounts()
-        var counting = false
+        var counting = fromMark
         for event in events {
             if !counting { counting = event.text.hasPrefix("tap ") || event.text.hasPrefix("nav.") }
             guard counting else { continue }
