@@ -179,6 +179,65 @@ final class OpenMessageJoinsThreadTests: XCTestCase {
         shakeShowsReport(for: second, device)
     }
 
+    /// A message reached by paging from inside a thread joins a thread of its
+    /// own while it is open. Picking a thread member and stepping back to a
+    /// lone message keeps that message on the thread's stack; when its own
+    /// thread arrives, the message stays mounted, and Back shows the new
+    /// thread with that message highlighted.
+    func testPagedMessageGainsItsThreadOnIPhone() throws {
+        guard !isPad else { throw XCTSkip("Requires iPhone.") }
+        let (_, device, agent) = try start("paged-joins-phone", arguments: ["--harklight-test-card-navigation"])
+        defer { device.app.terminate() }
+        let app = device.app
+        let (member, memberThread) = try sendFirst(agent, "Thread start on phone")
+        let sibling = try sendSecond(agent, "Thread reply on phone", thread: memberThread)
+        let (lone, loneThread) = try sendFirst(agent, "Paged alone on phone")
+
+        // Open a member from the thread's own list, then page with Previous
+        // until the lone message shows, as a person stepping through the Inbox.
+        try device.open(titled: member.title)
+        let back = app.buttons.matching(identifier: "BackButton").firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10), app.debugDescription)
+        back.tap()
+        XCTAssertTrue(threadList(app).waitForExistence(timeout: 5)
+                      && threadHolds([member.title, sibling.title], app), app.debugDescription)
+        try pickInThread(sibling.title, device)
+        let previous = app.buttons["Previous message"]
+        for _ in 0..<5 where !showsMessage(lone.title, app) {
+            XCTAssertTrue(previous.wait(for: \.isEnabled, toEqual: true, timeout: 5),
+                          "Previous steps toward the lone message\n\(app.debugDescription)")
+            previous.tap()
+            _ = app.buttons.matching(NSPredicate(format: "identifier == 'request-heading' AND label CONTAINS %@",
+                                                 lone.title)).firstMatch.waitForExistence(timeout: 3)
+        }
+        XCTAssertTrue(showsMessage(lone.title, app), "Previous reaches the lone message")
+        device.attachScreen("phone-paged-to-lone-message")
+
+        // A second message in the lone message's thread makes it a thread
+        // member while it is open. It stays mounted: no disappearance and no
+        // new appearance once the change has had the time a thread takes to show.
+        let log = MessageMountLog(app)
+        log.mark()
+        let joiner = try sendSecond(agent, "Joins paged on phone", thread: loneThread)
+        XCTAssertEqual(log.mounts(of: lone.itemID, settle: threadShows, fromMark: true), .unchanged,
+                       "The paged message stays mounted as it joins a thread")
+        XCTAssertTrue(showsMessage(lone.title, app), "the paged message stays open")
+        device.attachScreen("phone-paged-message-after-join")
+
+        // Back shows the new thread, not the one the paging started in, with
+        // the paged message highlighted.
+        XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
+        back.tap()
+        try eventually("Back shows the paged message's new thread", timeout: 10) {
+            threadHolds([lone.title, joiner.title], app)
+        }
+        XCTAssertFalse(threadHolds([member.title], app), "Back leaves the thread the paging started in")
+        let highlighted = threadList(app).descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "request-row-", lone.title)).firstMatch
+        XCTAssertTrue(highlighted.isSelected, "the paged message is highlighted in its new thread")
+        device.attachScreen("phone-back-shows-new-thread")
+    }
+
     func testOpenMessageGainsItsThreadColumnOnIPad() throws {
         guard isPad else { throw XCTSkip("Requires iPad.") }
         let (_, device, agent) = try start("joins-pad")
