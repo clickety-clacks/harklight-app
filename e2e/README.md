@@ -89,7 +89,7 @@ local stand-in for the ranking provider (`lib/ranker.mjs`) gives them. They need
 | IOS-07 disconnect, sign out, the owner revokes this device | `enroll` |
 | IOS-08 a notification opens the right message | `push` |
 | IOS-09 an administrator marks messages Not pressing or Buried and undoes it; Buried follows how the message was opened; an ordinary account sees and sends nothing | `inbox`, `focus-priority` |
-| IOS-10 the open message joins a thread (a Server that gives each message its own thread): it stays open and shows its thread as a picked threaded message does, on iPhone, iPad and an unfolded Duo; on iPhone and iPad, shaking over a message picked in that thread shows the diagnostics report for the tap, which Copy puts on the clipboard | `inbox` |
+| IOS-10 the open message joins a thread (a Server that gives each message its own thread): it stays open and shows its thread as a picked threaded message does, on iPhone, iPad and an unfolded Duo; on iPhone and iPad, shaking over a message picked in that thread shows the diagnostics report for the tap, which Copy puts on the clipboard; on iPhone, a lone message reached with Previous from inside a thread stays mounted when it joins a thread, and Back shows that new thread with the message highlighted | `inbox` |
 | IOS-11 a comment in the Inbox list on a message in a thread opens that message inside its thread with its Chat open, on iPhone, iPad (also while the message is already open) and an unfolded Duo | `inbox`, `chat` |
 | UP-03 a Server upgrade keeps messages, answers and chat; an app update keeps the account and messages | `upgrade` |
 
