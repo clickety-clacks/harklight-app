@@ -953,18 +953,58 @@ final class SampleWorkspaceUITests: XCTestCase {
         XCTAssertGreaterThan(survivingRowHeight, 0)
         capture("FYI digest before Acknowledge", app)
 
-        fyiGardenBody(in: app).swipeLeft()
-        let acknowledge = app.buttons["Acknowledge"].firstMatch
-        XCTAssertTrue(acknowledge.waitForExistence(timeout: 5), app.debugDescription)
-        acknowledge.tap()
-
+        // An entry with its own Acknowledge answer.
+        removeFYIKeepingOthersVisible(garden, swipeOn: fyiGardenBody(in: app), survivors: [museum, library],
+                                      in: app, "Acknowledging Community garden")
         let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            !garden.exists && museum.exists && abs(museum.frame.minY - firstPosition) <= 2
+            museum.exists && abs(museum.frame.minY - firstPosition) <= 2
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed, app.debugDescription)
         XCTAssertTrue(library.exists)
         XCTAssertEqual(library.frame.minY - museum.frame.minY, survivingRowHeight, accuracy: 2)
         capture("FYI digest after Acknowledge", app)
+
+        // Title-only entries are marked through the seen flag. They leave the
+        // digest the same way, including the last one.
+        removeFYIKeepingOthersVisible(museum, swipeOn: museum, survivors: [library],
+                                      in: app, "Acknowledging Museum hours (seen flag)")
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            library.exists && abs(library.frame.minY - firstPosition) <= 2
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 5), .completed, app.debugDescription)
+        capture("FYI digest after a seen-flag entry leaves", app)
+
+        removeFYIKeepingOthersVisible(library, swipeOn: library, survivors: [],
+                                      in: app, "Acknowledging the last entry, Library schedule (seen flag)")
+        XCTAssertTrue(app.staticTexts["All FYIs are seen"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(garden.exists || museum.exists || library.exists)
+        capture("FYI digest after the last entry leaves", app)
+    }
+
+    /// Swipes an entry open, taps Acknowledge and samples the remaining
+    /// entries while the removal runs: none of them may disappear at any
+    /// sample, and the removed entry must leave.
+    private func removeFYIKeepingOthersVisible(_ row: XCUIElement, swipeOn target: XCUIElement,
+                                               survivors: [XCUIElement], in app: XCUIApplication,
+                                               _ step: String) {
+        XCTAssertTrue(row.exists, step)
+        target.swipeLeft()
+        let acknowledge = app.buttons["Acknowledge"].firstMatch
+        XCTAssertTrue(acknowledge.waitForExistence(timeout: 5), "\(step)\n\(app.debugDescription)")
+        acknowledge.tap()
+        let deadline = Date().addingTimeInterval(1.2)
+        var sample = 0
+        repeat {
+            for survivor in survivors {
+                XCTAssertTrue(survivor.exists,
+                              "\(step): another entry disappeared during the removal (sample \(sample)).")
+            }
+            sample += 1
+        } while Date() < deadline || sample < 4
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5), "\(step): the entry stays in the digest.")
+        for survivor in survivors {
+            XCTAssertTrue(survivor.exists, "\(step): another entry is missing after the removal.")
+        }
     }
 
     private func assertBatchedListMotion(reduceMotion: Bool, expected: String) {
