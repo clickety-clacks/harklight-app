@@ -1585,6 +1585,12 @@
           "symbol": "checkmark",
           "title": "Jump to the answer in a Request",
           "detail": "Tap the checkmark before answering to scroll to the answer controls. In a Request with several questions, it takes you to the first unanswered question."
+        },
+        {
+          "id": "fyi-digest-one-motion-removal",
+          "symbol": "list.bullet",
+          "title": "Acknowledged FYIs leave in one smooth motion",
+          "detail": "When you acknowledge an FYI in the digest, it slides away while the ones below close the gap, without going blank, flashing or jumping."
         }
       ]
     }

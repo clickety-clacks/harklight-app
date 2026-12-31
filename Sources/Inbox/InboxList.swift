@@ -5,7 +5,6 @@ import HarklightNativeRelay
 
 enum InboxRowAnimationPhase: Equatable {
     case removing
-    case removingPendingAction
     case inserting
 }
 
@@ -19,6 +18,10 @@ struct AnimatedInboxRows<Row: Identifiable, Content: View>: View {
     /// Changes when rows are added that are not news (the next page of
     /// History): the list takes them as they are, without motion.
     var quietGeneration = 0
+    /// Rows the List removes by itself in one step, as its swipe delete does:
+    /// the cell leaves while the rows below close the gap. Nothing is staged
+    /// before it, so the cell keeps its content and size until it is gone.
+    var removesInOneStep: (Row) -> Bool = { _ in false }
     @ViewBuilder let content: ([Row], [Row.ID: InboxRowAnimationPhase], Bool) -> Content
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -115,9 +118,7 @@ struct AnimatedInboxRows<Row: Identifiable, Content: View>: View {
             let inserted = newIDs.subtracting(oldIDs)
             let byID = Dictionary(target.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let membership = order.compactMap { byID[$0] }
-            let removals = Dictionary(uniqueKeysWithValues: removed.map { id in
-                (id, removalPositions[id] == nil ? InboxRowAnimationPhase.removing : .removingPendingAction)
-            })
+            let removals = Dictionary(uniqueKeysWithValues: removed.map { ($0, InboxRowAnimationPhase.removing) })
             var membershipPhases = removals
             for id in inserted {
                 removalPositions.removeValue(forKey: id)
@@ -139,7 +140,8 @@ struct AnimatedInboxRows<Row: Identifiable, Content: View>: View {
                     }
                 }
             }
-            if removed.isEmpty {
+            let oneStep = displayed.filter { removed.contains($0.id) }.allSatisfy(removesInOneStep)
+            if removed.isEmpty || oneStep {
                 applyMembership()
             } else {
                 animate { rowPhases = removals } completion: { applyMembership() }

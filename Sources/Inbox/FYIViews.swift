@@ -498,7 +498,6 @@ struct FYIList: View {
     @AppStorage(FYIList.compressionPreferenceKey) private var compressMessages = false
     @State private var confirmsMarkAllSeen = false
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.defaultMinListRowHeight) private var defaultMinRowHeight
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.harklightReduceMotionOverride) private var reduceMotionOverride
     private var reduceMotion: Bool { reduceMotionOverride ?? systemReduceMotion }
@@ -521,10 +520,7 @@ struct FYIList: View {
         let palette = HarklightDesignSystem.palette(for: colorScheme)
         let disabledReason = acknowledges ? nil : markAllDisabledReason
         AnimatedInboxRows(rows: orderedRows, rollbackKeys: projection.rollbackKeys,
-                          requestKeys: { [$0.id] }) { shown, phases, _ in
-            let isCollapsing = shown.contains { item in
-                canCollapse(item) && phases[item.id] == .removingPendingAction
-            }
+                          requestKeys: { [$0.id] }, removesInOneStep: canCollapse) { shown, phases, _ in
             List {
                 if isReplied {
                     ForEach(shown) { item in
@@ -545,8 +541,6 @@ struct FYIList: View {
                     }
                 }
             }
-            // List owns the minimum cell height, even when its content is zero.
-            .environment(\.defaultMinListRowHeight, isCollapsing ? 0 : defaultMinRowHeight)
             .harklightListSurface(isReplied ? .sheet : .page)
         }
         .overlay {
@@ -631,20 +625,8 @@ struct FYIList: View {
     private func fyiRow(_ item: InboxRequestRow, foregroundColor: Color, phase: InboxRowAnimationPhase?,
                         onSharedCard: Bool = false, showsSender: Bool = true) -> some View {
         let actions = item.fyiRowActions(isLive: activeFYIsOnly, isReplied: isReplied)
-        let supportsCollapse = canCollapse(item)
-        let collapsing = supportsCollapse && phase == .removingPendingAction
-        return Group {
-            if supportsCollapse {
-                FYIDigestRowHeight(collapsing: collapsing) {
-                    fyiRowContent(item, foregroundColor: foregroundColor, onSharedCard: onSharedCard,
-                                  showsSender: showsSender)
-                }
-            } else {
-                fyiRowContent(item, foregroundColor: foregroundColor, onSharedCard: onSharedCard,
-                                  showsSender: showsSender)
-            }
-        }
-        .listRowInsets(.vertical, collapsing ? 0 : nil)
+        return fyiRowContent(item, foregroundColor: foregroundColor, onSharedCard: onSharedCard,
+                             showsSender: showsSender)
         .accessibilityAction { open(item.key, place(of: item)) }
         .accessibilityIdentifier("fyi-row-\(item.key.messageID.rawValue)")
         .swipeActions(edge: .leading, allowsFullSwipe: markViewed != nil) {
@@ -739,36 +721,6 @@ struct FYIList: View {
         }, acknowledges: acknowledges,
            // With Reduce Motion the row leaves at once, as AnimatedInboxRows does.
            removesRow: activeFYIsOnly && canCollapse(item) && !reduceMotion)
-    }
-}
-
-/// The outgoing row already fades and scales. Report its size during that
-/// same animation so List lays out the following rows before removing it.
-private struct FYIDigestRowHeight<RowContent: View>: View {
-    let collapsing: Bool
-    @ViewBuilder let content: () -> RowContent
-    @State private var naturalHeight: CGFloat = 0
-
-    var body: some View {
-        content()
-            .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { naturalHeight = $0 }
-            .modifier(CollapseHeight(height: collapsing ? 0 : naturalHeight, active: collapsing))
-    }
-
-    // Drive the frame on every interpolated value, as the density control does.
-    private nonisolated struct CollapseHeight: AnimatableModifier {
-        var height: CGFloat
-        let active: Bool
-
-        var animatableData: CGFloat {
-            get { height }
-            set { height = newValue }
-        }
-
-        func body(content: Content) -> some View {
-            content.frame(height: active ? height : nil)
-        }
     }
 }
 
