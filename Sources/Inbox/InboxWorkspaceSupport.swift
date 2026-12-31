@@ -22,6 +22,25 @@ final class InboxSplitPresentation {
         if isOverlay != overlay { isOverlay = overlay }
     }
 
+    /// In a three-column split, the system's intermediate display mode
+    /// puts the sidebar button in the thread column. If that column has
+    /// no content, go straight between Inbox and the full-width message.
+    func regularColumns(for navigation: InboxNavigationModel) -> Binding<NavigationSplitViewVisibility> {
+        Binding(get: { navigation.columnVisibility }, set: { proposed in
+            if navigation.openThread == nil, proposed == .doubleColumn {
+                if navigation.columnVisibility == .detailOnly {
+                    navigation.columnVisibility = .all
+                    self.reader?.splitViewController?.show(.primary)
+                } else {
+                    navigation.columnVisibility = .detailOnly
+                    self.reader?.splitViewController?.hide(.supplementary)
+                }
+            } else {
+                navigation.columnVisibility = proposed
+            }
+        })
+    }
+
     func dismissOverlay() {
         guard let split = reader?.splitViewController, !split.isCollapsed else { return }
         switch split.displayMode {
@@ -88,8 +107,8 @@ struct InboxSplitPresentationReader: UIViewControllerRepresentable {
 
         override var accessibilityValue: String? {
             get {
-                guard let reader else { return "presentation=unknown" }
-                guard let split = reader.splitViewController, !split.isCollapsed else { return "presentation=compact" }
+                guard let split = reader?.splitViewController else { return "presentation=unknown" }
+                if split.isCollapsed { return "presentation=compact" }
                 switch split.displayMode {
                 case .oneOverSecondary, .twoOverSecondary: return "presentation=overlay"
                 case .oneBesideSecondary, .twoBesideSecondary: return "presentation=sideBySide"
@@ -220,8 +239,9 @@ enum InboxSelection: Hashable, Codable {
     case notificationPending(UInt64)
 }
 
-/// Compact windows show the entire route in one stack. In a split view
-/// only related messages go on the detail column's stack.
+/// When opening a member from the thread list, one stack holds the
+/// thread, its message and any related cards. The split detail column
+/// uses only the related destinations.
 enum InboxRoute: Hashable {
     case thread(InboxThreadID)
     case detail(InboxSelection)
@@ -878,6 +898,7 @@ struct InboxNavigationContext {
     var selectSample: (String?, String?) -> Void
     var currentItem: (InboxSelection) -> InboxItem?
     var usesThreadStack: Bool
+    var inlineChat: Bool
 }
 
 /// Queries stay lazy so the view's current values are read at the same point
@@ -923,33 +944,20 @@ final class InboxNavigationModel {
             }
         }
     }
-    // Native visibility values have different meanings for the two layouts.
-    // Keep their bindings independent while SwiftUI replaces one split with the other.
     // With nothing selected, Inbox starts visible beside the empty detail.
-    var standaloneColumnVisibility: NavigationSplitViewVisibility = .all {
+    var columnVisibility: NavigationSplitViewVisibility = .all {
         didSet {
-            if standaloneColumnVisibility != oldValue {
-                ShakeDiagnostics.record("nav.standaloneColumns \(Self.describe(standaloneColumnVisibility))")
+            if columnVisibility != oldValue {
+                ShakeDiagnostics.record("nav.columns \(Self.describe(columnVisibility))")
             }
         }
     }
-    var threadColumnVisibility: NavigationSplitViewVisibility = .automatic {
-        didSet {
-            if threadColumnVisibility != oldValue {
-                ShakeDiagnostics.record("nav.threadColumns \(Self.describe(threadColumnVisibility))")
-            }
-        }
-    }
+
     let sidebarState = InboxSidebarState()
     private(set) var openThread: InboxThreadID? {
         didSet {
             if openThread != oldValue { ShakeDiagnostics.record("nav.openThread \(ShakeDiagnostics.describe(openThread))") }
         }
-    }
-    // A wide phone shows the thread over Inbox while the detail stays open.
-    var sidebarPath: [InboxThreadID] {
-        get { openThread.map { [$0] } ?? [] }
-        set { showThread(newValue.last, current: selection) }
     }
     // Native Back clears the detail selection while leaving the thread visible.
     private(set) var threadCurrentMessage: InboxSelection? {
@@ -1000,7 +1008,7 @@ final class InboxNavigationModel {
             "selection=\(UIDiagnostics.describe(selection)) tab=\(workspaceTab) compactColumn=\(preferredCompactColumn == .detail ? "detail" : preferredCompactColumn == .sidebar ? "sidebar" : "content")",
             "openThread=\(ShakeDiagnostics.describe(openThread)) threadCurrent=\(UIDiagnostics.describe(threadCurrentMessage))",
             "detailPath=\(ShakeDiagnostics.describe(relatedMessageNavigationPath))",
-            "columns standalone=\(Self.describe(standaloneColumnVisibility)) thread=\(Self.describe(threadColumnVisibility))",
+            "columns=\(Self.describe(columnVisibility))",
         ]
     }
 
@@ -1009,6 +1017,10 @@ final class InboxNavigationModel {
         let path: [RelatedMessageTarget]
     }
 
+    // Where the compact message was opened determines which stack owns it.
+    // Thread membership itself can change while the message is on screen.
+    private(set) var openedFromThread = false
+
     /// SwiftUI can mount the detail before a selection observer runs. Resolve
     /// the thread and choose the columns synchronously with the selection.
     private func present(_ next: InboxSelection?, context: InboxNavigationContext) {
@@ -1016,39 +1028,52 @@ final class InboxNavigationModel {
             let thread: InboxThreadID? = if case let .request(row)? = context.currentItem(next) {
                 row.threadID
             } else { nil }
-            if !context.usesThreadStack, openThread != nil, thread == nil {
-                standaloneColumnVisibility = threadColumnVisibility == .all ? .all : .detailOnly
+            // The wide layout keeps Inbox beside the message. In narrower
+            // windows let the native split choose how to reveal a thread.
+            if !context.usesThreadStack, !context.inlineChat, openThread == nil, thread != nil {
+                columnVisibility = .automatic
             }
+            // Paging replaces the message on the stack where it opened.
+            if selection == nil { openedFromThread = openThread != nil }
             showThread(thread, current: next)
-        } else if !context.usesThreadStack {
-            showThread(nil, current: nil)
+        } else {
+            openedFromThread = false
+            if !context.usesThreadStack { showThread(nil, current: nil) }
         }
         selection = next
-        preferredCompactColumn = next == nil ? .sidebar : .detail
+        preferredCompactColumn = next == nil || openedFromThread ? .sidebar : .detail
     }
 
     func showThread(_ thread: InboxThreadID?, current: InboxSelection?) {
+        if thread == nil, columnVisibility == .doubleColumn { columnVisibility = .detailOnly }
         openThread = thread
         threadCurrentMessage = thread == nil ? nil : current
     }
 
-    func path(compact: Bool) -> [InboxRoute] {
+    enum Stack {
+        case compactSidebar, wideSidebar, detail
+    }
+
+    func path(for stack: Stack) -> [InboxRoute] {
         var path: [InboxRoute] = []
-        if compact {
+        if stack != .detail {
             if let openThread { path.append(.thread(openThread)) }
-            if let selection { path.append(.detail(selection)) }
+            guard stack == .compactSidebar, openedFromThread, let selection else { return path }
+            path.append(.detail(selection))
         }
         return path + relatedMessageNavigationPath.map(InboxRoute.related)
     }
 
-    /// Native Back can leave just the thread, or go all the way to Inbox.
-    /// Related links and their Back gestures affect only the tail of the path.
-    func updatePath(_ path: [InboxRoute], compact: Bool, context: InboxNavigationContext) {
-        switch (compact, path.last) {
-        case (true, nil):
+    /// Back on a wide phone pops the thread without closing the message.
+    /// In compact width Back can leave just the thread, or return to Inbox.
+    func updatePath(_ path: [InboxRoute], for stack: Stack, context: InboxNavigationContext) {
+        switch (stack, path.last) {
+        case (.wideSidebar, nil):
+            showThread(nil, current: nil)
+        case (.compactSidebar, nil):
             showThread(nil, current: nil)
             navigate(from: selection, to: nil, context: context)
-        case (true, .thread?):
+        case (.compactSidebar, .thread?):
             navigate(from: selection, to: nil, context: context)
         default:
             relatedMessageNavigationPath = path.compactMap {

@@ -79,7 +79,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             messageOpened: { conversationStore?.messageOpened($0, from: $1) },
             selectSample: { samples.select($0, departingFrom: $1) },
             currentItem: { currentItem(for: $0) },
-            usesThreadStack: usesThreadStack(workspaceLayout))
+            usesThreadStack: usesThreadStack(workspaceLayout), inlineChat: workspaceLayout.inlineChat)
     }
 
     private var canShowFirstAgentPrompt: Bool {
@@ -611,14 +611,10 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
             tab = saved.tab
         }
         navigation.restoreOpenMessage(saved, showing: key, in: tab, context: navigationContext)
-        if horizontalSizeClass == .compact {
+        // The native split resets a restored related card's path while
+        // settling its root selection. Intervening navigation drops the card.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [navigation] in
             navigation.installPendingRestoredPath()
-        } else {
-            // The native split resets the detail path while settling a
-            // restored selection. Any intervening navigation drops the card.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [navigation] in
-                navigation.installPendingRestoredPath()
-            }
         }
         return true
     }
@@ -632,8 +628,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
     }
 
-    /// An action closes all the way to Inbox. The departing route carries its
-    /// own selection, so its message and toolbar stay drawn through the pop.
+    /// Close both thread and message together when an action returns to Inbox.
     private func closeDetailToList() {
         if horizontalSizeClass == .compact {
             navigation.showThread(nil, current: nil)
@@ -641,8 +636,12 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         navigate(to: nil)
     }
 
+    private var usesCompactThreadDetail: Bool {
+        horizontalSizeClass == .compact && navigation.openedFromThread
+    }
+
     private var navigationSelection: Binding<InboxSelection?> {
-        Binding(get: { threadPoppedFromOpenMessage ? nil : selection }, set: { next in
+        Binding(get: { threadPoppedFromOpenMessage || usesCompactThreadDetail ? nil : selection }, set: { next in
             ShakeDiagnostics.record("tap list \(UIDiagnostics.describe(next)) thread=\(ShakeDiagnostics.describe(threadID(for: next))) "
                 + "selection=\(UIDiagnostics.describe(selection)) inStore=\(Self.diagnosticInStore(next, conversationStore))")
             guard next != selection else {
@@ -1046,9 +1045,9 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         }
     }
 
-    private func inboxPath(compact: Bool) -> Binding<[InboxRoute]> {
-        Binding(get: { navigation.path(compact: compact) },
-                set: { navigation.updatePath($0, compact: compact, context: navigationContext) })
+    private func inboxPath(_ stack: InboxNavigationModel.Stack) -> Binding<[InboxRoute]> {
+        Binding(get: { navigation.path(for: stack) },
+                set: { navigation.updatePath($0, for: stack, context: navigationContext) })
     }
 
     @ViewBuilder
@@ -1066,8 +1065,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
 
     private func inboxDetail(for tab: InboxWorkspaceTab, inlineChat: Bool,
                              layout: WorkspaceLayout) -> some View {
-        NavigationStack(path: inboxPath(compact: false)) {
-            detailContent(for: selection, tab: tab, inlineChat: inlineChat,
+        NavigationStack(path: usesCompactThreadDetail ? .constant([]) : inboxPath(.detail)) {
+            detailContent(for: usesCompactThreadDetail ? nil : selection, tab: tab, inlineChat: inlineChat,
                           inlineChatWidth: layout.inlineChatWidth)
                 .navigationDestination(for: InboxRoute.self) { route in
                     screen(route, tab: tab, layout: layout)
@@ -1099,27 +1098,20 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
     private func inboxSplitView(for tab: InboxWorkspaceTab, inlineChat: Bool,
                                 layout: WorkspaceLayout) -> some View {
         Group {
-            if layout.horizontalSizeClass == .compact {
-                // A collapsed split mounts a transient detail when selection
-                // changes under a pushed thread, then mounts it again for the
-                // push. Give one stack the thread and message together.
-                NavigationStack(path: inboxPath(compact: true)) {
-                    inboxSidebar(for: tab, layout: layout)
-                        .environment(\.compactInboxSelection, navigationSelection)
-                        .navigationDestination(for: InboxRoute.self) { route in
-                            screen(route, tab: tab, layout: layout)
-                        }
-                }
-            } else if usesThreadStack(layout) {
-                // Keep the existing direct sidebar-to-detail route for standalone
-                // messages. A thread lives on the sidebar's own Back stack, so it
-                // slides in over Inbox and keeps the same two columns.
-                NavigationSplitView(columnVisibility: $navigation.standaloneColumnVisibility,
+            if usesThreadStack(layout) {
+                // A member tap must not also select a row in the covered
+                // Inbox list. That mounts and discards a second split detail.
+                // Use the thread's stack for its compact member taps. Direct
+                // opens use the split detail so a thread can arrive underneath
+                // an already open message without replacing it.
+                let stack: InboxNavigationModel.Stack = layout.horizontalSizeClass == .compact
+                    ? .compactSidebar : .wideSidebar
+                NavigationSplitView(columnVisibility: $navigation.columnVisibility,
                                     preferredCompactColumn: $navigation.preferredCompactColumn) {
-                    NavigationStack(path: $navigation.sidebarPath) {
+                    NavigationStack(path: inboxPath(stack)) {
                         inboxSidebar(for: tab, layout: layout)
-                            .navigationDestination(for: InboxThreadID.self) { thread in
-                                inboxThread(thread, currentMessage: navigation.threadCurrentMessage)
+                            .navigationDestination(for: InboxRoute.self) { route in
+                                screen(route, tab: tab, layout: layout)
                             }
                     }
                 } detail: {
@@ -1137,35 +1129,27 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         layout.horizontalSizeClass == .compact || !layout.compatibility.showsThreadColumn
     }
 
-    @ViewBuilder
     private func regularInboxSplitView(for tab: InboxWorkspaceTab, inlineChat: Bool,
                                        layout: WorkspaceLayout) -> some View {
-        if let thread = navigation.openThread {
-            NavigationSplitView(columnVisibility: $navigation.threadColumnVisibility,
-                                preferredCompactColumn: $navigation.preferredCompactColumn) {
-                // Match the two-column Inbox width; the system may still adjust it.
-                inboxSidebar(for: tab, layout: layout)
-                    .navigationSplitViewColumnWidth(ideal: 320)
-            } content: {
+        // A new split would replace the open detail when a message gains
+        // its thread. Keep the detail in the same column and let the thread
+        // column take space only while it has a thread.
+        NavigationSplitView(columnVisibility: splitPresentation.regularColumns(for: navigation),
+                            preferredCompactColumn: $navigation.preferredCompactColumn) {
+            inboxSidebar(for: tab, layout: layout)
+                .navigationSplitViewColumnWidth(ideal: 320)
+        } content: {
+            if let thread = navigation.openThread {
                 inboxThread(thread, currentMessage: selection ?? navigation.threadCurrentMessage)
                     .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 400)
-            } detail: {
-                inboxDetail(for: tab, inlineChat: inlineChat, layout: layout)
+            } else {
+                Color.clear.navigationSplitViewColumnWidth(0)
             }
-            .modifier(InboxSplitStyle())
-        } else {
-            NavigationSplitView(columnVisibility: $navigation.standaloneColumnVisibility,
-                                preferredCompactColumn: $navigation.preferredCompactColumn) {
-                inboxSidebar(for: tab, layout: layout)
-            } detail: {
-                inboxDetail(for: tab, inlineChat: inlineChat, layout: layout)
-            }
-            .modifier(InboxSplitStyle())
+        } detail: {
+            inboxDetail(for: tab, inlineChat: inlineChat, layout: layout)
         }
+        .modifier(InboxSplitStyle())
     }
-
-    /// On iPad the open message's type tint runs behind the floating list
-    /// panel to the screen edge; with nothing open the page shows.
 
     private var searchTextBinding: Binding<String> {
         Binding(get: { search }, set: { value in
@@ -1174,6 +1158,7 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
         })
     }
 
+    /// On iPad the open message's tint runs behind the floating list panel.
     private var splitBackground: Color {
         let palette = HarklightDesignSystem.palette(for: colorScheme)
         guard let selection, let item = rows.first(where: { $0.id == selection }) else {
@@ -1360,11 +1345,11 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                 if opensSidebarThread {
                     navigation.showThread(thread, current: .request(key))
                     if layout.horizontalSizeClass == .regular,
-                       navigation.standaloneColumnVisibility == .detailOnly {
-                        navigation.standaloneColumnVisibility = .all
+                       navigation.columnVisibility == .detailOnly {
+                        navigation.columnVisibility = .all
                     }
                 } else {
-                    navigation.threadColumnVisibility = .all
+                    navigation.columnVisibility = .all
                 }
             }
         }
@@ -1383,9 +1368,8 @@ struct HarklightInbox<RequestDetail: View, SettingsContent: View>: View {
                   let next = new.selection, let thread = new.thread else { return }
             navigation.showThread(thread, current: next)
             if !usesThreadStack(layout) {
-                // The three columns replace the two; show the thread's, as a
-                // thread shown from an agent does.
-                navigation.threadColumnVisibility = .all
+                // Reveal the new thread beside the open message.
+                navigation.columnVisibility = .all
             }
         }
         .onChange(of: layout.horizontalSizeClass) { _, sizeClass in
