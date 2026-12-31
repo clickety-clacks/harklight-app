@@ -163,8 +163,12 @@ final class ThreadedCommentOpensChatTests: XCTestCase {
         let (first, second) = try sendThread(agent, "on phone")
         let body = try comment("Comment for the phone", on: first, agent, driver)
 
+        // The commented message mounts once as it opens in its thread.
+        let log = MessageMountLog(app)
+        log.mark()
         try tapComment(body, device)
         try assertChatOpens(body, on: first, device, "phone-comment-opens-chat")
+        XCTAssertEqual(log.mounts(of: first.itemID), .once, "Threaded comment tap")
 
         // The message opened inside its thread: Back leads to the thread.
         device.closeChat()
@@ -223,9 +227,13 @@ final class ThreadedCommentOpensChatTests: XCTestCase {
         let (first, second) = try sendThread(agent, "on pad")
         let body = try comment("Comment for the pad", on: first, agent, driver)
 
-        // From the Inbox list with nothing open.
+        // From the Inbox list with nothing open. The commented message mounts
+        // once: the split must not draw it and then replace its columns.
+        let log = MessageMountLog(app)
+        log.mark()
         try tapComment(body, device)
         try assertChatOpens(body, on: first, device, "pad-comment-opens-chat")
+        XCTAssertEqual(log.mounts(of: first.itemID), .once, "First selection through a threaded comment")
         device.closeChat()
         try assertThreadShows([first.title, second.title], app, "the thread shows beside the commented message")
 

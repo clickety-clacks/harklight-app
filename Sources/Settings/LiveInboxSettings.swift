@@ -784,7 +784,7 @@ struct ReplacedByMessagesSection: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(secondaryTextColor)
                 ForEach(Self.orderedReplacementKeys(replacementKeys), id: \.self) { replacementKey in
-                    NavigationLink(value: RelatedMessageTarget.replacement(replacementKey)) {
+                    NavigationLink(value: InboxRoute.related(.replacement(replacementKey))) {
                         Text(messageLabel(replacementKey, String(localized: "Replacement message")))
                             .font(.subheadline)
                             .textSelection(.enabled)

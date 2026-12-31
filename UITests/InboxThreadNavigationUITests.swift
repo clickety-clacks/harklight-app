@@ -22,12 +22,19 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertTrue(second.isHittable)
         XCTAssertLessThan(first.frame.minY, second.frame.minY)
         capture("ipad-individual-inbox-rows")
+        // Each threaded message mounts once as it opens; the split must not
+        // draw it and then swap its columns underneath it.
+        let log = MessageMountLog(app)
+        log.mark()
         second.tap()
         assertMessage("Workshop agenda", in: app)
+        XCTAssertEqual(log.mounts(of: "thread-next"), .once, "First selection of a threaded message")
         // A large landscape iPad keeps Inbox beside the thread and message.
         XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        log.mark()
         first.tap()
         assertMessage("Workshop update", in: app)
+        XCTAssertEqual(log.mounts(of: "thread-open"), .once, "Inbox to another threaded message")
         let thread = threadList(in: app)
         XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
         assertThreadOrder(in: thread)
@@ -35,8 +42,10 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCTAssertTrue(standalone.isHittable, "A large landscape iPad shows Inbox, thread and message together.")
         capture("ipad-thread-and-message")
 
+        log.mark()
         row("thread-answered", in: thread).tap()
         assertMessage("Workshop confirmation", in: app)
+        XCTAssertEqual(log.mounts(of: "thread-answered"), .once, "Thread member tap")
         capture("ipad-answered-message")
 
         hideSidebar(in: app)
@@ -62,9 +71,14 @@ final class InboxThreadNavigationUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = launch()
         defer { app.terminate() }
+        // Each entry into a threaded message mounts its screen once: no
+        // appear, disappear and appear again, which shows as a blank push.
+        let log = MessageMountLog(app)
 
+        log.mark()
         open("thread-open", in: app)
         assertMessage("Workshop update", in: app)
+        XCTAssertEqual(log.mounts(of: "thread-open"), .once, "Inbox to a threaded message")
         capture("iphone-threaded-message")
         goBack(in: app)
 
@@ -73,13 +87,26 @@ final class InboxThreadNavigationUITests: XCTestCase {
         assertThreadOrder(in: thread)
         assertCurrent("thread-open", in: thread)
         capture("iphone-thread-current-message")
+        log.mark()
         row("thread-answered", in: thread).tap()
         assertMessage("Workshop confirmation", in: app)
+        XCTAssertEqual(log.mounts(of: "thread-answered"), .once, "Thread member tap")
         goBack(in: app)
         XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
         assertCurrent("thread-answered", in: thread)
         XCTAssertFalse(row("thread-open", in: thread).isSelected)
         capture("iphone-thread-current-answered-message")
+
+        // The same member again after Back, while it is still the thread's current message.
+        let answered = row("thread-answered", in: thread)
+        XCTAssertTrue(answered.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        log.mark()
+        answered.tap()
+        assertMessage("Workshop confirmation", in: app)
+        XCTAssertEqual(log.mounts(of: "thread-answered"), .once, "Thread member tap again after Back")
+        goBack(in: app)
+        XCTAssertTrue(thread.waitForExistence(timeout: 5), app.debugDescription)
+        assertCurrent("thread-answered", in: thread)
         goBack(in: app)
 
         let standalone = row("standalone", in: app)

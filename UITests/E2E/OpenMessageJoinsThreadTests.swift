@@ -155,6 +155,10 @@ final class OpenMessageJoinsThreadTests: XCTestCase {
         let back = app.buttons.matching(identifier: "BackButton").firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 10), app.debugDescription)
         let backToInbox = back.label
+        // The open message stays mounted as its thread arrives: no second
+        // appearance and no disappearance until the person goes Back.
+        let log = MessageMountLog(app)
+        log.mark()
         let second = try sendSecond(agent, "Joins on phone", thread: thread)
         // The thread arrives under the open message, which stays open; Back
         // then names the thread instead of the Inbox. Reopening the message
@@ -163,6 +167,8 @@ final class OpenMessageJoinsThreadTests: XCTestCase {
             back.exists && back.label != backToInbox
         }
         XCTAssertTrue(showsMessage(first.title, app), "the open message stays open")
+        XCTAssertEqual(log.mounts(of: first.itemID, fromMark: true), .unchanged,
+                       "The open message stays mounted as it joins a thread")
         device.attachScreen("phone-first-open-after-join")
         back.tap()
         XCTAssertTrue(threadList(app).waitForExistence(timeout: 5) && threadHolds([first.title, second.title], app),
@@ -187,11 +193,17 @@ final class OpenMessageJoinsThreadTests: XCTestCase {
         XCTAssertFalse(threadList(app).waitForExistence(timeout: 3), "a lone message shows no thread column")
         device.attachScreen("pad-first-open-alone")
 
+        // The split keeps its layout and widens the thread column in place, so
+        // the open message is neither shown again nor taken away.
+        let log = MessageMountLog(app)
+        log.mark()
         let second = try sendSecond(agent, "Joins on pad", thread: thread)
         try eventually("the open message shows its thread column", timeout: threadShows) {
             threadHolds([first.title, second.title], app)
         }
         XCTAssertTrue(showsMessage(first.title, app), "the open message stays open")
+        XCTAssertEqual(log.mounts(of: first.itemID, fromMark: true), .unchanged,
+                       "The open message stays mounted as its thread column arrives")
         device.attachScreen("pad-thread-column-beside-open-message")
 
         try pickInThread(second.title, device)

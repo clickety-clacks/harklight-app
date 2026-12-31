@@ -134,7 +134,7 @@ struct RequestDetailMetadata: View {
                             let id = messageID.rawValue
                             let label = id.count > 12 ? String(id.prefix(12)) + "…" : id
                             if let target = supersedesTarget(messageID) {
-                                NavigationLink(value: target) {
+                                NavigationLink(value: InboxRoute.related(target)) {
                                     Text(verbatim: label)
                                         .font(.subheadline)
                                         .foregroundStyle(.tint)
@@ -922,13 +922,13 @@ struct SupersededLifecycleStatus: View {
 
     var body: some View {
         if replacementKeys.count == 1, let key = replacementKeys.first {
-            NavigationLink(value: RelatedMessageTarget.replacement(key)) {
+            NavigationLink(value: InboxRoute.related(.replacement(key))) {
                 Text(text)
             }
         } else if replacementKeys.count > 1 {
             Menu {
                 ForEach(ReplacedByMessagesSection.orderedReplacementKeys(replacementKeys), id: \.self) { key in
-                    NavigationLink(value: RelatedMessageTarget.replacement(key)) {
+                    NavigationLink(value: InboxRoute.related(.replacement(key))) {
                         Text(messageLabel(key, String(localized: "Replacement message")))
                     }
                 }
