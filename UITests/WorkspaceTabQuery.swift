@@ -279,3 +279,117 @@ func tapOutside(_ popover: XCUIElement, in app: XCUIApplication) {
         dx: (point.x - frame.minX) / frame.width,
         dy: (point.y - frame.minY) / frame.height)).tap()
 }
+
+// MARK: Message mounts per tap
+
+/// How often one message's screen appeared and disappeared.
+struct MessageMounts: Equatable, CustomStringConvertible {
+    var appearances = 0
+    var disappearances = 0
+
+    /// A tap that opens a message cleanly mounts its screen once and never unmounts it.
+    static let once = MessageMounts(appearances: 1, disappearances: 0)
+
+    var description: String { "\(appearances) appearance(s), \(disappearances) disappearance(s)" }
+}
+
+/// Counts how often a message screen mounts for one tap, read from the shake
+/// diagnostics report that Debug builds keep. The message screen records
+/// "detail appear <id>" when it appears and "detail disappear <id>" when it
+/// goes. A screen that appears, disappears and appears again within a frame
+/// shows the person a blank push; this makes that visible to a test.
+///
+/// Call `mark()` just before the tap and `mounts(of:)` once the message shows.
+/// Only events after the mark, from its first tap or navigation event on, count.
+@MainActor
+final class MessageMountLog {
+    private let app: XCUIApplication
+    private var since: String?
+
+    init(_ app: XCUIApplication) { self.app = app }
+
+    /// Starts a new count: the next `mounts(of:)` covers only what follows.
+    func mark(file: StaticString = #filePath, line: UInt = #line) {
+        _ = read(file: file, line: line)
+    }
+
+    /// The mounts of message `id` since the last mark. Waits `settle` seconds
+    /// first, so a remount after the first frame is counted too.
+    func mounts(of id: String, settle: TimeInterval = 1,
+                file: StaticString = #filePath, line: UInt = #line) -> MessageMounts {
+        _ = XCTWaiter().wait(for: [XCTestExpectation(description: "message settles")], timeout: settle)
+        let start = since
+        let report = read(file: file, line: line)
+        let window = Self.events(in: report, after: start)
+        XCTAssertTrue(window.complete, "The diagnostics events since the mark were partly overwritten; "
+                      + "the count is incomplete.\n\(report)", file: file, line: line)
+        let counts = Self.mounts(of: id, in: window.lines)
+        if counts != .once {
+            let attachment = XCTAttachment(string: report)
+            attachment.name = "message-mounts-\(id)"
+            attachment.lifetime = .keepAlways
+            XCTContext.runActivity(named: "Diagnostics for \(id): \(counts)") { $0.add(attachment) }
+        }
+        return counts
+    }
+
+    /// Shakes the simulator, reads the diagnostics report and closes it.
+    private func read(file: StaticString, line: UInt) -> String {
+        // The simulator's Device > Shake posts this; UIKit turns it into a shake in the app.
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName("com.apple.UIKit.SimulatorShake" as CFString), nil, nil, true)
+        let report = app.descendants(matching: .any)["shake-diagnostics-report"].firstMatch
+        XCTAssertTrue(report.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+        let text = report.label
+        let close = app.buttons["shake-diagnostics-close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+        close.tap()
+        XCTAssertTrue(report.waitForNonExistence(timeout: 5), app.debugDescription, file: file, line: line)
+        since = text.components(separatedBy: "\n").first { $0.hasPrefix("captured ") }
+            .map { String($0.dropFirst("captured ".count)) }
+        XCTAssertNotNil(since, "The report has no capture time.\n\(text)", file: file, line: line)
+        return text
+    }
+
+    /// The report's events recorded after `start` (an HH:mm:ss.SSS time), each
+    /// as its text and how many times it repeated, and whether none of them
+    /// can have been pushed out of the report's fixed-size event buffer.
+    nonisolated static func events(in report: String, after start: String?)
+        -> (lines: [(text: String, repeats: Int)], complete: Bool) {
+        let lines = report.components(separatedBy: "\n")
+        guard let header = lines.firstIndex(where: { $0.hasPrefix("== recent events (") }) else {
+            return ([], false)
+        }
+        let recorded = Int(lines[header].dropFirst("== recent events (".count).prefix { $0.isNumber }) ?? 0
+        var events: [(time: String, text: String, repeats: Int)] = []
+        for line in lines[(header + 1)...] {
+            guard let space = line.firstIndex(of: " ") else { continue }
+            var text = String(line[line.index(after: space)...])
+            var repeats = 1
+            // A run of identical events shows once with " (xN, last HH:mm:ss.SSS)".
+            if let run = text.range(of: #" \(x[0-9]+, last [0-9:.]+\)$"#, options: .regularExpression) {
+                repeats = Int(text[run].dropFirst(" (x".count).prefix { $0.isNumber }) ?? 1
+                text.removeSubrange(run)
+            }
+            events.append((time: String(line[..<space]), text: text, repeats: repeats))
+        }
+        // The buffer holds 60 events; a full one may have dropped some after the mark.
+        let complete = recorded < 60 || start.map { start in events.first.map { $0.time <= start } ?? false } == true
+        let after = events.filter { event in start.map { event.time > $0 } ?? true }
+        return (lines: after.map { (text: $0.text, repeats: $0.repeats) }, complete: complete)
+    }
+
+    /// Counts appearances and disappearances of message `id`'s screen, from the
+    /// first tap or navigation event on, so closing the report itself can't count.
+    nonisolated static func mounts(of id: String, in events: [(text: String, repeats: Int)]) -> MessageMounts {
+        var counts = MessageMounts()
+        var counting = false
+        for event in events {
+            if !counting { counting = event.text.hasPrefix("tap ") || event.text.hasPrefix("nav.") }
+            guard counting else { continue }
+            if event.text == "detail appear \(id)" { counts.appearances += event.repeats }
+            if event.text == "detail disappear \(id)" { counts.disappearances += event.repeats }
+        }
+        return counts
+    }
+}
