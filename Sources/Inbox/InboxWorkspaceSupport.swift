@@ -1082,9 +1082,16 @@ final class InboxNavigationModel {
         switch (stack, path.last) {
         case (.wideSidebar, nil):
             showThread(nil, current: nil)
+        case (.compactSidebar, nil) where compactMessage == .sidebarStandalone && openThread != nil:
+            // Back replaces the only path entry with the newly learned
+            // thread. A second push animation would expose Inbox in between.
+            var back = Transaction()
+            back.disablesAnimations = true
+            withTransaction(back) {
+                navigate(from: selection, to: nil, context: context)
+            }
         case (.compactSidebar, nil):
-            // A standalone has no thread entry to pop back to in this path.
-            if compactMessage != .sidebarStandalone { showThread(nil, current: nil) }
+            showThread(nil, current: nil)
             navigate(from: selection, to: nil, context: context)
         case (.compactSidebar, .thread?):
             navigate(from: selection, to: nil, context: context)
