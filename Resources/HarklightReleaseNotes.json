@@ -1589,8 +1589,8 @@
         {
           "id": "fyi-digest-one-motion-removal",
           "symbol": "list.bullet",
-          "title": "Acknowledged FYIs leave in one smooth motion",
-          "detail": "When you acknowledge an FYI in the digest, it slides away while the ones below close the gap, without going blank, flashing or jumping."
+          "title": "FYIs leave the digest in one smooth motion",
+          "detail": "When you acknowledge an FYI in the digest or mark it seen, it slides away while the ones below close the gap, without going blank, flashing or jumping."
         }
       ]
     }

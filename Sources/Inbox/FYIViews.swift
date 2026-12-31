@@ -520,7 +520,7 @@ struct FYIList: View {
         let palette = HarklightDesignSystem.palette(for: colorScheme)
         let disabledReason = acknowledges ? nil : markAllDisabledReason
         AnimatedInboxRows(rows: orderedRows, rollbackKeys: projection.rollbackKeys,
-                          requestKeys: { [$0.id] }, removesInOneStep: canCollapse) { shown, phases, _ in
+                          requestKeys: { [$0.id] }, removesInOneStep: { _ in !isReplied }) { shown, phases, _ in
             List {
                 if isReplied {
                     ForEach(shown) { item in
@@ -616,10 +616,6 @@ struct FYIList: View {
 
     private func place(of item: InboxRequestRow) -> MessageOpenContext {
         .inList(item.key, orderedRows, order: order)
-    }
-
-    private func canCollapse(_ item: InboxRequestRow) -> Bool {
-        acknowledges && !isReplied && item.informationalSeenStatus != nil && !item.usesSeenFlag
     }
 
     private func fyiRow(_ item: InboxRequestRow, foregroundColor: Color, phase: InboxRowAnimationPhase?,
@@ -719,8 +715,9 @@ struct FYIList: View {
             clearActionError()
             retrySeen(item)
         }, acknowledges: acknowledges,
-           // With Reduce Motion the row leaves at once, as AnimatedInboxRows does.
-           removesRow: activeFYIsOnly && canCollapse(item) && !reduceMotion)
+           // Seen or Acknowledge takes the row out of the Inbox digest. With
+           // Reduce Motion it leaves at once, as AnimatedInboxRows does.
+           removesRow: activeFYIsOnly && !isReplied && !reduceMotion)
     }
 }
 
@@ -730,8 +727,8 @@ struct InboxRowActionButtons: View {
     let retrySeen: () -> Void
     var dismiss: (() -> Void)? = nil
     var acknowledges = false
-    /// The row leaves this list when acknowledged. The destructive role lets
-    /// the native swipe container release the cell, so the collapse animates.
+    /// The row leaves this list when marked. The destructive role lets the
+    /// native swipe container release the cell, so the List's delete animates.
     var removesRow = false
 
     var body: some View {
