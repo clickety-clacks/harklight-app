@@ -1019,7 +1019,12 @@ final class InboxNavigationModel {
 
     // Where the compact message was opened determines which stack owns it.
     // Thread membership itself can change while the message is on screen.
-    private(set) var openedFromThread = false
+    private enum CompactMessage {
+        case splitDetail, sidebarMember, sidebarStandalone
+    }
+
+    private var compactMessage = CompactMessage.splitDetail
+    var openedFromThread: Bool { compactMessage != .splitDetail }
 
     /// SwiftUI can mount the detail before a selection observer runs. Resolve
     /// the thread and choose the columns synchronously with the selection.
@@ -1034,10 +1039,13 @@ final class InboxNavigationModel {
                 columnVisibility = .automatic
             }
             // Paging replaces the message on the stack where it opened.
-            if selection == nil { openedFromThread = openThread != nil }
+            let usesSidebar = selection == nil ? openThread != nil : openedFromThread
+            if usesSidebar {
+                compactMessage = thread == nil ? .sidebarStandalone : .sidebarMember
+            }
             showThread(thread, current: next)
         } else {
-            openedFromThread = false
+            compactMessage = .splitDetail
             if !context.usesThreadStack { showThread(nil, current: nil) }
         }
         selection = next
@@ -1057,7 +1065,11 @@ final class InboxNavigationModel {
     func path(for stack: Stack) -> [InboxRoute] {
         var path: [InboxRoute] = []
         if stack != .detail {
-            if let openThread { path.append(.thread(openThread)) }
+            // Prepending a newly learned thread would replace the paged
+            // message. Keep its path stable until Back reveals that thread.
+            if let openThread, stack != .compactSidebar || compactMessage != .sidebarStandalone {
+                path.append(.thread(openThread))
+            }
             guard stack == .compactSidebar, openedFromThread, let selection else { return path }
             path.append(.detail(selection))
         }
@@ -1071,7 +1083,8 @@ final class InboxNavigationModel {
         case (.wideSidebar, nil):
             showThread(nil, current: nil)
         case (.compactSidebar, nil):
-            showThread(nil, current: nil)
+            // A standalone has no thread entry to pop back to in this path.
+            if compactMessage != .sidebarStandalone { showThread(nil, current: nil) }
             navigate(from: selection, to: nil, context: context)
         case (.compactSidebar, .thread?):
             navigate(from: selection, to: nil, context: context)
