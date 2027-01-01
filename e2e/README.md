@@ -113,6 +113,25 @@ gets one input: `HARKLIGHT_E2E_UPGRADE_SERVER_PACKAGE` runs the Server upgrade,
 `HARKLIGHT_E2E_CELL=C` with `HARKLIGHT_E2E_PREVIOUS_APP_COMMIT` runs the app
 update; the other upgrade journey is left out.
 
+## Release checks
+
+[`release/customer_boundary_journey.py`](release/customer_boundary_journey.py)
+is the release owner's customer-boundary Check A journey. It builds fixture
+`.xcarchive` bundles and runs `ci_scripts/check_customer_references.py` on them:
+a clean archive passes with an owner-only receipt naming the build, and an
+archive that ships an internal record ID, a local path, a private host or
+link, a dead public link or a missing bundle file is blocked with each one in
+the receipt. An approved allowlist entry lets its passage ship. It then runs
+`ci_scripts/ci_post_xcodebuild.sh` with Xcode Cloud's variables: a blocked
+archive fails the **Public testflight** archive action, other workflows only
+warn, and pull request builds and non-archive actions skip the check. It needs
+Python 3 and internet access for the public links. The release owner runs it
+before a release:
+
+```sh
+python3 e2e/release/customer_boundary_journey.py
+```
+
 ## Areas
 
 [`areas.toml`](areas.toml) maps this repository's paths to the C3 areas, so

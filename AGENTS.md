@@ -25,6 +25,29 @@ Follow [docs/swiftui-standards.md](docs/swiftui-standards.md) when writing or re
 - Every published release lists the compatible Server, app, web and agent versions in its release notes.
 - If a shipped build is bad, ship a fix or revert from `main` as the next build. Don't hand-patch a build.
 
+### Customer-boundary Check A
+
+Check A must pass on the exact Apple archive before App Store submission or
+public TestFlight distribution. From the release checkout, run:
+
+```sh
+python3 ci_scripts/check_customer_references.py "$archive" --receipt "$private_receipt"
+```
+
+Set `archive` to the candidate `.xcarchive` and `private_receipt` to a JSON
+path outside the repository. Keep receipts private. Resolve blocked references
+before release, or obtain Mike's approval for the exact `file` and `passage`
+entry in `ci_scripts/customer-boundary-allowlist.json` with its `reason` and
+`approved_by`.
+
+The Xcode Cloud post-build hook prints the receipt to the private archive log.
+A blocked check fails the archive action in **Public testflight**. Other
+non-PR archives report it as a warning. Apple documents that a nonzero
+custom-script exit fails the action, and describes the external TestFlight
+post-action in its successful release workflow.
+[Custom script exit status](https://developer.apple.com/videos/play/wwdc2021/10269/?time=611)
+[External TestFlight workflow](https://developer.apple.com/videos/play/wwdc2023/10278/?time=878)
+
 ### The `public-testflight` branch
 
 `public-testflight` is a deployment pointer only. It triggers the Xcode Cloud "Public testflight" (external) workflow.

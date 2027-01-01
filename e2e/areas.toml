@@ -107,6 +107,6 @@ paths = ["project.yml", "Signing/**", "Configuration/**"]
 paths = [
   "**/*.md", "docs/**", "Design/**", ".github/review-assets/**",
   "Tests/**", "NativeRelay/Tests/HarklightNativeRelayTests/**", "UITests/**", "UITestHost/**", "TestResources/**",
-  "Resources/HarklightReleaseNotes.json", "ci_scripts/**",
+  "Resources/HarklightReleaseNotes.json", "ci_scripts/**", "e2e/release/**",
   "Sources/Sample*.swift", "Sources/PrototypeStore.swift", "Sources/FeatureCatalogue*.swift",
 ]
