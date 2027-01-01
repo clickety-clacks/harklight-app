@@ -14,11 +14,16 @@ release owner and Xcode Cloud do:
 4. Runs ci_scripts/ci_post_xcodebuild.sh as Xcode Cloud does: a blocked archive
    fails the "Public testflight" archive action, only warns in other
    workflows, and pull request builds and non-archive actions skip the check.
+5. Checks internal host names written as plain words: whole tokens in
+   localized strings, release notes and compiled executable strings are
+   blocked in any case and beside punctuation, a longer word that contains one
+   is not, and a Public testflight archive with one fails.
 
 Public links are fetched anonymously, so the journey needs internet access.
 Usage: python3 e2e/release/customer_boundary_journey.py
 """
 
+import hashlib
 import json
 import os
 import plistlib
@@ -108,6 +113,56 @@ def run_hook(hook, env_overrides):
                           env=env, timeout=300)
 
 
+def check_host_tokens(work):
+    # The real inventory holds only digests, so the journey adds a made-up
+    # token's digest to a copy of the release scripts and runs them as shipped.
+    token = "fixturehostalpha"
+    scripts = work / "host-token-scripts"
+    scripts.mkdir()
+    for name in (CHECKER.name, HOOK.name, "customer-boundary-allowlist.json"):
+        shutil.copy2(CI_SCRIPTS / name, scripts / name)
+    checker = scripts / CHECKER.name
+    source = checker.read_text(encoding="utf-8")
+    marker = "PRIVATE_NAME_DIGESTS = {\n"
+    check(marker in source, "checker carries a digest inventory of internal host names")
+    checker.write_text(source.replace(
+        marker, marker + f"    '{hashlib.sha256(token.encode('ascii')).hexdigest()}',\n"), encoding="utf-8")
+    shipped = ("en.lproj/Localizable.strings", "ReleaseNotes.json", "Harklight")
+    cases = (
+        ("whole token", f"Connected to {token}", token),
+        ("uppercase token", f"Connected to {token.upper()}", token.upper()),
+        ("capitalized token", f"{token.title()} is online", token.title()),
+        ("token beside punctuation", f"Reach {token}.local:8080 first", token),
+        ("substring", f"Connected to prefix{token}suffix", None),
+    )
+    archives = {}
+    for label, text, value in cases:
+        archive = make_archive(work / label, extra_strings=(text,))
+        archives[label] = archive
+        app = archive / "Products" / "Applications" / "Harklight.app"
+        (app / "ReleaseNotes.json").write_text(json.dumps({"notes": text}), encoding="utf-8")
+        with (app / "Harklight").open("ab") as binary:
+            binary.write(text.encode("ascii") + b"\x00")
+        result, report = run_checker(checker, archive, work / f"{label}.json")
+        outcome = "blocked" if value else "clean"
+        check(result.returncode == (1 if value else 0) and f"Check A: {outcome}" in result.stdout
+              and report["outcome"] == outcome and not report["errors"],
+              f"{label}: checker exits and prints {outcome} (got {result.returncode})")
+        findings = {(ref["file"], ref["kind"], ref["value"], ref["detail"]) for ref in report["references"]
+                    if ref["resolution"] == "unresolved"}
+        wanted = {(file, "private-host-name", value, "Internal host name in shipped text")
+                  for file in shipped} if value else set()
+        check(findings == wanted,
+              f"{label}: receipt names the host in localized strings, release notes and executable"
+              if value else f"{label}: a longer word containing the host is not blocked")
+    public = {"CI_XCODEBUILD_ACTION": "archive", "CI_WORKFLOW": "Public testflight"}
+    result = run_hook(scripts / HOOK.name, {**public, "CI_ARCHIVE_PATH": str(archives["whole token"])})
+    check(result.returncode != 0 and '"kind": "private-host-name"' in result.stdout,
+          f"a host name fails the Public testflight archive (got {result.returncode})")
+    result = run_hook(scripts / HOOK.name, {**public, "CI_ARCHIVE_PATH": str(archives["substring"])})
+    check(result.returncode == 0, f"the substring archive passes Public testflight (got {result.returncode})")
+
+
 def main():
     work = Path(tempfile.mkdtemp(prefix="check-a-journey-"))
     try:
@@ -193,6 +248,8 @@ def main():
         result = run_hook(HOOK, {"CI_XCODEBUILD_ACTION": "build", "CI_WORKFLOW": "Public testflight",
                                  "CI_ARCHIVE_PATH": str(blocked)})
         check(result.returncode == 0 and "Check A" not in result.stdout, "non-archive actions skip the check")
+        print("5. Internal host names in shipped text block the release archive")
+        check_host_tokens(work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
