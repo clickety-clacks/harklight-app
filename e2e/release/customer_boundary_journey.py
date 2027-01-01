@@ -14,11 +14,15 @@ release owner and Xcode Cloud do:
 4. Runs ci_scripts/ci_post_xcodebuild.sh as Xcode Cloud does: a blocked archive
    fails the "Public testflight" archive action, only warns in other
    workflows, and pull request builds and non-archive actions skip the check.
+5. Checks whole host tokens in release notes and compiled strings, including
+   case-insensitive matches and a longer word that contains the token.
 
 Public links are fetched anonymously, so the journey needs internet access.
 Usage: python3 e2e/release/customer_boundary_journey.py
 """
 
+import hashlib
+import importlib.util
 import json
 import os
 import plistlib
@@ -28,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
 CI_SCRIPTS = REPO / "ci_scripts"
@@ -106,6 +111,38 @@ def run_hook(hook, env_overrides):
     env.update(env_overrides)
     return subprocess.run(["sh", str(hook)], capture_output=True, text=True,
                           env=env, timeout=300)
+
+
+def check_host_tokens(work):
+    spec = importlib.util.spec_from_file_location("check_customer_references", CHECKER)
+    checker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checker)
+    token = "fixturehostalpha"
+    checker.PRIVATE_NAME_DIGESTS.add(hashlib.sha256(token.encode("ascii")).hexdigest())
+    cases = (
+        ("whole token", token, 1),
+        ("substring", f"prefix{token}suffix", 0),
+        ("uppercase token", token.upper(), 1),
+    )
+    for label, value, expected in cases:
+        archive = make_archive(work / label)
+        app = checker.app_bundle(archive)
+        (app / "ReleaseNotes.json").write_text(
+            json.dumps({"notes": f"Connected to {value}"}), encoding="utf-8")
+        with (app / "Harklight").open("ab") as binary:
+            binary.write(f"Connected to {value}".encode("ascii") + b"\x00")
+        receipt = work / f"{label}.json"
+        with patch.object(sys, "argv", [str(CHECKER), str(archive), "--receipt", str(receipt)]):
+            result = checker.main()
+        report = json.loads(receipt.read_text(encoding="utf-8"))
+        outcome = "blocked" if expected else "clean"
+        check(result == expected and report["outcome"] == outcome and not report["errors"],
+              f"{label}: exit status and receipt are {outcome}")
+        findings = {(ref["file"], ref["value"], ref["detail"]) for ref in report["references"]
+                    if ref["resolution"] == "unresolved"}
+        wanted = {(file, value, "Internal host name in shipped text")
+                  for file in ("ReleaseNotes.json", "Harklight")} if expected else set()
+        check(findings == wanted, f"{label}: findings match release notes and executable expectations")
 
 
 def main():
@@ -193,6 +230,8 @@ def main():
         result = run_hook(HOOK, {"CI_XCODEBUILD_ACTION": "build", "CI_WORKFLOW": "Public testflight",
                                  "CI_ARCHIVE_PATH": str(blocked)})
         check(result.returncode == 0 and "Check A" not in result.stdout, "non-archive actions skip the check")
+        print("5. Whole host tokens are matched case-insensitively")
+        check_host_tokens(work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

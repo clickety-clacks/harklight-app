@@ -11,6 +11,7 @@ import posixpath
 import re
 import struct
 from html.parser import HTMLParser
+from itertools import chain
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlsplit
@@ -35,6 +36,20 @@ PRINTABLE = re.compile(rb"[ -~]+")
 PRIVATE_NETWORKS = tuple(map(ipaddress.ip_network, (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"
 )))
+PRIVATE_NAME_DIGESTS = {
+    '2c8c4f00dee0bb25cb5cda2ef243456e7fa9a11dbb37a24b159d3c35177a0393',
+    '34831eccb70007e3ed06bb8ba0e2c80e661c440d09fb6513c96cd1fdeb5c57cc',
+    '425f582e5c8a6b5a980f2cfe36b5f057b8052c7ba70ff2c9802c8f5ccf2178af',
+    '833dc869548f1c4cf789a9fed733def2aae92697070cb31066b883ea6f91d4aa',
+    '8b3d8d8d557b66d3a2524117171e1ad4cb6affb18b29f5ef2196755736d649ef',
+    'b6ff9914366deb5d4d4a43d7d44c85ec462977d28600694816168ff707ade897',
+    'c0d93ea09e20eb4c5ca5b8f26dead01bd67c5599fadc8ceb44ba7e24d48722fc',
+    'c6c2307ac025abfed680cb646bc38ca3c3d6e02662a0f2faa143dcff22268a49',
+    'c9bc5884fe86a6255d97633cb65e61d4a73f7eca69206fdfdc692d5bc6c6ec67',
+    'd2f447346a412ee95872a46a3e2fa1348d08af52ff6ab3edd4dc48ed30c8660a',
+    'e5f3fb38acf855bcada5710aad0bb6ef29e18a4a71e646df138d4e0fa88c66c2',
+    'fe05771a3d1c86c1f2849cb099d8f5377f65e461ba999dbacf8337cdd501743e',
+}
 EXAMPLE_DOMAINS = ("example.com", "example.net", "example.org")
 TEXT_SUFFIXES = {".txt", ".text", ".md", ".markdown", ".rtf", ".csv"}
 HTML_SUFFIXES = {".html", ".htm", ".xhtml"}
@@ -178,9 +193,10 @@ def executable_passages(data):
     for binary in unsigned_slices(data):
         for span in PRINTABLE.finditer(binary):
             raw = span.group()
+            value = raw.decode("ascii")
+            yield value, "executable-text"
             if b"http" not in raw.lower() and b"_" not in raw:
                 continue
-            value = raw.decode("ascii")
             for namespace in NAMESPACE.findall(value):
                 yield namespace, "namespace"
             remainder = NAMESPACE.sub(" ", value)
@@ -241,6 +257,12 @@ def relative_resource(passage, mode):
     return path
 
 
+def private_name_candidates(passage):
+    for token in re.findall(r"[A-Za-z]+", passage):
+        if digest(token.lower().encode("ascii")) in PRIVATE_NAME_DIGESTS:
+            yield "private-host-name", token
+
+
 def candidates(passage, mode):
     if mode == "namespace":
         for match in URL.finditer(passage):
@@ -281,6 +303,8 @@ def resolve(kind, value, file, bundle_entries, url_results):
         if target in bundle_entries:
             return "resolved", target
         return "unresolved", f"missing bundle entry: {target}"
+    if kind == "private-host-name":
+        return "unresolved", "Internal host name in shipped text"
     return "unresolved", kind
 
 
@@ -307,10 +331,16 @@ def inventory(root, executable, allowlist, report):
                 if text is None:
                     entry["skip"] = "outside customer text scope"
                 else:
-                    entry["scan"] = ("executable URLs and record IDs, excluding code signature metadata"
+                    entry["scan"] = ("executable host names, URLs and record IDs, excluding code signature metadata"
                                      if relative == executable else "customer text")
                     for passage, mode in text:
-                        for kind, value in candidates(passage, mode):
+                        if mode == "executable-text":
+                            references = private_name_candidates(passage)
+                        elif relative == executable:
+                            references = candidates(passage, mode)
+                        else:
+                            references = chain(private_name_candidates(passage), candidates(passage, mode))
+                        for kind, value in references:
                             key = (file, passage, kind, value)
                             if key in seen:
                                 continue
