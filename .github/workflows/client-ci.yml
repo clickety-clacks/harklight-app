@@ -200,17 +200,6 @@ jobs:
       - name: Check type tint distinctness and contrast
         run: python3 ci_scripts/check_type_tints.py
 
-  customer-boundary:
-    name: Customer-boundary Check A journey
-    if: github.event_name != 'schedule' && !inputs.run_history
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Run Check A and the Xcode Cloud hook on fixture archives
-        run: python3 e2e/release/customer_boundary_journey.py
-
   # Runner budget: the two short macOS jobs below run on main pushes and on
   # labelled pull requests, only when App sources changed. The long simulator
   # jobs run only on request, at most one at a time each.

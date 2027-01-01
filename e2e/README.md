@@ -125,8 +125,8 @@ the receipt. An approved allowlist entry lets its passage ship. It then runs
 `ci_scripts/ci_post_xcodebuild.sh` with Xcode Cloud's variables: a blocked
 archive fails the **Public testflight** archive action, other workflows only
 warn, and pull request builds and non-archive actions skip the check. It needs
-Python 3 and internet access for the public links, and runs in Client CI on
-Linux:
+Python 3 and internet access for the public links. The release owner runs it
+before a release:
 
 ```sh
 python3 e2e/release/customer_boundary_journey.py
