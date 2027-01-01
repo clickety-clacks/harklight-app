@@ -234,8 +234,13 @@ def relative_resource(passage, mode):
     if parts.scheme or not parts.path or LOCAL_PATH.match(value):
         return None
     path = unquote(parts.path)
+    # Fixture protocol names such as scene/1 are versioned identifiers.
+    # An explicitly marked resource or a ./ or ../ path can still name a numeric file.
+    path_like = RESOURCE_PATH.fullmatch(path) and (
+        path.startswith(("./", "../")) or not path.rsplit("/", 1)[-1].isdigit()
+    )
     if mode == "json" and not (
-        RESOURCE_PATH.fullmatch(path) or Path(path).suffix.lower() in RESOURCE_SUFFIXES | HTML_SUFFIXES
+        path_like or Path(path).suffix.lower() in RESOURCE_SUFFIXES | HTML_SUFFIXES
     ):
         return None
     return path
