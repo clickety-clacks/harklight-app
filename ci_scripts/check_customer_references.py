@@ -14,7 +14,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlsplit
-from urllib.request import HTTPRedirectHandler, build_opener
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 URL = re.compile(r"""https?://(?:<[^>\s]+>|\[[0-9a-f:]+\]|[^\s<>`"'\)\]\\])+""", re.I)
@@ -92,7 +92,8 @@ def resolve_url(url):
             or any(host == domain or host.endswith("." + domain) for domain in EXAMPLE_DOMAINS)
         ):
             return "example", "documentation domain or placeholder"
-        with build_opener(PublicRedirects()).open(url, timeout=15) as response:
+        request = Request(url, headers={"User-Agent": "curl/8.7.1"})
+        with build_opener(PublicRedirects()).open(request, timeout=15) as response:
             return "resolved", f"HTTP {response.status} {response.geturl()}"
     except HTTPError as error:
         # urllib raises for a redirect without a Location, which is a terminal status.
